@@ -33,6 +33,11 @@ and independent backups while dogfooding.
   indexes without changing typed IDs, file revisions, or refs.
 - Explicit read-only v1 migration into a fresh separate v2 destination, with
   selected-branch history verification and a persistent source-to-v2 ID map.
+- Local read-only web browser for format2 repositories, with no Git at runtime:
+  `pebble web <repository>`, then open http://127.0.0.1:7417/ (loopback only).
+  Files, history, revisions, branch list and two-revision comparison; see
+  [docs/pebble-web.md](docs/pebble-web.md) and the hosting roadmap in
+  [docs/native-hosting-roadmap.md](docs/native-hosting-roadmap.md).
 - Experimental legacy-v1-only `pebbled` server/website and authenticated push/fetch.
   New format2 repositories are explicitly rejected by this protocol.
 
