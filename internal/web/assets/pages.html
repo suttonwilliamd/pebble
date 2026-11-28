@@ -1,0 +1,248 @@
+{{define "top"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>{{.Title}} · {{.Repo}} · Pebble</title>
+<link rel="stylesheet" href="/-/style.css">
+</head>
+<body>
+<header class="site">
+<a class="repo" href="/">{{.Repo}}</a>
+<span class="badge" title="This viewer cannot change the repository and only listens on this computer.">read-only · local</span>
+<nav>
+<a href="{{treeURL .Rev ""}}"{{if eq .Nav "files"}} aria-current="page"{{end}}>Files</a>
+<a href="{{logURL .Rev}}"{{if eq .Nav "history"}} aria-current="page"{{end}}>History</a>
+<a href="/refs"{{if eq .Nav "refs"}} aria-current="page"{{end}}>Branches</a>
+<a href="/compare"{{if eq .Nav "compare"}} aria-current="page"{{end}}>Compare</a>
+</nav>
+</header>
+<main>
+{{end}}
+
+{{define "bottom"}}</main>
+<footer>Pebble web · read-only local viewer · served from this computer only</footer>
+</body>
+</html>
+{{end}}
+
+{{define "refnames"}}<datalist id="refnames">{{range .RefNames}}<option value="{{.}}">{{end}}</datalist>{{end}}
+
+{{define "revbar"}}<form class="revbar" method="get" action="{{.Action}}">
+{{if .ActionPath}}<input type="hidden" name="path" value="{{.ActionPath}}">{{end}}
+<label for="rev">Revision</label>
+<input id="rev" name="rev" value="{{.Rev}}" list="refnames" autocomplete="off" autocapitalize="off" spellcheck="false">
+{{template "refnames" .}}
+<button>Go</button>
+<span class="resolved">commit <a href="{{commitURL .ID}}" title="{{.ID}}"><code>{{.Short}}</code></a>{{if ne .Rev .ID}} · <a href="{{.Permalink}}" title="Link that keeps pointing at this exact commit">permalink</a>{{end}}</span>
+</form>
+{{end}}
+
+{{define "crumbs"}}<nav class="crumbs" aria-label="Path"><a href="{{treeURL .Rev ""}}">{{.Repo}}</a>{{range $i, $c := .Body.Crumbs}}<span class="sep">/</span>{{if eq (len $.Body.Crumbs) (add $i 1)}}<strong>{{visible $c.Name}}</strong>{{else}}<a href="{{treeURL $.Rev $c.Path}}">{{visible $c.Name}}</a>{{end}}{{end}}</nav>
+{{end}}
+
+{{define "commitline"}}<a class="subject" href="{{commitURL .ID}}">{{visible .Subject}}</a>
+<div class="meta">{{visible .Author}} · {{.When}} · <code title="{{.ID}}">{{.Short}}</code></div>{{end}}
+
+{{define "tree"}}{{template "top" .}}
+{{if .Body.Unborn}}
+<section class="empty">
+<h1>No commits yet</h1>
+<p>This repository has no branch with a commit, so there is nothing to browse. Create one with <code>pebble add</code> and <code>pebble commit</code>, then reload this page.</p>
+</section>
+{{else}}
+{{template "revbar" .}}
+<section class="latest">{{template "commitline" .Body.Latest}}</section>
+{{template "crumbs" .}}
+{{if .Body.Rows}}
+<table class="list">
+<thead><tr><th>Name</th><th class="num">Size</th></tr></thead>
+<tbody>
+{{if .Body.HasParent}}<tr><td><a class="dir" href="{{treeURL .Rev .Body.Parent}}" title="Parent directory">..</a></td><td></td></tr>
+{{end}}{{range .Body.Rows}}<tr>{{if .Dir}}<td><a class="dir" href="{{treeURL $.Rev .Path}}">{{visible .Name}}/</a></td><td></td>{{else}}<td><a href="{{fileURL $.Rev .Path}}">{{visible .Name}}</a>{{if .Kind}} <span class="tag">{{.Kind}}</span>{{end}}</td><td class="num">{{size .Size}}</td>{{end}}</tr>
+{{end}}</tbody>
+</table>
+{{else}}
+<section class="empty"><h2>No files</h2><p>This revision does not contain any files.</p></section>
+{{end}}
+{{if .Body.Readme}}
+<section class="readme">
+<h2>{{visible .Body.ReadmeName}} <span class="tag">shown as plain text</span></h2>
+<pre>{{range .Body.Readme}}{{visible .Text}}
+{{end}}</pre>
+</section>
+{{end}}
+{{end}}
+{{template "bottom" .}}{{end}}
+
+{{define "file"}}{{template "top" .}}
+{{template "revbar" .}}
+{{template "crumbs" .}}
+{{with .Body}}
+<div class="fileinfo">
+<span>{{size .Size}} ({{.Size}} bytes)</span>{{if .Kind}} <span class="tag">{{.Kind}}</span>{{end}}{{if eq .State "text"}} <span>{{len .Lines}} lines</span>{{if eq .EOL "CRLF"}} <span class="tag" title="Lines end with carriage return + line feed">CRLF</span>{{else if eq .EOL "mixed"}} <span class="tag" title="Carriage returns are drawn as ␍">mixed line endings</span>{{end}}{{end}}
+<a class="button" href="{{rawURL $.Rev .Path}}">{{if eq .State "binary" "large"}}Download{{else}}Raw{{end}}</a>
+<div class="hash">SHA-256 <code>{{.SHA256}}</code></div>
+</div>
+{{if eq .State "text"}}
+<div class="code"><table>
+{{range .Lines}}<tr id="L{{.N}}"><td class="n"><a href="#L{{.N}}">{{.N}}</a></td><td class="t">{{visible .Text}}</td></tr>
+{{end}}</table></div>
+{{if .NoEOL}}<p class="note">No newline at end of file.</p>{{end}}
+{{else if eq .State "link"}}
+<section class="empty"><h2>Symbolic link</h2><p>Stored target (shown literally, never followed):</p><pre>{{visible .Target}}</pre></section>
+{{else if eq .State "empty"}}
+<section class="empty"><h2>Empty file</h2><p>This file has no content at this revision.</p></section>
+{{else if eq .State "binary"}}
+<section class="empty"><h2>Binary file</h2><p>This file is not text, so it is not rendered. Its size and SHA-256 are shown above; use Download for the exact bytes.</p></section>
+{{else}}
+<section class="empty"><h2>Too large to display</h2><p>Files over {{size .MaxBytes}} are not rendered in the page. Use Download for the exact bytes.</p></section>
+{{end}}
+{{end}}
+{{template "bottom" .}}{{end}}
+
+{{define "log"}}{{template "top" .}}
+{{if .Body.Unborn}}
+<section class="empty"><h1>No commits yet</h1><p>History appears here after the first <code>pebble commit</code>.</p></section>
+{{else}}
+{{template "revbar" .}}
+<h1>History <span class="count">{{.Body.Total}} commit{{if ne .Body.Total 1}}s{{end}}</span></h1>
+<form method="get" action="/compare">
+<table class="list log">
+<thead><tr><th class="pick" title="Compare from">Base</th><th class="pick" title="Compare to">Head</th><th>Commit</th></tr></thead>
+<tbody>
+{{range .Body.Commits}}<tr>
+<td class="pick"><input type="radio" name="base" value="{{.ID}}" aria-label="Use {{.Short}} as base"></td>
+<td class="pick"><input type="radio" name="head" value="{{.ID}}" aria-label="Use {{.Short}} as head"></td>
+<td>{{template "commitline" .}}</td>
+</tr>
+{{end}}</tbody>
+</table>
+<div class="actions">
+<button>Compare selected base → head</button>
+{{if .Body.Prev}}<a class="button" href="{{logPageURL .Rev .Body.Prev}}">← Newer</a>{{end}}
+{{if .Body.Next}}<a class="button" href="{{logPageURL .Rev .Body.Next}}">Older →</a>{{end}}
+{{if or .Body.Prev .Body.Next}}<span class="meta">page {{.Body.Page}}</span>{{end}}
+</div>
+</form>
+{{end}}
+{{template "bottom" .}}{{end}}
+
+{{define "refs"}}{{template "top" .}}
+<h1>Branches and tags</h1>
+{{if .Body.Unborn}}
+<section class="empty"><h2>No branches yet</h2><p>The repository is on the unborn branch <code>{{.Body.Head}}</code>. It appears here after the first commit.</p></section>
+{{else}}
+<table class="list">
+<thead><tr><th>Name</th><th>Latest commit</th></tr></thead>
+<tbody>
+{{range .Body.Rows}}<tr>
+<td>{{if .Browsable}}<a href="{{treeURL .Rev ""}}">{{visible .Name}}</a>{{else}}{{visible .Name}}{{end}} <span class="tag">{{.Kind}}</span>{{if .Current}} <span class="tag current">current</span>{{end}}
+{{if .Browsable}}<div class="meta"><a href="{{logURL .Rev}}">history</a>{{if not .Current}} · <a href="{{compareURL $.Body.Head .Rev ""}}">compare with {{$.Body.Head}}</a>{{end}}</div>{{end}}</td>
+<td>{{if .Browsable}}{{template "commitline" .Commit}}{{else}}<span class="meta">Annotated tag; not browsable in this version.</span>{{end}}</td>
+</tr>
+{{end}}</tbody>
+</table>
+{{end}}
+{{template "bottom" .}}{{end}}
+
+{{define "sides"}}<table class="kv">
+<thead><tr><th></th><th>Type</th><th class="num">Size</th><th>SHA-256</th></tr></thead>
+<tbody>
+<tr><th>Old</th>{{if .Old.Present}}<td>{{.Old.Kind}}</td><td class="num">{{.Old.Size}} bytes</td><td><code>{{.Old.SHA256}}</code></td>{{else}}<td colspan="3">absent</td>{{end}}</tr>
+<tr><th>New</th>{{if .New.Present}}<td>{{.New.Kind}}</td><td class="num">{{.New.Size}} bytes</td><td><code>{{.New.SHA256}}</code></td>{{else}}<td colspan="3">absent</td>{{end}}</tr>
+</tbody>
+</table>{{end}}
+
+{{define "difflist"}}
+{{if .Problem}}<p class="notice">{{.Problem}}</p>{{end}}
+{{if .Identical}}
+<section class="empty"><h2>No differences</h2><p>Both revisions contain exactly the same files.</p></section>
+{{else}}
+<p class="summary"><strong>{{.Changed}} changed file{{if ne .Changed 1}}s{{end}}</strong>: {{.Added}} added, {{.Modified}} modified, {{.Deleted}} deleted.{{if .Path}} Showing only <code>{{visible .Path}}</code> · <a href="{{.AllURL}}">show all</a>{{end}}</p>
+{{if not .Path}}<ul class="files">
+{{range .Files}}<li><span class="st st-{{.Status}}">{{.Status}}</span> <a href="#{{.Anchor}}">{{visible .Path}}</a> <span class="meta">{{if eq .State "text"}}+{{.Added}} −{{.Removed}}{{else if eq .State "mode"}}type only{{else if eq .State "omitted"}}not expanded{{else}}{{.State}}{{end}}</span></li>
+{{end}}</ul>{{end}}
+{{range .Files}}
+<section class="filediff" id="{{.Anchor}}">
+<h3><span class="st st-{{.Status}}">{{.Status}}</span> <span class="path">{{visible .Path}}</span>
+<span class="links">{{if and .Old.Present $.Base}}<a href="{{fileURL $.Base .Path}}">old</a>{{end}}{{if .New.Present}} <a href="{{fileURL $.Head .Path}}">new</a>{{end}}</span></h3>
+{{if eq .State "text"}}
+{{if ne .Old.Kind .New.Kind}}{{if and .Old.Present .New.Present}}<p class="note">Type changed: {{.Old.Kind}} → {{.New.Kind}}</p>{{end}}{{end}}
+{{if and .OldEOL .NewEOL (ne .OldEOL .NewEOL)}}<p class="note"><strong>Line endings changed: {{.OldEOL}} → {{.NewEOL}}.</strong> A line whose only change is its ending looks the same on both sides.</p>{{end}}
+{{if .Fallback}}<p class="note">These versions differ too much for a line-by-line match, so the old text is shown removed and the new text added.</p>{{end}}
+<div class="code"><table class="diff">
+{{range .Hunks}}<tr class="hunk"><td colspan="4">@@ -{{.OldStart}},{{.OldLines}} +{{.NewStart}},{{.NewLines}} @@</td></tr>
+{{range .Lines}}<tr class="{{.Class}}"><td class="n">{{if .Old}}{{.Old}}{{end}}</td><td class="n">{{if .New}}{{.New}}{{end}}</td><td class="s">{{.Sign}}</td><td class="t">{{visible .Text}}{{if .NoEOL}}<span class="noeol"> ⟨no newline at end of file⟩</span>{{end}}</td></tr>
+{{end}}{{end}}</table></div>
+{{else if eq .State "binary"}}
+<p class="note"><strong>Binary content {{if eq .Status "modified"}}changed{{else}}{{.Status}}{{end}}.</strong> No content diff is shown for binary data; only the stored size and hash of each side are compared.</p>
+{{template "sides" .}}
+{{else if eq .State "mode"}}
+<p class="note"><strong>Content is byte-identical.</strong> Only the entry type changed: {{.Old.Kind}} → {{.New.Kind}}.</p>
+{{template "sides" .}}
+{{else if eq .State "large"}}
+<p class="note"><strong>Too large for a text diff.</strong> A side is over {{size $.MaxBytes}}; only the stored size and hash of each side are compared.</p>
+{{template "sides" .}}
+{{else}}
+<p class="note">Not expanded because this comparison is large. <a href="{{.Single}}">Show this file's diff</a>.</p>
+{{template "sides" .}}
+{{end}}
+</section>
+{{end}}
+{{end}}
+{{end}}
+
+{{define "commit"}}{{template "top" .}}
+{{with .Body.Commit}}
+<article class="commit">
+<h1>{{visible .Subject}}</h1>
+{{if .Body}}<pre class="message">{{visible .Body}}</pre>{{end}}
+<dl>
+<dt>Commit</dt><dd><code>{{.ID}}</code></dd>
+<dt>Author</dt><dd>{{visible .Author}} &lt;{{visible .Email}}&gt;</dd>
+{{if .DifferentCommit}}<dt>Committer</dt><dd>{{visible .Committer}} &lt;{{visible .CommitterEmail}}&gt;</dd>{{end}}
+<dt>Date</dt><dd>{{.When}}</dd>
+<dt>Parents</dt><dd>{{range .Parents}}<a href="{{commitURL .ID}}" title="{{.ID}}"><code>{{.Short}}</code></a> <a class="meta" href="{{compareURL .ID $.ID ""}}">compare</a> {{else}}none (first commit){{end}}</dd>
+<dt>Tree</dt><dd><code>{{.Tree}}</code></dd>
+</dl>
+<div class="actions"><a class="button" href="{{treeURL .ID ""}}">Browse files</a> <a class="button" href="{{logURL .ID}}">History from here</a></div>
+</article>
+{{end}}
+<h2>{{if .Body.Diff.EmptyBase}}Files in the first commit{{else}}Changes from first parent{{end}}</h2>
+{{template "difflist" .Body.Diff}}
+{{template "bottom" .}}{{end}}
+
+{{define "compare"}}{{template "top" .}}
+<h1>Compare revisions</h1>
+<form class="compare" method="get" action="/compare">
+<label>Base (old) <input name="base" value="{{.Body.Base}}" list="refnames" placeholder="branch, tag or commit ID" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+<label>Head (new) <input name="head" value="{{.Body.Head}}" list="refnames" placeholder="branch, tag or commit ID" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+{{template "refnames" .}}
+<button>Compare</button>
+{{if and .Body.Base .Body.Head}}<a class="button" href="{{compareURL .Body.Head .Body.Base ""}}">Swap</a>{{end}}
+</form>
+{{if .Body.Form}}
+{{if .Body.Problem}}<p class="notice">{{.Body.Problem}}</p>
+{{else if .Body.Unborn}}<section class="empty"><h2>No commits yet</h2><p>There are no revisions to compare until the first commit.</p></section>
+{{else}}<section class="empty"><h2>Choose two revisions</h2><p>Enter a base and a head: a branch or tag name, <code>HEAD</code>, a full commit ID, or one of those followed by <code>~n</code>. You can also pick both from <a href="/log">History</a>.</p></section>{{end}}
+{{else}}
+<table class="list sidescmp">
+<tbody>
+<tr><th>Base</th><td>{{template "commitline" .Body.BaseView}}</td></tr>
+<tr><th>Head</th><td>{{template "commitline" .Body.HeadView}}</td></tr>
+</tbody>
+</table>
+<p class="meta">Direct comparison of the two file trees. Renames are not detected: a moved file appears as one deletion and one addition.</p>
+{{template "difflist" .Body}}
+{{end}}
+{{template "bottom" .}}{{end}}
+
+{{define "error"}}{{template "top" .}}
+<section class="empty error">
+<h1>{{.Body.Title}}</h1>
+<p>{{.Body.Detail}}</p>
+<p><a class="button" href="/">Files</a> <a class="button" href="/refs">Branches</a> <a class="button" href="/log">History</a></p>
+</section>
+{{template "bottom" .}}{{end}}

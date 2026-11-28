@@ -52,6 +52,7 @@ Usage:
   pebble fetch <url> [branch]      Fetch into incoming/<branch> (default: main)
   pebble fsck                     Verify all stored objects and references
   pebble migrate-v1 <src> <dest>   Verify/copy v1 into a new separate v2 repository
+  pebble web [--port N] <repo>    Browse a repository read-only at http://127.0.0.1:7417/
   pebble help                     Show this help
 
 Identity: pebble config user.name/user.email; environment overrides configuration.
@@ -73,6 +74,9 @@ func run(args []string, cwd string, w io.Writer) error {
 	}
 	if cmd == "migrate-v1" {
 		return handleMigration(params, cwd, w)
+	}
+	if cmd == "web" {
+		return handleWeb(params, cwd, w)
 	}
 	if cmd == "config" && len(params) > 0 && params[0] == "--global" {
 		return handleConfig(params, "", w)
