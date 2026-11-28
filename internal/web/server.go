@@ -36,7 +36,6 @@ const (
 	maxDiffLines    = 6000    // total rendered diff lines on one page
 	maxReadmeBytes  = 256 << 10
 	logPageSize     = 50
-	snapshotMaxAge  = 5 * time.Minute
 	requestTimeout  = 60 * time.Second
 	maxRevisionText = 4200
 )
@@ -61,7 +60,6 @@ type Server struct {
 
 // snapshot is one consistent view of the published refs and what they reach.
 type snapshot struct {
-	at    time.Time
 	stamp string
 	head  string
 	refs  []repository.Ref
@@ -257,14 +255,15 @@ func (s *Server) commitData(id storev2.ID) (storev2.CommitData, error) {
 //
 // Pebble verifies the complete object graph whenever it reads the catalog,
 // which is far too slow per click. The catalog is therefore read and verified
-// once, then reused while the store's cheap change stamp is unchanged (and for
-// at most snapshotMaxAge). Content is still verified by the store on every read.
+// once, then reused until the store's cheap change stamp differs. There is no
+// timed refresh: it would stall an ordinary request for a full verification.
+// Content is still verified by the store on every read.
 func (s *Server) current(ctx context.Context) (*snapshot, error) {
 	stamp, err := s.repo.BrowseStamp()
 	if err != nil {
 		return nil, err
 	}
-	if s.snap != nil && s.snap.stamp == stamp && time.Since(s.snap.at) < snapshotMaxAge {
+	if s.snap != nil && s.snap.stamp == stamp {
 		return s.snap, nil
 	}
 	head, refs, err := s.repo.BrowseState(ctx)
@@ -272,7 +271,7 @@ func (s *Server) current(ctx context.Context) (*snapshot, error) {
 		return nil, err
 	}
 	// The stamp taken before the read is kept: a concurrent update is re-read.
-	snap := &snapshot{at: time.Now(), stamp: stamp, head: head, refs: refs, names: map[string]storev2.ID{}, reach: map[storev2.ID]bool{}}
+	snap := &snapshot{stamp: stamp, head: head, refs: refs, names: map[string]storev2.ID{}, reach: map[storev2.ID]bool{}}
 	var pending []storev2.ID
 	for _, ref := range refs {
 		snap.names[ref.Name] = ref.ID

@@ -81,5 +81,7 @@ one deletion plus one addition. A changed line-ending style is reported in words
   50 per page, without a graph.
 - The ref catalog is verified once and re-read when Pebble's ref metadata
   changes, so the first page after start or after a new commit pays one full
-  graph verification (about one second on the PB14 source repository).
+  graph verification (about one second on the PB14 source repository, longer
+  while the disk is busy). It is not repeated on a timer; restart the viewer or
+  run `pebble fsck` to re-verify everything.
 - One repository per process. No accounts, since it is loopback-only.
