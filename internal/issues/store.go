@@ -29,6 +29,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/suttonwilliamd/pebble/internal/processlock"
+	"github.com/suttonwilliamd/pebble/internal/storev2"
 )
 
 const (
@@ -82,6 +83,21 @@ type Issue struct {
 	Created  time.Time `json:"created"`
 	Updated  time.Time `json:"updated"`
 	Events   []Event   `json:"events"`
+	// Commits are full IDs of linked commits (for example the fix), in the
+	// order they were linked. The store checks only their syntax; callers
+	// verify reachability before linking and again when showing them.
+	Commits []string `json:"commits,omitempty"`
+}
+
+// MaxCommits bounds the commits linked to one issue.
+const MaxCommits = 50
+
+func commitID(id string) error {
+	parsed, err := storev2.ParseID(id)
+	if err != nil || parsed.Kind != storev2.Commit || parsed.String() != id {
+		return invalid("That is not a full commit ID.")
+	}
+	return nil
 }
 
 type Store struct {
@@ -204,6 +220,21 @@ func (i *Issue) check(n int) error {
 	}
 	if _, err := cleanBody(i.Body); err != nil {
 		return err
+	}
+	if len(i.Commits) > MaxCommits {
+		return errors.New("too many linked commits")
+	}
+	seen := map[string]bool{}
+	for _, id := range i.Commits {
+		if err := commitID(id); err != nil || seen[id] {
+			return errors.New("malformed linked commit")
+		}
+		seen[id] = true
+	}
+	for _, e := range i.Events {
+		if e.Commit != "" && commitID(e.Commit) != nil {
+			return errors.New("malformed event commit")
+		}
 	}
 	return nil
 }
@@ -378,6 +409,48 @@ func (s *Store) SetState(n, expected int, state string) (Issue, error) {
 		}
 		i.State = state
 		return Event{Kind: kind}, nil
+	})
+}
+
+// Link records commit (a full commit ID) on the issue. Linking it again is a no-op.
+func (s *Store) Link(n, expected int, commit string) (Issue, error) {
+	if err := commitID(commit); err != nil {
+		return Issue{}, err
+	}
+	return s.update(n, expected, func(i *Issue) (Event, error) {
+		for _, id := range i.Commits {
+			if id == commit {
+				return Event{}, nil
+			}
+		}
+		if len(i.Commits) >= MaxCommits {
+			return Event{}, invalid("An issue can link at most %d commits.", MaxCommits)
+		}
+		i.Commits = append(append([]string(nil), i.Commits...), commit)
+		return Event{Kind: "linked", Commit: commit}, nil
+	})
+}
+
+// Unlink removes a linked commit. Unlinking one that is not linked is a no-op.
+func (s *Store) Unlink(n, expected int, commit string) (Issue, error) {
+	if err := commitID(commit); err != nil {
+		return Issue{}, err
+	}
+	return s.update(n, expected, func(i *Issue) (Event, error) {
+		kept := make([]string, 0, len(i.Commits))
+		for _, id := range i.Commits {
+			if id != commit {
+				kept = append(kept, id)
+			}
+		}
+		if len(kept) == len(i.Commits) {
+			return Event{}, nil
+		}
+		if len(kept) == 0 {
+			kept = nil
+		}
+		i.Commits = kept
+		return Event{Kind: "unlinked", Commit: commit}, nil
 	})
 }
 

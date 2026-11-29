@@ -290,3 +290,55 @@ func TestChangingMissingIssuesCreatesNothing(t *testing.T) {
 		}
 	}
 }
+
+func fakeCommit(b byte) string {
+	return "pv2:commit:sha256:" + strings.Repeat(string("0123456789abcdef"[b%16]), 64)
+}
+
+func TestLinkedCommitsPersistAndAreValidated(t *testing.T) {
+	root := repoDir(t)
+	s := Open(root)
+	issue, err := s.Create("Needs a fix", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fix, other := fakeCommit(1), fakeCommit(2)
+	if issue, err = s.Link(1, issue.Revision, fix); err != nil || len(issue.Commits) != 1 || issue.Commits[0] != fix {
+		t.Fatalf("link: %+v %v", issue, err)
+	}
+	again, err := s.Link(1, 1, fix) // already linked, from a stale page
+	if err != nil || again.Revision != issue.Revision {
+		t.Fatalf("repeated link: %+v %v", again, err)
+	}
+	if issue, err = s.Link(1, issue.Revision, other); err != nil || strings.Join(issue.Commits, ",") != fix+","+other {
+		t.Fatalf("second link: %+v %v", issue, err)
+	}
+	if issue, err = s.Unlink(1, issue.Revision, fix); err != nil || strings.Join(issue.Commits, ",") != other {
+		t.Fatalf("unlink: %+v %v", issue, err)
+	}
+	if same, err := s.Unlink(1, 1, fix); err != nil || same.Revision != issue.Revision {
+		t.Fatalf("repeated unlink: %+v %v", same, err)
+	}
+	if issue, err = s.SetState(1, issue.Revision, StateClosed); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Open(root).Get(1)
+	if err != nil || strings.Join(got.Commits, ",") != other || got.State != StateClosed || kinds(got) != "opened,linked,linked,unlinked,closed" || got.Events[1].Commit != fix || got.Events[3].Commit != fix {
+		t.Fatalf("after reopen: %+v %v", got, err)
+	}
+	var invalidErr *InvalidError
+	for _, bad := range []string{"", "HEAD", "main", "pv2:tree:sha256:" + strings.Repeat("a", 64), strings.ToUpper(fakeCommit(3)), fakeCommit(3)[:40], fakeCommit(3) + " "} {
+		if _, err := s.Link(1, got.Revision, bad); !errors.As(err, &invalidErr) {
+			t.Fatalf("Link(%q): %v", bad, err)
+		}
+	}
+	for i := len(got.Commits); i < MaxCommits; i++ {
+		id := "pv2:commit:sha256:" + strings.Repeat("0", 60) + strings.Repeat(string("0123456789abcdef"[i%16]), 2) + strings.Repeat(string("0123456789abcdef"[i/16]), 2)
+		if got, err = s.Link(1, got.Revision, id); err != nil {
+			t.Fatalf("link %d: %v", i, err)
+		}
+	}
+	if _, err = s.Link(1, got.Revision, fakeCommit(9)); !errors.As(err, &invalidErr) {
+		t.Fatalf("link beyond the limit: %v", err)
+	}
+}

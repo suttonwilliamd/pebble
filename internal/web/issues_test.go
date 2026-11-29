@@ -392,3 +392,114 @@ func TestEditCloseReopenAndFiltersPersistAcrossRestart(t *testing.T) {
 		t.Fatalf("final issue: %+v %v", issue, err)
 	}
 }
+
+func TestIssueLinksToVerifiedFixCommitThroughWholeLifecycle(t *testing.T) {
+	f := newFixture(t)
+	parent := filepath.Dir(f.root)
+	before := capture(t, parent)
+	w := f.writable(t)
+	first, second, dangling := w.first.String(), w.second.String(), w.dangling.String()
+	commitHref := func(id string) string { return `href="/commit?rev=` + url.QueryEscape(id) + `"` }
+
+	w.create("main prints the old line", "Expected the new text.")
+	page := w.contains("/issues/1", "No commits linked.", `action="/issues/1/link"`, `<datalist id="recentcommits">`, `<option value="`+second+`"`, `<option value="`+first+`"`)
+	if strings.Contains(page, dangling) {
+		t.Fatal("an unreferenced commit was suggested for linking")
+	}
+
+	// Branch names, HEAD and full IDs resolve to full commit IDs.
+	w.post("/issues/1/link", http.StatusSeeOther, "revision", w.revision("/issues/1"), "rev", "feature")
+	w.post("/issues/1/link", http.StatusSeeOther, "revision", w.revision("/issues/1"), "rev", "HEAD")
+	w.post("/issues/1/link", http.StatusSeeOther, "revision", w.revision("/issues/1"), "rev", second) // already linked
+	page = w.contains("/issues/1", "first commit", "second commit", "View diff", commitHref(first), commitHref(second))
+	if strings.Count(page, ">View diff<") != 2 {
+		t.Fatalf("expected exactly two linked commits:\n%s", page)
+	}
+
+	// Only commits a branch or tag reaches can be linked; nothing else is stored.
+	tree, err := w.repo.GetCommit(w.second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rev := range []string{dangling, tree.Tree.String(), "nope", "HEAD~7", "<script>"} {
+		rec := w.post("/issues/1/link", http.StatusUnprocessableEntity, "revision", w.revision("/issues/1"), "rev", rev)
+		if !strings.Contains(rec.Body.String(), "No commit reachable from a branch or tag matches") {
+			t.Fatalf("link %q:\n%s", rev, rec.Body)
+		}
+	}
+	w.post("/issues/1/link", http.StatusUnprocessableEntity, "revision", w.revision("/issues/1"), "rev", " ")
+	if stored, _ := issues.Open(w.root).Get(1); strings.Join(stored.Commits, ",") != first+","+second {
+		t.Fatalf("stored links: %v", stored.Commits)
+	}
+
+	// The issue opens the fix's diff, and the commit page names the issue.
+	w.contains("/commit?rev="+url.QueryEscape(second), "Changes from first parent", "new line", "Linked issues", `href="/issues/1"`, "main prints the old line")
+	w.contains("/commit?rev="+url.QueryEscape(first), "Linked issues", `href="/issues/1"`)
+
+	w.post("/issues/1/close", http.StatusSeeOther, "revision", w.revision("/issues/1"))
+	w.restart()
+	w.contains("/issues/1", "Closed", commitHref(first), commitHref(second), "Reopen issue")
+	if got := w.listed("/issues?state=closed"); got != "1" {
+		t.Fatalf("closed list after restart: %q", got)
+	}
+	w.post("/issues/1/reopen", http.StatusSeeOther, "revision", w.revision("/issues/1"))
+	w.post("/issues/1/unlink", http.StatusSeeOther, "revision", w.revision("/issues/1"), "commit", first)
+	w.post("/issues/1/unlink", http.StatusBadRequest, "revision", w.revision("/issues/1"), "commit", "feature")
+	w.restart()
+	page = w.contains("/issues/1", "Open", commitHref(second))
+	if strings.Contains(page, `<a class="subject" href="/commit?rev=`+url.QueryEscape(first)) {
+		t.Fatal("unlinked commit still listed")
+	}
+	section := page[strings.Index(page, `<ol class="timeline">`):]
+	section = section[:strings.Index(section, "</ol>")]
+	timeline := regexp.MustCompile(`</span> (opened|edited|closed|reopened|linked|unlinked)`).FindAllStringSubmatch(section, -1)
+	var kinds []string
+	for _, m := range timeline {
+		kinds = append(kinds, m[1])
+	}
+	if strings.Join(kinds, ",") != "opened,linked,linked,closed,reopened,unlinked" {
+		t.Fatalf("timeline: %v", kinds)
+	}
+	w.contains("/commit?rev="+url.QueryEscape(second), "Linked issues")
+	if body, _ := w.get("/commit?rev="+url.QueryEscape(first), http.StatusOK); strings.Contains(body, "Linked issues") {
+		t.Fatal("unlinked commit still names the issue")
+	}
+
+	// A link that no longer verifies (here: written to the store directly) is
+	// reported, not linked to.
+	stored, _ := issues.Open(w.root).Get(1)
+	if _, err = issues.Open(w.root).Link(1, stored.Revision, dangling); err != nil {
+		t.Fatal(err)
+	}
+	page = w.contains("/issues/1", "is no longer reachable from any branch or tag")
+	if strings.Contains(page, `<a class="subject" href="/commit?rev=`+url.QueryEscape(dangling)) || strings.Contains(page, "DANGLING-SECRET") {
+		t.Fatal("unreachable linked commit was offered as a link")
+	}
+
+	// The default viewer shows the links and their diffs but cannot change them.
+	ro := &fixture{t: t, root: w.root}
+	ro.repo, ro.handler = serve(t, w.root)
+	page = ro.contains("/issues/1", commitHref(second), "View diff")
+	if strings.Contains(page, "/link\"") || strings.Contains(page, "Unlink") || strings.Contains(page, "recentcommits") {
+		t.Fatal("read-only issue page offers link controls")
+	}
+	for _, action := range []string{"link", "unlink"} {
+		rec := httptest.NewRecorder()
+		ro.handler.ServeHTTP(rec, localPost("/issues/1/"+action, url.Values{"token": {w.token}, "revision": {"99"}, "rev": {"HEAD"}, "commit": {second}}))
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("read-only %s: %d", action, rec.Code)
+		}
+	}
+
+	// The whole loop changed only the issue store.
+	after := capture(t, parent)
+	for path := range after {
+		if path == issueDir(f.root) || strings.HasPrefix(path, issueDir(f.root)+string(filepath.Separator)) {
+			delete(after, path)
+		}
+	}
+	sameState(t, before, after)
+	if _, err = w.repo.Verify(); err != nil {
+		t.Fatal(err)
+	}
+}

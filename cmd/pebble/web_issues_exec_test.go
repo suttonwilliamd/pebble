@@ -162,6 +162,29 @@ func TestWebWriteModeKeepsIssuesAcrossRestart(t *testing.T) {
 	if status, location := create(web, web.token(), "Second"); status != http.StatusSeeOther || location != "/issues/2" {
 		t.Fatalf("numbering after restart: %d %q", status, location)
 	}
+
+	// Link the fix commit, close, restart, and the link still opens its diff.
+	head := regexp.MustCompile(`commit (pv2:commit:sha256:[0-9a-f]{64})`).FindStringSubmatch(logBefore)[1]
+	revisionOf := func(p *webProcess) string {
+		_, _, body := p.do("GET", "/issues/1", nil)
+		return regexp.MustCompile(`name="revision" value="(\d+)"`).FindStringSubmatch(body)[1]
+	}
+	token := web.token()
+	if status, _, body := web.do("POST", "/issues/1/link", url.Values{"token": {token}, "revision": {revisionOf(web)}, "rev": {"HEAD"}}); status != http.StatusSeeOther {
+		t.Fatalf("link: %d\n%s", status, body)
+	}
+	if status, _, _ := web.do("POST", "/issues/1/close", url.Values{"token": {token}, "revision": {revisionOf(web)}}); status != http.StatusSeeOther {
+		t.Fatalf("close: %d", status)
+	}
+	web.kill()
+	web = startWeb(t, bin, elsewhere, "--write", root)
+	diffLink := `href="/commit?rev=` + url.QueryEscape(head) + `"`
+	if status, _, body := web.do("GET", "/issues/1", nil); status != 200 || !strings.Contains(body, diffLink) || !strings.Contains(body, "baseline") || !strings.Contains(body, "Closed") {
+		t.Fatalf("linked issue after restart: %d\n%s", status, body)
+	}
+	if status, _, body := web.do("GET", "/commit?rev="+url.QueryEscape(head), nil); status != 200 || !strings.Contains(body, "notes.txt") || !strings.Contains(body, `href="/issues/1"`) {
+		t.Fatalf("diff page from the issue: %d\n%s", status, body)
+	}
 	web.kill()
 
 	// The default viewer shows issues but never accepts a change.

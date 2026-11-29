@@ -211,6 +211,9 @@
 <div class="actions"><a class="button" href="{{treeURL .ID ""}}">Browse files</a> <a class="button" href="{{logURL .ID}}">History from here</a></div>
 </article>
 {{end}}
+{{if .Body.Issues}}<section class="linkedissues"><h2>Linked issues</h2><ul class="files">
+{{range .Body.Issues}}<li>{{template "statebadge" .State}} <a href="{{issueURL .Number}}">{{visible .Title}}</a> <span class="meta">#{{.Number}}</span></li>
+{{end}}</ul></section>{{end}}
 <h2>{{if .Body.Diff.EmptyBase}}Files in the first commit{{else}}Changes from first parent{{end}}</h2>
 {{template "difflist" .Body.Diff}}
 {{template "bottom" .}}{{end}}
@@ -286,9 +289,23 @@
 <a class="button" href="{{issueURL .Number}}/edit">Edit</a>
 <form class="inline" method="post" action="{{issueURL .Number}}/{{if eq .State "open"}}close{{else}}reopen{{end}}">{{template "token" $}}<input type="hidden" name="revision" value="{{.Revision}}"><button>{{if eq .State "open"}}Close issue{{else}}Reopen issue{{end}}</button></form>
 </div>{{end}}
+<h2>Linked commits</h2>
+{{if $.Body.Problem}}<p class="notice">{{$.Body.Problem}}</p>{{end}}
+{{if $.Body.Commits}}<ul class="files linked">
+{{range $.Body.Commits}}<li>{{if .Available}}<a class="subject" href="{{commitURL .ID}}">{{visible .Subject}}</a> <span class="meta"><code title="{{.ID}}">{{.Short}}</code> · {{visible .Author}} · {{.When}}</span> <a class="button" href="{{commitURL .ID}}">View diff</a>{{else}}<code title="{{.ID}}">{{.Short}}</code> <span class="meta">is no longer reachable from any branch or tag, so it is not shown.</span>{{end}}
+{{if $.Write}}<form class="inline" method="post" action="{{issueURL $.Body.Issue.Number}}/unlink">{{template "token" $}}<input type="hidden" name="revision" value="{{$.Body.Issue.Revision}}"><input type="hidden" name="commit" value="{{.ID}}"><button>Unlink</button></form>{{end}}</li>
+{{end}}</ul>
+{{else}}<p class="meta">No commits linked.</p>{{end}}
+{{if $.Write}}<form class="revbar" method="post" action="{{issueURL .Number}}/link">
+{{template "token" $}}<input type="hidden" name="revision" value="{{.Revision}}">
+<label for="linkrev">Commit</label>
+<input id="linkrev" name="rev" value="{{$.Body.Rev}}" list="recentcommits" placeholder="branch, tag or commit ID" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+<datalist id="recentcommits">{{range $.Body.Recent}}<option value="{{.ID}}" label="{{.Short}} {{visible .Subject}}">{{end}}</datalist>
+<button>Link commit</button>
+</form>{{end}}
 <h2>Timeline</h2>
 <ol class="timeline">
-{{range .Events}}<li><span class="meta">{{when .At}}</span> {{.Kind}}</li>
+{{range .Events}}<li><span class="meta">{{when .At}}</span> {{.Kind}}{{if .Commit}} <a href="{{commitURL .Commit}}"><code>{{shortID .Commit}}</code></a>{{end}}</li>
 {{end}}</ol>
 </article>
 {{end}}

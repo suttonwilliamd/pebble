@@ -137,7 +137,13 @@ func New(repo *repository.Repository, errs io.Writer, options ...Options) (*Serv
 		"add":         func(a, b int) int { return a + b },
 		"visible":     visible,
 		"visibleText": visibleText,
-		"size":        humanSize,
+		"shortID": func(id string) string {
+			if parsed, err := storev2.ParseID(id); err == nil {
+				return short(parsed)
+			}
+			return id
+		},
+		"size": humanSize,
 	}).ParseFS(assets, "assets/pages.html")
 	return s, err
 }
@@ -1192,6 +1198,7 @@ func (s *Server) compare(w http.ResponseWriter, r *http.Request) error {
 type commitBody struct {
 	Commit commitView
 	Diff   compareBody
+	Issues []issues.Issue // issues that link this commit
 }
 
 // commit inspects one revision and its change against the first parent (or the
@@ -1212,7 +1219,7 @@ func (s *Server) commit(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	body := commitBody{Commit: viewCommit(rev.ID, rev.Commit)}
+	body := commitBody{Commit: viewCommit(rev.ID, rev.Commit), Issues: s.linkedIssues(rev.ID)}
 	body.Diff = compareBody{Head: rev.ID.String(), HeadView: body.Commit, Path: path, EmptyBase: true, MaxBytes: s.inlineBytes}
 	var before []storev2.TreeEntry
 	if len(rev.Commit.Parents) > 0 {

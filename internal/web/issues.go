@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -13,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/suttonwilliamd/pebble/internal/issues"
+	"github.com/suttonwilliamd/pebble/internal/storev2"
 )
 
 const maxFormBytes = 64 << 10
@@ -96,7 +98,7 @@ func isWriteRoute(path string) bool {
 	return ok && writeActions[action]
 }
 
-var writeActions = map[string]bool{"edit": true, "close": true, "reopen": true}
+var writeActions = map[string]bool{"edit": true, "close": true, "reopen": true, "link": true, "unlink": true}
 
 type issuesBody struct {
 	Issues []issues.Issue
@@ -114,7 +116,18 @@ type issueFormBody struct {
 }
 
 type issueBody struct {
-	Issue issues.Issue
+	Issue   issues.Issue
+	Commits []linkedCommit
+	Recent  []commitView // suggestions for the link form
+	Problem string       // why a link was refused
+	Rev     string       // the refused revision, kept in the form
+}
+
+// linkedCommit is a linked commit as it stands now: Available only when a
+// branch or tag still reaches it, so the link never points at unverified data.
+type linkedCommit struct {
+	commitView
+	Available bool
 }
 
 func (s *Server) issueError(err error) error {
@@ -159,10 +172,92 @@ func (s *Server) readIssues(w http.ResponseWriter, r *http.Request) error {
 			p.Body = issueFormBody{Number: issue.Number, Revision: issue.Revision, Title: issue.Title, Body: issue.Body}
 			return s.render(w, "issueform", p)
 		}
-		p := s.page(fmt.Sprintf("#%d %s", issue.Number, issue.Title), "issues", revision{}, nil)
-		p.Body = issueBody{Issue: issue}
-		return s.render(w, "issue", p)
+		return s.issuePage(w, r, http.StatusOK, issue, "", "")
 	}
+}
+
+func (s *Server) issuePage(w http.ResponseWriter, r *http.Request, status int, issue issues.Issue, problem, rev string) error {
+	body := issueBody{Issue: issue, Problem: problem, Rev: rev}
+	for _, id := range issue.Commits {
+		linked := linkedCommit{commitView: commitView{ID: id, Short: id}}
+		if parsed, err := storev2.ParseID(id); err == nil {
+			linked.Short = short(parsed)
+		}
+		found, _, err := s.resolve(r.Context(), id)
+		var he *httpError
+		switch {
+		case err == nil:
+			linked.commitView, linked.Available = viewCommit(found.ID, found.Commit), true
+		case errors.As(err, &he) || errors.Is(err, errUnborn):
+		default:
+			return err
+		}
+		body.Commits = append(body.Commits, linked)
+	}
+	if s.write {
+		recent, err := s.recent(r.Context(), 30)
+		if err != nil {
+			return err
+		}
+		body.Recent = recent
+	}
+	p := s.page(fmt.Sprintf("#%d %s", issue.Number, issue.Title), "issues", revision{}, nil)
+	p.Body = body
+	return s.renderStatus(w, status, "issue", p)
+}
+
+// recent lists up to limit commits from HEAD in history order.
+func (s *Server) recent(ctx context.Context, limit int) ([]commitView, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	snap, err := s.current(ctx)
+	if err != nil {
+		return nil, err
+	}
+	head, ok := snap.names[snap.head]
+	if !ok {
+		return nil, nil
+	}
+	var out []commitView
+	seen := map[storev2.ID]bool{}
+	pending := []storev2.ID{head}
+	for len(pending) > 0 && len(out) < limit {
+		id := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		c, err := s.commitData(id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, viewCommit(id, c))
+		for i := len(c.Parents) - 1; i >= 0; i-- {
+			pending = append(pending, c.Parents[i])
+		}
+	}
+	return out, nil
+}
+
+// linkedIssues lists the issues that link commit, for the commit page. A
+// damaged issue store is reported on the console, not as a failed commit page.
+func (s *Server) linkedIssues(commit storev2.ID) []issues.Issue {
+	all, err := s.issues.List()
+	if err != nil {
+		fmt.Fprintf(s.errs, "pebble web: issue store: %v\n", err)
+		return nil
+	}
+	var out []issues.Issue
+	for _, issue := range all {
+		for _, id := range issue.Commits {
+			if id == commit.String() {
+				out = append(out, issue)
+				break
+			}
+		}
+	}
+	return out
 }
 
 func (s *Server) issueList(w http.ResponseWriter, r *http.Request) error {
@@ -229,6 +324,29 @@ func (s *Server) writeIssue(w http.ResponseWriter, r *http.Request) error {
 		issue, err = s.issues.SetState(n, expected, issues.StateClosed)
 	case "reopen":
 		issue, err = s.issues.SetState(n, expected, issues.StateOpen)
+	case "link":
+		// Only a commit that a branch or tag reaches, in the verified ref
+		// snapshot, can be linked; it is stored by its full ID.
+		rev := strings.TrimSpace(form.Get("rev"))
+		found, _, e := s.resolve(r.Context(), rev)
+		var he *httpError
+		if rev == "" || errors.As(e, &he) || errors.Is(e, errUnborn) {
+			current, err := s.issues.Get(n)
+			if err != nil {
+				return s.issueError(err)
+			}
+			problem := fmt.Sprintf("No commit reachable from a branch or tag matches %q. Use a branch or tag name, HEAD, a full commit ID, or one of those followed by ~n.", rev)
+			if rev == "" {
+				problem = "Choose a commit to link."
+			}
+			return s.issuePage(w, r, http.StatusUnprocessableEntity, current, problem, rev)
+		}
+		if e != nil {
+			return e
+		}
+		issue, err = s.issues.Link(n, expected, found.ID.String())
+	case "unlink":
+		issue, err = s.issues.Unlink(n, expected, form.Get("commit"))
 	}
 	if err != nil {
 		return s.issueError(err)
