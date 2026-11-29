@@ -96,7 +96,7 @@ func isWriteRoute(path string) bool {
 	return ok && writeActions[action]
 }
 
-var writeActions = map[string]bool{}
+var writeActions = map[string]bool{"edit": true, "close": true, "reopen": true}
 
 type issuesBody struct {
 	Issues []issues.Issue
@@ -144,12 +144,20 @@ func (s *Server) readIssues(w http.ResponseWriter, r *http.Request) error {
 		return s.render(w, "issueform", p)
 	default:
 		n, action, ok := issueRoute(path)
-		if !ok || action != "" {
+		if !ok || action != "" && action != "edit" {
 			return notFound("Page not found", "There is no page at this address.")
 		}
 		issue, err := s.issues.Get(n)
 		if err != nil {
 			return s.issueError(err)
+		}
+		if action == "edit" {
+			if !s.write {
+				return forbidden("Read-only", "This viewer is read-only. Issues can only be changed from a local pebble web --write session.")
+			}
+			p := s.page(fmt.Sprintf("Edit #%d", issue.Number), "issues", revision{}, nil)
+			p.Body = issueFormBody{Number: issue.Number, Revision: issue.Revision, Title: issue.Title, Body: issue.Body}
+			return s.render(w, "issueform", p)
 		}
 		p := s.page(fmt.Sprintf("#%d %s", issue.Number, issue.Title), "issues", revision{}, nil)
 		p.Body = issueBody{Issue: issue}
@@ -158,11 +166,29 @@ func (s *Server) readIssues(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) issueList(w http.ResponseWriter, r *http.Request) error {
+	state := r.URL.Query().Get("state")
+	switch state {
+	case "":
+		state = issues.StateOpen
+	case issues.StateOpen, issues.StateClosed:
+	default:
+		return badRequest("The issue filter must be open or closed.")
+	}
 	all, err := s.issues.List()
 	if err != nil {
 		return s.issueError(err)
 	}
-	body := issuesBody{Issues: all, Open: len(all)}
+	body := issuesBody{State: state}
+	for _, issue := range all {
+		if issue.State == issues.StateOpen {
+			body.Open++
+		} else {
+			body.Closed++
+		}
+		if issue.State == state {
+			body.Issues = append(body.Issues, issue)
+		}
+	}
 	p := s.page("Issues", "issues", revision{}, nil)
 	p.Body = body
 	return s.render(w, "issues", p)
@@ -184,5 +210,29 @@ func (s *Server) writeIssue(w http.ResponseWriter, r *http.Request) error {
 		http.Redirect(w, r, "/issues/"+strconv.Itoa(issue.Number), http.StatusSeeOther)
 		return nil
 	}
-	return notFound("Page not found", "There is no page at this address.")
+	n, action, _ := issueRoute(r.URL.Path)
+	expected, err := strconv.Atoi(form.Get("revision"))
+	if err != nil || expected < 1 {
+		return badRequest("The form is missing the issue revision. Reload the issue and try again.")
+	}
+	var issue issues.Issue
+	switch action {
+	case "edit":
+		issue, err = s.issues.Edit(n, expected, form.Get("title"), form.Get("body"))
+		var invalid *issues.InvalidError
+		if errors.As(err, &invalid) {
+			p := s.page(fmt.Sprintf("Edit #%d", n), "issues", revision{}, nil)
+			p.Body = issueFormBody{Number: n, Revision: expected, Title: form.Get("title"), Body: form.Get("body"), Problem: invalid.Message}
+			return s.renderStatus(w, http.StatusUnprocessableEntity, "issueform", p)
+		}
+	case "close":
+		issue, err = s.issues.SetState(n, expected, issues.StateClosed)
+	case "reopen":
+		issue, err = s.issues.SetState(n, expected, issues.StateOpen)
+	}
+	if err != nil {
+		return s.issueError(err)
+	}
+	http.Redirect(w, r, "/issues/"+strconv.Itoa(issue.Number), http.StatusSeeOther)
+	return nil
 }

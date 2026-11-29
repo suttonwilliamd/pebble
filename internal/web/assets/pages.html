@@ -255,15 +255,23 @@
 {{define "issues"}}{{template "top" .}}
 <div class="titlebar"><h1>Issues</h1>{{if .Write}}<a class="button primary" href="/issues/new">New issue</a>{{end}}</div>
 {{with .Body}}
+<nav class="tabs" aria-label="Issue state">
+<a href="/issues?state=open"{{if eq .State "open"}} aria-current="page"{{end}}>{{.Open}} Open</a>
+<a href="/issues?state=closed"{{if eq .State "closed"}} aria-current="page"{{end}}>{{.Closed}} Closed</a>
+</nav>
 {{if .Issues}}
 <table class="list issues">
 <tbody>
 {{range .Issues}}<tr><td>{{template "statebadge" .State}} <a class="subject" href="{{issueURL .Number}}">{{visible .Title}}</a>
-<div class="meta">#{{.Number}} · opened {{when .Created}}{{if .Author}} by {{visible .Author}}{{end}}</div></td></tr>
+<div class="meta">#{{.Number}} · opened {{when .Created}}{{if .Author}} by {{visible .Author}}{{end}}{{if later .Updated .Created}} · updated {{when .Updated}}{{end}}</div></td></tr>
 {{end}}</tbody>
 </table>
-{{else}}
+{{else if and (eq .Open 0) (eq .Closed 0)}}
 <section class="empty"><h2>No issues yet</h2><p>{{if $.Write}}File the first one with <a href="/issues/new">New issue</a>.{{else}}Issues are filed from a local <code>pebble web --write</code> session; this viewer is read-only.{{end}}</p></section>
+{{else if eq .State "open"}}
+<section class="empty"><h2>No open issues</h2><p>Every issue is closed. See <a href="/issues?state=closed">closed issues</a>.</p></section>
+{{else}}
+<section class="empty"><h2>No closed issues</h2><p>Nothing has been closed yet. See <a href="/issues?state=open">open issues</a>.</p></section>
 {{end}}
 {{end}}
 {{template "bottom" .}}{{end}}
@@ -274,6 +282,10 @@
 <h1>{{visible .Title}} <span class="number">#{{.Number}}</span></h1>
 <div class="meta">{{template "statebadge" .State}} opened {{when .Created}}{{if .Author}} by {{visible .Author}}{{end}}{{if later .Updated .Created}} · updated {{when .Updated}}{{end}}</div>
 {{if .Body}}<pre class="message">{{visibleText .Body}}</pre>{{else}}<p class="meta">No description.</p>{{end}}
+{{if $.Write}}<div class="actions">
+<a class="button" href="{{issueURL .Number}}/edit">Edit</a>
+<form class="inline" method="post" action="{{issueURL .Number}}/{{if eq .State "open"}}close{{else}}reopen{{end}}">{{template "token" $}}<input type="hidden" name="revision" value="{{.Revision}}"><button>{{if eq .State "open"}}Close issue{{else}}Reopen issue{{end}}</button></form>
+</div>{{end}}
 <h2>Timeline</h2>
 <ol class="timeline">
 {{range .Events}}<li><span class="meta">{{when .At}}</span> {{.Kind}}</li>

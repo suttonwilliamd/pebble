@@ -281,3 +281,114 @@ func TestIssueWritesNeverTouchHistory(t *testing.T) {
 		t.Fatalf("repository no longer verifies: %v", err)
 	}
 }
+
+var revisionPattern = regexp.MustCompile(`name="revision" value="(\d+)"`)
+
+// revision reads the revision a page's forms carry, as a browser would submit it.
+func (w *writer) revision(target string) string {
+	w.t.Helper()
+	body, _ := w.get(target, http.StatusOK)
+	m := revisionPattern.FindStringSubmatch(body)
+	if m == nil {
+		w.t.Fatalf("no revision field on %s", target)
+	}
+	return m[1]
+}
+
+// listed returns the issue numbers a list page links to, in order.
+func (w *writer) listed(target string) string {
+	w.t.Helper()
+	body, _ := w.get(target, http.StatusOK)
+	var out []string
+	for _, m := range regexp.MustCompile(`<a class="subject" href="/issues/(\d+)">`).FindAllStringSubmatch(body, -1) {
+		out = append(out, m[1])
+	}
+	return strings.Join(out, ",")
+}
+
+func TestEditCloseReopenAndFiltersPersistAcrossRestart(t *testing.T) {
+	w := newFixture(t).writable(t)
+	w.create("Crash on start", "first description")
+	w.create("Slow log", "")
+	w.create("Typo in help", "")
+
+	w.contains("/issues/1/edit", `value="Crash on start"`, ">first description</textarea>", `name="revision" value="1"`)
+	w.post("/issues/1/edit", http.StatusSeeOther, "revision", w.revision("/issues/1/edit"), "title", "Crash on start <again>", "body", "edited\r\ndescription")
+	w.contains("/issues/1", "Crash on start &lt;again&gt;", "edited\ndescription", "edited", "Close issue")
+	w.post("/issues/1/close", http.StatusSeeOther, "revision", w.revision("/issues/1"))
+	w.post("/issues/3/close", http.StatusSeeOther, "revision", w.revision("/issues/3"))
+	w.contains("/issues/1", "Closed", "Reopen issue", "closed")
+
+	check := func(when string) {
+		t.Helper()
+		if got := w.listed("/issues"); got != "2" {
+			t.Fatalf("%s: default (open) list %q", when, got)
+		}
+		if got := w.listed("/issues?state=open"); got != "2" {
+			t.Fatalf("%s: open list %q", when, got)
+		}
+		if got := w.listed("/issues?state=closed"); got != "3,1" {
+			t.Fatalf("%s: closed list %q", when, got)
+		}
+		w.contains("/issues?state=closed", "1 Open", "2 Closed", `href="/issues?state=closed" aria-current="page"`)
+	}
+	check("before restart")
+	w.restart()
+	check("after restart")
+	w.contains("/issues/1", "Crash on start &lt;again&gt;", "edited\ndescription", "Closed")
+
+	w.post("/issues/1/reopen", http.StatusSeeOther, "revision", w.revision("/issues/1"))
+	if got := w.listed("/issues"); got != "2,1" {
+		t.Fatalf("open after reopen: %q", got)
+	}
+	if got := w.listed("/issues?state=closed"); got != "3" {
+		t.Fatalf("closed after reopen: %q", got)
+	}
+	w.contains("/issues/1", "opened", "edited", "closed", "reopened", "Open")
+
+	// A tab opened before another change cannot overwrite it.
+	stale := w.revision("/issues/2/edit")
+	w.post("/issues/2/edit", http.StatusSeeOther, "revision", stale, "title", "Slow log (first tab)", "body", "")
+	rec := w.post("/issues/2/edit", http.StatusConflict, "revision", stale, "title", "Slow log (second tab)", "body", "")
+	if !strings.Contains(rec.Body.String(), "Issue changed") {
+		t.Fatalf("conflict page:\n%s", rec.Body)
+	}
+	w.contains("/issues/2", "Slow log (first tab)")
+	// Repeating a close (double-click) is harmless.
+	closeRevision := w.revision("/issues/2")
+	w.post("/issues/2/close", http.StatusSeeOther, "revision", closeRevision)
+	w.post("/issues/2/close", http.StatusSeeOther, "revision", closeRevision)
+	if body, _ := w.get("/issues/2", http.StatusOK); strings.Count(body, "</span> closed</li>") != 1 {
+		t.Fatalf("double close recorded twice:\n%s", body)
+	}
+	// Invalid edits are shown again; nothing changes.
+	rec = w.post("/issues/1/edit", http.StatusUnprocessableEntity, "revision", w.revision("/issues/1/edit"), "title", "", "body", "keep me")
+	if !strings.Contains(rec.Body.String(), "A title is required.") || !strings.Contains(rec.Body.String(), ">keep me</textarea>") {
+		t.Fatalf("invalid edit page:\n%s", rec.Body)
+	}
+	w.post("/issues/1/close", http.StatusBadRequest)
+	w.post("/issues/1/close", http.StatusBadRequest, "revision", "x")
+	w.post("/issues/9/close", http.StatusNotFound, "revision", "1")
+	w.post("/issues/1/destroy", http.StatusMethodNotAllowed, "revision", "1")
+	w.get("/issues?state=all", http.StatusBadRequest)
+	w.get("/issues/1/close", http.StatusNotFound)
+
+	// The default viewer shows the same lifecycle but refuses every change.
+	ro := &fixture{t: t, root: w.root}
+	ro.repo, ro.handler = serve(t, w.root)
+	if body := ro.contains("/issues/1", "Crash on start &lt;again&gt;", "reopened"); strings.Contains(body, `method="post"`) || strings.Contains(body, "/issues/1/edit") {
+		t.Fatal("read-only issue page offers changes")
+	}
+	ro.get("/issues/1/edit", http.StatusForbidden)
+	ro.contains("/issues?state=closed", "2 Closed")
+	for _, action := range []string{"edit", "close", "reopen"} {
+		rec := httptest.NewRecorder()
+		ro.handler.ServeHTTP(rec, localPost("/issues/1/"+action, url.Values{"token": {w.token}, "revision": {"9"}, "title": {"x"}}))
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("read-only %s: %d", action, rec.Code)
+		}
+	}
+	if issue, err := issues.Open(w.root).Get(1); err != nil || issue.State != issues.StateOpen || issue.Title != "Crash on start <again>" {
+		t.Fatalf("final issue: %+v %v", issue, err)
+	}
+}

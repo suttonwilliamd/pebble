@@ -186,3 +186,107 @@ func TestDamagedDocumentsAreReportedNotGuessed(t *testing.T) {
 		t.Fatalf("next number with stray files: %+v %v", next, err)
 	}
 }
+
+func kinds(i Issue) string {
+	var out []string
+	for _, e := range i.Events {
+		out = append(out, e.Kind)
+	}
+	return strings.Join(out, ",")
+}
+
+func TestEditsAndStateChangesPersistWithTheirHistory(t *testing.T) {
+	root := repoDir(t)
+	s := Open(root)
+	issue, err := s.Create("Original", "first text", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if issue, err = s.Edit(1, issue.Revision, "  Renamed  ", "second text\r\n"); err != nil || issue.Title != "Renamed" || issue.Body != "second text" || issue.Revision != 2 {
+		t.Fatalf("edit: %+v %v", issue, err)
+	}
+	if issue, err = s.SetState(1, issue.Revision, StateClosed); err != nil || issue.State != StateClosed || issue.Revision != 3 {
+		t.Fatalf("close: %+v %v", issue, err)
+	}
+
+	reopened := Open(root)
+	got, err := reopened.Get(1)
+	if err != nil || got.Title != "Renamed" || got.Body != "second text" || got.State != StateClosed || got.Revision != 3 || kinds(got) != "opened,edited,closed" || !got.Updated.Equal(got.Events[2].At) {
+		t.Fatalf("after reopen: %+v %v", got, err)
+	}
+	if got, err = reopened.SetState(1, got.Revision, StateOpen); err != nil || got.State != StateOpen || kinds(got) != "opened,edited,closed,reopened" {
+		t.Fatalf("reopen: %+v %v", got, err)
+	}
+	if final, err := Open(root).Get(1); err != nil || final.State != StateOpen || final.Revision != 4 {
+		t.Fatalf("final: %+v %v", final, err)
+	}
+}
+
+func TestStaleChangesAreRefusedAndRepeatsAreHarmless(t *testing.T) {
+	root := repoDir(t)
+	s := Open(root)
+	issue, err := s.Create("Title", "body", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := issue.Revision
+	if _, err = s.Edit(1, stale, "Newer title", "body"); err != nil {
+		t.Fatal(err)
+	}
+	// A second tab, opened before that edit, must not overwrite it.
+	if _, err = s.Edit(1, stale, "Older tab", "body"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale edit: %v", err)
+	}
+	if _, err = s.SetState(1, stale, StateClosed); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale close: %v", err)
+	}
+	current, _ := s.Get(1)
+	if current.Title != "Newer title" || current.State != StateOpen {
+		t.Fatalf("stale change applied: %+v", current)
+	}
+	// Repeating a change that already happened is not an error and records nothing.
+	closed, err := s.SetState(1, current.Revision, StateClosed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := s.SetState(1, current.Revision, StateClosed) // double-click, stale revision
+	if err != nil || again.Revision != closed.Revision || kinds(again) != "opened,edited,closed" {
+		t.Fatalf("repeated close: %+v %v", again, err)
+	}
+	same, err := s.Edit(1, stale, "Newer title", "body") // unchanged text
+	if err != nil || same.Revision != closed.Revision {
+		t.Fatalf("no-op edit: %+v %v", same, err)
+	}
+	var invalidErr *InvalidError
+	if _, err = s.Edit(1, closed.Revision, "", "x"); !errors.As(err, &invalidErr) {
+		t.Fatalf("empty title edit: %v", err)
+	}
+	if _, err = s.SetState(1, closed.Revision, "merged"); !errors.As(err, &invalidErr) {
+		t.Fatalf("unknown state: %v", err)
+	}
+	if final, _ := s.Get(1); final.Revision != closed.Revision || final.Title != "Newer title" {
+		t.Fatalf("refused changes altered the issue: %+v", final)
+	}
+}
+
+func TestChangingMissingIssuesCreatesNothing(t *testing.T) {
+	root := repoDir(t)
+	s := Open(root)
+	if _, err := s.SetState(1, 1, StateClosed); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("close on empty store: %v", err)
+	}
+	if _, err := s.Edit(3, 1, "x", ""); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("edit on empty store: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, ".pebble", "issues")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a refused change created the store: %v", err)
+	}
+	if _, err := s.Create("one", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{0, 2, MaxNumber + 1} {
+		if _, err := s.SetState(n, 1, StateClosed); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("close #%d: %v", n, err)
+		}
+	}
+}

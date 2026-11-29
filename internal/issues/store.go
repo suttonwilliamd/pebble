@@ -240,10 +240,16 @@ func cleanBody(body string) (string, error) {
 func (s *Store) stamp() time.Time { return s.now().UTC().Truncate(time.Second) }
 
 // locked runs fn holding both the in-process mutex and the cross-process lock.
-func (s *Store) locked(fn func() error) (err error) {
+// Only creation may create the store directory.
+func (s *Store) locked(create bool, fn func() error) (err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err = ensureDirectory(s.dir); err != nil {
+	if create {
+		err = ensureDirectory(s.dir)
+	} else if _, err = os.Lstat(s.dir); errors.Is(err, os.ErrNotExist) {
+		err = ErrNotFound
+	}
+	if err != nil {
 		return err
 	}
 	deadline := time.Now().Add(lockWait)
@@ -274,7 +280,7 @@ func (s *Store) Create(title, body, author string) (Issue, error) {
 		author = ""
 	}
 	var created Issue
-	err = s.locked(func() error {
+	err = s.locked(true, func() error {
 		numbers, err := s.numbers()
 		if err != nil {
 			return err
@@ -295,6 +301,84 @@ func (s *Store) Create(title, body, author string) (Issue, error) {
 		return Issue{}, err
 	}
 	return created, nil
+}
+
+// maxEvents bounds one issue's lifecycle; further changes are refused.
+const maxEvents = 1000
+
+// update applies change to issue n. change returns the event to record, or a
+// zero Event for "already in that state", which succeeds without a write even
+// from a stale page. A real change is refused with ErrConflict unless expected
+// is the revision currently stored.
+func (s *Store) update(n, expected int, change func(*Issue) (Event, error)) (Issue, error) {
+	if n < 1 || n > MaxNumber {
+		return Issue{}, ErrNotFound
+	}
+	var out Issue
+	err := s.locked(false, func() error {
+		current, err := s.read(n)
+		if err != nil {
+			return err
+		}
+		next := current
+		next.Events = append([]Event(nil), current.Events...)
+		event, err := change(&next)
+		if err != nil {
+			return err
+		}
+		if event.Kind == "" {
+			out = current
+			return nil
+		}
+		if current.Revision != expected {
+			return ErrConflict
+		}
+		if len(current.Events) >= maxEvents {
+			return invalid("This issue has too much history to change further.")
+		}
+		event.At = s.stamp()
+		next.Revision, next.Updated = current.Revision+1, event.At
+		next.Events = append(next.Events, event)
+		if err = s.write(next, true); err != nil {
+			return err
+		}
+		out = next
+		return nil
+	})
+	return out, err
+}
+
+// Edit replaces the title and description. Unchanged text records nothing.
+func (s *Store) Edit(n, expected int, title, body string) (Issue, error) {
+	title, err := cleanTitle(title)
+	if err != nil {
+		return Issue{}, err
+	}
+	if body, err = cleanBody(body); err != nil {
+		return Issue{}, err
+	}
+	return s.update(n, expected, func(i *Issue) (Event, error) {
+		if i.Title == title && i.Body == body {
+			return Event{}, nil
+		}
+		i.Title, i.Body = title, body
+		return Event{Kind: "edited"}, nil
+	})
+}
+
+// SetState closes or reopens an issue.
+func (s *Store) SetState(n, expected int, state string) (Issue, error) {
+	kind := map[string]string{StateOpen: "reopened", StateClosed: "closed"}[state]
+	if kind == "" {
+		return Issue{}, invalid("Unknown issue state.")
+	}
+	return s.update(n, expected, func(i *Issue) (Event, error) {
+		if i.State == state {
+			return Event{}, nil
+		}
+		i.State = state
+		return Event{Kind: kind}, nil
+	})
 }
 
 func (s *Store) write(issue Issue, replace bool) error {
