@@ -103,7 +103,9 @@ func TestLocalIssueCreationSurvivesRestart(t *testing.T) {
 		t.Fatalf("second issue at %q", got)
 	}
 	issue := w.contains("/issues/1", "&lt;script&gt;alert(1)&lt;/script&gt; crash", "#1", "Open", "Steps:\n1. open &lt;b&gt;file&lt;/b&gt;", "by Ada &lt;Local&gt;", "opened")
-	if strings.Contains(issue, "\r") {
+	// The template itself may have CRLF line endings (a Windows checkout); only
+	// the description must have been normalized.
+	if description := issue[strings.Index(issue, `<pre class="message">`):]; strings.Contains(description[:strings.Index(description, "</pre>")], "\r") {
 		t.Fatal("line endings were not normalized")
 	}
 	w.contains("/issues", "#1", "#2", "Second issue")
