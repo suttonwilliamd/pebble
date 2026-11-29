@@ -35,7 +35,9 @@ and independent backups while dogfooding.
   selected-branch history verification and a persistent source-to-v2 ID map.
 - Local read-only web browser for format2 repositories, with no Git at runtime:
   `pebble web <repository>`, then open http://127.0.0.1:7417/ (loopback only).
-  Files, history, revisions, branch list and two-revision comparison; see
+  Files, history, revisions, branch list and two-revision comparison. With
+  `pebble web --write <repository>`, local numbered issues that link to their
+  fix commits (stored in `.pebble/issues`, never in history); see
   [docs/pebble-web.md](docs/pebble-web.md) and the hosting roadmap in
   [docs/native-hosting-roadmap.md](docs/native-hosting-roadmap.md).
 - Experimental legacy-v1-only `pebbled` server/website and authenticated push/fetch.

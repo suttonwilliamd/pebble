@@ -1,16 +1,18 @@
-# Pebble web: local read-only repository browser
+# Pebble web: local repository browser and issues
 
 `pebble web` serves a browser view of one Pebble format-2 repository. It reads
 Pebble's own object store through Pebble's read APIs. Git is not involved at
 runtime in any form: no Git repository, library, or subprocess.
 
-This is milestone 1 of the Pebble-native hosting work described in
-[native-hosting-roadmap.md](native-hosting-roadmap.md). It is a local viewer, not
-a hosting service.
+It is read-only by default. Local write mode (`--write`) adds numbered issues
+that can be filed, edited, closed, reopened and linked to commits. Nothing else
+is ever writable. See [native-hosting-roadmap.md](native-hosting-roadmap.md) for
+where this is going. It is a local tool, not a hosting service.
 
 ## Start it
 
-    pebble web <repository>
+    pebble web <repository>            # read-only
+    pebble web --write <repository>    # local write mode: issues
 
 `<repository>` is required and must be the directory that contains `.pebble`
 (no searching of parent directories). Then open the printed address:
@@ -20,6 +22,10 @@ a hosting service.
 `--port N` chooses another port; `--port 0` picks a free one. There is no host
 option: the listener is always IPv4 loopback. Stop it with Ctrl+C.
 
+A shared or public deployment (for example a demo behind a tunnel) must run the
+default read-only command. Read-only mode answers every write with `405` no
+matter what the request carries.
+
 ## What you can do
 
 | Page | Address | Shows |
@@ -28,9 +34,11 @@ option: the listener is always IPv4 loopback. Stop it with Ctrl+C.
 | File | `/file?rev=R&path=FILE` | Text with line anchors (`#L42`), size, SHA-256; binary and oversized files as metadata |
 | Raw | `/raw?rev=R&path=FILE` | Exact stored bytes, as plain text or a download |
 | History | `/log?rev=R` | Commits from a revision, newest first; pick a base and head to compare |
-| Revision | `/commit?rev=R` | Commit metadata and its changes from the first parent |
+| Revision | `/commit?rev=R` | Commit metadata, issues that link it, and its changes from the first parent |
 | Compare | `/compare?base=A&head=B` | Direct tree-to-tree comparison of two explicitly chosen revisions |
 | Branches | `/refs` | Branches and tags |
+| Issues | `/issues?state=open` or `closed` | Issues in that state (Open by default), with counts |
+| Issue | `/issues/N` | Title, description, state, linked commits with "View diff", and the timeline |
 
 `R` is `HEAD`, a branch or tag name, a full `pv2:commit:sha256:…` ID, or one of
 those followed by `~n` / `^n` — the same grammar as `pebble show`. Every address
@@ -42,12 +50,60 @@ what is actually known — each side's size, SHA-256 and entry type — and say 
 there is no attempt at a content diff. Renames are not inferred: a moved file is
 one deletion plus one addition. A changed line-ending style is reported in words.
 
+## Issues (local write mode)
+
+- **New issue** files an issue under the next number: #1, #2, … Numbers are
+  never reused. Titles are one line (up to 200 characters); descriptions are
+  plain text (up to 32 KiB) and are shown as text, never as Markdown or HTML.
+- **Edit**, **Close issue** and **Reopen issue** change it. The list has Open
+  and Closed tabs.
+- **Link commit** links a commit, typically the fix. Enter a branch or tag name,
+  `HEAD`, or a full commit ID, or pick one of the suggested recent commits. Only
+  a commit that a branch or tag reaches can be linked, and it is stored by its
+  full ID. **View diff** opens that commit's page, which lists the issues that
+  link it. A linked commit that stops being reachable is shown as such and not
+  linked to. **Unlink** removes a link.
+- Every change is recorded in the issue's timeline.
+- Two tabs: a change made from a page loaded before another change is refused
+  ("Issue changed") instead of overwriting it. Repeating a change that already
+  happened, such as a double-click on Close, does nothing.
+- There are no accounts. A new issue records the repository's configured
+  Pebble identity (`pebble config user.name`), if any.
+
+### Storage
+
+Issues are stored in `<repository>/.pebble/issues/`, one JSON document per
+issue (`1.json`, `2.json`, …). They are application data, separate from history:
+
+- Writing an issue never touches committed files, objects, refs, `HEAD`, the
+  index or the working tree. Tests compare every other byte, size and
+  modification time under the repository before and after the whole issue
+  lifecycle, and run `pebble fsck` afterwards.
+- A committed snapshot cannot contain them: tree paths may not contain `.pebble`.
+- There is no format change or migration. A repository without the directory
+  simply has no issues; older Pebble versions ignore it.
+- Each change is written to a temporary file, flushed, and published by an
+  atomic write-through rename under a cross-process lock, so an interrupted
+  write leaves the previous version and two `pebble web --write` processes can
+  never assign the same number.
+- Pebble does not yet back up, transfer or sync issues. Copy `.pebble/issues`
+  separately if you need them backed up.
+
 ## Boundaries
 
-- **Read-only.** Only `GET` and `HEAD` are accepted. The viewer takes no writer
-  guard, never touches the index or working tree, and never resumes recovery.
-  Tests snapshot every byte, name, size and modification time under the
-  repository before and after exercising every route and require no change.
+- **Read-only by default.** Only `GET` and `HEAD` are accepted. The viewer takes
+  no writer guard, never touches the index or working tree, and never resumes
+  recovery. Tests snapshot every byte, name, size and modification time under
+  the repository before and after exercising every route and require no change.
+- **Writes are local, and only issues.** In `--write` mode the server accepts a
+  `POST` only to an issue form route, and only when all of these hold: the
+  connection comes from loopback; there are no proxy or tunnel headers
+  (`Forwarded`, `X-Forwarded-*`, `X-Real-IP`, `CF-Connecting-IP`,
+  `True-Client-IP`, `Via`); `Host` is the listener's own address; `Origin` and
+  `Sec-Fetch-Site`, when sent, are same-origin; the body is a URL-encoded form
+  under 64 KiB; and it carries this process's random form token. A restart
+  issues a new token, so a form left open from an earlier session is refused.
+  `GET` never writes.
 - **Loopback only.** Binds `127.0.0.1` and answers only requests whose `Host`
   is its own `127.0.0.1:port` or `localhost:port`, which blocks DNS rebinding
   and accidental proxying.
@@ -57,13 +113,13 @@ one deletion plus one addition. A changed line-ending style is reported in words
   the repository and administrative metadata are not reachable. Paths that are
   not valid tree paths (`..`, absolute, backslashes, `.pebble`, control
   characters) are rejected before any lookup.
-- **Published history only.** A commit is served only if a branch or tag
-  reaches it. Unreferenced commits and non-commit object IDs are "not found".
-- **No active content.** Pages contain no scripts. Repository text is always
-  HTML-escaped; invisible and bidirectional-override characters are drawn
-  visibly. Raw content is sent as `text/plain` or as an opaque download with
-  `nosniff` and a sandboxing Content-Security-Policy, never as HTML, SVG or any
-  type a browser would execute. Markdown is not rendered.
+- **Published history only.** A commit is served or linked only if a branch or
+  tag reaches it. Unreferenced commits and non-commit object IDs are "not found".
+- **No active content.** Pages contain no scripts. Repository and issue text is
+  always HTML-escaped; invisible and bidirectional-override characters are
+  drawn visibly. Raw content is sent as `text/plain` or as an opaque download
+  with `nosniff` and a sandboxing Content-Security-Policy, never as HTML, SVG
+  or any type a browser would execute. Markdown is not rendered.
 - **Errors stay local.** Internal read errors are written to the terminal; the
   browser gets a generic message.
 
@@ -81,7 +137,10 @@ one deletion plus one addition. A changed line-ending style is reported in words
   50 per page, without a graph.
 - The ref catalog is verified once and re-read when Pebble's ref metadata
   changes, so the first page after start or after a new commit pays one full
-  graph verification (about one second on the PB14 source repository, longer
+  graph verification (about one second on Pebble's own source tree, longer
   while the disk is busy). It is not repeated on a timer; restart the viewer or
   run `pebble fsck` to re-verify everything.
+- Issues: no comments, labels, assignees, search or deletion; up to 50 linked
+  commits and 1,000 timeline events per issue; issues are not backed up or
+  synced by Pebble.
 - One repository per process. No accounts, since it is loopback-only.

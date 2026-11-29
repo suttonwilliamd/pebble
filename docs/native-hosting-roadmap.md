@@ -5,7 +5,7 @@ dependency, storage backend or wire protocol of the product. (Git may version
 this implementation's source until Pebble can host itself.)
 
 Each milestone ships something usable, and each one depends on the one before.
-Nothing after milestone 1 is implemented.
+Milestones 1 and 1b are implemented; nothing after them is.
 
 ## 1. Local read-only browser — done
 
@@ -16,14 +16,25 @@ It already fixes the rules later milestones must keep: content is addressed
 only by revision and tree path, only commits reachable from a ref are served,
 repository content is never active in the browser, and reading never writes.
 
+## 1b. Local issues — done (GitHub issues #18–#21)
+
+`pebble web --write <repository>`: local write mode with server-side checks
+(loopback, no proxies, same-origin form token); the default stays read-only, so
+a public demo always rejects writes. Durable numbered issues in
+`.pebble/issues`, independent of history; edit, close, reopen and Open/Closed
+filters; links to verified commits that open their diff. No accounts.
+
+Before issues can be shared, milestone 2 has to sync them, or they stay
+per-machine.
+
 ## 2. Format-2 sync
 
 Today `push`/`fetch` speak only the legacy v1 format. Hosting needs a native
 format-2 transfer first.
 
 1. Object negotiation over the existing typed IDs: the receiver states which
-   ref tips it has, the sender streams the missing closure. The portable bundle
-   format is the starting point for the stream.
+   ref tips it has, the sender streams the missing closure. A portable bundle
+   format (verified closure plus refs) is the natural starting point.
 2. Verify on receipt, publish refs last, using the existing compare-and-swap ref
    update so a push is fast-forward-only unless explicitly allowed.
 3. `pebble clone`, `fetch` and `push` between two local directories, then over
@@ -41,7 +52,8 @@ One always-on `pebbled` holding many repositories for one owner.
 2. Serve the milestone-1 browser for every repository behind a login.
 3. Authentication: owner password plus revocable per-device tokens for the CLI.
    TLS required off loopback; refuse to start on a public address without it.
-4. Backup and restore of the whole host built on `pebble bundle`.
+4. Backup and restore of the whole host, including issues, from a portable
+   verified archive.
 
 Exit: the owner pushes from a laptop, browses from a phone, and restores the
 host from a backup onto a clean machine.
@@ -84,7 +96,7 @@ federation or mirroring between hosts.
 ## Risks to settle early
 
 - **Verification cost.** Reading refs verifies the whole object graph (about
-  one second for the PB14 source). A host needs incremental verification before
+  one second for Pebble's own source tree). A host needs incremental verification before
   it serves many or large repositories.
 - **Flat trees.** A tree lists every file (limit 10,000). Large repositories
   need nested trees or paging before hosting them.
