@@ -3,18 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="referrer" content="no-referrer">
+<meta name="referrer" content="same-origin">
 <title>{{.Title}} · {{.Repo}} · Pebble</title>
 <link rel="stylesheet" href="/-/style.css">
 </head>
 <body>
 <header class="site">
 <a class="repo" href="/">{{.Repo}}</a>
-<span class="badge" title="This viewer cannot change the repository and only listens on this computer.">read-only · local</span>
+{{if .Write}}<span class="badge write" title="Issues can be filed and changed from this computer. Files, history and branches are never changed.">local · write mode</span>{{else}}<span class="badge" title="This viewer cannot change the repository and only listens on this computer.">read-only · local</span>{{end}}
 <nav>
 <a href="{{treeURL .Rev ""}}"{{if eq .Nav "files"}} aria-current="page"{{end}}>Files</a>
 <a href="{{logURL .Rev}}"{{if eq .Nav "history"}} aria-current="page"{{end}}>History</a>
 <a href="/refs"{{if eq .Nav "refs"}} aria-current="page"{{end}}>Branches</a>
+<a href="/issues"{{if eq .Nav "issues"}} aria-current="page"{{end}}>Issues</a>
 <a href="/compare"{{if eq .Nav "compare"}} aria-current="page"{{end}}>Compare</a>
 </nav>
 </header>
@@ -22,7 +23,7 @@
 {{end}}
 
 {{define "bottom"}}</main>
-<footer>Pebble web · read-only local viewer · served from this computer only</footer>
+<footer>Pebble web · {{if .Write}}local write mode: only issues can change{{else}}read-only local viewer{{end}} · served from this computer only</footer>
 </body>
 </html>
 {{end}}
@@ -198,7 +199,7 @@
 {{with .Body.Commit}}
 <article class="commit">
 <h1>{{visible .Subject}}</h1>
-{{if .Body}}<pre class="message">{{visible .Body}}</pre>{{end}}
+{{if .Body}}<pre class="message">{{visibleText .Body}}</pre>{{end}}
 <dl>
 <dt>Commit</dt><dd><code>{{.ID}}</code></dd>
 <dt>Author</dt><dd>{{visible .Author}} &lt;{{visible .Email}}&gt;</dd>
@@ -245,4 +246,54 @@
 <p>{{.Body.Detail}}</p>
 <p><a class="button" href="/">Files</a> <a class="button" href="/refs">Branches</a> <a class="button" href="/log">History</a></p>
 </section>
+{{template "bottom" .}}{{end}}
+
+{{define "token"}}<input type="hidden" name="token" value="{{.Token}}">{{end}}
+
+{{define "statebadge"}}<span class="state state-{{.}}">{{if eq . "open"}}Open{{else}}Closed{{end}}</span>{{end}}
+
+{{define "issues"}}{{template "top" .}}
+<div class="titlebar"><h1>Issues</h1>{{if .Write}}<a class="button primary" href="/issues/new">New issue</a>{{end}}</div>
+{{with .Body}}
+{{if .Issues}}
+<table class="list issues">
+<tbody>
+{{range .Issues}}<tr><td>{{template "statebadge" .State}} <a class="subject" href="{{issueURL .Number}}">{{visible .Title}}</a>
+<div class="meta">#{{.Number}} · opened {{when .Created}}{{if .Author}} by {{visible .Author}}{{end}}</div></td></tr>
+{{end}}</tbody>
+</table>
+{{else}}
+<section class="empty"><h2>No issues yet</h2><p>{{if $.Write}}File the first one with <a href="/issues/new">New issue</a>.{{else}}Issues are filed from a local <code>pebble web --write</code> session; this viewer is read-only.{{end}}</p></section>
+{{end}}
+{{end}}
+{{template "bottom" .}}{{end}}
+
+{{define "issue"}}{{template "top" .}}
+{{with .Body.Issue}}
+<article class="issue">
+<h1>{{visible .Title}} <span class="number">#{{.Number}}</span></h1>
+<div class="meta">{{template "statebadge" .State}} opened {{when .Created}}{{if .Author}} by {{visible .Author}}{{end}}{{if later .Updated .Created}} · updated {{when .Updated}}{{end}}</div>
+{{if .Body}}<pre class="message">{{visibleText .Body}}</pre>{{else}}<p class="meta">No description.</p>{{end}}
+<h2>Timeline</h2>
+<ol class="timeline">
+{{range .Events}}<li><span class="meta">{{when .At}}</span> {{.Kind}}</li>
+{{end}}</ol>
+</article>
+{{end}}
+{{template "bottom" .}}{{end}}
+
+{{define "issueform"}}{{template "top" .}}
+{{with .Body}}
+<h1>{{if .Number}}Edit issue #{{.Number}}{{else}}New issue{{end}}</h1>
+{{if .Problem}}<p class="notice">{{.Problem}}</p>{{end}}
+<form class="issueform" method="post" action="{{if .Number}}{{issueURL .Number}}/edit{{else}}/issues/new{{end}}">
+{{template "token" $}}
+{{if .Number}}<input type="hidden" name="revision" value="{{.Revision}}">{{end}}
+<label for="title">Title</label>
+<input id="title" name="title" value="{{.Title}}" maxlength="200" required autocomplete="off">
+<label for="body">Description <span class="meta">(plain text)</span></label>
+<textarea id="body" name="body" rows="12">{{.Body}}</textarea>
+<div class="actions"><button class="primary">{{if .Number}}Save changes{{else}}File issue{{end}}</button> <a class="button" href="{{if .Number}}{{issueURL .Number}}{{else}}/issues{{end}}">Cancel</a></div>
+</form>
+{{end}}
 {{template "bottom" .}}{{end}}

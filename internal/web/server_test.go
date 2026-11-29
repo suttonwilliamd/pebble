@@ -81,7 +81,7 @@ var handlerAttribute = regexp.MustCompile(`(?i)<[^>]*\son[a-z]+\s*=`)
 var templateTags = map[string]bool{"html": true, "head": true, "meta": true, "title": true, "link": true, "body": true, "header": true, "nav": true, "main": true, "footer": true,
 	"a": true, "span": true, "strong": true, "code": true, "pre": true, "p": true, "div": true, "section": true, "article": true, "h1": true, "h2": true, "h3": true,
 	"form": true, "input": true, "label": true, "datalist": true, "option": true, "button": true,
-	"table": true, "thead": true, "tbody": true, "tr": true, "th": true, "td": true, "ul": true, "li": true, "dl": true, "dt": true, "dd": true}
+	"table": true, "thead": true, "tbody": true, "tr": true, "th": true, "td": true, "ul": true, "ol": true, "li": true, "dl": true, "dt": true, "dd": true, "textarea": true}
 
 // newFixture builds a real format-2 repository: two commits on main, a feature
 // branch at the first, plus content the viewer must never reveal — an untracked
@@ -118,7 +118,7 @@ func newFixture(t *testing.T) *fixture {
 	if err = os.Remove(filepath.Join(root, "docs", "page.html")); err != nil {
 		t.Fatal(err)
 	}
-	f.second = commitAll(t, r, "second commit\n\nbody <b>bold</b> & more")
+	f.second = commitAll(t, r, "second commit\n\nbody <b>bold</b> & more\nsecond line‮")
 	put(t, root, "untracked-secret.txt", []byte("TOPSECRET-UNTRACKED\n"))
 
 	ctx := context.Background()
@@ -159,7 +159,7 @@ func (f *fixture) get(target string, status int) (string, http.Header) {
 		f.t.Fatalf("GET %s: status %d want %d\n%s", target, rec.Code, status, body)
 	}
 	h := rec.Header()
-	if h.Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(h.Get("Content-Security-Policy"), "default-src 'none'") || h.Get("X-Frame-Options") != "DENY" {
+	if h.Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(h.Get("Content-Security-Policy"), "default-src 'none'") || h.Get("X-Frame-Options") != "DENY" || h.Get("Referrer-Policy") != "same-origin" {
 		f.t.Fatalf("GET %s: missing defensive headers: %v", target, h)
 	}
 	if strings.HasPrefix(h.Get("Content-Type"), "text/html") {
@@ -236,7 +236,7 @@ func TestBrowseFilesHistoryAndRevisions(t *testing.T) {
 	f.get("/log?page=2", http.StatusNotFound)
 	f.get("/log?page=0", http.StatusBadRequest)
 
-	f.contains("/commit?rev=HEAD", second, "body &lt;b&gt;bold&lt;/b&gt; &amp; more", "Web &lt;Fixture&gt; &lt;web@example.invalid&gt;", "Changes from first parent", "5 changed files", "old line", "new line")
+	f.contains("/commit?rev=HEAD", second, "body &lt;b&gt;bold&lt;/b&gt; &amp; more\nsecond line⟨U&#43;202E⟩", "Web &lt;Fixture&gt; &lt;web@example.invalid&gt;", "Changes from first parent", "5 changed files", "old line", "new line")
 	f.contains("/commit?rev="+first, "none (first commit)", "Files in the first commit", "6 changed files")
 	f.contains("/refs", "feature", "main", "current", "compare with main")
 }

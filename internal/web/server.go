@@ -1,9 +1,14 @@
-// Package web is a local, read-only browser for one Pebble format-2 repository.
+// Package web is a local browser for one Pebble format-2 repository.
 //
 // Boundaries: it serves only committed content reachable from a branch or tag,
 // addressed by revision and repository-relative tree path. It never opens
-// working-tree files or .pebble metadata by name, never writes, and renders user
-// content only as escaped text or as an inert download.
+// working-tree files or .pebble metadata by name and renders user content only
+// as escaped text or as an inert download.
+//
+// It is read-only unless started in local write mode. Even then the only
+// writable data is the repository's issue store (see package issues): files,
+// history, refs and the index are never changed, and every write must pass the
+// local-origin checks in localWrite.
 package web
 
 import (
@@ -25,6 +30,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/suttonwilliamd/pebble/internal/issues"
 	"github.com/suttonwilliamd/pebble/internal/repository"
 	"github.com/suttonwilliamd/pebble/internal/storev2"
 )
@@ -53,6 +59,12 @@ type Server struct {
 	// Size limits; fixed in production, lowered by tests.
 	inlineBytes, bufferedRaw uint64
 
+	// Local write mode (nil issues store writer state means read-only).
+	write  bool
+	author string
+	token  string // per-process form token; a restart invalidates open forms
+	issues *issues.Store
+
 	mu      sync.Mutex
 	snap    *snapshot
 	commits map[storev2.ID]storev2.CommitData // immutable objects: never invalidated
@@ -80,10 +92,31 @@ func badRequest(detail string) error {
 	return &httpError{http.StatusBadRequest, "Bad request", detail}
 }
 
+// Options configure a Server. The zero value is the read-only viewer, which is
+// what any shared or public deployment must use.
+type Options struct {
+	// Write enables local write mode: issues can be created and changed by
+	// same-origin form posts from this computer. Nothing else becomes writable.
+	Write bool
+	// Author is recorded on issues created in write mode (no accounts exist).
+	Author string
+}
+
 // New builds a viewer for an already opened repository. Internal error details
 // go to errs (never to the browser).
-func New(repo *repository.Repository, errs io.Writer) (*Server, error) {
+func New(repo *repository.Repository, errs io.Writer, options ...Options) (*Server, error) {
 	s := &Server{repo: repo, name: filepath.Base(repo.RootPath()), errs: errs, commits: map[storev2.ID]storev2.CommitData{}, inlineBytes: maxInlineBytes, bufferedRaw: maxBufferedRaw}
+	s.issues = issues.Open(repo.RootPath())
+	if len(options) > 1 {
+		return nil, errors.New("at most one Options value")
+	}
+	if len(options) == 1 && options[0].Write {
+		token, err := newToken()
+		if err != nil {
+			return nil, err
+		}
+		s.write, s.author, s.token = true, options[0].Author, token
+	}
 	var err error
 	if s.style, err = assets.ReadFile("assets/style.css"); err != nil {
 		return nil, err
@@ -98,9 +131,13 @@ func New(repo *repository.Repository, errs io.Writer) (*Server, error) {
 		"compareURL": func(base, head, path string) string {
 			return link("/compare", "base", base, "head", head, "path", path)
 		},
-		"add":     func(a, b int) int { return a + b },
-		"visible": visible,
-		"size":    humanSize,
+		"issueURL":    func(n int) string { return "/issues/" + strconv.Itoa(n) },
+		"when":        func(t time.Time) string { return t.Local().Format("2006-01-02 15:04 -0700") },
+		"later":       func(a, b time.Time) bool { return a.After(b) },
+		"add":         func(a, b int) int { return a + b },
+		"visible":     visible,
+		"visibleText": visibleText,
+		"size":        humanSize,
 	}).ParseFS(assets, "assets/pages.html")
 	return s, err
 }
@@ -131,22 +168,40 @@ func (s *Server) Handler(allowedHosts ...string) http.Handler {
 		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
-		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Referrer-Policy", "same-origin") // no-referrer would make browsers send "Origin: null" on our own form posts
 		h.Set("Cross-Origin-Resource-Policy", "same-origin")
 		h.Set("Cache-Control", "no-store")
 		if !hosts[strings.ToLower(r.Host)] {
 			s.fail(w, r, &httpError{http.StatusForbidden, "Forbidden host", "This viewer only answers on its own loopback address."})
 			return
 		}
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			h.Set("Allow", "GET, HEAD")
-			s.fail(w, r, &httpError{http.StatusMethodNotAllowed, "Read-only", "This viewer is read-only: only GET and HEAD are accepted."})
-			return
-		}
 		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
 		defer cancel()
 		r = r.WithContext(ctx)
+		if r.Method == http.MethodPost && s.write && isWriteRoute(r.URL.Path) {
+			if err := s.localWrite(w, r); err != nil {
+				s.fail(w, r, err)
+			} else if err = s.writeIssue(w, r); err != nil {
+				s.fail(w, r, err)
+			}
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			h.Set("Allow", "GET, HEAD")
+			detail := "This viewer is read-only: only GET and HEAD are accepted."
+			if s.write {
+				detail = "Only GET and HEAD are accepted here. Issue forms are the only thing that can be submitted."
+			}
+			s.fail(w, r, &httpError{http.StatusMethodNotAllowed, "Read-only", detail})
+			return
+		}
 		var err error
+		if r.URL.Path == "/issues" || strings.HasPrefix(r.URL.Path, "/issues/") {
+			if err = s.readIssues(w, r); err != nil {
+				s.fail(w, r, err)
+			}
+			return
+		}
 		switch r.URL.Path {
 		case "/", "/tree":
 			err = s.tree(w, r)
@@ -193,6 +248,9 @@ type page struct {
 	// Revision switcher target: the same view at another revision.
 	Action, ActionPath, Permalink string
 	Body                          any
+	// Write mode: forms are shown and carry Token.
+	Write bool
+	Token string
 }
 
 func (p page) at(action, path string) page {
@@ -227,7 +285,7 @@ func (s *Server) render(w http.ResponseWriter, name string, p page) error {
 }
 
 func (s *Server) renderStatus(w http.ResponseWriter, status int, name string, p page) error {
-	p.Repo = s.name
+	p.Repo, p.Write, p.Token = s.name, s.write, s.token
 	var out bytes.Buffer
 	if err := s.tmpl.ExecuteTemplate(&out, name, p); err != nil {
 		return err
@@ -1205,6 +1263,15 @@ func visible(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// visibleText is visible for multi-line text: line breaks stay line breaks.
+func visibleText(text string) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		lines[i] = visible(line)
+	}
+	return strings.Join(lines, "\n")
 }
 
 func hidden(r rune) bool {

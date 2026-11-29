@@ -19,15 +19,20 @@ import (
 
 const defaultWebPort = 7417
 
-const webUsage = "usage: pebble web [--port N] <repository>   (port 0 picks a free port)"
+const webUsage = "usage: pebble web [--write] [--port N] <repository>   (port 0 picks a free port)"
 
-// handleWeb serves the read-only browser for one explicitly named repository.
-// The address is always IPv4 loopback: there is deliberately no host option.
+// handleWeb serves the browser for one explicitly named repository. The
+// address is always IPv4 loopback: there is deliberately no host option. It is
+// read-only unless --write enables local write mode, in which only the
+// repository's issues can be changed, and only from this computer.
 func handleWeb(params []string, cwd string, w io.Writer) error {
 	port := defaultWebPort
+	write := false
 	var target string
 	for i := 0; i < len(params); i++ {
 		switch p := params[i]; {
+		case p == "--write":
+			write = true
 		case p == "--port":
 			i++
 			if i == len(params) {
@@ -65,7 +70,14 @@ func handleWeb(params []string, cwd string, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	viewer, err := web.New(repo, os.Stderr)
+	options := web.Options{Write: write}
+	if write {
+		// No accounts: issues record the repository's configured identity.
+		if identity, err := resolveIdentity(repo.RootPath()); err == nil {
+			options.Author = identity.Author
+		}
+	}
+	viewer, err := web.New(repo, os.Stderr, options)
 	if err != nil {
 		return err
 	}
@@ -77,7 +89,11 @@ func handleWeb(params []string, cwd string, w io.Writer) error {
 		IdleTimeout:       time.Minute,
 		MaxHeaderBytes:    64 << 10,
 	}
-	fmt.Fprintf(w, "Pebble web: read-only view of %s\nOpen http://%s/\nLoopback only; nothing is written to the repository. Press Ctrl+C to stop.\n", repo.RootPath(), hosts[0])
+	if write {
+		fmt.Fprintf(w, "Pebble web: local write mode for %s\nOpen http://%s/\nLoopback only. Only issues can change (saved in .pebble/issues); files, history and branches are never changed. Press Ctrl+C to stop.\n", repo.RootPath(), hosts[0])
+	} else {
+		fmt.Fprintf(w, "Pebble web: read-only view of %s\nOpen http://%s/\nLoopback only; nothing is written to the repository. Press Ctrl+C to stop.\n", repo.RootPath(), hosts[0])
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	go func() {

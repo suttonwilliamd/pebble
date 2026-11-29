@@ -115,6 +115,22 @@ table.kv th, table.kv td { text-align: left; padding: 3px 10px 3px 0; vertical-a
 table.kv thead th { color: var(--muted); font-weight: 600; font-size: 12px; }
 table.kv code { font-size: 12px; overflow-wrap: normal; white-space: nowrap; }
 
+.badge.write { color: var(--add-ink); border-color: currentColor; }
+.titlebar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+button.primary, a.button.primary { background: var(--add-ink); border-color: var(--add-ink); color: var(--bg); font-weight: 600; }
+.state { display: inline-block; padding: 0 8px; border-radius: 999px; font-size: 12px; font-weight: 600; vertical-align: middle; }
+.state-open { background: var(--add); color: var(--add-ink); }
+.state-closed { background: var(--hunk); color: var(--muted); }
+.issue h1 .number { color: var(--muted); font-weight: 400; }
+ol.timeline { list-style: none; margin: 0; padding: 0 0 0 12px; border-left: 2px solid var(--line); }
+ol.timeline li { padding: 4px 0 4px 8px; overflow-wrap: anywhere; }
+form.issueform { display: flex; flex-direction: column; gap: 6px; }
+form.issueform label { font-size: 13px; color: var(--muted); margin-top: 6px; }
+form.issueform input, textarea { font: inherit; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); width: 100%; }
+form.issueform input { font-family: inherit; font-size: 15px; }
+textarea { font-family: var(--mono); font-size: 13px; resize: vertical; min-height: 9em; }
+form.inline { display: inline; }
+
 @media (max-width: 600px) {
   body { font-size: 14px; }
   main { padding: 10px 10px 24px; }

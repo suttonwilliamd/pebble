@@ -52,7 +52,7 @@ Usage:
   pebble fetch <url> [branch]      Fetch into incoming/<branch> (default: main)
   pebble fsck                     Verify all stored objects and references
   pebble migrate-v1 <src> <dest>   Verify/copy v1 into a new separate v2 repository
-  pebble web [--port N] <repo>    Browse a repository read-only at http://127.0.0.1:7417/
+  pebble web [--write] [--port N] <repo>  Browse at http://127.0.0.1:7417/ (--write: local issues)
   pebble help                     Show this help
 
 Identity: pebble config user.name/user.email; environment overrides configuration.
