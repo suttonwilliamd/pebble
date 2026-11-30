@@ -50,8 +50,12 @@ the exact commit ID instead of a moving branch name.
 
 Comparisons show ordinary line diffs for text. For binary files they show only
 what is actually known — each side's size, SHA-256 and entry type — and say so;
-there is no attempt at a content diff. Renames are not inferred: a moved file is
-one deletion plus one addition. A changed line-ending style is reported in words.
+there is no attempt at a content diff. A removed and an added file with
+identical bytes and type are reported as a **move** when that content occurs
+exactly once on each side; when it occurs more often, those paths stay
+additions and removals and are flagged as an **ambiguous move**. An edited and
+renamed file is a deletion plus an addition. A changed line-ending style is
+reported in words.
 
 ## Issues (local write mode)
 
@@ -134,7 +138,7 @@ issue (`1.json`, `2.json`, …). They are application data, separate from histor
 - Very different texts (over 2,000 line edits) are shown as a whole-file
   replacement rather than a minimal diff.
 - No syntax highlighting, Markdown or image rendering, search, blame, per-file
-  history, or rename detection.
+  history, or similarity-based rename detection (moves need identical bytes).
 - Annotated tags are listed but not browsable.
 - History is listed in `pebble log` order (depth-first, first parent first),
   50 per page, without a graph.

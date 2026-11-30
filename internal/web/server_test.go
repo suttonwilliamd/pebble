@@ -248,7 +248,7 @@ func TestCompareShowsTextDiffsAndHonestBinaryMetadata(t *testing.T) {
 		"@@ -1,5 +1,5 @@", `<tr class="del">`, "println(&#34;old line&#34;)", `<tr class="add">`, "println(&#34;new line&#34;)",
 		"No content diff is shown for binary data",
 		fmt.Sprintf("%x", sha256.Sum256(f.oldBlob)), fmt.Sprintf("%x", sha256.Sum256(f.newBlob)), "304 bytes", "504 bytes",
-		"no newline at end of file", "Renames are not detected")
+		"no newline at end of file", "shown as moved when that match is unique")
 	// Binary sides are described by metadata only: no byte regions or content.
 	for _, forbidden := range []string{"region", "offset", string(f.newBlob[4:40])} {
 		if strings.Contains(body, forbidden) {

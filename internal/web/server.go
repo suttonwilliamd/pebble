@@ -1019,12 +1019,16 @@ type sideInfo struct {
 	SHA256  string
 }
 type fileDiff struct {
-	Path      string
-	Anchor    string
-	Single    string // link to this file's diff alone
-	Status    string // added, deleted, modified
+	Path   string
+	Anchor string
+	Single string // link to this file's diff alone
+	Status string // added, deleted, modified, moved
+	From   string // for moved: the old path (Path is the new one)
+	// Ambiguous lists the other removed or added paths with identical bytes
+	// when they prevent a unique move from being reported.
+	Ambiguous []string
 	Old, New  sideInfo
-	State     string // text, binary, large, omitted, mode
+	State     string // text, binary, large, omitted, mode, moved
 	Hunks     []diffHunk
 	Added     int
 	Removed   int
@@ -1042,6 +1046,7 @@ type compareBody struct {
 	Path                     string
 	Files                    []fileDiff
 	Added, Deleted, Modified int
+	Moved                    int
 	Identical                bool
 	Changed, Omitted         int
 	AllURL                   string
@@ -1078,15 +1083,27 @@ func (s *Server) diffTrees(ctx context.Context, before, after []storev2.TreeEntr
 		ordered = append(ordered, name)
 	}
 	sort.Strings(ordered)
+	movedTo, movedFrom, ambiguous, err := s.moves(ctx, ordered, old, next)
+	if err != nil {
+		return err
+	}
 	lines := 0
 	for i, name := range ordered {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		if movedFrom[name] {
+			continue // shown at its new path
+		}
 		a, aok := old[name]
 		b, bok := next[name]
-		d := fileDiff{Path: name, Anchor: "f" + strconv.Itoa(i+1), Status: "modified", Single: single(name)}
+		d := fileDiff{Path: name, Anchor: "f" + strconv.Itoa(i+1), Status: "modified", Single: single(name), Ambiguous: ambiguous[name]}
+		from, moved := movedTo[name]
 		switch {
+		case moved:
+			d.Status, d.From = "moved", from
+			a, aok = old[from]
+			body.Moved++
 		case !aok:
 			d.Status = "added"
 			body.Added++
@@ -1096,12 +1113,12 @@ func (s *Server) diffTrees(ctx context.Context, before, after []storev2.TreeEntr
 		default:
 			body.Modified++
 		}
-		if only != "" && only != name {
+		if only != "" && only != name && only != d.From {
 			continue
 		}
-		render := only == "" && len(body.Files)-body.Omitted < maxDiffFiles && lines < maxDiffLines || only == name
+		render := only == "" && len(body.Files)-body.Omitted < maxDiffFiles && lines < maxDiffLines || only != "" && (only == name || only == d.From)
 		limit := s.inlineBytes
-		if !render {
+		if !render || moved {
 			limit = 0 // metadata only
 		}
 		var ad, bd []byte
@@ -1124,6 +1141,8 @@ func (s *Server) diffTrees(ctx context.Context, before, after []storev2.TreeEntr
 		}
 		d.SameBytes = aok && bok && d.Old.SHA256 == d.New.SHA256 && d.Old.Size == d.New.Size
 		switch {
+		case moved:
+			d.State = "moved"
 		case d.SameBytes:
 			d.State = "mode"
 		case !render:
@@ -1157,11 +1176,61 @@ func (s *Server) diffTrees(ctx context.Context, before, after []storev2.TreeEntr
 		}
 		body.Files = append(body.Files, d)
 	}
-	body.Identical, body.Changed, body.AllURL = len(ordered) == 0, len(ordered), single("")
+	body.Identical, body.Changed, body.AllURL = len(ordered) == 0, len(ordered)-len(movedFrom), single("")
 	if only != "" && len(body.Files) == 0 {
 		body.Problem = fmt.Sprintf("%q is the same on both sides, or absent from both.", only)
 	}
 	return nil
+}
+
+// moves pairs removed and added paths whose entries have identical bytes and
+// type. A pair is a move only when that content occurs exactly once among the
+// removed paths and exactly once among the added paths; otherwise every such
+// path is reported as ambiguous and left as a plain addition or removal.
+func (s *Server) moves(ctx context.Context, ordered []string, old, next map[string]storev2.TreeEntry) (movedTo map[string]string, movedFrom map[string]bool, ambiguous map[string][]string, err error) {
+	type content struct {
+		size uint64
+		sum  [32]byte
+		kind string
+	}
+	removed, added := map[content][]string{}, map[content][]string{}
+	for _, name := range ordered {
+		a, aok := old[name]
+		b, bok := next[name]
+		if aok == bok {
+			continue
+		}
+		e, side := a, removed
+		if bok {
+			e, side = b, added
+		}
+		size, sum, err := s.repo.FileInfo(ctx, e)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		c := content{size, sum, modeName(e)}
+		side[c] = append(side[c], name)
+	}
+	movedTo, movedFrom, ambiguous = map[string]string{}, map[string]bool{}, map[string][]string{}
+	for c, from := range removed {
+		to := added[c]
+		switch {
+		case len(to) == 0:
+		case len(from) == 1 && len(to) == 1:
+			movedTo[to[0]], movedFrom[from[0]] = from[0], true
+		default:
+			all := append(append([]string(nil), from...), to...)
+			sort.Strings(all)
+			for _, p := range all {
+				for _, other := range all {
+					if other != p {
+						ambiguous[p] = append(ambiguous[p], other)
+					}
+				}
+			}
+		}
+	}
+	return movedTo, movedFrom, ambiguous, nil
 }
 
 func (s *Server) compare(w http.ResponseWriter, r *http.Request) error {

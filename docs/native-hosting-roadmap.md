@@ -90,7 +90,7 @@ entirely inside Pebble, with the history preserved.
 ## Later, in rough order
 
 Issues and labels; search across code and history; rendered Markdown and images
-(sandboxed); syntax highlighting; rename detection; web edits; CI hooks;
+(sandboxed); syntax highlighting; similarity-based rename detection; web edits; CI hooks;
 federation or mirroring between hosts.
 
 ## Risks to settle early

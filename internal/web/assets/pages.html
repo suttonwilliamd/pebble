@@ -162,14 +162,15 @@
 {{if .Identical}}
 <section class="empty"><h2>No differences</h2><p>Both revisions contain exactly the same files.</p></section>
 {{else}}
-<p class="summary"><strong>{{.Changed}} changed file{{if ne .Changed 1}}s{{end}}</strong>: {{.Added}} added, {{.Modified}} modified, {{.Deleted}} deleted.{{if .Path}} Showing only <code>{{visible .Path}}</code> · <a href="{{.AllURL}}">show all</a>{{end}}</p>
+<p class="summary"><strong>{{.Changed}} changed file{{if ne .Changed 1}}s{{end}}</strong>: {{.Added}} added, {{.Modified}} modified, {{.Deleted}} deleted{{if .Moved}}, {{.Moved}} moved{{end}}.{{if .Path}} Showing only <code>{{visible .Path}}</code> · <a href="{{.AllURL}}">show all</a>{{end}}</p>
 {{if not .Path}}<ul class="files">
-{{range .Files}}<li><span class="st st-{{.Status}}">{{.Status}}</span> <a href="#{{.Anchor}}">{{visible .Path}}</a> <span class="meta">{{if eq .State "text"}}+{{.Added}} −{{.Removed}}{{else if eq .State "mode"}}type only{{else if eq .State "omitted"}}not expanded{{else}}{{.State}}{{end}}</span></li>
+{{range .Files}}<li><span class="st st-{{.Status}}">{{.Status}}</span> <a href="#{{.Anchor}}">{{if .From}}{{visible .From}} → {{end}}{{visible .Path}}</a> <span class="meta">{{if eq .State "text"}}+{{.Added}} −{{.Removed}}{{else if eq .State "mode"}}type only{{else if eq .State "omitted"}}not expanded{{else if eq .State "moved"}}identical bytes{{else}}{{.State}}{{end}}{{if .Ambiguous}} · ambiguous move{{end}}</span></li>
 {{end}}</ul>{{end}}
 {{range .Files}}
 <section class="filediff" id="{{.Anchor}}">
-<h3><span class="st st-{{.Status}}">{{.Status}}</span> <span class="path">{{visible .Path}}</span>
-<span class="links">{{if and .Old.Present $.Base}}<a href="{{fileURL $.Base .Path}}">old</a>{{end}}{{if .New.Present}} <a href="{{fileURL $.Head .Path}}">new</a>{{end}}</span></h3>
+<h3><span class="st st-{{.Status}}">{{.Status}}</span> <span class="path">{{if .From}}{{visible .From}} → {{end}}{{visible .Path}}</span>
+<span class="links">{{if and .Old.Present $.Base}}<a href="{{fileURL $.Base (or .From .Path)}}">old</a>{{end}}{{if .New.Present}} <a href="{{fileURL $.Head .Path}}">new</a>{{end}}</span></h3>
+{{if .Ambiguous}}<p class="note"><strong>Ambiguous move.</strong> The same bytes were also removed or added at: {{range $i, $p := .Ambiguous}}{{if $i}}, {{end}}<code>{{visible $p}}</code>{{end}}. Because the match is not unique, no move is reported.</p>{{end}}
 {{if eq .State "text"}}
 {{if ne .Old.Kind .New.Kind}}{{if and .Old.Present .New.Present}}<p class="note">Type changed: {{.Old.Kind}} → {{.New.Kind}}</p>{{end}}{{end}}
 {{if and .OldEOL .NewEOL (ne .OldEOL .NewEOL)}}<p class="note"><strong>Line endings changed: {{.OldEOL}} → {{.NewEOL}}.</strong> A line whose only change is its ending looks the same on both sides.</p>{{end}}
@@ -180,6 +181,9 @@
 {{end}}{{end}}</table></div>
 {{else if eq .State "binary"}}
 <p class="note"><strong>Binary content {{if eq .Status "modified"}}changed{{else}}{{.Status}}{{end}}.</strong> No content diff is shown for binary data; only the stored size and hash of each side are compared.</p>
+{{template "sides" .}}
+{{else if eq .State "moved"}}
+<p class="note"><strong>Moved with identical bytes.</strong> The content and type are unchanged: the same size and SHA-256 at both paths, and no other removed or added path has these bytes.</p>
 {{template "sides" .}}
 {{else if eq .State "mode"}}
 <p class="note"><strong>Content is byte-identical.</strong> Only the entry type changed: {{.Old.Kind}} → {{.New.Kind}}.</p>
@@ -239,7 +243,7 @@
 <tr><th>Head</th><td>{{template "commitline" .Body.HeadView}}</td></tr>
 </tbody>
 </table>
-<p class="meta">Direct comparison of the two file trees. Renames are not detected: a moved file appears as one deletion and one addition.</p>
+<p class="meta">Direct comparison of the two file trees. A file whose exact bytes appear at a new path is shown as moved when that match is unique; repeated identical content is flagged as an ambiguous move. An edited and renamed file is a deletion and an addition.</p>
 {{template "difflist" .Body}}
 {{end}}
 {{template "bottom" .}}{{end}}
