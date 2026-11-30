@@ -39,6 +39,7 @@ matter what the request carries.
 | Revision | `/commit?rev=R` | Commit metadata, issues that link it, and its changes from the first parent |
 | Compare | `/compare?base=A&head=B` | Direct tree-to-tree comparison of two explicitly chosen revisions |
 | Branches | `/refs` | Branches and tags |
+| Search | `/search?q=TEXT&rev=R` | File paths in R's tree and commit messages (subject and body) reachable from R that contain TEXT, ignoring case; each result links to the file at R or to the commit. Also in the header of every page |
 | Issues | `/issues?state=open` or `closed` | Issues in that state (Open by default), with counts |
 | Issue | `/issues/N` | Title, description, state, linked commits with "View diff", and the timeline |
 
@@ -142,6 +143,7 @@ issue (`1.json`, `2.json`, …). They are application data, separate from histor
   graph verification (about one second on Pebble's own source tree, longer
   while the disk is busy). It is not repeated on a timer; restart the viewer or
   run `pebble fsck` to re-verify everything.
+- Search is a plain case-insensitive substring match over paths and messages (up to 200 file and 100 commit results), not full-text search of file contents.
 - Issues: no comments, labels, assignees, search or deletion; up to 50 linked
   commits and 1,000 timeline events per issue; issues are not backed up or
   synced by Pebble.

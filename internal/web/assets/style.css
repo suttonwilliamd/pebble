@@ -149,3 +149,8 @@ nav.tabs a[aria-current] { background: var(--panel); font-weight: 600; border-co
 .fileinfo .filebuttons { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
 .fileinfo .filebuttons .button { margin-left: 0; background: var(--bg); }
 table.filehistory td.num { width: 1%; }
+form.search { flex: 1 1 200px; max-width: 320px; }
+form.search input { width: 100%; font-family: inherit; }
+mark { background: var(--target); color: var(--text); padding: 0 1px; border-radius: 2px; }
+.results .match { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; margin: 2px 0; }
+@media (max-width: 600px) { form.search { max-width: none; flex-basis: 100%; order: 3; } }

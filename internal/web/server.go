@@ -131,6 +131,7 @@ func New(repo *repository.Repository, errs io.Writer, options ...Options) (*Serv
 			return link("/history", "rev", rev, "path", path, "page", strconv.Itoa(page))
 		},
 		"commitPathURL": func(id, path string) string { return link("/commit", "rev", id, "path", path) },
+		"searchURL":     func(rev, q string) string { return link("/search", "rev", rev, "q", q) },
 		"downloadURL": func(id, path string) string {
 			return link("/raw", "rev", id, "path", path, "download", "1")
 		},
@@ -227,6 +228,8 @@ func (s *Server) Handler(allowedHosts ...string) http.Handler {
 			err = s.log(w, r)
 		case "/history":
 			err = s.fileHistory(w, r)
+		case "/search":
+			err = s.search(w, r)
 		case "/commit":
 			err = s.commit(w, r)
 		case "/compare":
@@ -264,6 +267,8 @@ type page struct {
 	// Revision switcher target: the same view at another revision.
 	Action, ActionPath, Permalink string
 	Body                          any
+	// Query is the current search, shown in the header search box.
+	Query string
 	// Write mode: forms are shown and carry Token.
 	Write bool
 	Token string

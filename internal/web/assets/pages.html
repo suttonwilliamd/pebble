@@ -18,6 +18,7 @@
 <a href="/issues"{{if eq .Nav "issues"}} aria-current="page"{{end}}>Issues</a>
 <a href="/compare"{{if eq .Nav "compare"}} aria-current="page"{{end}}>Compare</a>
 </nav>
+<form class="search" method="get" action="/search" role="search">{{if .Rev}}<input type="hidden" name="rev" value="{{.Rev}}">{{end}}<input type="search" name="q" value="{{.Query}}" placeholder="Search files and commits" aria-label="Search file names and commit messages" maxlength="200" autocomplete="off"></form>
 </header>
 <main>
 {{end}}
@@ -31,7 +32,7 @@
 {{define "refnames"}}<datalist id="refnames">{{range .RefNames}}<option value="{{.}}">{{end}}</datalist>{{end}}
 
 {{define "revbar"}}<form class="revbar" method="get" action="{{.Action}}">
-{{if .ActionPath}}<input type="hidden" name="path" value="{{.ActionPath}}">{{end}}
+{{if .ActionPath}}<input type="hidden" name="path" value="{{.ActionPath}}">{{end}}{{if .Query}}<input type="hidden" name="q" value="{{.Query}}">{{end}}
 <label for="rev">Revision</label>
 <input id="rev" name="rev" value="{{.Rev}}" list="refnames" autocomplete="off" autocapitalize="off" spellcheck="false">
 {{template "refnames" .}}
@@ -344,5 +345,30 @@
 {{if .Next}}<a class="button" href="{{historyPageURL $.Rev .Path .Next}}">Older →</a>{{end}}
 {{if or .Prev .Next}}<span class="meta">page {{.Page}}</span>{{end}}
 </div>
+{{end}}
+{{template "bottom" .}}{{end}}
+
+{{define "parts"}}{{range .}}{{if .Match}}<mark>{{visible .Text}}</mark>{{else}}{{visible .Text}}{{end}}{{end}}{{end}}
+
+{{define "search"}}{{template "top" .}}
+{{with .Body}}
+{{if .Unborn}}<section class="empty"><h1>No commits yet</h1><p>There is nothing to search until the first commit.</p></section>
+{{else if not .Query}}<section class="empty"><h1>Search</h1><p>Type part of a file name or path, or a word from a commit message, in the search box above. Matching ignores case.</p></section>
+{{else}}
+{{template "revbar" $}}
+<h1>Results for “{{visible .Query}}”</h1>
+<h2>Files <span class="count">{{len .Files}}{{if .MoreFiles}} shown, {{.MoreFiles}} more{{end}} of {{.FilesSearched}} searched</span></h2>
+{{if .Files}}<table class="list results"><tbody>
+{{range .Files}}<tr><td><a href="{{fileURL $.Rev .Path}}">{{template "parts" .Parts}}</a>{{if .Kind}} <span class="tag">{{.Kind}}</span>{{end}}</td><td class="num">{{size .Size}}</td></tr>
+{{end}}</tbody></table>
+{{else}}<p class="meta">No file path contains “{{visible .Query}}”.</p>{{end}}
+<h2>Commits <span class="count">{{len .Commits}}{{if .MoreCommits}} shown, {{.MoreCommits}} more{{end}} of {{.CommitsSeen}} searched</span></h2>
+{{if .Commits}}<table class="list results"><tbody>
+{{range .Commits}}<tr><td><a class="subject" href="{{commitURL .Commit.ID}}">{{visible .Commit.Subject}}</a>
+<div class="match">{{template "parts" .Parts}}</div>
+<div class="meta">{{visible .Commit.Author}} · {{.Commit.When}} · <code title="{{.Commit.ID}}">{{.Commit.Short}}</code></div></td></tr>
+{{end}}</tbody></table>
+{{else}}<p class="meta">No commit message contains “{{visible .Query}}”.</p>{{end}}
+{{end}}
 {{end}}
 {{template "bottom" .}}{{end}}

@@ -81,7 +81,7 @@ var handlerAttribute = regexp.MustCompile(`(?i)<[^>]*\son[a-z]+\s*=`)
 var templateTags = map[string]bool{"html": true, "head": true, "meta": true, "title": true, "link": true, "body": true, "header": true, "nav": true, "main": true, "footer": true,
 	"a": true, "span": true, "strong": true, "code": true, "pre": true, "p": true, "div": true, "section": true, "article": true, "h1": true, "h2": true, "h3": true,
 	"form": true, "input": true, "label": true, "datalist": true, "option": true, "button": true,
-	"table": true, "thead": true, "tbody": true, "tr": true, "th": true, "td": true, "ul": true, "ol": true, "li": true, "dl": true, "dt": true, "dd": true, "textarea": true}
+	"table": true, "thead": true, "tbody": true, "tr": true, "th": true, "td": true, "ul": true, "ol": true, "li": true, "mark": true, "dl": true, "dt": true, "dd": true, "textarea": true}
 
 // newFixture builds a real format-2 repository: two commits on main, a feature
 // branch at the first, plus content the viewer must never reveal — an untracked
