@@ -182,3 +182,6 @@ func (s *Store) FileInfo(ctx context.Context, id ID) (uint64, [32]byte, error) {
 
 // ValidBranch reports whether a branch name obeys the frozen ref grammar.
 func ValidBranch(name string) bool { return len(name) <= 4096-len("heads/") && validRef("heads/"+name) }
+
+// ValidRef reports whether a full ref name (heads/... or tags/...) obeys the frozen ref grammar.
+func ValidRef(name string) bool { return len(name) <= 4096 && validRef(name) }

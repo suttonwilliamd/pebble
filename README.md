@@ -40,6 +40,10 @@ and independent backups while dogfooding.
   fix commits (stored in `.pebble/issues`, never in history); see
   [docs/pebble-web.md](docs/pebble-web.md) and the hosting roadmap in
   [docs/native-hosting-roadmap.md](docs/native-hosting-roadmap.md).
+- Native Git interoperability without running Git: `pebble git import <git-repo>
+  <new-dir>` and `pebble git export <new-bare-git-dir>`; unsigned history
+  round-trips to identical Git commit names. See
+  [docs/git-interop.md](docs/git-interop.md).
 - Experimental legacy-v1-only `pebbled` server/website and authenticated push/fetch.
   New format2 repositories are explicitly rejected by this protocol.
 

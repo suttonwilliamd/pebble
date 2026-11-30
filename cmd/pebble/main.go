@@ -52,6 +52,8 @@ Usage:
   pebble fetch <url> [branch]      Fetch into incoming/<branch> (default: main)
   pebble fsck                     Verify all stored objects and references
   pebble migrate-v1 <src> <dest>   Verify/copy v1 into a new separate v2 repository
+  pebble git import <git-repo> <dir>  Create a Pebble repository from a local Git repository
+  pebble git export <dir>         Write this repository as a new bare Git repository
   pebble web [--write] [--port N] <repo>  Browse at http://127.0.0.1:7417/ (--write: local issues)
   pebble help                     Show this help
 
@@ -74,6 +76,9 @@ func run(args []string, cwd string, w io.Writer) error {
 	}
 	if cmd == "migrate-v1" {
 		return handleMigration(params, cwd, w)
+	}
+	if cmd == "git" {
+		return handleGit(params, cwd, w)
 	}
 	if cmd == "web" {
 		return handleWeb(params, cwd, w)
