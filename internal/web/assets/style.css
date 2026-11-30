@@ -155,3 +155,9 @@ mark { background: var(--target); color: var(--text); padding: 0 1px; border-rad
 .results .match { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; margin: 2px 0; }
 @media (max-width: 600px) { form.search { max-width: none; flex-basis: 100%; order: 3; } }
 .st-moved { background: var(--hunk); color: var(--link); }
+.st-replace, .st-create, .st-delete, .st-blocked, .st-unchanged { background: var(--hunk); }
+.st-create { background: var(--add); color: var(--add-ink); }
+.st-delete, .st-blocked { background: var(--del); color: var(--del-ink); }
+.st-unchanged { color: var(--muted); }
+table.restoreplan code.hash { font-size: 11px; color: var(--muted); display: inline-block; max-width: 16ch; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; white-space: nowrap; }
+.latest .restorebutton { float: right; margin-left: 8px; }

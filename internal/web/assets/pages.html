@@ -10,7 +10,7 @@
 <body>
 <header class="site">
 <a class="repo" href="/">{{.Repo}}</a>
-{{if .Write}}<span class="badge write" title="Issues can be filed and changed from this computer. Files, history and branches are never changed.">local · write mode</span>{{else}}<span class="badge" title="This viewer cannot change the repository and only listens on this computer.">read-only · local</span>{{end}}
+{{if .Write}}<span class="badge write" title="Issues can be filed and changed, and previewed restores confirmed, from this computer. History and branches are never changed.">local · write mode</span>{{else}}<span class="badge" title="This viewer cannot change the repository and only listens on this computer.">read-only · local</span>{{end}}
 <nav>
 <a href="{{treeURL .Rev ""}}"{{if eq .Nav "files"}} aria-current="page"{{end}}>Files</a>
 <a href="{{logURL .Rev}}"{{if eq .Nav "history"}} aria-current="page"{{end}}>History</a>
@@ -24,7 +24,7 @@
 {{end}}
 
 {{define "bottom"}}</main>
-<footer>Pebble web · {{if .Write}}local write mode: only issues can change{{else}}read-only local viewer{{end}} · served from this computer only</footer>
+<footer>Pebble web · {{if .Write}}local write mode: only issues and confirmed restores change anything{{else}}read-only local viewer{{end}} · served from this computer only</footer>
 </body>
 </html>
 {{end}}
@@ -55,7 +55,7 @@
 </section>
 {{else}}
 {{template "revbar" .}}
-<section class="latest">{{template "commitline" .Body.Latest}}</section>
+<section class="latest">{{template "commitline" .Body.Latest}}{{if .Write}} <a class="button restorebutton" href="{{restoreURL .ID .Body.Path}}" title="Preview restoring the working files under this directory to this commit">Restore {{if .Body.Path}}this directory{{else}}all files{{end}}…</a>{{end}}</section>
 {{template "crumbs" .}}
 {{if .Body.Rows}}
 <table class="list">
@@ -84,7 +84,7 @@
 {{with .Body}}
 <div class="fileinfo">
 <span>{{size .Size}} ({{.Size}} bytes)</span>{{if .Kind}} <span class="tag">{{.Kind}}</span>{{end}}{{if eq .State "text"}} <span>{{len .Lines}} lines</span>{{if eq .EOL "CRLF"}} <span class="tag" title="Lines end with carriage return + line feed">CRLF</span>{{else if eq .EOL "mixed"}} <span class="tag" title="Carriage returns are drawn as ␍">mixed line endings</span>{{end}}{{end}}
-<span class="filebuttons"><a class="button" href="{{historyURL $.Rev .Path}}">History</a>{{if eq .State "text" "empty" "link"}} <a class="button" href="{{rawURL $.Rev .Path}}">Raw</a>{{end}} <a class="button" href="{{downloadURL $.ID .Path}}" title="Exact bytes from commit {{$.Short}}">Download</a></span>
+<span class="filebuttons"><a class="button" href="{{historyURL $.Rev .Path}}">History</a>{{if eq .State "text" "empty" "link"}} <a class="button" href="{{rawURL $.Rev .Path}}">Raw</a>{{end}} <a class="button" href="{{downloadURL $.ID .Path}}" title="Exact bytes from commit {{$.Short}}">Download</a>{{if $.Write}} <a class="button" href="{{restoreURL $.ID .Path}}" title="Preview replacing the working file with this version">Restore…</a>{{end}}</span>
 <div class="hash">SHA-256 <code>{{.SHA256}}</code></div>
 </div>
 {{if eq .State "text"}}
@@ -373,6 +373,33 @@
 <div class="meta">{{visible .Commit.Author}} · {{.Commit.When}} · <code title="{{.Commit.ID}}">{{.Commit.Short}}</code></div></td></tr>
 {{end}}</tbody></table>
 {{else}}<p class="meta">No commit message contains “{{visible .Query}}”.</p>{{end}}
+{{end}}
+{{end}}
+{{template "bottom" .}}{{end}}
+
+{{define "restore"}}{{template "top" .}}
+{{with .Body}}
+<h1>{{if .Done}}Restored{{else}}Restore preview:{{end}} <code>{{visible .Label}}</code></h1>
+<p class="meta">Source: commit <a href="{{commitURL .Source.ID}}" title="{{.Source.ID}}"><code>{{.Source.Short}}</code></a> {{visible .Source.Subject}}</p>
+{{if .Problem}}<p class="notice">{{.Problem}}</p>{{end}}
+{{if .Done}}
+<section class="empty"><h2>{{len .Restored}} file{{if ne (len .Restored) 1}}s{{end}} restored and verified</h2><p>Each path below now matches commit <code>{{.Source.Short}}</code> exactly. No other working file was touched, and HEAD, branches and the staging index did not move.</p></section>
+<table class="list restoreplan"><tbody>
+{{range .Restored}}<tr><td><span class="st st-{{.Action}}">{{.Action}}</span> <a href="{{fileURL $.Body.Source.ID .Path}}">{{visible .Path}}</a></td><td class="num">{{if .Target}}{{size .TargetSize}}{{else}}removed{{end}}</td></tr>
+{{end}}</tbody></table>
+{{else}}
+<p>Nothing has been changed yet. Confirming makes the working files below match the source commit: uncommitted edits to them are discarded, tracked files the commit does not have are deleted, and missing ones are created. HEAD, branches and the staging index do not move, and untracked files are never overwritten.</p>
+<table class="list restoreplan"><thead><tr><th>Path</th><th>Working file now</th><th>After restore</th></tr></thead><tbody>
+{{range .Rows}}<tr><td><span class="st st-{{.Action}}">{{.Action}}</span> {{visible .Path}}{{if .Reason}}<div class="meta">{{.Reason}}</div>{{end}}</td>
+<td>{{if .Working}}{{size .Working.Size}} <code class="hash" title="SHA-256">{{.WorkingSHA}}</code>{{else}}<span class="meta">absent</span>{{end}}</td>
+<td>{{if .Target}}{{size .TargetSize}} <code class="hash" title="SHA-256">{{.TargetSHA}}</code>{{else}}<span class="meta">absent</span>{{end}}</td></tr>
+{{end}}</tbody></table>
+{{if .Blocked}}<p class="notice">This restore would be refused: see the blocked paths above. Nothing can be confirmed until they are resolved.</p>
+{{else if .Changed}}<form class="actions" method="post" action="/restore">{{template "token" $}}<input type="hidden" name="rev" value="{{.Source.ID}}"><input type="hidden" name="path" value="{{.Path}}"><input type="hidden" name="fingerprint" value="{{.Fingerprint}}">
+<button class="primary">Restore {{.Count}} file{{if ne .Count 1}}s{{end}}</button> <a class="button" href="{{if eq .Path "."}}{{treeURL .Source.ID ""}}{{else}}{{fileURL .Source.ID .Path}}{{end}}">Cancel</a></form>
+<h2>What will change</h2>
+{{template "difflist" .Diff}}
+{{else}}<section class="empty"><h2>Nothing to restore</h2><p>The working files already match this commit.</p></section>{{end}}
 {{end}}
 {{end}}
 {{template "bottom" .}}{{end}}

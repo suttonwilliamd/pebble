@@ -90,7 +90,7 @@ func handleWeb(params []string, cwd string, w io.Writer) error {
 		MaxHeaderBytes:    64 << 10,
 	}
 	if write {
-		fmt.Fprintf(w, "Pebble web: local write mode for %s\nOpen http://%s/\nLoopback only. Only issues can change (saved in .pebble/issues); files, history and branches are never changed. Press Ctrl+C to stop.\n", repo.RootPath(), hosts[0])
+		fmt.Fprintf(w, "Pebble web: local write mode for %s\nOpen http://%s/\nLoopback only. Only issues (saved in .pebble/issues) and restores you preview and confirm change anything; history and branches are never changed. Press Ctrl+C to stop.\n", repo.RootPath(), hosts[0])
 	} else {
 		fmt.Fprintf(w, "Pebble web: read-only view of %s\nOpen http://%s/\nLoopback only; nothing is written to the repository. Press Ctrl+C to stop.\n", repo.RootPath(), hosts[0])
 	}

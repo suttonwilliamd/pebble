@@ -132,6 +132,7 @@ func New(repo *repository.Repository, errs io.Writer, options ...Options) (*Serv
 		},
 		"commitPathURL": func(id, path string) string { return link("/commit", "rev", id, "path", path) },
 		"searchURL":     func(rev, q string) string { return link("/search", "rev", rev, "q", q) },
+		"restoreURL":    func(id, path string) string { return link("/restore", "rev", id, "path", path) },
 		"downloadURL": func(id, path string) string {
 			return link("/raw", "rev", id, "path", path, "download", "1")
 		},
@@ -205,7 +206,7 @@ func (s *Server) Handler(allowedHosts ...string) http.Handler {
 			h.Set("Allow", "GET, HEAD")
 			detail := "This viewer is read-only: only GET and HEAD are accepted."
 			if s.write {
-				detail = "Only GET and HEAD are accepted here. Issue forms are the only thing that can be submitted."
+				detail = "Only GET and HEAD are accepted here. Only issue and restore forms can be submitted."
 			}
 			s.fail(w, r, &httpError{http.StatusMethodNotAllowed, "Read-only", detail})
 			return
@@ -230,6 +231,8 @@ func (s *Server) Handler(allowedHosts ...string) http.Handler {
 			err = s.fileHistory(w, r)
 		case "/search":
 			err = s.search(w, r)
+		case "/restore":
+			err = s.restorePreview(w, r)
 		case "/commit":
 			err = s.commit(w, r)
 		case "/compare":
@@ -1153,26 +1156,7 @@ func (s *Server) diffTrees(ctx context.Context, before, after []storev2.TreeEntr
 		case !isText(ad) || !isText(bd):
 			d.State = "binary"
 		default:
-			al, bl := splitLines(ad), splitLines(bd)
-			script, minimal := editScript(al, bl)
-			d.OldEOL, d.NewEOL = lineEndings(al), lineEndings(bl)
-			for i := range script {
-				l := &script[i]
-				style := d.OldEOL
-				if l.Kind == '+' {
-					style = d.NewEOL
-					d.Added++
-				} else if l.Kind == '-' {
-					d.Removed++
-				}
-				if style == "CRLF" {
-					l.Text = strings.TrimSuffix(l.Text, "\r")
-				}
-			}
-			d.State, d.Fallback, d.Hunks = "text", !minimal, hunks(script)
-			for _, h := range d.Hunks {
-				lines += len(h.Lines)
-			}
+			lines += textDiff(&d, ad, bd)
 		}
 		body.Files = append(body.Files, d)
 	}
@@ -1181,6 +1165,32 @@ func (s *Server) diffTrees(ctx context.Context, before, after []storev2.TreeEntr
 		body.Problem = fmt.Sprintf("%q is the same on both sides, or absent from both.", only)
 	}
 	return nil
+}
+
+// textDiff fills d with the line diff of two texts and returns its line count.
+func textDiff(d *fileDiff, ad, bd []byte) int {
+	al, bl := splitLines(ad), splitLines(bd)
+	script, minimal := editScript(al, bl)
+	d.OldEOL, d.NewEOL = lineEndings(al), lineEndings(bl)
+	for i := range script {
+		l := &script[i]
+		style := d.OldEOL
+		if l.Kind == '+' {
+			style = d.NewEOL
+			d.Added++
+		} else if l.Kind == '-' {
+			d.Removed++
+		}
+		if style == "CRLF" {
+			l.Text = strings.TrimSuffix(l.Text, "\r")
+		}
+	}
+	d.State, d.Fallback, d.Hunks = "text", !minimal, hunks(script)
+	lines := 0
+	for _, h := range d.Hunks {
+		lines += len(h.Lines)
+	}
+	return lines
 }
 
 // moves pairs removed and added paths whose entries have identical bytes and

@@ -91,7 +91,7 @@ func issueRoute(path string) (number int, action string, ok bool) {
 }
 
 func isWriteRoute(path string) bool {
-	if path == "/issues/new" {
+	if path == "/issues/new" || path == "/restore" {
 		return true
 	}
 	_, action, ok := issueRoute(path)
@@ -291,6 +291,9 @@ func (s *Server) issueList(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) writeIssue(w http.ResponseWriter, r *http.Request) error {
 	form := r.PostForm
+	if r.URL.Path == "/restore" {
+		return s.restoreConfirm(w, r)
+	}
 	if r.URL.Path == "/issues/new" {
 		issue, err := s.issues.Create(form.Get("title"), form.Get("body"), s.author)
 		var invalid *issues.InvalidError

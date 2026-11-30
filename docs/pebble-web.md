@@ -5,8 +5,9 @@ Pebble's own object store through Pebble's read APIs. Git is not involved at
 runtime in any form: no Git repository, library, or subprocess.
 
 It is read-only by default. Local write mode (`--write`) adds numbered issues
-that can be filed, edited, closed, reopened and linked to commits. Nothing else
-is ever writable. See [native-hosting-roadmap.md](native-hosting-roadmap.md) for
+that can be filed, edited, closed, reopened and linked to commits, and restores
+of working files that you preview and then confirm. Nothing else is ever
+writable: history, branches and the staging index never change. See [native-hosting-roadmap.md](native-hosting-roadmap.md) for
 where this is going. It is a local tool, not a hosting service.
 
 ## Start it
@@ -96,14 +97,37 @@ issue (`1.json`, `2.json`, …). They are application data, separate from histor
 - Pebble does not yet back up, transfer or sync issues. Copy `.pebble/issues`
   separately if you need them backed up.
 
+## Restore with a preview (local write mode)
+
+In write mode, file pages have **Restore…** and directory pages have
+**Restore this directory…** (**Restore all files…** at the top). They open
+`/restore?rev=ID&path=PATH`, a preview of exactly what `pebble restore --source
+ID -- PATH` would do, computed by the same selection code:
+
+- **replace** — a tracked working file whose bytes differ (uncommitted edits
+  are discarded); **create** — missing; **delete** — tracked but absent from the
+  commit; **unchanged**; **blocked** — the restore would be refused, for example
+  because an untracked file with different bytes is in the way (untracked files
+  are never overwritten).
+- Each path shows the working file's size and SHA-256 now and after, and the
+  page shows the text diff (or, for binary files, sizes and hashes only).
+- The preview writes nothing, not even repository metadata.
+
+**Restore N files** confirms. The confirmation carries the commit's full ID and
+a fingerprint of every working file the preview observed; if anything changed
+since, nothing is restored and the updated preview is shown instead. After
+restoring, Pebble previews again and reports success only when every listed
+path matches the commit. HEAD, branches and the staging index do not move.
+
 ## Boundaries
 
 - **Read-only by default.** Only `GET` and `HEAD` are accepted. The viewer takes
   no writer guard, never touches the index or working tree, and never resumes
   recovery. Tests snapshot every byte, name, size and modification time under
   the repository before and after exercising every route and require no change.
-- **Writes are local, and only issues.** In `--write` mode the server accepts a
-  `POST` only to an issue form route, and only when all of these hold: the
+- **Writes are local, and only issues or confirmed restores.** In `--write` mode
+  the server accepts a `POST` only to an issue form route or `/restore`, and
+  only when all of these hold: the
   connection comes from loopback; there are no proxy or tunnel headers
   (`Forwarded`, `X-Forwarded-*`, `X-Real-IP`, `CF-Connecting-IP`,
   `True-Client-IP`, `Via`); `Host` is the listener's own address; `Origin` and
