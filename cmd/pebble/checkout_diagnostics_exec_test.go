@@ -75,7 +75,9 @@ func TestCheckoutFailureExplainsStepAndRecovers(t *testing.T) {
 	}
 	out := run(false, "checkout", "before")
 	release()
-	if !strings.Contains(out, "Error: checkout before: failed while ") || !strings.Contains(out, "dir/a.txt") {
+	// Windows reports the held file; POSIX permission preflight refuses the
+	// read-only directory before anything is touched. Either way the path is named.
+	if !strings.Contains(out, "Error: checkout before: failed while ") || !strings.Contains(out, "dir/a.txt") && !strings.Contains(out, "directory dir ") {
 		t.Fatalf("checkout error does not name the step and path:\n%s", out)
 	}
 	switch {
