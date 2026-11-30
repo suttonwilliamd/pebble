@@ -544,7 +544,10 @@ func (r *Repository) transactionMove(ctx context.Context, stage, source, target 
 	}
 	return r.boundary(ctx, stage+"-published", target)
 }
-func (r *Repository) resumeWorktree(ctx context.Context, plan *worktreeIntent) error {
+func (r *Repository) resumeWorktree(ctx context.Context, plan *worktreeIntent) (err error) {
+	var steps stepTracker
+	defer func() { err = steps.label(err) }()
+	steps.at("checking the recovery journal", "")
 	stage := r.journalPath()
 	if err := r.inspectTransaction(stage, plan); err != nil {
 		return err
@@ -555,6 +558,7 @@ func (r *Repository) resumeWorktree(ctx context.Context, plan *worktreeIntent) e
 		if file.Keep || file.Original == nil {
 			continue
 		}
+		steps.at("moving aside the current version of", file.Path)
 		original := filepath.Join(stage, retainedName(i))
 		if _, err := os.Lstat(original); os.IsNotExist(err) {
 			if err = check(); err != nil {
@@ -578,6 +582,7 @@ func (r *Repository) resumeWorktree(ctx context.Context, plan *worktreeIntent) e
 		if !dir.Remove {
 			continue
 		}
+		steps.at("moving aside the emptied directory", dir.Path)
 		slot := filepath.Join(stage, retainedDirectoryName(i))
 		if _, err := os.Lstat(slot); err == nil {
 			continue
@@ -606,6 +611,7 @@ func (r *Repository) resumeWorktree(ctx context.Context, plan *worktreeIntent) e
 		if !dir.Staged {
 			continue
 		}
+		steps.at("creating the directory", dir.Path)
 		source := filepath.Join(stage, directoryName(i))
 		if _, err := os.Lstat(source); os.IsNotExist(err) {
 			continue
@@ -630,6 +636,7 @@ func (r *Repository) resumeWorktree(ctx context.Context, plan *worktreeIntent) e
 		if file.Keep || file.Target == nil {
 			continue
 		}
+		steps.at("installing the new version of", file.Path)
 		source := filepath.Join(stage, stageName(i))
 		if _, err := os.Lstat(source); os.IsNotExist(err) {
 			continue
@@ -653,6 +660,7 @@ func (r *Repository) resumeWorktree(ctx context.Context, plan *worktreeIntent) e
 	if err := r.inspectTransaction(stage, plan); err != nil {
 		return err
 	}
+	steps.at("flushing the changed files to disk", "")
 	if err := r.boundary(ctx, "namespace-sync", stage); err != nil {
 		return err
 	}
@@ -662,6 +670,7 @@ func (r *Repository) resumeWorktree(ctx context.Context, plan *worktreeIntent) e
 	if err := r.inspectTransaction(stage, plan); err != nil {
 		return err
 	}
+	steps.at("updating HEAD to", plan.AfterHead)
 	if err := r.boundary(ctx, "head", plan.AfterHead); err != nil {
 		return err
 	}
@@ -685,6 +694,7 @@ func (r *Repository) resumeWorktree(ctx context.Context, plan *worktreeIntent) e
 	if err = r.inspectTransaction(stage, plan); err != nil {
 		return err
 	}
+	steps.at(stepRetireJournal, "")
 	completed, err := os.MkdirTemp(filepath.Dir(stage), "worktree-completed-")
 	if err != nil {
 		return err

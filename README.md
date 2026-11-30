@@ -329,6 +329,13 @@ support. Review `pebble status` for secrets before committing.
 - Do not edit files concurrently with commit/checkout/restore/recovery. Locks
   serialize cooperating Pebble processes, not editors. Metadata is locally trusted;
   do not open a malicious `.pebble` directory or mix old/new Pebble writers.
+- A failed checkout or restore names the step and path that failed and the
+  state it left, for example `checkout before: failed while moving aside the
+  current version of dir/a.txt: <system error>; it stopped part-way and kept its
+  recovery journal; run pebble recover to finish or roll it back`. "No working
+  files were changed" means the failure happened before the recovery journal was
+  written; "the change itself completed" means only removing the finished
+  journal failed.
 - After interruption, back up the entire directory, run `pebble fsck`, then
   `pebble recover`. Reopening is read-only. An unchanged valid transaction rolls
   forward; later public edits instead trigger automatic safe abort/reconciliation.

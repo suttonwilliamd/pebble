@@ -17,7 +17,10 @@ type restoreSelection struct {
 // RestoreFromContext explicitly discards edits only to selected HEAD/index
 // tracked paths. Source-only paths are installed without clobbering untracked
 // data. A literal file/subtree (or .) is selected; HEAD and index never move.
-func (r *Repository) RestoreFromContext(ctx context.Context, revision, name string) (err error) {
+func (r *Repository) RestoreFromContext(ctx context.Context, revision, name string) error {
+	return r.explain("restore "+name, r.restoreFrom(ctx, revision, name))
+}
+func (r *Repository) restoreFrom(ctx context.Context, revision, name string) (err error) {
 	if name != "." {
 		if err = validPath(name); err != nil {
 			return err

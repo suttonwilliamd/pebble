@@ -99,7 +99,10 @@ func (r *Repository) matches(e storev2.TreeEntry) (bool, error) {
 // Restore explicitly discards edits to one tracked file. After interruption,
 // Recover finishes that same intent, but refuses any subsequent external edit.
 func (r *Repository) Restore(name string) error { return r.RestoreContext(context.Background(), name) }
-func (r *Repository) RestoreContext(ctx context.Context, name string) (err error) {
+func (r *Repository) RestoreContext(ctx context.Context, name string) error {
+	return r.explain("restore "+name, r.restore(ctx, name))
+}
+func (r *Repository) restore(ctx context.Context, name string) (err error) {
 	unlock, err := r.lock()
 	if err != nil {
 		return err
@@ -129,7 +132,10 @@ func (r *Repository) RestoreContext(ctx context.Context, name string) (err error
 func (r *Repository) Checkout(name string) error {
 	return r.CheckoutContext(context.Background(), name)
 }
-func (r *Repository) CheckoutContext(ctx context.Context, name string) (err error) {
+func (r *Repository) CheckoutContext(ctx context.Context, name string) error {
+	return r.explain("checkout "+name, r.checkout(ctx, name))
+}
+func (r *Repository) checkout(ctx context.Context, name string) (err error) {
 	if !storev2.ValidBranch(name) {
 		return fmt.Errorf("invalid branch name %q", name)
 	}
@@ -157,11 +163,11 @@ func (r *Repository) CheckoutContext(ctx context.Context, name string) (err erro
 	}
 	files, err := r.scan(old)
 	if err != nil {
-		return err
+		return &StepError{Step: "checking the working tree for uncommitted changes", Err: err}
 	}
 	changes, err := r.changes(old, files)
 	if err != nil {
-		return err
+		return &StepError{Step: "checking the working tree for uncommitted changes", Err: err}
 	}
 	for _, c := range changes {
 		if c.Code != "A" {
@@ -175,6 +181,9 @@ func (r *Repository) CheckoutContext(ctx context.Context, name string) (err erro
 }
 
 func (r *Repository) prepareWorktree(ctx context.Context, kind, name, beforeHead, afterHead string, beforeID, afterID storev2.ID, old, target []storev2.TreeEntry, selection ...restoreSelection) (err error) {
+	var steps stepTracker
+	defer func() { err = steps.label(err) }()
+	steps.at("preparing the "+kind, "")
 	for _, entry := range target {
 		if entry.Executable && !measuresExecutable {
 			return fmt.Errorf("host cannot materialize executable identity: %s; history preserved", entry.Path)
@@ -213,10 +222,12 @@ func (r *Repository) prepareWorktree(ctx context.Context, kind, name, beforeHead
 	for _, path := range sorted {
 		plan.Files = append(plan.Files, journalFile{Path: path})
 	}
+	steps.at("planning directory changes", "")
 	if err = r.prepareDirectories(dir, &plan, target); err != nil {
 		return err
 	}
 	for i, path := range sorted {
+		steps.at("checking the current version of", path)
 		if err = r.boundary(ctx, "prepare-file", path); err != nil {
 			return err
 		}
@@ -250,6 +261,7 @@ func (r *Repository) prepareWorktree(ctx context.Context, kind, name, beforeHead
 			if file.Keep {
 				file.Target = original
 			} else {
+				steps.at("staging the new version of", path)
 				temporary, err := r.stageFileContext(ctx, dir, entry)
 				if err != nil {
 					return err
@@ -271,6 +283,7 @@ func (r *Repository) prepareWorktree(ctx context.Context, kind, name, beforeHead
 			}
 		}
 		if original != nil && !file.Keep {
+			steps.at("saving a copy of the current version of", path)
 			backup, err := r.copyImage(ctx, path, dir, original)
 			if err != nil {
 				return err
@@ -285,6 +298,7 @@ func (r *Repository) prepareWorktree(ctx context.Context, kind, name, beforeHead
 		}
 		plan.Files[i] = file
 	}
+	steps.at("checking that the working tree can be changed", "")
 	if err = r.validateIntent(&plan); err != nil {
 		return err
 	}
@@ -297,6 +311,7 @@ func (r *Repository) prepareWorktree(ctx context.Context, kind, name, beforeHead
 	if err = r.inspectTransaction(dir, &plan); err != nil {
 		return err
 	}
+	steps.at("writing the recovery journal", "")
 	if err = writeIntent(dir, &plan); err != nil {
 		return err
 	}
