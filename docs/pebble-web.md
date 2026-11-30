@@ -32,7 +32,9 @@ matter what the request carries.
 |------|---------|-------|
 | Files | `/` or `/tree?rev=R&path=DIR` | Directory listing at a revision, latest commit, README as plain text |
 | File | `/file?rev=R&path=FILE` | Text with line anchors (`#L42`), size, SHA-256; binary and oversized files as metadata |
-| Raw | `/raw?rev=R&path=FILE` | Exact stored bytes, as plain text or a download |
+| Raw | `/raw?rev=R&path=FILE` | Exact stored bytes, as inline plain text (text files) or a download |
+| Download | `/raw?rev=ID&path=FILE&download=1` | Always a download of the exact stored bytes, text or binary, with an `X-Pebble-SHA256` header; the file page links it pinned to the full commit ID |
+| File history | `/history?rev=R&path=FILE` | Commits from R that added, changed, retyped or deleted the file, each with its diff, the file at that commit, and its download |
 | History | `/log?rev=R` | Commits from a revision, newest first; pick a base and head to compare |
 | Revision | `/commit?rev=R` | Commit metadata, issues that link it, and its changes from the first parent |
 | Compare | `/compare?base=A&head=B` | Direct tree-to-tree comparison of two explicitly chosen revisions |

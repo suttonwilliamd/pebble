@@ -83,7 +83,7 @@
 {{with .Body}}
 <div class="fileinfo">
 <span>{{size .Size}} ({{.Size}} bytes)</span>{{if .Kind}} <span class="tag">{{.Kind}}</span>{{end}}{{if eq .State "text"}} <span>{{len .Lines}} lines</span>{{if eq .EOL "CRLF"}} <span class="tag" title="Lines end with carriage return + line feed">CRLF</span>{{else if eq .EOL "mixed"}} <span class="tag" title="Carriage returns are drawn as ␍">mixed line endings</span>{{end}}{{end}}
-<a class="button" href="{{rawURL $.Rev .Path}}">{{if eq .State "binary" "large"}}Download{{else}}Raw{{end}}</a>
+<span class="filebuttons"><a class="button" href="{{historyURL $.Rev .Path}}">History</a>{{if eq .State "text" "empty" "link"}} <a class="button" href="{{rawURL $.Rev .Path}}">Raw</a>{{end}} <a class="button" href="{{downloadURL $.ID .Path}}" title="Exact bytes from commit {{$.Short}}">Download</a></span>
 <div class="hash">SHA-256 <code>{{.SHA256}}</code></div>
 </div>
 {{if eq .State "text"}}
@@ -324,5 +324,25 @@
 <textarea id="body" name="body" rows="12">{{.Body}}</textarea>
 <div class="actions"><button class="primary">{{if .Number}}Save changes{{else}}File issue{{end}}</button> <a class="button" href="{{if .Number}}{{issueURL .Number}}{{else}}/issues{{end}}">Cancel</a></div>
 </form>
+{{end}}
+{{template "bottom" .}}{{end}}
+
+{{define "filehistory"}}{{template "top" .}}
+{{template "revbar" .}}
+{{template "crumbs" .}}
+{{with .Body}}
+<h1>History of <code>{{visible .Path}}</code> <span class="count">{{.Total}} change{{if ne .Total 1}}s{{end}}</span></h1>
+<table class="list filehistory">
+<tbody>
+{{range .Changes}}<tr><td><span class="st st-{{if eq .Kind "type changed"}}modified{{else}}{{.Kind}}{{end}}">{{.Kind}}</span> {{template "commitline" .Commit}}</td>
+<td class="num">{{if .Present}}{{size .Size}}{{if ne .Type "regular file"}} <span class="tag">{{.Type}}</span>{{end}}{{else}}<span class="meta">deleted</span>{{end}}
+<div class="meta"><a href="{{commitPathURL .Commit.ID $.Body.Path}}">diff</a>{{if .Present}} · <a href="{{fileURL .Commit.ID $.Body.Path}}">view</a> · <a href="{{downloadURL .Commit.ID $.Body.Path}}">download</a>{{end}}</div></td></tr>
+{{end}}</tbody>
+</table>
+<div class="actions">
+{{if .Prev}}<a class="button" href="{{historyPageURL $.Rev .Path .Prev}}">← Newer</a>{{end}}
+{{if .Next}}<a class="button" href="{{historyPageURL $.Rev .Path .Next}}">Older →</a>{{end}}
+{{if or .Prev .Next}}<span class="meta">page {{.Page}}</span>{{end}}
+</div>
 {{end}}
 {{template "bottom" .}}{{end}}

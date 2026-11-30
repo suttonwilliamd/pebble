@@ -126,6 +126,14 @@ func New(repo *repository.Repository, errs io.Writer, options ...Options) (*Serv
 		"fileURL":    func(rev, path string) string { return link("/file", "rev", rev, "path", path) },
 		"rawURL":     func(rev, path string) string { return link("/raw", "rev", rev, "path", path) },
 		"logURL":     func(rev string) string { return link("/log", "rev", rev) },
+		"historyURL": func(rev, path string) string { return link("/history", "rev", rev, "path", path) },
+		"historyPageURL": func(rev, path string, page int) string {
+			return link("/history", "rev", rev, "path", path, "page", strconv.Itoa(page))
+		},
+		"commitPathURL": func(id, path string) string { return link("/commit", "rev", id, "path", path) },
+		"downloadURL": func(id, path string) string {
+			return link("/raw", "rev", id, "path", path, "download", "1")
+		},
 		"logPageURL": func(rev string, page int) string { return link("/log", "rev", rev, "page", strconv.Itoa(page)) },
 		"commitURL":  func(rev string) string { return link("/commit", "rev", rev) },
 		"compareURL": func(base, head, path string) string {
@@ -217,6 +225,8 @@ func (s *Server) Handler(allowedHosts ...string) http.Handler {
 			err = s.raw(w, r)
 		case "/log":
 			err = s.log(w, r)
+		case "/history":
+			err = s.fileHistory(w, r)
 		case "/commit":
 			err = s.commit(w, r)
 		case "/compare":
@@ -841,15 +851,25 @@ func (s *Server) raw(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	data, size, _, err := s.read(r.Context(), e, s.bufferedRaw)
+	download := false
+	switch r.URL.Query().Get("download") {
+	case "":
+	case "1":
+		download = true
+	default:
+		return badRequest("download must be 1 when given.")
+	}
+	data, size, sum, err := s.read(r.Context(), e, s.bufferedRaw)
 	if err != nil {
 		return err
 	}
 	h := w.Header()
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	h.Set("Content-Length", strconv.FormatUint(size, 10))
+	// The stored whole-file checksum; the body is verified against it.
+	h.Set("X-Pebble-SHA256", fmt.Sprintf("%x", sum))
 	name := e.Path[strings.LastIndexByte(e.Path, '/')+1:]
-	if data != nil && isText(data) {
+	if data != nil && isText(data) && !download {
 		h.Set("Content-Type", "text/plain; charset=utf-8")
 		h.Set("Content-Disposition", "inline; filename*=UTF-8''"+url.PathEscape(name))
 	} else {
