@@ -416,6 +416,7 @@ go test ./...
 go vet ./...
 go test ./internal/rock -run '^$' -fuzz FuzzStreamRoundTrip -fuzztime 20s
 go run ./cmd/pebble-measure   # snapshot/checkout time and I/O, verified exact (docs/measurements.md)
+go run ./cmd/pebble-bench     # storage and commit time vs Git and Git LFS (docs/benchmarks.md)
 ```
 
 See [disposable fixtures and measured shipped-behavior baselines](docs/testing-fixtures.md)
