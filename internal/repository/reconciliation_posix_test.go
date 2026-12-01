@@ -165,6 +165,11 @@ func TestFilesystemAutomaticRecoveryAfterRenameTypes(t *testing.T) {
 				} else {
 					write(t, r.root, name, []byte("owned target bytes"))
 				}
+				if point == "repair-restore-renamed" {
+					// The checkout owns the guard only when it changes between
+					// commits; it sorts after dir/tracked, which is retained first.
+					write(t, r.root, "guard", []byte("target guarded leaf"))
+				}
 				committed(t, r, "after")
 				if err = r.CreateBranch("after"); err != nil {
 					t.Fatal(err)
