@@ -53,7 +53,8 @@ operating system:
 - **Linux**: `/proc/self/io` — `read_bytes`/`write_bytes` (bytes that reached
   or came from the storage layer) and the read/write system-call counts.
 - **macOS and others**: `getrusage` block input/output operations; no byte
-  counts.
+  counts, and writes still held in the file cache are not counted, so small
+  phases can show zero.
 
 So compare numbers from the same platform only. Elapsed time is wall-clock and
 includes `fsync`; other activity on the machine (antivirus, indexing, other

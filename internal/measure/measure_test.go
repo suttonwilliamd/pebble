@@ -2,6 +2,7 @@ package measure
 
 import (
 	"context"
+	"runtime"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,8 +41,10 @@ func TestRunMeasuresEveryPhaseAndCleansUp(t *testing.T) {
 			t.Fatalf("sample %d: %+v", i, s)
 		}
 	}
-	// Every phase that writes a repository must observe some I/O.
-	if samples[0].IO.WriteOps == 0 && samples[0].IO.WriteBytes == 0 {
+	// Windows and Linux attribute the snapshot's writes to this process.
+	// getrusage block counts (macOS) can stay zero while writes sit in the
+	// cache, so there only the source is checked.
+	if (runtime.GOOS == "windows" || runtime.GOOS == "linux") && samples[0].IO.WriteOps == 0 && samples[0].IO.WriteBytes == 0 {
 		t.Fatalf("first snapshot recorded no writes: %+v", samples[0].IO)
 	}
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
