@@ -2,9 +2,9 @@ package measure
 
 import (
 	"context"
-	"runtime"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
