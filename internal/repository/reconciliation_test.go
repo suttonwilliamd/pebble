@@ -201,7 +201,7 @@ func TestAutomaticRecoveryConsumedRestorationBarriers(t *testing.T) {
 			default:
 				write(t, r.root, "node", original)
 			}
-			write(t, r.root, "anchor", []byte("original anchor"))
+			write(t, r.root, "outer-anchor", []byte("original anchor"))
 			beforeID := committed(t, r, "original restoration types")
 			if err = r.CreateBranch("before"); err != nil {
 				t.Fatal(err)
@@ -210,6 +210,9 @@ func TestAutomaticRecoveryConsumedRestorationBarriers(t *testing.T) {
 				t.Fatal(err)
 			}
 			write(t, r.root, "node", []byte("requested target version"))
+			// The checkout owns the anchor only when it changes between commits; its
+			// name sorts after "node" so the interruption still lands on "node".
+			write(t, r.root, "outer-anchor", []byte("target anchor"))
 			committed(t, r, "target restoration types")
 			if err = r.CreateBranch("after"); err != nil {
 				t.Fatal(err)
@@ -227,7 +230,7 @@ func TestAutomaticRecoveryConsumedRestorationBarriers(t *testing.T) {
 				retain = "retain-directory-published"
 			}
 			interruptWorktree(t, r.root, "PEBBLE_TEST_WORKTREE_BRANCH=after", "PEBBLE_TEST_WORKTREE_STAGE="+retain)
-			write(t, r.root, "anchor", []byte("external anchor forces automatic abort"))
+			write(t, r.root, "outer-anchor", []byte("external anchor forces automatic abort"))
 			// Real child exit consumes the source but skips the native post-rename
 			// durability work on both POSIX and Windows.
 			interruptWorktree(t, r.root, "PEBBLE_TEST_WORKTREE_RECOVER=1", "PEBBLE_TEST_WORKTREE_STAGE=repair-restore-renamed")

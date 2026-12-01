@@ -163,7 +163,7 @@ func (r *Repository) readIntent() (*worktreeIntent, error) {
 		return nil, err
 	}
 	sum := sha256.Sum256(envelope.Intent)
-	if envelope.Version < 1 || envelope.Version > 4 || envelope.SHA256 != hex.EncodeToString(sum[:]) {
+	if envelope.Version < 1 || envelope.Version > checkoutJournalVersion || envelope.SHA256 != hex.EncodeToString(sum[:]) {
 		return nil, fmt.Errorf("unsupported or corrupt worktree journal")
 	}
 	var plan worktreeIntent
@@ -212,6 +212,9 @@ func (r *Repository) validateIntent(plan *worktreeIntent) error {
 	if plan.Kind != "checkout" && plan.Kind != "restore" {
 		return fmt.Errorf("unsupported journal operation")
 	}
+	if plan.version == checkoutJournalVersion && (plan.Kind != "checkout" || plan.RestoreSource != nil || plan.RestoreIndex != nil) {
+		return fmt.Errorf("unsupported changed-path checkout journal")
+	}
 	for _, ref := range []string{plan.BeforeHead, plan.AfterHead} {
 		if !strings.HasPrefix(ref, "heads/") || !storev2.ValidBranch(strings.TrimPrefix(ref, "heads/")) {
 			return fmt.Errorf("invalid journal HEAD")
@@ -248,6 +251,9 @@ func (r *Repository) validateIntent(plan *worktreeIntent) error {
 		}
 	} else if plan.RestorePath != "" {
 		return fmt.Errorf("unexpected restore path")
+	} else if plan.version == checkoutJournalVersion {
+		// Exactly the paths whose entries differ between the two commits.
+		before, after, _ = changedEntries(before, after)
 	}
 	old, target := map[string]storev2.TreeEntry{}, map[string]storev2.TreeEntry{}
 	names := map[string]bool{}
@@ -284,8 +290,14 @@ func (r *Repository) validateIntent(plan *worktreeIntent) error {
 			return fmt.Errorf("missing or inconsistent journal preimage: %s", file.Path)
 		}
 		if entry, ok := old[file.Path]; ok && plan.Kind == "checkout" {
-			if err = imageMatchesEntry(r.store, file.Original, entry); err != nil {
-				return err
+			// A changed-path checkout may find a file it deletes already
+			// deleted: no original and no target, so nothing moves.
+			_, replaced := target[file.Path]
+			alreadyGone := plan.version == checkoutJournalVersion && file.Original == nil && !replaced
+			if !alreadyGone {
+				if err = imageMatchesEntry(r.store, file.Original, entry); err != nil {
+					return err
+				}
 			}
 		} else if (plan.Kind == "checkout" || plan.version == 4) && !ok && file.Original != nil && !file.Keep {
 			return fmt.Errorf("journal overwrites untracked path")

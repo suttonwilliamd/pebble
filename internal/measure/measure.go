@@ -227,7 +227,7 @@ func Verify(root string, repo *repository.Repository, want []testfixture.File) e
 			return err
 		}
 		if d.IsDir() {
-			if d.Name() == ".pebble" {
+			if d.Name() == ".pebble" || d.Name() == ".git" {
 				return filepath.SkipDir
 			}
 			return nil
@@ -264,23 +264,25 @@ func Verify(root string, repo *repository.Repository, want []testfixture.File) e
 			problems = append(problems, "missing file "+name)
 		}
 	}
-	entries, err := repo.TreeEntries()
-	if err != nil {
-		return err
-	}
-	tracked := map[string]bool{}
-	for _, e := range entries {
-		tracked[e.Path] = true
-		if _, ok := expected[e.Path]; !ok {
-			problems = append(problems, "unexpected tracked path "+e.Path)
+	if repo != nil { // nil for Git comparison runs: working tree only
+		entries, err := repo.TreeEntries()
+		if err != nil {
+			return err
 		}
-		if e.Executable || e.Symlink || e.DirectoryLink {
-			problems = append(problems, "unexpected tracked type: "+e.Path)
+		tracked := map[string]bool{}
+		for _, e := range entries {
+			tracked[e.Path] = true
+			if _, ok := expected[e.Path]; !ok {
+				problems = append(problems, "unexpected tracked path "+e.Path)
+			}
+			if e.Executable || e.Symlink || e.DirectoryLink {
+				problems = append(problems, "unexpected tracked type: "+e.Path)
+			}
 		}
-	}
-	for name := range expected {
-		if !tracked[name] {
-			problems = append(problems, "untracked expected path "+name)
+		for name := range expected {
+			if !tracked[name] {
+				problems = append(problems, "untracked expected path "+name)
+			}
 		}
 	}
 	if len(problems) > 0 {

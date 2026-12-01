@@ -44,7 +44,7 @@ Usage:
   pebble diff [--staged] [rev [rev]] [-- path...] Inspect revision/index/worktree
   pebble check-ignore [-v] <path>... Explain ignore rules (tracked paths stay tracked)
   pebble branch [name]            List branches or create one at HEAD
-  pebble checkout <branch>        Restore a branch (refuses tracked changes)
+  pebble checkout <branch>        Switch branch; keeps unrelated edits, refuses to overwrite unsaved work
   pebble restore [--source rev] [--] <path> Discard selected working edits only
   pebble recover                  Resume an interrupted checkout or restore
   pebble enable-filesystem        Explicitly enable literal-link tree entries

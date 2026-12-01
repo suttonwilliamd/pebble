@@ -3,6 +3,7 @@ package measure
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -125,5 +126,23 @@ func TestVerifyRejectsAnyInexactCheckout(t *testing.T) {
 				t.Fatalf("accepted an inexact checkout: %v", err)
 			}
 		})
+	}
+}
+
+func TestRunGitMeasuresTheSameWorkflow(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	samples, err := RunGit(context.Background(), workload(t, "tiny"), 1, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(samples) != len(Phases) {
+		t.Fatalf("samples: %+v", samples)
+	}
+	for i, s := range samples {
+		if s.Phase != Phases[i] || s.Elapsed <= 0 || s.IO.Source != gitSource {
+			t.Fatalf("sample %d: %+v", i, s)
+		}
 	}
 }

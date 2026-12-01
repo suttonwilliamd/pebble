@@ -161,18 +161,12 @@ func (r *Repository) checkout(ctx context.Context, name string) (err error) {
 	if err != nil {
 		return err
 	}
-	files, err := r.scan(old)
-	if err != nil {
-		return &StepError{Step: "checking the working tree for uncommitted changes", Err: err}
-	}
-	changes, err := r.changes(old, files)
-	if err != nil {
-		return &StepError{Step: "checking the working tree for uncommitted changes", Err: err}
-	}
-	for _, c := range changes {
-		if c.Code != "A" {
-			return fmt.Errorf("checkout refused: uncommitted change to %s", c.Path)
-		}
+	// Only paths whose committed entries differ are examined, journaled and
+	// changed. Edits to every other file are left as they are and remain
+	// visible through status.
+	old, target, paths := changedEntries(old, target)
+	if err = r.checkoutConflicts(name, old, target, paths); err != nil {
+		return err
 	}
 	if err = r.cleanIndexForCheckout(); err != nil {
 		return err
@@ -199,6 +193,9 @@ func (r *Repository) prepareWorktree(ctx context.Context, kind, name, beforeHead
 		return err
 	}
 	plan := worktreeIntent{Kind: kind, RestorePath: name, BeforeHead: beforeHead, AfterHead: afterHead, BeforeID: beforeID, AfterID: afterID, RecoveryID: filepath.Base(dir), version: 3}
+	if kind == "checkout" {
+		plan.version = checkoutJournalVersion
+	}
 	if len(selection) != 0 {
 		plan.version = 4
 		plan.RestoreSource = &selection[0].Source
@@ -237,7 +234,9 @@ func (r *Repository) prepareWorktree(ctx context.Context, kind, name, beforeHead
 			return err
 		}
 		file := journalFile{Path: path, Original: original}
-		if entry, tracked := before[path]; tracked && kind == "checkout" {
+		// A tracked file already deleted here needs no check: the conflict
+		// check refused if the checkout would recreate it.
+		if entry, tracked := before[path]; tracked && kind == "checkout" && original != nil {
 			ok, err := r.matches(entry)
 			if err != nil {
 				return err

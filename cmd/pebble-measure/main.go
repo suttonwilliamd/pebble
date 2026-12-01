@@ -47,6 +47,7 @@ func run(args []string, w io.Writer) error {
 	dir := flags.String("dir", "", "directory for the disposable repositories (default: system temporary directory)")
 	jsonOut := flags.String("json", "", "also write every sample to this JSON file")
 	label := flags.String("label", "", "free-text label recorded with the results, e.g. a commit")
+	tool := flags.String("tool", "pebble", "pebble, or git to run the same workflow with Git for comparison")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -71,7 +72,16 @@ func run(args []string, w io.Writer) error {
 	rep := report{Started: time.Now().UTC(), GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, CPUs: runtime.NumCPU(), Go: runtime.Version(), Label: *label, Runs: *runs}
 	for _, wl := range selected {
 		fmt.Fprintf(w, "measuring %s (%d run%s): %s\n", wl.Name, *runs, map[bool]string{true: "", false: "s"}[*runs == 1], wl.Description)
-		samples, err := measure.Run(ctx, wl, *runs, *dir)
+		var samples []measure.Sample
+		var err error
+		switch *tool {
+		case "pebble":
+			samples, err = measure.Run(ctx, wl, *runs, *dir)
+		case "git":
+			samples, err = measure.RunGit(ctx, wl, *runs, *dir)
+		default:
+			return fmt.Errorf("unknown -tool %q", *tool)
+		}
 		rep.Samples = append(rep.Samples, samples...)
 		if err != nil {
 			return err

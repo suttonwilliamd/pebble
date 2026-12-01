@@ -111,6 +111,9 @@ func TestAutomaticRecoveryDirectoryTransition(t *testing.T) {
 				t.Fatal(err)
 			}
 			write(t, r.root, "node", []byte("requested regular replacement"))
+			// The anchor changes too, so the checkout owns it and an external
+			// edit to it forces an automatic abort.
+			write(t, r.root, "anchor", []byte("target anchor"))
 			committed(t, r, "regular target")
 			if err = r.CreateBranch("after"); err != nil {
 				t.Fatal(err)
@@ -192,20 +195,34 @@ func TestAutomaticRecoveryUntouchedDeletion(t *testing.T) {
 	if err = os.Remove(filepath.Join(r.root, "untouched")); err != nil {
 		t.Fatal(err)
 	}
-	public := publicSnapshot(t, r.root)
-	receipt := automaticAbort(t, r, "heads/before")
-	assertReconciledPublic(t, r, public, receipt)
+	// "untouched" is the same in both commits, so the checkout does not own it:
+	// recovery finishes the checkout and keeps the local deletion visible.
+	r, err = Open(r.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = r.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	for i := 0; i < 2; i++ {
-		r, err = Open(r.root)
-		if err != nil {
+		if got, err := os.ReadFile(filepath.Join(r.root, "node")); err != nil || string(got) != "target changed leaf" {
+			t.Fatalf("checkout not completed: %q %v", got, err)
+		}
+		if _, err := os.Lstat(filepath.Join(r.root, "untouched")); !os.IsNotExist(err) {
+			t.Fatalf("recovery resurrected a file the checkout does not own: %v", err)
+		}
+		changes, err := r.Status()
+		if err != nil || len(changes) != 1 || changes[0].Path != "untouched" {
+			t.Fatalf("local deletion not visible in status: %+v %v", changes, err)
+		}
+		if got, err := r.CurrentID(); err != nil || got == beforeID {
+			t.Fatalf("checkout did not advance HEAD: %s %v", got, err)
+		}
+		if r, err = Open(r.root); err != nil {
 			t.Fatal(err)
 		}
 		if err = r.Recover(context.Background()); err != nil {
 			t.Fatal(err)
-		}
-		assertPublicSnapshot(t, r.root, public)
-		if got, err := r.CurrentID(); err != nil || got != beforeID {
-			t.Fatalf("external deletion rewrote pinned history: %s %v", got, err)
 		}
 	}
 }

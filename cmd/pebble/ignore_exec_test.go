@@ -192,7 +192,13 @@ func TestIgnoreCLI(t *testing.T) {
 				t.Errorf("excluded %s exposed: %s", bad, status)
 			}
 		}
-		invoke(bin, root, false, "checkout", "before")
+		// "before" is the same commit, so checkout changes no path and keeps the
+		// edits to tracked files under ignore rules.
+		invoke(bin, root, true, "checkout", "before")
+		if after := invoke(bin, root, true, "status"); strings.Replace(after, "On branch before", "On branch main", 1) != status {
+			t.Fatalf("checkout changed unrelated edits:\n%s\nwant\n%s", after, status)
+		}
+		invoke(bin, root, true, "checkout", "main")
 		invoke(bin, root, true, "restore", "hidden/deep/tracked.log")
 		invoke(bin, root, true, "restore", "hidden/deep/deleted.log")
 		put("hidden/deep/tracked.log", "committed under ignore")

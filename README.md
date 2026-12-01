@@ -12,8 +12,11 @@ and independent backups while dogfooding.
 - Path-selective immutable staging, explicit tracked `commit --all`, two-column
   staged/unstaged status, config-backed author/committer identity, full log.
 - Branch creation/listing (including `feature/name`) and file-restoring checkout.
-- Checkout refuses dirty tracked files, untracked/ignored file collisions, unsafe
-  paths and corrupt target objects before changing files.
+- Checkout changes only the paths that differ between the two commits. It
+  refuses before changing anything, naming every path, if one of those has
+  unsaved edits or an untracked file or directory in the way; edits to other
+  files are kept and stay visible in `pebble status`. Unsafe paths and corrupt
+  target objects are also refused first.
 - Revision-addressed `diff`, `show`, `log`, and explicit worktree-only restore
   from HEAD or an arbitrary commit, without moving branches or restaging.
 - Durable checkout/restore journals and explicit `pebble recover`, including
