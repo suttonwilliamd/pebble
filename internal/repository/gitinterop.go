@@ -3,6 +3,7 @@ package repository
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -51,7 +52,7 @@ type gitImport struct {
 	commits map[gitobj.Hash]storev2.ID
 	blobs   map[gitobj.Hash]storev2.ID
 	trees   map[gitobj.Hash][]storev2.TreeEntry // flat, relative to that tree
-	probed  map[gitobj.Hash]bool
+	probed  map[[32]byte]bool                   // path sets already checked on this filesystem
 	result  *GitImportResult
 	links   bool
 }
@@ -138,7 +139,7 @@ func ImportGit(ctx context.Context, source, destination string) (out *GitImportR
 	if err = repo.store.EnableStaging(ctx); err != nil {
 		return nil, err
 	}
-	m := &gitImport{git: g, repo: repo, commits: map[gitobj.Hash]storev2.ID{}, blobs: map[gitobj.Hash]storev2.ID{}, trees: map[gitobj.Hash][]storev2.TreeEntry{}, probed: map[gitobj.Hash]bool{}, result: result}
+	m := &gitImport{git: g, repo: repo, commits: map[gitobj.Hash]storev2.ID{}, blobs: map[gitobj.Hash]storev2.ID{}, trees: map[gitobj.Hash][]storev2.TreeEntry{}, probed: map[[32]byte]bool{}, result: result}
 	names := make([]string, 0, len(branches))
 	for name := range branches {
 		names = append(names, name)
@@ -458,7 +459,16 @@ func (m *gitImport) tree(ctx context.Context, h gitobj.Hash) (storev2.ID, error)
 	if err = validateEntries(entries); err != nil {
 		return storev2.ID{}, err
 	}
-	if !m.probed[h] {
+	// The host check depends only on which paths exist together, which changes
+	// far less often than the trees themselves.
+	names := sha256.New()
+	for _, e := range entries {
+		names.Write([]byte(e.Path))
+		names.Write([]byte{0})
+	}
+	var key [32]byte
+	copy(key[:], names.Sum(nil))
+	if !m.probed[key] {
 		probe, err := os.MkdirTemp(filepath.Dir(m.repo.root), "probe-")
 		if err != nil {
 			return storev2.ID{}, err
@@ -467,7 +477,7 @@ func (m *gitImport) tree(ctx context.Context, h gitobj.Hash) (storev2.ID, error)
 		if err != nil {
 			return storev2.ID{}, err
 		}
-		m.probed[h] = true
+		m.probed[key] = true
 	}
 	return m.repo.store.CreateTree(ctx, entries)
 }
