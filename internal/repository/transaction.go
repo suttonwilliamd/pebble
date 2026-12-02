@@ -290,11 +290,10 @@ func (r *Repository) validateIntent(plan *worktreeIntent) error {
 			return fmt.Errorf("missing or inconsistent journal preimage: %s", file.Path)
 		}
 		if entry, ok := old[file.Path]; ok && plan.Kind == "checkout" {
-			// A changed-path checkout may find a file it deletes already
-			// deleted: no original and no target, so nothing moves.
-			_, replaced := target[file.Path]
-			alreadyGone := plan.version == checkoutJournalVersion && file.Original == nil && !replaced
-			if !alreadyGone {
+			// A changed-path checkout may find a tracked file already absent:
+			// deleted here, or set aside after the user chose to save or
+			// discard it. Nothing is moved aside; abort leaves it absent.
+			if plan.version != checkoutJournalVersion || file.Original != nil {
 				if err = imageMatchesEntry(r.store, file.Original, entry); err != nil {
 					return err
 				}

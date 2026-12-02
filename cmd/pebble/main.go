@@ -44,7 +44,10 @@ Usage:
   pebble diff [--staged] [rev [rev]] [-- path...] Inspect revision/index/worktree
   pebble check-ignore [-v] <path>... Explain ignore rules (tracked paths stay tracked)
   pebble branch [name]            List branches or create one at HEAD
-  pebble checkout <branch>        Switch branch; keeps unrelated edits, refuses to overwrite unsaved work
+  pebble checkout [--save|--discard] <branch> Switch branch; keeps unrelated edits. Unsaved
+                                  work it would overwrite: asks on a terminal, else refuses
+                                  unless --save (set aside locally) or --discard
+  pebble saved [list|show|restore [--copy]|drop] [id] [path...] Saved checkout edits
   pebble restore [--source rev] [--] <path> Discard selected working edits only
   pebble recover                  Resume an interrupted checkout or restore
   pebble enable-filesystem        Explicitly enable literal-link tree entries
@@ -90,7 +93,7 @@ func run(args []string, cwd string, w io.Writer) error {
 		return errors.New("pull/merge is not implemented: use pebble fetch <url> [branch], inspect history, then checkout incoming/<branch>; keep Git and backups")
 	}
 	switch cmd {
-	case "init", "add", "config", "status", "check-ignore", "log", "show", "diff", "branch", "checkout", "commit", "restore", "recover", "enable-filesystem", "push", "fetch", "fsck":
+	case "init", "add", "config", "status", "check-ignore", "log", "show", "diff", "branch", "checkout", "saved", "commit", "restore", "recover", "enable-filesystem", "push", "fetch", "fsck":
 	default:
 		return fmt.Errorf("unknown command %q; run pebble help", cmd)
 	}
@@ -297,13 +300,9 @@ func run(args []string, cwd string, w io.Writer) error {
 			fmt.Fprintln(w, prefix+strings.TrimPrefix(ref.Name, "heads/"))
 		}
 	case "checkout":
-		if len(params) != 1 {
-			return errors.New("usage: pebble checkout <branch>")
-		}
-		if err := repo.Checkout(params[0]); err != nil {
-			return err
-		}
-		fmt.Fprintln(w, "Switched to branch:", params[0])
+		return handleCheckout(params, repo, w)
+	case "saved":
+		return handleSaved(params, cwd, repo, w)
 	case "restore":
 		return handleRestore(params, cwd, repo, w)
 	case "recover":

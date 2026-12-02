@@ -133,45 +133,129 @@ func (r *Repository) Checkout(name string) error {
 	return r.CheckoutContext(context.Background(), name)
 }
 func (r *Repository) CheckoutContext(ctx context.Context, name string) error {
-	return r.explain("checkout "+name, r.checkout(ctx, name))
+	_, err := r.CheckoutWith(ctx, name, RefuseUnsaved)
+	return err
 }
-func (r *Repository) checkout(ctx context.Context, name string) (err error) {
+
+// CheckoutWith switches branch. With SaveUnsaved, unsaved work on the paths
+// the checkout changes is first set aside in a saved-edits record, which is
+// returned; with DiscardUnsaved it is set aside and deleted once the switch
+// succeeds. Whatever fails, set-aside work stays in its record.
+func (r *Repository) CheckoutWith(ctx context.Context, name string, unsaved UnsavedWork) (*SavedEdits, error) {
+	saved, err := r.checkout(ctx, name, unsaved)
+	return saved, r.explain("checkout "+name, err)
+}
+func (r *Repository) checkout(ctx context.Context, name string, unsaved UnsavedWork) (saved *SavedEdits, err error) {
 	if !storev2.ValidBranch(name) {
-		return fmt.Errorf("invalid branch name %q", name)
+		return nil, fmt.Errorf("invalid branch name %q", name)
 	}
 	unlock, err := r.lock()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { err = errors.Join(err, unlock()) }()
 	head, oldID, err := r.current()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	ref := "heads/" + name
 	id, err := r.GetRef(ref)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	old, err := r.tree(oldID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	target, err := r.tree(id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// Only paths whose committed entries differ are examined, journaled and
 	// changed. Edits to every other file are left as they are and remain
 	// visible through status.
 	old, target, paths := changedEntries(old, target)
-	if err = r.checkoutConflicts(name, old, target, paths); err != nil {
-		return err
+	conflicts, err := r.findConflicts(old, target, paths, nil)
+	if err != nil {
+		return nil, err
+	}
+	if len(conflicts) != 0 && unsaved == RefuseUnsaved {
+		return nil, &CheckoutConflictError{Branch: name, Conflicts: conflicts}
 	}
 	if err = r.cleanIndexForCheckout(); err != nil {
+		return nil, err
+	}
+	if len(conflicts) != 0 {
+		if saved, err = r.setAside(ctx, head, oldID, name, conflicts, old, unsaved == DiscardUnsaved); err != nil {
+			return r.putBack(saved, err)
+		}
+		r.removeEmptyParents(saved)
+		cleared := make(map[string]bool, len(conflicts))
+		for _, c := range conflicts {
+			cleared[c.Path] = true
+		}
+		remaining, err := r.findConflicts(old, target, paths, cleared)
+		if err == nil && len(remaining) != 0 {
+			err = &CheckoutConflictError{Branch: name, Conflicts: remaining}
+		}
+		if err != nil {
+			return r.putBack(saved, err)
+		}
+	}
+	if err = r.prepareWorktree(ctx, "checkout", "", head, ref, oldID, id, old, target); err != nil {
+		if _, pending := os.Lstat(r.journalPath()); pending == nil {
+			return saved, savedError(saved, err) // recovery owns the working tree now
+		}
+		return r.putBack(saved, err)
+	}
+	if saved != nil && unsaved == DiscardUnsaved {
+		if err = os.RemoveAll(r.savedDir(saved.ID)); err != nil {
+			return saved, fmt.Errorf("switched to %s, but the discarded edits remain in saved edits %s: %w", name, saved.ID, err)
+		}
+		return nil, nil
+	}
+	return saved, nil
+}
+
+// putBack returns set-aside paths to where they were when a checkout stops
+// before changing anything, never replacing whatever is there now. The record
+// is removed only if every path went back; otherwise it keeps the rest.
+func (r *Repository) putBack(saved *SavedEdits, cause error) (*SavedEdits, error) {
+	if saved == nil {
+		return nil, cause
+	}
+	kept := false
+	for _, e := range saved.Entries {
+		slot := r.slotPath(saved.ID, e.Slot)
+		if e.Slot == "" {
+			continue
+		}
+		if _, err := os.Lstat(slot); errors.Is(err, os.ErrNotExist) {
+			continue // never moved
+		}
+		p, err := r.safePath(e.Path)
+		if err == nil {
+			if err = os.MkdirAll(filepath.Dir(p), 0755); err == nil {
+				err = renameMigrationExclusive(slot, p)
+			}
+		}
+		kept = kept || err != nil
+	}
+	if kept {
+		return saved, savedError(saved, cause)
+	}
+	if err := os.RemoveAll(r.savedDir(saved.ID)); err != nil {
+		return saved, savedError(saved, cause)
+	}
+	return nil, fmt.Errorf("%w; nothing was changed", cause)
+}
+
+// savedError says where set-aside work is when a checkout stops after it.
+func savedError(saved *SavedEdits, err error) error {
+	if saved == nil {
 		return err
 	}
-	return r.prepareWorktree(ctx, "checkout", "", head, ref, oldID, id, old, target)
+	return fmt.Errorf("%w; set-aside work is kept in saved edits %s (pebble saved show %s)", err, saved.ID, saved.ID)
 }
 
 func (r *Repository) prepareWorktree(ctx context.Context, kind, name, beforeHead, afterHead string, beforeID, afterID storev2.ID, old, target []storev2.TreeEntry, selection ...restoreSelection) (err error) {

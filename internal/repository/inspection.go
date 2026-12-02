@@ -62,6 +62,78 @@ func (r *Repository) inspectionTree(ctx context.Context, revision string) ([]sto
 }
 
 func (r *Repository) inspectFile(ctx context.Context, value inspectionEntry) (_ *inspectionFile, err error) {
+	result, err := newInspection(ctx, func(w io.Writer) error {
+		if value.live == nil {
+			return r.store.CopyFile(ctx, value.entry.Manifest, w)
+		}
+		if value.live.symlink {
+			p, err := r.safePath(value.entry.Path)
+			if err != nil {
+				return err
+			}
+			link, err := readLink(p)
+			if err != nil {
+				return err
+			}
+			_, err = io.WriteString(w, link.target)
+			return err
+		}
+		return r.readFile(value.entry.Path, func(f *os.File) error {
+			info, e := f.Stat()
+			if e != nil {
+				return e
+			}
+			if !sameWorkingInfo(value.live.info, info) {
+				return fmt.Errorf("file changed before inspection: %s", value.entry.Path)
+			}
+			_, e = io.Copy(w, &inspectionReader{ctx: ctx, r: f})
+			return e
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	if value.live != nil {
+		actual, e := r.hashFile(value.entry.Path)
+		if e == nil && (!sameWorkingInfo(value.live.info, actual.info) || result.size != value.live.size || result.sum != value.live.sum || actual.sum != result.sum || measuresExecutable && actual.executable != value.live.executable || actual.symlink != value.live.symlink || measuresDirectoryLink && actual.directoryLink != value.live.directoryLink) {
+			e = fmt.Errorf("file changed during inspection: %s", value.entry.Path)
+		}
+		if e != nil {
+			result.dispose()
+			return nil, e
+		}
+	}
+	return result, nil
+}
+
+// inspectLocal inspects a private file or link outside the working tree, such
+// as a saved version; a link is inspected as its literal target.
+func inspectLocal(ctx context.Context, p string) (*inspectionFile, error) {
+	return newInspection(ctx, func(w io.Writer) error {
+		info, err := os.Lstat(p)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			link, err := readLink(p)
+			if err == nil {
+				_, err = io.WriteString(w, link.target)
+			}
+			return err
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		_, err = io.Copy(w, &inspectionReader{ctx: ctx, r: f})
+		return err
+	})
+}
+
+// newInspection copies content from fill into a private temporary file and
+// records its size, hash, line count and whether it is text.
+func newInspection(ctx context.Context, fill func(io.Writer) error) (_ *inspectionFile, err error) {
 	file, err := os.CreateTemp("", "pebble-inspect-*")
 	if err != nil {
 		return nil, err
@@ -73,33 +145,7 @@ func (r *Repository) inspectFile(ctx context.Context, value inspectionEntry) (_ 
 		}
 	}()
 	h := sha256.New()
-	w := io.MultiWriter(file, h)
-	if value.live == nil {
-		err = r.store.CopyFile(ctx, value.entry.Manifest, w)
-	} else if value.live.symlink {
-		var p string
-		p, err = r.safePath(value.entry.Path)
-		if err == nil {
-			var link linkContent
-			link, err = readLink(p)
-			if err == nil {
-				_, err = io.WriteString(w, link.target)
-			}
-		}
-	} else {
-		err = r.readFile(value.entry.Path, func(f *os.File) error {
-			info, e := f.Stat()
-			if e != nil {
-				return e
-			}
-			if !sameWorkingInfo(value.live.info, info) {
-				return fmt.Errorf("file changed before inspection: %s", value.entry.Path)
-			}
-			_, e = io.Copy(w, &inspectionReader{ctx: ctx, r: f})
-			return e
-		})
-	}
-	if err != nil {
+	if err = fill(io.MultiWriter(file, h)); err != nil {
 		return nil, err
 	}
 	info, err := file.Stat()
@@ -108,15 +154,6 @@ func (r *Repository) inspectFile(ctx context.Context, value inspectionEntry) (_ 
 	}
 	result.size = uint64(info.Size())
 	copy(result.sum[:], h.Sum(nil))
-	if value.live != nil {
-		actual, e := r.hashFile(value.entry.Path)
-		if e != nil {
-			return nil, e
-		}
-		if !sameWorkingInfo(value.live.info, actual.info) || result.size != value.live.size || result.sum != value.live.sum || actual.sum != result.sum || measuresExecutable && actual.executable != value.live.executable || actual.symlink != value.live.symlink || measuresDirectoryLink && actual.directoryLink != value.live.directoryLink {
-			return nil, fmt.Errorf("file changed during inspection: %s", value.entry.Path)
-		}
-	}
 	if err = result.rewind(); err != nil {
 		return nil, err
 	}
@@ -341,7 +378,13 @@ func (r *Repository) diffFile(ctx context.Context, name string, a inspectionEntr
 		}
 		defer next.dispose()
 	}
-	am, bm := entryMode(a, aok), entryMode(b, bok)
+	return renderDiff(ctx, name, old, next, entryMode(a, aok), entryMode(b, bok), w)
+}
+
+// renderDiff writes a text diff, or binary metadata and differing regions,
+// between two inspected sides; a nil side is absent.
+func renderDiff(ctx context.Context, name string, old, next *inspectionFile, am, bm string, w io.Writer) (err error) {
+	aok, bok := old != nil, next != nil
 	if old != nil && next != nil && old.size == next.size && old.sum == next.sum && am == bm {
 		return nil
 	}

@@ -17,6 +17,15 @@ and independent backups while dogfooding.
   unsaved edits or an untracked file or directory in the way; edits to other
   files are kept and stay visible in `pebble status`. Unsafe paths and corrupt
   target objects are also refused first.
+- On such a conflict a terminal checkout offers Cancel (default), Save and
+  continue, or Discard and continue; scripts and other noninteractive runs
+  refuse unless given `--save` or `--discard`. Saving moves the at-risk paths
+  intact into `.pebble/saved/<id>/` (local only: no branch, nothing sent)
+  before anything changes; if saving or the switch stops early they are put
+  back. `pebble saved` lists saves, `saved show <id>` previews text diffs and
+  binary differences without writing, `saved restore <id> [path...]` restores
+  exact bytes on any branch but never over newer unsaved work (`--copy` writes
+  `<path>.saved-<id>` beside it instead), and `saved drop <id>` deletes one.
 - Revision-addressed `diff`, `show`, `log`, and explicit worktree-only restore
   from HEAD or an arbitrary commit, without moving branches or restaging.
 - Durable checkout/restore journals and explicit `pebble recover`, including

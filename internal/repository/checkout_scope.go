@@ -79,11 +79,12 @@ func (e *CheckoutConflictError) Error() string {
 	return b.String()
 }
 
-// checkoutConflicts finds unsaved work on the paths a checkout will change:
+// findConflicts finds unsaved work on the paths a checkout will change:
 // edited or deleted tracked files the checkout would overwrite or recreate,
 // untracked files or directories where a new file must go, and untracked
 // files blocking a new file's directory. Only those paths are examined.
-func (r *Repository) checkoutConflicts(branch string, old, target []storev2.TreeEntry, paths []string) error {
+// A tracked path in cleared may be absent: its unsaved state was set aside.
+func (r *Repository) findConflicts(old, target []storev2.TreeEntry, paths []string, cleared map[string]bool) ([]PathConflict, error) {
 	var conflicts []PathConflict
 	prior := make(map[string]storev2.TreeEntry, len(old))
 	for _, e := range old {
@@ -96,7 +97,7 @@ func (r *Repository) checkoutConflicts(branch string, old, target []storev2.Tree
 	// Tracked files the checkout replaces or removes.
 	files, err := r.scanSelected(old, paths, true)
 	if err != nil {
-		return &StepError{Step: "checking the files checkout will change", Err: err}
+		return nil, &StepError{Step: "checking the files checkout will change", Err: err}
 	}
 	present := map[string]workingFile{}
 	for _, f := range files {
@@ -113,12 +114,12 @@ func (r *Repository) checkoutConflicts(branch string, old, target []storev2.Tree
 			}
 		}
 		switch {
-		case !exists && replaced:
+		case !exists && replaced && !cleared[e.Path]:
 			conflicts = append(conflicts, PathConflict{e.Path, "deleted here; checkout would restore it"})
 		case exists:
 			changes, err := r.changes([]storev2.TreeEntry{e}, []workingFile{f})
 			if err != nil {
-				return &StepError{Step: "checking the files checkout will change", Err: err}
+				return nil, &StepError{Step: "checking the files checkout will change", Err: err}
 			}
 			if len(changes) != 0 {
 				reason := "edited; checkout would replace it"
@@ -142,32 +143,32 @@ func (r *Repository) checkoutConflicts(branch string, old, target []storev2.Tree
 			continue
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 		info, err := os.Lstat(p)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
 			// A directory may stand here only if checkout removes all of it.
-			if child := untrackedChild(r.root, e.Path, prior); child != "" {
+			for _, child := range untrackedChildren(r.root, e.Path, prior) {
 				conflicts = append(conflicts, PathConflict{child, "untracked file where checkout needs " + e.Path})
 			}
 			continue
 		}
 		same, err := r.matches(e)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !same {
 			conflicts = append(conflicts, PathConflict{e.Path, "untracked file with different content"})
 		}
 	}
 	if len(conflicts) == 0 {
-		return nil
+		return nil, nil
 	}
 	sort.Slice(conflicts, func(i, j int) bool { return conflicts[i].Path < conflicts[j].Path })
 	unique := conflicts[:1]
@@ -176,7 +177,7 @@ func (r *Repository) checkoutConflicts(branch string, old, target []storev2.Tree
 			unique = append(unique, c)
 		}
 	}
-	return &CheckoutConflictError{Branch: branch, Conflicts: unique}
+	return unique, nil
 }
 
 // untrackedBlocker names the nearest ancestor of name that exists as a file
@@ -196,32 +197,29 @@ func (r *Repository) untrackedBlocker(name string, removed map[string]storev2.Tr
 	return ""
 }
 
-// untrackedChild returns a file under the directory dir that checkout would
-// not remove, or "" if every file there is a tracked file being removed.
-func untrackedChild(root, dir string, removed map[string]storev2.TreeEntry) string {
-	found := ""
-	_ = filepath.WalkDir(filepath.Join(root, filepath.FromSlash(dir)), func(p string, d os.DirEntry, err error) error {
-		if found != "" {
-			return filepath.SkipAll
-		}
-		if err != nil { // unreadable: assume unsaved work is there
-			found = dir
-			return filepath.SkipAll
+// untrackedChildren returns every file or link under the directory dir that
+// checkout would not remove; none if all are tracked files being removed.
+func untrackedChildren(root, dir string, removed map[string]storev2.TreeEntry) []string {
+	var found []string
+	err := filepath.WalkDir(filepath.Join(root, filepath.FromSlash(dir)), func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
 		}
 		if d.IsDir() && d.Type()&os.ModeSymlink == 0 {
 			return nil
 		}
 		rel, err := filepath.Rel(root, p)
 		if err != nil {
-			found = dir
-			return filepath.SkipAll
+			return err
 		}
 		name := filepath.ToSlash(rel)
 		if _, ok := removed[name]; !ok {
-			found = name
-			return filepath.SkipAll
+			found = append(found, name)
 		}
 		return nil
 	})
+	if err != nil { // unreadable: assume unsaved work is there
+		return []string{dir}
+	}
 	return found
 }
