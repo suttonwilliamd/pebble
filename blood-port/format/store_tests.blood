@@ -1,0 +1,17 @@
+namespace pv2
+
+test "typed loose filenames are fixed lowercase leaves" {
+    let id = parse_id("pv2:chunk:sha256:5e6017fb3f0cd4b9d16342bd284d2cd5864701c95ebdaae28199cfcfdbcb216e")?
+    assert object_filename(id)? == "01-5e6017fb3f0cd4b9d16342bd284d2cd5864701c95ebdaae28199cfcfdbcb216e.obj"
+}
+
+test "four exact capability markers decode without upgrading" {
+    let a = marker_caps("pebble-format 2\n")?
+    let b = marker_caps("pebble-format 2\nrequires filesystem-v1\n")?
+    let c = marker_caps("pebble-format 2\nrequires staging-v1\n")?
+    let d = marker_caps("pebble-format 2\nrequires filesystem-v1\nrequires staging-v1\n")?
+    assert !a.filesystem && !a.staging
+    assert b.filesystem && !b.staging
+    assert !c.filesystem && c.staging
+    assert d.filesystem && d.staging
+}

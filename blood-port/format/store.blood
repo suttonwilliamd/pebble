@@ -1,0 +1,251 @@
+namespace pv2
+
+// PB-BLD-03 (read-only loose store). Linux prototype; descriptor-relative reads
+// pin the repository metadata and reject symlinks/reparse-like leaf paths.
+// Persistent locks, publication, packed objects and concurrent hostile mutation
+// safety are deliberately not part of this read-only milestone.
+priv const READ_SAFE: i32 = 657408 // Linux O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC
+pub const MAX_GRAPH_OBJECTS: u64 = 100000
+pub const MAX_GRAPH_EDGES: u64 = 1000000
+pub const MAX_GRAPH_METADATA: u64 = 67108864
+pub const MAX_GRAPH_DEPTH: u64 = 4096
+pub const MAX_GRAPH_READ: u64 = 1099511627776
+
+@derive(Copy)
+pub struct StoreCaps {
+    pub filesystem: bool,
+    pub staging: bool,
+}
+
+pub fn marker_caps(marker: [u8]) -> StoreCaps fails {CodecError} {
+    let filesystem = std.bytes.cmp(marker,"pebble-format 2\nrequires filesystem-v1\n") == .Equal
+    let staging = std.bytes.cmp(marker,"pebble-format 2\nrequires staging-v1\n") == .Equal
+    let both = std.bytes.cmp(marker,"pebble-format 2\nrequires filesystem-v1\nrequires staging-v1\n") == .Equal
+    let bare = std.bytes.cmp(marker,"pebble-format 2\n") == .Equal
+    require(filesystem || staging || both || bare,"version")?
+    StoreCaps { filesystem:filesystem||both, staging:staging||both }
+}
+
+pub fn object_filename(id: ID) -> str fails {CodecError} {
+    require(native_kind(id.kind),"id-type")?
+    "0${id.kind}-${std.enc.hex_32(id.digest)}.obj"
+}
+
+priv fn read_at(dir: std.os.DirFd, leaf: str, limit: u64,budget: u64, missing_rule: str) -> std.bytes.Bytes needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    // Never accept a filename supplied by input as a path, even if called later
+    // outside the current object-ID construction path.
+    require(!leaf.is_empty() && leaf != "." && leaf != ".." && !leaf.contains("/") && !leaf.contains("\\") && !leaf.contains(":"),"unsafe-object-path")?
+    let fd = dir.open_at_bytes(leaf,READ_SAFE,0) catch {
+        std.os.Errno {code} => {
+            if code == 2 { fail CodecError {rule:missing_rule.clone()} }
+            fail CodecError {rule:"unsafe-object-path"}
+        }
+    }
+    defer std.os.close_quiet(move fd)
+    let st = fd.fstat() catch { std.os.Errno{..} => fail CodecError{rule:"io"} }
+    require((std.sys.stat_mode(st) & 61440) == 32768,"unsafe-object-path")?
+    let size = std.sys.stat_size(st)
+    require(size >= 0 && size.to_u64() <= limit,"physical-length")?
+    require(size.to_u64() <= budget,"graph-limit")?
+    std.sys.Fs.read_regular_bounded_fd(fd,std.num.min(limit,budget)) catch {
+        std.sys.IoError{..} => fail CodecError{rule:"io"}
+    }
+}
+
+priv fn open_root(path: str) -> std.os.DirFd from {} needs {std.os.Libc} fails {CodecError} {
+    require(std.os.target() is .Linux,"unsupported-platform")?
+    require(!path.is_empty() && std.bytes.find_byte(path,0,path.len(),0) == path.len(),"unsafe-repository-path")?
+    let start = if path.starts_with("/") {"/"} else {"."}
+    let current = std.os.DirFd.open_dir_nofollow(start) catch {
+        std.os.Errno{..} => fail CodecError{rule:"unsafe-repository-path"}
+    }
+    // Walk each explicit path component relative to a held descriptor. This
+    // refuses symbolic links even in root ancestors, not only the final leaf.
+    let parts = path.split("/")
+    for part in parts {
+        if part.is_empty() || part == "." {continue}
+        let next = current.open_dir_at_nofollow(part) catch {
+            std.os.Errno{..} => {
+                std.os.DirFd.close_quiet(move current)
+                fail CodecError{rule:"unsafe-repository-path"}
+            }
+        }
+        std.os.DirFd.close_quiet(move current)
+        current = move next
+    }
+    current
+}
+
+priv fn open_child(root: std.os.DirFd,name: str) -> std.os.DirFd from {} needs {std.os.Libc} fails {CodecError} {
+    root.open_dir_at_nofollow(name) catch {
+        std.os.Errno{..} => fail CodecError{rule:"unsafe-repository-path"}
+    }
+}
+
+priv fn guard_meta(meta: std.os.DirFd) -> StoreCaps needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    let raw = read_at(meta,"format",128,128,"version")?
+    let caps = marker_caps(raw.view_of())?
+    let refs = open_child(meta,"refs")?
+    std.os.DirFd.close_quiet(move refs)
+    // Go validates packed copies even when a loose object exists. Until the
+    // packed reader is implemented, fail closed on any pack namespace entry.
+    let entries = meta.list_dir() catch {std.os.Errno{..} => fail CodecError{rule:"io"}}
+    require(entries.len() <= MAX_GRAPH_OBJECTS,"graph-limit")?
+    for entry in entries { require(!entry.name.starts_with("pack-"),"packed-store-unsupported")? }
+    caps
+}
+
+pub struct LooseObject {
+    pub record: Record,
+    pub wire: std.bytes.Bytes,
+}
+
+priv fn load_loose(objects: std.os.DirFd,id: ID,mut budget: u64) -> LooseObject needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    require(native_kind(id.kind),"id-type")?
+    let limit = (if id.kind == 1 { MAX_CHUNK } else { MAX_META })+HEADER_SIZE
+    require(budget >= HEADER_SIZE,"graph-limit")?
+    let wire = read_at(objects,object_filename(id)?,limit,budget,"missing")?
+    require(wire.len() <= budget,"graph-limit")?
+    budget -= wire.len()
+    let record = decode(wire.view_of())?
+    require(record.kind == id.kind,"id-type")?
+    require(std.crypto.sha256(wire.view_of()) == id.digest,"address")?
+    LooseObject{record:move record,wire:move wire}
+}
+
+pub fn read_loose(root_path: str,id: ID) -> LooseObject needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    let root = open_root(root_path)?
+    defer std.os.DirFd.close_quiet(move root)
+    let meta = open_child(root,".pebble")?
+    defer std.os.DirFd.close_quiet(move meta)
+    let _ = guard_meta(meta)?
+    let objects = open_child(meta,"objects")?
+    defer std.os.DirFd.close_quiet(move objects)
+    let budget = MAX_GRAPH_READ
+    load_loose(objects,id,mut budget)?
+}
+
+@derive(Copy)
+pub struct GraphEdge {pub id: ID,pub length: u64,pub mode: u8}
+
+pub struct GraphNode {
+    pub kind: u8,
+    pub size: u64, // payload size, not envelope
+    pub total: u64,
+    pub checksum: [u8;32],
+    pub edges: Vec<GraphEdge>,
+    pub committer: bool,
+    pub state: u8, // 1 visiting, 2 done
+}
+
+@derive(Copy)
+priv struct Frame {pub id: ID,pub next: u64}
+
+@derive(Copy)
+pub struct GraphResult {pub objects: u64,pub edges: u64,pub metadata: u64,pub read_bytes: u64}
+
+priv fn load_node(objects: std.os.DirFd,id: ID,mut budget: u64) -> GraphNode needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    let obj = load_loose(objects,id,mut budget)?
+    let edges: Vec<GraphEdge> = []
+    for edge in obj.record.edges {edges.push(GraphEdge{id:edge.id,length:edge.length,mode:edge.mode})}
+    // Retain only bounded metadata. Chunk bodies are not cached and are
+    // revalidated each time encountered during manifest reconstruction.
+    GraphNode{kind:obj.record.kind,size:obj.wire.len()-HEADER_SIZE,total:obj.record.total,checksum:obj.record.checksum,
+        edges:move edges,committer:!obj.record.identity.committer.is_empty(),state:1}
+}
+
+priv fn node_index(index: Map<ID,u64>,id: ID) -> u64 fails {CodecError} {
+    let .Some(n) = index.get_view(id) else {fail CodecError{rule:"missing"}}
+    n
+}
+
+priv fn verify_manifest(objects: std.os.DirFd,nodes: Vec<GraphNode>,index: Map<ID,u64>,manifest_idx: u64,link_target: bool,mut budget: u64) needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    let n = nodes[manifest_idx]
+    require(n.kind == 3,"id-type")?
+    if link_target {require(n.total > 0 && n.total <= 65535,"link-target")?}
+    let digest = std.crypto.Sha256.new()
+    for i in 0..n.edges.len() {
+        let page = nodes[node_index(index,n.edges[i].id)?]
+        require(page.kind == 2,"id-type")?
+        require(page.total == n.edges[i].length,"length")?
+        require(i == n.edges.len()-1 || page.edges.len() == PAGE_ENTRIES,"partition")?
+        for chunk in page.edges {
+            let obj = load_loose(objects,chunk.id,mut budget)?
+            require(obj.record.kind == 1,"id-type")?
+            require(obj.record.chunk.len() == chunk.length,"length")?
+            if link_target {
+                require(std.bytes.find_byte(obj.record.chunk.view_of(),0,obj.record.chunk.len(),0) == obj.record.chunk.len(),"link-target")?
+            }
+            digest.update(obj.record.chunk.view_of())
+        }
+    }
+    require(digest.finish() == n.checksum,"checksum")?
+}
+
+priv fn semantic(objects: std.os.DirFd,nodes: Vec<GraphNode>,index: Map<ID,u64>,idx: u64,caps: StoreCaps,mut budget: u64) needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    let n = nodes[idx]
+    if n.committer {require(caps.staging,"staging-capability")?}
+    if n.kind == 2 {
+        for edge in n.edges {
+            let child = nodes[node_index(index,edge.id)?]
+            require(child.kind == 1 && child.size == edge.length,"length")?
+        }
+    } else if n.kind == 3 {
+        verify_manifest(objects,nodes,index,idx,false,mut budget)?
+    } else if n.kind == 4 {
+        for edge in n.edges {
+            if edge.mode >= 2 {
+                require(caps.filesystem,"filesystem-capability")?
+                verify_manifest(objects,nodes,index,node_index(index,edge.id)?,true,mut budget)?
+            }
+        }
+    }
+}
+
+priv fn pop_frame(mut stack: Vec<Frame>) fails {CodecError} {
+    let _ = stack.pop() catch {std.NotFound=>fail CodecError{rule:"internal-graph-stack"}}
+}
+
+pub fn verify_loose_graph(root_path: str,id: ID) -> GraphResult needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    let root = open_root(root_path)?
+    defer std.os.DirFd.close_quiet(move root)
+    let meta = open_child(root,".pebble")?
+    defer std.os.DirFd.close_quiet(move meta)
+    let caps = guard_meta(meta)?
+    let objects = open_child(meta,"objects")?
+    defer std.os.DirFd.close_quiet(move objects)
+    let nodes: Vec<GraphNode> = []
+    let index = Map.new<ID,u64>()
+    let stack: Vec<Frame> = [Frame{id,next:0}]
+    let metadata: u64 = 0
+    let edges: u64 = 0
+    let budget = MAX_GRAPH_READ
+    while !stack.is_empty() {
+        let top = stack.len()-1
+        let frame = stack[top]
+        if !index.contains(frame.id) {
+            require(nodes.len() < MAX_GRAPH_OBJECTS && stack.len() <= MAX_GRAPH_DEPTH,"graph-limit")?
+            let n = load_node(objects,frame.id,mut budget)?
+            let weight = 128+n.edges.len()*48+(if n.kind == 1 {0} else {n.size})
+            require(weight <= MAX_GRAPH_METADATA-metadata && n.edges.len() <= MAX_GRAPH_EDGES-edges,"graph-limit")?
+            metadata += weight
+            edges += n.edges.len()
+            index.insert(frame.id,nodes.len())
+            nodes.push(move n)
+        }
+        let idx = node_index(index,frame.id)?
+        if nodes[idx].state == 2 {pop_frame(mut stack)?;continue}
+        if frame.next < nodes[idx].edges.len() {
+            let child = nodes[idx].edges[frame.next].id
+            stack[top].next += 1
+            if index.contains(child) {
+                require(nodes[node_index(index,child)?].state != 1,"cycle")?
+            } else {stack.push(Frame{id:child,next:0})}
+            continue
+        }
+        semantic(objects,nodes,index,idx,caps,mut budget)?
+        nodes[idx].state = 2
+        pop_frame(mut stack)?
+    }
+    GraphResult{objects:nodes.len(),edges,metadata,read_bytes:MAX_GRAPH_READ-budget}
+}

@@ -83,10 +83,9 @@ reproducible evidence, not formal proof or a claim of secure production crypto.
 
 ## Deliberately not implemented here
 
-Graph closure/cycle detection, link-target content, chunk/page actual linked
-lengths, manifests' whole-file checksums beyond empty-manifest syntax,
-canonical page partitioning, refs and CAS, repository markers and capabilities,
-physical object storage/packs, durable writer locks, worktree recovery,
+The later read-only loose graph milestone is documented in [GRAPH_README.md](GRAPH_README.md);
+its separate graph suite verifies previously deferred graph-only cases. Still deferred:
+pack handling, refs and CAS, physical writes, durable writer locks, worktree recovery,
 staging, legacy migration, Git metadata preservation, network negotiation
 and sync. These belong in separate dependent milestones and must pass the
 remaining official goldens before use with actual repositories.
