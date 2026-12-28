@@ -1,0 +1,1923 @@
+{
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "method": "Exact stdout TSV and independently verified SHA256/coverage before timing. One warmup per binary/file, randomized interleaved repetitions, warm filesystem cache, native fork/exec/wait4, stdout/stderr discarded for timing. End-to-end read+actual CDC+SHA256+TSV formatting; no VCS/database work.",
+  "runs_per_workload": 7,
+  "labels": {
+    "go": "optimized Go ROCK",
+    "blood": "optimized Blood ROCK"
+  },
+  "correctness": [
+    {
+      "file": "lookahead.bin",
+      "params": "default",
+      "input_bytes": 37,
+      "go": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 70,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 70,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "mixed-8m.bin",
+      "params": "default",
+      "input_bytes": 8388608,
+      "go": {
+        "valid": true,
+        "chunks": 1556,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 121139,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 1556,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 121139,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "noise-0.bin",
+      "params": "default",
+      "input_bytes": 0,
+      "go": {
+        "valid": true,
+        "chunks": 0,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 0,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 0,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 0,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "noise-1.bin",
+      "params": "default",
+      "input_bytes": 1,
+      "go": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 69,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 69,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "noise-131099.bin",
+      "params": "default",
+      "input_bytes": 131099,
+      "go": {
+        "valid": true,
+        "chunks": 31,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 2356,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 31,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 2356,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "noise-47.bin",
+      "params": "default",
+      "input_bytes": 47,
+      "go": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 70,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 70,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "noise-48.bin",
+      "params": "default",
+      "input_bytes": 48,
+      "go": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 70,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 70,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "noise-49.bin",
+      "params": "default",
+      "input_bytes": 49,
+      "go": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 70,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 70,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "noise-511.bin",
+      "params": "default",
+      "input_bytes": 511,
+      "go": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 71,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 71,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "noise-512.bin",
+      "params": "default",
+      "input_bytes": 512,
+      "go": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 71,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 71,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "noise-65536.bin",
+      "params": "default",
+      "input_bytes": 65536,
+      "go": {
+        "valid": true,
+        "chunks": 16,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 1210,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 16,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 1210,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "noise-8191.bin",
+      "params": "default",
+      "input_bytes": 8191,
+      "go": {
+        "valid": true,
+        "chunks": 2,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 147,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 2,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 147,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "noise-8192.bin",
+      "params": "default",
+      "input_bytes": 8192,
+      "go": {
+        "valid": true,
+        "chunks": 2,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 147,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 2,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 147,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "noise-8193.bin",
+      "params": "default",
+      "input_bytes": 8193,
+      "go": {
+        "valid": true,
+        "chunks": 2,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 147,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 2,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 147,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "random-8m.bin",
+      "params": "default",
+      "input_bytes": 8388608,
+      "go": {
+        "valid": true,
+        "chunks": 2024,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 157537,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 2024,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 157537,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "revision-base.bin",
+      "params": "default",
+      "input_bytes": 262144,
+      "go": {
+        "valid": true,
+        "chunks": 61,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 4667,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 61,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 4667,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "revision-edit.bin",
+      "params": "default",
+      "input_bytes": 262144,
+      "go": {
+        "valid": true,
+        "chunks": 61,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 4667,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 61,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 4667,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "revision-insert.bin",
+      "params": "default",
+      "input_bytes": 262168,
+      "go": {
+        "valid": true,
+        "chunks": 61,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 4667,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 61,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 4667,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "text-8m.bin",
+      "params": "default",
+      "input_bytes": 8388608,
+      "go": {
+        "valid": true,
+        "chunks": 1265,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 98459,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 1265,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 98459,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "zeros-0.bin",
+      "params": "default",
+      "input_bytes": 0,
+      "go": {
+        "valid": true,
+        "chunks": 0,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 0,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 0,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 0,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "zeros-1.bin",
+      "params": "default",
+      "input_bytes": 1,
+      "go": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 69,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 69,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "zeros-131099.bin",
+      "params": "default",
+      "input_bytes": 131099,
+      "go": {
+        "valid": true,
+        "chunks": 17,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 1289,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 17,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 1289,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "zeros-47.bin",
+      "params": "default",
+      "input_bytes": 47,
+      "go": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 70,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 70,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "zeros-48.bin",
+      "params": "default",
+      "input_bytes": 48,
+      "go": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 70,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 70,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "zeros-49.bin",
+      "params": "default",
+      "input_bytes": 49,
+      "go": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 70,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 70,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "zeros-4m.bin",
+      "params": "default",
+      "input_bytes": 4194304,
+      "go": {
+        "valid": true,
+        "chunks": 512,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 39795,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 512,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 39795,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "zeros-511.bin",
+      "params": "default",
+      "input_bytes": 511,
+      "go": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 71,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 71,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "zeros-512.bin",
+      "params": "default",
+      "input_bytes": 512,
+      "go": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 71,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 71,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "zeros-65536.bin",
+      "params": "default",
+      "input_bytes": 65536,
+      "go": {
+        "valid": true,
+        "chunks": 8,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 603,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 8,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 603,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "zeros-8191.bin",
+      "params": "default",
+      "input_bytes": 8191,
+      "go": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 72,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 72,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "zeros-8192.bin",
+      "params": "default",
+      "input_bytes": 8192,
+      "go": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 72,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 72,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "zeros-8193.bin",
+      "params": "default",
+      "input_bytes": 8193,
+      "go": {
+        "valid": true,
+        "chunks": 2,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 144,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 2,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 144,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "lookahead.bin",
+      "params": [
+        4,
+        12,
+        2
+      ],
+      "input_bytes": 37,
+      "go": {
+        "valid": true,
+        "chunks": 4,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 282,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 4,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 282,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "lookahead.bin",
+      "params": [
+        64,
+        1024,
+        16
+      ],
+      "input_bytes": 37,
+      "go": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 70,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 70,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "lookahead.bin",
+      "params": [
+        48,
+        48,
+        48
+      ],
+      "input_bytes": 37,
+      "go": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 70,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 70,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "lookahead.bin",
+      "params": [
+        1,
+        1,
+        1
+      ],
+      "input_bytes": 37,
+      "go": {
+        "valid": true,
+        "chunks": 37,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 2580,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 37,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 2580,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "lookahead.bin",
+      "params": [
+        4096,
+        4096,
+        16
+      ],
+      "input_bytes": 37,
+      "go": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 70,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 70,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "lookahead.bin",
+      "params": [
+        1024,
+        4096,
+        1024
+      ],
+      "input_bytes": 37,
+      "go": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 70,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 1,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 70,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "noise-65536.bin",
+      "params": [
+        64,
+        1024,
+        16
+      ],
+      "input_bytes": 65536,
+      "go": {
+        "valid": true,
+        "chunks": 89,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 6670,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 89,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 6670,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "noise-65536.bin",
+      "params": [
+        48,
+        48,
+        48
+      ],
+      "input_bytes": 65536,
+      "go": {
+        "valid": true,
+        "chunks": 1366,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 100850,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 1366,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 100850,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "noise-65536.bin",
+      "params": [
+        4096,
+        4096,
+        16
+      ],
+      "input_bytes": 65536,
+      "go": {
+        "valid": true,
+        "chunks": 16,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 1210,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 16,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 1210,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "noise-65536.bin",
+      "params": [
+        1024,
+        4096,
+        1024
+      ],
+      "input_bytes": 65536,
+      "go": {
+        "valid": true,
+        "chunks": 25,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 1893,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 25,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 1893,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "zeros-8193.bin",
+      "params": [
+        64,
+        1024,
+        16
+      ],
+      "input_bytes": 8193,
+      "go": {
+        "valid": true,
+        "chunks": 9,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 669,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 9,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 669,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "zeros-8193.bin",
+      "params": [
+        48,
+        48,
+        48
+      ],
+      "input_bytes": 8193,
+      "go": {
+        "valid": true,
+        "chunks": 171,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 12458,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 171,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 12458,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "zeros-8193.bin",
+      "params": [
+        4096,
+        4096,
+        16
+      ],
+      "input_bytes": 8193,
+      "go": {
+        "valid": true,
+        "chunks": 3,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 219,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 3,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 219,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "zeros-8193.bin",
+      "params": [
+        1024,
+        4096,
+        1024
+      ],
+      "input_bytes": 8193,
+      "go": {
+        "valid": true,
+        "chunks": 3,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 219,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 3,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 219,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "revision-base.bin",
+      "params": [
+        64,
+        1024,
+        16
+      ],
+      "input_bytes": 262144,
+      "go": {
+        "valid": true,
+        "chunks": 349,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 26429,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 349,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 26429,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "revision-base.bin",
+      "params": [
+        48,
+        48,
+        48
+      ],
+      "input_bytes": 262144,
+      "go": {
+        "valid": true,
+        "chunks": 5462,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 407332,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 5462,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 407332,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "revision-base.bin",
+      "params": [
+        4096,
+        4096,
+        16
+      ],
+      "input_bytes": 262144,
+      "go": {
+        "valid": true,
+        "chunks": 64,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 4897,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 64,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 4897,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "file": "revision-base.bin",
+      "params": [
+        1024,
+        4096,
+        1024
+      ],
+      "input_bytes": 262144,
+      "go": {
+        "valid": true,
+        "chunks": 97,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 7424,
+        "stderr_excerpt": ""
+      },
+      "blood": {
+        "valid": true,
+        "chunks": 97,
+        "detail": "ok",
+        "returncode": 0,
+        "stdout_bytes": 7424,
+        "stderr_excerpt": ""
+      },
+      "exact_parity": true,
+      "pass": true
+    },
+    {
+      "error_case": "no-args",
+      "go": {
+        "returncode": 1,
+        "stdout_bytes": 0,
+        "stderr_excerpt": "usage: rock-chunk <file> [min max window]\n"
+      },
+      "blood": {
+        "returncode": 2,
+        "stdout_bytes": 0,
+        "stderr_excerpt": "Usage: rock-chunk <file> [min max window]\n"
+      },
+      "pass": true
+    },
+    {
+      "error_case": "missing-file",
+      "go": {
+        "returncode": 1,
+        "stdout_bytes": 0,
+        "stderr_excerpt": "open fixtures/does-not-exist.bin: no such file or directory\n"
+      },
+      "blood": {
+        "returncode": 1,
+        "stdout_bytes": 0,
+        "stderr_excerpt": "failed to open file\n"
+      },
+      "pass": true
+    },
+    {
+      "error_case": "zero-min",
+      "go": {
+        "returncode": 1,
+        "stdout_bytes": 0,
+        "stderr_excerpt": "invalid chunker sizes: require 0 < window <= min <= max < MaxInt\n"
+      },
+      "blood": {
+        "returncode": 2,
+        "stdout_bytes": 0,
+        "stderr_excerpt": "invalid chunker sizes: require 0 < window <= min <= max < MaxInt\n"
+      },
+      "pass": true
+    },
+    {
+      "error_case": "max-below-min",
+      "go": {
+        "returncode": 1,
+        "stdout_bytes": 0,
+        "stderr_excerpt": "invalid chunker sizes: require 0 < window <= min <= max < MaxInt\n"
+      },
+      "blood": {
+        "returncode": 2,
+        "stdout_bytes": 0,
+        "stderr_excerpt": "invalid chunker sizes: require 0 < window <= min <= max < MaxInt\n"
+      },
+      "pass": true
+    },
+    {
+      "error_case": "window-zero",
+      "go": {
+        "returncode": 1,
+        "stdout_bytes": 0,
+        "stderr_excerpt": "invalid chunker sizes: require 0 < window <= min <= max < MaxInt\n"
+      },
+      "blood": {
+        "returncode": 2,
+        "stdout_bytes": 0,
+        "stderr_excerpt": "invalid chunker sizes: require 0 < window <= min <= max < MaxInt\n"
+      },
+      "pass": true
+    },
+    {
+      "error_case": "window-above-min",
+      "go": {
+        "returncode": 1,
+        "stdout_bytes": 0,
+        "stderr_excerpt": "invalid chunker sizes: require 0 < window <= min <= max < MaxInt\n"
+      },
+      "blood": {
+        "returncode": 2,
+        "stdout_bytes": 0,
+        "stderr_excerpt": "invalid chunker sizes: require 0 < window <= min <= max < MaxInt\n"
+      },
+      "pass": true
+    },
+    {
+      "error_case": "non-numeric",
+      "go": {
+        "returncode": 1,
+        "stdout_bytes": 0,
+        "stderr_excerpt": "invalid integer \"x\"\n"
+      },
+      "blood": {
+        "returncode": 2,
+        "stdout_bytes": 0,
+        "stderr_excerpt": "invalid chunker sizes: require 0 < window <= min <= max < MaxInt\n"
+      },
+      "pass": true
+    },
+    {
+      "error_case": "negative-min",
+      "go": {
+        "returncode": 1,
+        "stdout_bytes": 0,
+        "stderr_excerpt": "invalid chunker sizes: require 0 < window <= min <= max < MaxInt\n"
+      },
+      "blood": {
+        "returncode": 2,
+        "stdout_bytes": 0,
+        "stderr_excerpt": "invalid chunker sizes: require 0 < window <= min <= max < MaxInt\n"
+      },
+      "pass": true
+    },
+    {
+      "error_case": "wrong-arity",
+      "go": {
+        "returncode": 1,
+        "stdout_bytes": 0,
+        "stderr_excerpt": "usage: rock-chunk <file> [min max window]\n"
+      },
+      "blood": {
+        "returncode": 2,
+        "stdout_bytes": 0,
+        "stderr_excerpt": "Usage: rock-chunk <file> [min max window]\n"
+      },
+      "pass": true
+    }
+  ],
+  "results": {
+    "go": {
+      "binary_bytes": 2550141,
+      "benchmarks": {
+        "random-8m.bin": {
+          "input_bytes": 8388608,
+          "runs": [
+            {
+              "wall_s": 0.029946131,
+              "rss_kib": 2068,
+              "cpu_s": 0.03083,
+              "mib_per_s": 267.1463635819933
+            },
+            {
+              "wall_s": 0.024989739,
+              "rss_kib": 2068,
+              "cpu_s": 0.026919,
+              "mib_per_s": 320.1313947296528
+            },
+            {
+              "wall_s": 0.024372841,
+              "rss_kib": 2068,
+              "cpu_s": 0.025472,
+              "mib_per_s": 328.2342013391053
+            },
+            {
+              "wall_s": 0.024195303,
+              "rss_kib": 2068,
+              "cpu_s": 0.024017,
+              "mib_per_s": 330.64268713642474
+            },
+            {
+              "wall_s": 0.023980008,
+              "rss_kib": 2068,
+              "cpu_s": 0.024703,
+              "mib_per_s": 333.6112314891638
+            },
+            {
+              "wall_s": 0.024554755,
+              "rss_kib": 2068,
+              "cpu_s": 0.025433,
+              "mib_per_s": 325.8024769540563
+            },
+            {
+              "wall_s": 0.024026463,
+              "rss_kib": 2068,
+              "cpu_s": 0.027033,
+              "mib_per_s": 332.9661964809385
+            }
+          ],
+          "summary": {
+            "wall_s": {
+              "median": 0.024372841,
+              "min": 0.023980008,
+              "max": 0.029946131
+            },
+            "rss_kib": {
+              "median": 2068,
+              "min": 2068,
+              "max": 2068
+            },
+            "cpu_s": {
+              "median": 0.025472,
+              "min": 0.024017,
+              "max": 0.03083
+            },
+            "mib_per_s": {
+              "median": 328.2342013391053,
+              "min": 267.1463635819933,
+              "max": 333.6112314891638
+            }
+          }
+        },
+        "text-8m.bin": {
+          "input_bytes": 8388608,
+          "runs": [
+            {
+              "wall_s": 0.024083233,
+              "rss_kib": 2068,
+              "cpu_s": 0.025293,
+              "mib_per_s": 332.1813146930896
+            },
+            {
+              "wall_s": 0.022557458,
+              "rss_kib": 2068,
+              "cpu_s": 0.023213,
+              "mib_per_s": 354.64989007183345
+            },
+            {
+              "wall_s": 0.034908698,
+              "rss_kib": 2068,
+              "cpu_s": 0.036678,
+              "mib_per_s": 229.16924601427414
+            },
+            {
+              "wall_s": 0.028431282,
+              "rss_kib": 2204,
+              "cpu_s": 0.029038,
+              "mib_per_s": 281.38020649227144
+            },
+            {
+              "wall_s": 0.025278438,
+              "rss_kib": 2068,
+              "cpu_s": 0.02594,
+              "mib_per_s": 316.47525056730166
+            },
+            {
+              "wall_s": 0.037624902,
+              "rss_kib": 2204,
+              "cpu_s": 0.037279,
+              "mib_per_s": 212.6251385319223
+            },
+            {
+              "wall_s": 0.029477262,
+              "rss_kib": 2068,
+              "cpu_s": 0.029953,
+              "mib_per_s": 271.3956269072752
+            }
+          ],
+          "summary": {
+            "wall_s": {
+              "median": 0.028431282,
+              "min": 0.022557458,
+              "max": 0.037624902
+            },
+            "rss_kib": {
+              "median": 2068,
+              "min": 2068,
+              "max": 2204
+            },
+            "cpu_s": {
+              "median": 0.029038,
+              "min": 0.023213,
+              "max": 0.037279
+            },
+            "mib_per_s": {
+              "median": 281.38020649227144,
+              "min": 212.6251385319223,
+              "max": 354.64989007183345
+            }
+          }
+        },
+        "mixed-8m.bin": {
+          "input_bytes": 8388608,
+          "runs": [
+            {
+              "wall_s": 0.023731036,
+              "rss_kib": 2068,
+              "cpu_s": 0.024755,
+              "mib_per_s": 337.11128330006323
+            },
+            {
+              "wall_s": 0.037047059,
+              "rss_kib": 2204,
+              "cpu_s": 0.03862,
+              "mib_per_s": 215.94156772336504
+            },
+            {
+              "wall_s": 0.02995217,
+              "rss_kib": 2068,
+              "cpu_s": 0.025029,
+              "mib_per_s": 267.09250114432444
+            },
+            {
+              "wall_s": 0.025267808,
+              "rss_kib": 2068,
+              "cpu_s": 0.026437,
+              "mib_per_s": 316.6083896157514
+            },
+            {
+              "wall_s": 0.029771012,
+              "rss_kib": 2068,
+              "cpu_s": 0.028232,
+              "mib_per_s": 268.71777150202354
+            },
+            {
+              "wall_s": 0.023861728,
+              "rss_kib": 2068,
+              "cpu_s": 0.024765,
+              "mib_per_s": 335.26490621299513
+            },
+            {
+              "wall_s": 0.038333336,
+              "rss_kib": 2068,
+              "cpu_s": 0.039335,
+              "mib_per_s": 208.69563765595564
+            }
+          ],
+          "summary": {
+            "wall_s": {
+              "median": 0.029771012,
+              "min": 0.023731036,
+              "max": 0.038333336
+            },
+            "rss_kib": {
+              "median": 2068,
+              "min": 2068,
+              "max": 2204
+            },
+            "cpu_s": {
+              "median": 0.026437,
+              "min": 0.024755,
+              "max": 0.039335
+            },
+            "mib_per_s": {
+              "median": 268.71777150202354,
+              "min": 208.69563765595564,
+              "max": 337.11128330006323
+            }
+          }
+        },
+        "zeros-4m.bin": {
+          "input_bytes": 4194304,
+          "runs": [
+            {
+              "wall_s": 0.021791005,
+              "rss_kib": 1940,
+              "cpu_s": 0.021628,
+              "mib_per_s": 183.56197889909163
+            },
+            {
+              "wall_s": 0.021526861,
+              "rss_kib": 2068,
+              "cpu_s": 0.0222,
+              "mib_per_s": 185.8143646674729
+            },
+            {
+              "wall_s": 0.013419509,
+              "rss_kib": 2068,
+              "cpu_s": 0.013959,
+              "mib_per_s": 298.0734988143009
+            },
+            {
+              "wall_s": 0.016580579,
+              "rss_kib": 1940,
+              "cpu_s": 0.017514,
+              "mib_per_s": 241.24609882441376
+            },
+            {
+              "wall_s": 0.013770469,
+              "rss_kib": 1940,
+              "cpu_s": 0.015676,
+              "mib_per_s": 290.4766714917262
+            },
+            {
+              "wall_s": 0.020777584,
+              "rss_kib": 2068,
+              "cpu_s": 0.017924,
+              "mib_per_s": 192.5151644195013
+            },
+            {
+              "wall_s": 0.020091418,
+              "rss_kib": 2068,
+              "cpu_s": 0.020887,
+              "mib_per_s": 199.08997961219063
+            }
+          ],
+          "summary": {
+            "wall_s": {
+              "median": 0.020091418,
+              "min": 0.013419509,
+              "max": 0.021791005
+            },
+            "rss_kib": {
+              "median": 2068,
+              "min": 1940,
+              "max": 2068
+            },
+            "cpu_s": {
+              "median": 0.017924,
+              "min": 0.013959,
+              "max": 0.0222
+            },
+            "mib_per_s": {
+              "median": 199.08997961219063,
+              "min": 183.56197889909163,
+              "max": 298.0734988143009
+            }
+          }
+        }
+      }
+    },
+    "blood": {
+      "binary_bytes": 192944,
+      "benchmarks": {
+        "random-8m.bin": {
+          "input_bytes": 8388608,
+          "runs": [
+            {
+              "wall_s": 0.02723157,
+              "rss_kib": 916,
+              "cpu_s": 0.027146,
+              "mib_per_s": 293.7766717086088
+            },
+            {
+              "wall_s": 0.021729878,
+              "rss_kib": 936,
+              "cpu_s": 0.021625,
+              "mib_per_s": 368.1566919059555
+            },
+            {
+              "wall_s": 0.021310004,
+              "rss_kib": 824,
+              "cpu_s": 0.02121,
+              "mib_per_s": 375.41053488305306
+            },
+            {
+              "wall_s": 0.020777234,
+              "rss_kib": 820,
+              "cpu_s": 0.020655,
+              "mib_per_s": 385.0368148137524
+            },
+            {
+              "wall_s": 0.019739812,
+              "rss_kib": 916,
+              "cpu_s": 0.019642,
+              "mib_per_s": 405.27235011154113
+            },
+            {
+              "wall_s": 0.022860376,
+              "rss_kib": 916,
+              "cpu_s": 0.022723,
+              "mib_per_s": 349.95049950184546
+            },
+            {
+              "wall_s": 0.030208874,
+              "rss_kib": 916,
+              "cpu_s": 0.030085,
+              "mib_per_s": 264.8228464258549
+            }
+          ],
+          "summary": {
+            "wall_s": {
+              "median": 0.021729878,
+              "min": 0.019739812,
+              "max": 0.030208874
+            },
+            "rss_kib": {
+              "median": 916,
+              "min": 820,
+              "max": 936
+            },
+            "cpu_s": {
+              "median": 0.021625,
+              "min": 0.019642,
+              "max": 0.030085
+            },
+            "mib_per_s": {
+              "median": 368.1566919059555,
+              "min": 264.8228464258549,
+              "max": 405.27235011154113
+            }
+          }
+        },
+        "text-8m.bin": {
+          "input_bytes": 8388608,
+          "runs": [
+            {
+              "wall_s": 0.029020017,
+              "rss_kib": 928,
+              "cpu_s": 0.028921,
+              "mib_per_s": 275.67178888971705
+            },
+            {
+              "wall_s": 0.035353925,
+              "rss_kib": 928,
+              "cpu_s": 0.035221,
+              "mib_per_s": 226.28322032136458
+            },
+            {
+              "wall_s": 0.024119057,
+              "rss_kib": 916,
+              "cpu_s": 0.02402,
+              "mib_per_s": 331.6879262734028
+            },
+            {
+              "wall_s": 0.023635677,
+              "rss_kib": 916,
+              "cpu_s": 0.023528,
+              "mib_per_s": 338.4713710548676
+            },
+            {
+              "wall_s": 0.022234596,
+              "rss_kib": 916,
+              "cpu_s": 0.022094,
+              "mib_per_s": 359.79965635534825
+            },
+            {
+              "wall_s": 0.025456448,
+              "rss_kib": 916,
+              "cpu_s": 0.025322,
+              "mib_per_s": 314.26222542909363
+            },
+            {
+              "wall_s": 0.027139681,
+              "rss_kib": 932,
+              "cpu_s": 0.026943,
+              "mib_per_s": 294.7713350057431
+            }
+          ],
+          "summary": {
+            "wall_s": {
+              "median": 0.025456448,
+              "min": 0.022234596,
+              "max": 0.035353925
+            },
+            "rss_kib": {
+              "median": 916,
+              "min": 916,
+              "max": 932
+            },
+            "cpu_s": {
+              "median": 0.025322,
+              "min": 0.022094,
+              "max": 0.035221
+            },
+            "mib_per_s": {
+              "median": 314.26222542909363,
+              "min": 226.28322032136458,
+              "max": 359.79965635534825
+            }
+          }
+        },
+        "mixed-8m.bin": {
+          "input_bytes": 8388608,
+          "runs": [
+            {
+              "wall_s": 0.022669728,
+              "rss_kib": 936,
+              "cpu_s": 0.022577,
+              "mib_per_s": 352.89351508760933
+            },
+            {
+              "wall_s": 0.026290848,
+              "rss_kib": 924,
+              "cpu_s": 0.026188,
+              "mib_per_s": 304.28839723998254
+            },
+            {
+              "wall_s": 0.024029792,
+              "rss_kib": 916,
+              "cpu_s": 0.02394,
+              "mib_per_s": 332.9200685549005
+            },
+            {
+              "wall_s": 0.024844228,
+              "rss_kib": 936,
+              "cpu_s": 0.024588,
+              "mib_per_s": 322.00638313253285
+            },
+            {
+              "wall_s": 0.024304237,
+              "rss_kib": 820,
+              "cpu_s": 0.024134,
+              "mib_per_s": 329.16071382944466
+            },
+            {
+              "wall_s": 0.024404559,
+              "rss_kib": 916,
+              "cpu_s": 0.024175,
+              "mib_per_s": 327.8076034891678
+            },
+            {
+              "wall_s": 0.022399199,
+              "rss_kib": 936,
+              "cpu_s": 0.022205,
+              "mib_per_s": 357.15562864547076
+            }
+          ],
+          "summary": {
+            "wall_s": {
+              "median": 0.024304237,
+              "min": 0.022399199,
+              "max": 0.026290848
+            },
+            "rss_kib": {
+              "median": 924,
+              "min": 820,
+              "max": 936
+            },
+            "cpu_s": {
+              "median": 0.024134,
+              "min": 0.022205,
+              "max": 0.026188
+            },
+            "mib_per_s": {
+              "median": 329.16071382944466,
+              "min": 304.28839723998254,
+              "max": 357.15562864547076
+            }
+          }
+        },
+        "zeros-4m.bin": {
+          "input_bytes": 4194304,
+          "runs": [
+            {
+              "wall_s": 0.013624227,
+              "rss_kib": 916,
+              "cpu_s": 0.013485,
+              "mib_per_s": 293.5946384334319
+            },
+            {
+              "wall_s": 0.013897996,
+              "rss_kib": 916,
+              "cpu_s": 0.013748,
+              "mib_per_s": 287.8112786908271
+            },
+            {
+              "wall_s": 0.01287811,
+              "rss_kib": 812,
+              "cpu_s": 0.012762,
+              "mib_per_s": 310.6045840577538
+            },
+            {
+              "wall_s": 0.016351031,
+              "rss_kib": 916,
+              "cpu_s": 0.016124,
+              "mib_per_s": 244.63289195647664
+            },
+            {
+              "wall_s": 0.020906364,
+              "rss_kib": 828,
+              "cpu_s": 0.020791,
+              "mib_per_s": 191.3293004943375
+            },
+            {
+              "wall_s": 0.013132569,
+              "rss_kib": 916,
+              "cpu_s": 0.012994,
+              "mib_per_s": 304.5862542203281
+            },
+            {
+              "wall_s": 0.011899918,
+              "rss_kib": 920,
+              "cpu_s": 0.011811,
+              "mib_per_s": 336.1367700180791
+            }
+          ],
+          "summary": {
+            "wall_s": {
+              "median": 0.013624227,
+              "min": 0.011899918,
+              "max": 0.020906364
+            },
+            "rss_kib": {
+              "median": 916,
+              "min": 812,
+              "max": 920
+            },
+            "cpu_s": {
+              "median": 0.013485,
+              "min": 0.011811,
+              "max": 0.020791
+            },
+            "mib_per_s": {
+              "median": 293.5946384334319,
+              "min": 191.3293004943375,
+              "max": 336.1367700180791
+            }
+          }
+        }
+      }
+    }
+  }
+}

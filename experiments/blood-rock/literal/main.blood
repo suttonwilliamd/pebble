@@ -1,0 +1,173 @@
+namespace rockchunk
+
+// Exact Pebble ROCK FastCDC policy. The original uses a uint32 polynomial
+// rolling hash, with a 14-bit masked target and an average-size zero lookahead.
+pub const PRIME: u32 = 2083806171
+pub const MASK: u32 = 16383
+pub const TARGET: u32 = 4096
+
+@derive(Copy)
+pub struct Policy {
+    pub min_size: u64,
+    pub max_size: u64,
+    pub window: u64,
+}
+
+pub fn defaults() -> Policy {
+    Policy { min_size: 512, max_size: 8192, window: 48 }
+}
+
+pub fn valid(p: Policy) -> bool {
+    p.window > 0 && p.window <= p.min_size && p.min_size <= p.max_size && p.max_size < 9223372036854775807
+}
+
+// Go uint32 arithmetic wraps modulo 2^32. Blood checks arithmetic unless
+// explicit wrapping semantics are requested here.
+@overflow(wrap)
+pub fn prime_power(window: u64) -> u32 {
+    let power: u32 = 1
+    for i in 0..window { power *= PRIME }
+    power
+}
+
+@overflow(wrap)
+pub fn compute_hash(data: [u8]) -> u32 {
+    let h: u32 = 0
+    for i in 0..data.len() { h = h * PRIME + data[i].to_u32() }
+    h
+}
+
+@overflow(wrap)
+pub fn update_hash(h: u32, new_byte: u8, old_byte: u8, power: u32) -> u32 {
+    h * PRIME + new_byte.to_u32() - power * old_byte.to_u32()
+}
+
+// This intentionally mirrors Pebble's order of checks: the hash examines
+// data[i] but returns i; the zero/nonzero heuristic instead returns j+1.
+// The caller supplies at most max_size+1 bytes (the extra byte matters).
+pub fn boundary(data: [u8], p: Policy, power: u32) -> u64 {
+    if data.len() <= p.window { return data.len() }
+    let h = compute_hash(data[..p.window])
+    let avg = p.min_size + (p.max_size - p.min_size) / 2
+    let limit = std.num.min(data.len(), p.max_size)
+    let i = p.window
+    while i < limit {
+        h = update_hash(h, data[i], data[i - p.window], power)
+        if i >= p.min_size {
+            if (h & MASK) == TARGET { return i }
+            if i >= avg {
+                let j = i
+                while j - i < 64 && j < limit {
+                    if data[j] == 0 && j + 1 < data.len() && data[j + 1] != 0 { return j + 1 }
+                    j += 1
+                }
+            }
+        }
+        i += 1
+    }
+    limit
+}
+
+pub fn chunk_hash(data: [u8]) -> str {
+    std.enc.hex_32(std.crypto.sha256(data))
+}
+
+// Match the bounded-memory Pebble reader: consume one chunk and retain the
+// lookahead/rest; fill before selecting another, even after a short read.
+pub fn stream(fd: std.os.Fd, p: Policy) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let capacity = p.max_size + 1
+    let buffer = std.bytes.Bytes.with_capacity(capacity)
+    let output = std.bytes.Bytes.with_capacity(65536)
+    let power = prime_power(p.window)
+    let offset: u64 = 0
+    let eof = false
+    loop {
+        while !eof && buffer.len() < capacity {
+            if std.sys.Fs.read_some_max(fd, mut buffer, capacity - buffer.len())? == 0 { eof = true }
+        }
+        if buffer.is_empty() { break }
+        let end = boundary(buffer.view_of(), p, power)
+        let hash = chunk_hash(buffer.view_of()[..end])
+        output.push_u64(offset)
+        output.push_byte(9)
+        output.push_u64(end)
+        output.push_byte(9)
+        output.push_str(hash)
+        output.push_byte(10)
+        if output.len() >= 65536 {
+            std.sys.Stdio.write_out(output.view_of())?
+            output.clear()
+        }
+        buffer.consume(end)
+        offset += end
+    }
+    std.sys.Stdio.write_out(output.view_of())?
+}
+
+pub fn parse_size(value: str) -> u64 {
+    std.num.parse_u64(value) catch {
+        std.Malformed { .. } => 0,
+        std.Overflow { .. } => 0,
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    let args = std.os.args()
+    if args.len() != 1 && args.len() != 4 {
+        std.sys.Stdio.eprintln("Usage: rock-chunk <file> [min max window]")
+        return 2
+    }
+    let p = if args.len() == 4 {
+        Policy { min_size: parse_size(args[1]), max_size: parse_size(args[2]), window: parse_size(args[3]) }
+    } else { defaults() }
+    if !valid(p) {
+        std.sys.Stdio.eprintln("invalid chunker sizes: require 0 < window <= min <= max < MaxInt")
+        return 2
+    }
+    let fd = std.sys.Fs.open(args[0], .Read) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("failed to open file")
+            return 1
+        }
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    stream(fd, p)?
+    0
+}
+
+test "short and empty data" {
+    let p = defaults()
+    let power = prime_power(p.window)
+    assert boundary("", p, power) == 0
+    assert boundary("hello", p, power) == 5
+}
+
+test "policy validity" {
+    assert valid(defaults())
+    assert !valid(Policy{min_size:0,max_size:8192,window:48})
+    assert !valid(Policy{min_size:512,max_size:511,window:48})
+    assert !valid(Policy{min_size:512,max_size:8192,window:513})
+    assert !valid(Policy{min_size:512,max_size:8192,window:0})
+    assert !valid(Policy{min_size:512,max_size:9223372036854775807,window:48})
+}
+
+test "SHA256 known answer" {
+    assert chunk_hash("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    assert chunk_hash("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+}
+
+test "max and zero-lookahead policy" {
+    let p = defaults()
+    let power = prime_power(p.window)
+    let buf = std.bytes.Bytes.new()
+    buf.resize(p.max_size + 1, 0)
+    assert boundary(buf.view_of(), p, power) == p.max_size
+    buf.set(4352, 1)
+    assert boundary(buf.view_of(), p, power) >= 512
+    buf.set(4352, 0)
+    buf.set(4353, 1)
+    assert boundary(buf.view_of(), p, power) == 4353
+    buf.set(4353, 0)
+    buf.set(p.max_size, 1)
+    assert boundary(buf.view_of(), p, power) == p.max_size
+}

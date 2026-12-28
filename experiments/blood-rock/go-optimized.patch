@@ -1,0 +1,28 @@
+--- a/internal/rock/chunker.go
++++ b/internal/rock/chunker.go
+@@ -108,6 +108,7 @@
+ 	}
+ 	hash := computeHash(data[:f.WindowSize], f.Prime)
+ 	average := f.MinChunkSize + (f.MaxChunkSize-f.MinChunkSize)/2
++	checkedThrough := average
+ 	for i := f.WindowSize; i < len(data) && i < f.MaxChunkSize; i++ {
+ 		hash = hash*f.Prime + uint32(data[i]) - primePow*uint32(data[i-f.WindowSize])
+ 		if i < f.MinChunkSize {
+@@ -117,11 +118,16 @@
+ 			return i
+ 		}
+ 		if i >= average {
+-			for j := i; j-i < 64 && j < len(data) && j < f.MaxChunkSize; j++ {
++			j := i
++			if checkedThrough > j {
++				j = checkedThrough
++			}
++			for ; j-i < 64 && j < len(data) && j < f.MaxChunkSize; j++ {
+ 				if data[j] == 0 && j+1 < len(data) && data[j+1] != 0 {
+ 					return j + 1
+ 				}
+ 			}
++			checkedThrough = j
+ 		}
+ 	}
+ 	if len(data) < f.MaxChunkSize {
