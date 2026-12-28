@@ -14,6 +14,8 @@ Goal: make Pebble a genuinely better version-control system for source and large
 
 - [Read-only verified loose and packed graph](format/GRAPH_README.md), [packed reader](format/PACK_README.md) and [refs/HEAD/ordered history](format/REFS_README.md): 124 graph, 65 pack and 114 refs integration scenarios.
 - [Repository initialization/discovery](repo-foundation/README.md), [immutable durable publication](durability/README.md) and [first-pack batch publication](pack-writer/README.md): 37, 42 and 39 integrated disposable fixture checks respectively. First-pack scope is an empty destination, not full ingestion.
-- [Integrated workspace](WORKSPACE.md): 19 native test definitions, zero lint findings and all four native release builds.
+- [Guarded loose-object ref CAS and symbolic HEAD updates](ref-writer/README.md): exact Go wire format, ancestry and durability checks, 28 disposable integration scenarios.
+- [Selected-leaf ingestion planner](ingest/README.md): canonical ROCK chunk, file manifest and tree addresses; 21 Go-oracle scenarios, including 53 matching reachable objects across 9 leaves. No writes or staging yet.
+- [Integrated workspace](WORKSPACE.md): 24 native test definitions, zero lint findings and all six native release builds.
 
-Next: guarded ref CAS, worktree ingestion and staging, then commit, checkout, recovery and multi-pack publication. Preserve useful behavior and deliberate compatibility while improving designs that actually benefit developers. See tickets for gates. Do not use the partial CLI implementations on valuable or untrusted repositories.
+Next: connect canonical ingestion with durable object publication and guarded staging; extend verified pack publication beyond an empty store; then prepared-index commit transactions, checkout and recovery. Preserve useful behavior and deliberate compatibility while improving designs that actually benefit developers. See tickets for gates. Do not use the partial CLI implementations on valuable or untrusted repositories.

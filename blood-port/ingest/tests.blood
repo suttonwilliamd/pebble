@@ -1,0 +1,67 @@
+namespace pebble.ingest
+test "empty and duplicated manifests are canonical and deduped" {
+    let seen=Set.new<pv2.ID>()
+    let objects:Vec<PlannedObject>=[]
+    let page=pv2.empty_record(2)
+    let manifest=pv2.empty_record(3)
+    let empty=finish_file(mut objects,mut seen,mut page,mut manifest,std.crypto.sha256(""))?
+    assert objects.len()==1
+    let root=pv2.empty_record(3)
+    root.checksum=std.crypto.sha256("")
+    assert empty==pv2.object_id(pv2.encode(root)?.view_of())?
+    let p=pv2.empty_record(2)
+    let m=pv2.empty_record(3)
+    add_chunk(mut objects,mut seen,mut p,mut m,"abc")?
+    add_chunk(mut objects,mut seen,mut p,mut m,"abc")?
+    assert p.edges.len()==2
+    assert p.edges[0].id==p.edges[1].id
+    assert m.total==6
+    let id=finish_file(mut objects,mut seen,mut p,mut m,std.crypto.sha256("abcabc"))?
+    assert id.kind==3
+    assert objects.len()==4
+}
+test "full page partition leaves only final short page" {
+    let seen=Set.new<pv2.ID>()
+    let objects:Vec<PlannedObject>=[]
+    let page=pv2.empty_record(2)
+    let m=pv2.empty_record(3)
+    for i in 0..1025 {add_chunk(mut objects,mut seen,mut page,mut m,"z")?}
+    assert m.edges.len()==1
+    assert m.edges[0].length==1024
+    assert page.edges.len()==1
+    assert m.total==1025
+    let id=finish_file(mut objects,mut seen,mut page,mut m,[0;32])?
+    assert id.kind==3
+    assert m.edges.len()==2
+    assert m.edges[1].length==1
+    assert objects.len()==4
+}
+test "portable path restrictions" {
+    assert portable_path("dir/é.txt")
+    assert !portable_path("dir/CON.txt")
+    assert !portable_path("dir/LPT².txt")
+    assert !portable_path("dir/foo.")
+    assert !portable_path("dir/.GiT/foo")
+    assert !portable_path("dir/foo?")
+    assert !portable_path("dir/foo ")
+}
+test "optimized ROCK boundary matches literal policy" (seed:u64,mut tape:std.Tape) {
+    let min_size=tape.pick(128)+1
+    let max_size=min_size+tape.pick(384)
+    let window=tape.pick(min_size)+1
+    let p=Policy{min_size,max_size,window}
+    let power=prime_power(window)
+    let bytes=std.bytes.Bytes.new()
+    let n=tape.pick(max_size*3+2)
+    for i in 0..n {bytes.push_byte(tape.pick(16).to_u8())}
+    let start:u64=0
+    while start<n {
+        let end=std.num.min(n,start+max_size+1)
+        let data=bytes.view_of()[start..end]
+        let actual=boundary(data,p,power)
+        assert actual==boundary_reference(data,p,power)
+        assert actual>0 && actual<=data.len()
+        start+=actual
+    }
+    assert start==n
+}

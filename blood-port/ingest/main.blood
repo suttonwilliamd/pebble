@@ -1,0 +1,212 @@
+namespace pebble.ingest
+
+// Read-only plan for explicitly selected leaf paths. No automatic traversal,
+// ignore or staging mutations, and no publication of provisional objects.
+@derive(Copy)
+pub struct PlannedObject {pub id: pv2.ID, pub wire_bytes:u64}
+pub struct Plan {
+    pub tree:pv2.ID,
+    pub entries:Vec<pv2.Edge>,
+    pub objects:Vec<PlannedObject>,
+}
+priv const MAX_OBJECTS:u64=100000
+priv const READ_SAFE:i32=657408
+priv fn emit(mut objects:Vec<PlannedObject>,mut seen:Set<pv2.ID>,rec:pv2.Record) -> pv2.ID fails {pv2.CodecError} {
+    let wire=pv2.encode(rec)?
+    let id=pv2.object_id(wire.view_of())?
+    if seen.insert(id) {
+        pv2.require(objects.len()<MAX_OBJECTS,"plan-limit")?
+        objects.push(PlannedObject{id,wire_bytes:wire.len()})
+    }
+    id
+}
+priv fn flush_page(mut objects:Vec<PlannedObject>,mut seen:Set<pv2.ID>,mut page:pv2.Record,mut manifest:pv2.Record) fails {pv2.CodecError} {
+    if page.edges.is_empty() {return}
+    pv2.require(manifest.edges.len()<pv2.MAX_PAGES,"limit")?
+    let id=emit(mut objects,mut seen,page)?
+    manifest.edges.push(pv2.Edge{id,length:page.total,mode:0,path:""})
+    page=pv2.empty_record(2)
+}
+priv fn add_chunk(mut objects:Vec<PlannedObject>,mut seen:Set<pv2.ID>,mut page:pv2.Record,mut manifest:pv2.Record,data:[u8]) fails {pv2.CodecError} {
+    let chunk=pv2.empty_record(1)
+    chunk.chunk.push_bytes(data)
+    let id=emit(mut objects,mut seen,chunk)?
+    pv2.require(data.len()<=pv2.MAX_LENGTH-manifest.total,"length")?
+    page.edges.push(pv2.Edge{id,length:data.len(),mode:0,path:""})
+    page.total+=data.len()
+    manifest.total+=data.len()
+    if page.edges.len()==pv2.PAGE_ENTRIES {flush_page(mut objects,mut seen,mut page,mut manifest)?}
+}
+priv fn finish_file(mut objects:Vec<PlannedObject>,mut seen:Set<pv2.ID>,mut page:pv2.Record,mut manifest:pv2.Record,sum:[u8;32]) -> pv2.ID fails {pv2.CodecError} {
+    flush_page(mut objects,mut seen,mut page,mut manifest)?
+    manifest.checksum=sum
+    emit(mut objects,mut seen,manifest)?
+}
+priv fn open_root(path:str) -> std.os.DirFd from {} needs {std.os.Libc} fails {pv2.CodecError} {
+    pv2.require(std.os.target() is .Linux,"unsupported-platform")?
+    pv2.require(!path.is_empty() && std.bytes.find_byte(path,0,path.len(),0)==path.len(),"unsafe-worktree-path")?
+    let start=if path.starts_with("/") {"/"} else {"."}
+    let current=std.os.DirFd.open_dir_nofollow(start) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-worktree-path"}}
+    for part in path.split("/") {
+        if part.is_empty() || part=="." {continue}
+        let next=current.open_dir_at_nofollow(part) catch {std.os.Errno{..}=>{std.os.DirFd.close_quiet(move current); fail pv2.CodecError{rule:"unsafe-worktree-path"}}}
+        std.os.DirFd.close_quiet(move current)
+        current=move next
+    }
+    current
+}
+priv fn stat_leaf(dir:std.os.DirFd,leaf:str) -> std.sys.Stat needs {std.os.Libc} fails {pv2.CodecError} {
+    let st=dir.fstatat(leaf,256) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"missing-or-unsafe-leaf"}}
+    std.sys.stat_meta(st)
+}
+priv fn unchanged(a:std.sys.Stat,b:std.sys.Stat)->bool {
+    a.dev==b.dev && a.inode==b.inode && a.len==b.len && a.mode==b.mode && a.modified==b.modified && a.changed==b.changed
+}
+// Same portable filename restrictions as the Go worktree layer, beyond the
+// logical codec's broader archival path grammar.
+priv fn portable_path(path:str)->bool {
+    if !pv2.valid_path(path) {return false}
+    for part in path.split("/") {
+        if part.ends_with(".") || part.ends_with(" ") || part.contains("<") || part.contains(">") || part.contains("\"") || part.contains("|") || part.contains("?") || part.contains("*") {return false}
+        let base=std.text.upper(part.split(".")[0]).trim_end()
+        for reserved in ["CON","PRN","AUX","NUL","CLOCK$","CONIN$","CONOUT$"] {if base==reserved {return false}}
+        for prefix in ["COM","LPT"] {
+            if base.starts_with(prefix) {for d in ["1","2","3","4","5","6","7","8","9","¹","²","³"] {if base[3..]==d {return false}}}
+        }
+    }
+    true
+}
+priv fn exact_name(parent:std.os.DirFd,leaf:str) needs {std.os.Libc} fails {pv2.CodecError} {
+    let scan=parent.open_dir_at_nofollow(".") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-worktree-path"}}
+    defer std.os.DirFd.close_quiet(move scan)
+    let cursor=std.os.DirCursor.new()
+    let buffer=std.bytes.Bytes.new()
+    let found=false
+    let count:u64=0
+    loop {
+        let next=cursor.next(scan,mut buffer,32768) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"io"}}
+        let .Some(entry)=next else {break}
+        count+=1
+        pv2.require(count<=100000 && entry.name_off<=buffer.len() && entry.name_len<=buffer.len()-entry.name_off,"directory-limit")?
+        let name=buffer.view_of()[entry.name_off..entry.name_off+entry.name_len]
+        if std.bytes.cmp(name,leaf)==.Equal {found=true;continue}
+        let spelling=std.text.from_utf8_slice(name) catch {std.Malformed{..}=>continue}
+        pv2.require(!std.text.eq_fold(spelling,leaf),"path-alias")?
+    }
+    pv2.require(found,"missing-or-unsafe-leaf")?
+}
+priv fn leaf_parent(root:std.os.DirFd,path:str)->std.os.DirFd from {} needs {std.os.Libc} fails {pv2.CodecError} {
+    let current=root.open_dir_at_nofollow(".") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-worktree-path"}}
+    let parts=path.split("/")
+    for i in 0..parts.len()-1 {
+        exact_name(current,parts[i]) catch {pv2.CodecError{rule}=>{std.os.DirFd.close_quiet(move current);fail pv2.CodecError{rule:move rule}}}
+        let next=current.open_dir_at_nofollow(parts[i]) catch {std.os.Errno{..}=>{std.os.DirFd.close_quiet(move current); fail pv2.CodecError{rule:"unsafe-worktree-path"}}}
+        std.os.DirFd.close_quiet(move current)
+        current=move next
+    }
+    current
+}
+priv fn regular_manifest(dir:std.os.DirFd,leaf:str,before:std.sys.Stat,mut objects:Vec<PlannedObject>,mut seen:Set<pv2.ID>) -> pv2.ID needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+    let fd=dir.open_at_bytes(leaf,READ_SAFE,0) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-worktree-leaf"}}
+    defer std.os.close_quiet(move fd)
+    let opened=std.sys.stat_meta(fd.fstat() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"io"}})
+    pv2.require(unchanged(before,opened),"changed-file")?
+    let manifest=pv2.empty_record(3)
+    let page=pv2.empty_record(2)
+    let hash=std.crypto.Sha256.new()
+    let p=defaults()
+    let power=prime_power(p.window)
+    let cap=p.max_size+1
+    let buffer=std.bytes.Bytes.with_capacity(cap)
+    let eof=false
+    loop {
+        while !eof && buffer.len()<cap {
+            let count=std.sys.Fs.read_some_max(fd,mut buffer,cap-buffer.len()) catch {std.sys.IoError{..}=>fail pv2.CodecError{rule:"io"}}
+            if count==0 {eof=true}
+        }
+        if buffer.is_empty(){break}
+        let end=boundary(buffer.view_of(),p,power)
+        hash.update(buffer.view_of()[..end])
+        add_chunk(mut objects,mut seen,mut page,mut manifest,buffer.view_of()[..end])?
+        buffer.consume(end)
+    }
+    let after=stat_leaf(dir,leaf)?
+    pv2.require(unchanged(opened,after) && manifest.total==opened.len,"changed-file")?
+    finish_file(mut objects,mut seen,mut page,mut manifest,hash.finish())?
+}
+priv fn link_manifest(dir:std.os.DirFd,leaf:str,before:std.sys.Stat,mut objects:Vec<PlannedObject>,mut seen:Set<pv2.ID>) -> pv2.ID needs {std.os.Libc} fails {pv2.CodecError} {
+    let data:[u8;65536]=[0;65536]
+    let n=std.os.readlinkat(dir,leaf,mut data) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"io"}}
+    pv2.require(n>0 && n<65536,"link-target")?
+    pv2.require(std.bytes.find_byte(data[..n],0,n,0)==n && std.bytes.find_byte(data[..n],0,n,92)==n,"link-target")?
+    if n>=2 && data[1]==58 {pv2.require(!((data[0]>=65 && data[0]<=90)||(data[0]>=97 && data[0]<=122)),"link-target")?}
+    pv2.require(unchanged(before,stat_leaf(dir,leaf)?),"changed-file")?
+    let manifest=pv2.empty_record(3)
+    let page=pv2.empty_record(2)
+    let p=defaults()
+    let power=prime_power(p.window)
+    let start:u64=0
+    while start<n {
+        let limit=std.num.min(n,start+p.max_size+1)
+        let end=boundary(data[start..limit],p,power)
+        add_chunk(mut objects,mut seen,mut page,mut manifest,data[start..start+end])?
+        start+=end
+    }
+    finish_file(mut objects,mut seen,mut page,mut manifest,std.crypto.sha256(data[..n]))?
+}
+pub fn plan(root_path:str,paths:Vec<str>) -> Plan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+    pv2.require(paths.len()<=10000,"limit")?
+    let sorted=paths.clone()
+    sorted.sort()
+    // Validate selection before any payload reads.
+    let previous=""
+    let selected=Set.new<str>()
+    for path in sorted {
+        pv2.require(portable_path(path) && path!=previous,"path")?
+        let parts=path.split("/")
+        let prefix=""
+        for j in 0..parts.len()-1 {
+            if j!=0 {prefix.push("/")}
+            prefix.push(parts[j])
+            pv2.require(!selected.contains(prefix),"path")?
+        }
+        selected.insert(path.clone())
+        previous=path.clone()
+    }
+    let root=open_root(root_path)?
+    defer std.os.DirFd.close_quiet(move root)
+    let tree=pv2.empty_record(4)
+    let objects:Vec<PlannedObject>=[]
+    let seen=Set.new<pv2.ID>()
+    for path in sorted {
+        let dir=leaf_parent(root,path)?
+        defer std.os.DirFd.close_quiet(move dir)
+        let parts=path.split("/")
+        let leaf=parts[parts.len()-1]
+        exact_name(dir,leaf)?
+        let before=stat_leaf(dir,leaf)?
+        let mode:u8=0
+        let id=if (before.mode&61440)==40960 {
+            mode=2
+            link_manifest(dir,leaf,before,mut objects,mut seen)?
+        } else {
+            pv2.require((before.mode&61440)==32768,"unsupported-leaf")?
+            if (before.mode&73)!=0 {mode=1}
+            regular_manifest(dir,leaf,before,mut objects,mut seen)?
+        }
+        tree.edges.push(pv2.Edge{id,length:0,mode,path:path.clone()})
+    }
+    let id=emit(mut objects,mut seen,tree)?
+    Plan{tree:id,entries:move tree.edges,objects:move objects}
+}
+pub fn main()->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.sys.Env} fails {std.sys.IoError} {
+    let args=std.os.args()
+    if args.len()<1 {std.sys.Stdio.eprintln("usage: pebble-ingest-plan <root> [relative-file ...]");return 2}
+    let paths:Vec<str>=[]
+    for i in 1..args.len(){paths.push(args[i].clone())}
+    let p=plan(args[0],paths) catch {pv2.CodecError{rule}=>{std.sys.Stdio.eprintln(rule);return 1}}
+    std.sys.Stdio.write_out("tree\t${pv2.id_text(p.tree) catch {pv2.CodecError{..}=>return 1}}\n")?
+    for e in p.entries {std.sys.Stdio.write_out("file\t${e.mode}\t${pv2.id_text(e.id) catch {pv2.CodecError{..}=>return 1}}\t${e.path}\n")?}
+    for o in p.objects {std.sys.Stdio.write_out("object\t${pv2.id_text(o.id) catch {pv2.CodecError{..}=>return 1}}\t${o.wire_bytes}\n")?}
+    0
+}
