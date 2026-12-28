@@ -1,0 +1,27 @@
+namespace pebble.stagewriter
+priv fn fixture_sidecar()->str fails {pv2.CodecError}{
+    let tree=pv2.ID{kind:4,digest:[3;32]}
+    let manifest=pv2.ID{kind:3,digest:[4;32]}
+    let head="heads/main"
+    let wire=pebble.staging.encode_index(.Some(pebble.staging.IndexState{head:head.clone(),base:pebble.staging.zero(),tree,next:pebble.staging.zero()}))?
+    "PBSTAGE-PLAN 1\nhead\t$head\nbase\tnone\ntree\t${pv2.id_text(tree)?}\nprior-index\t${std.enc.hex_32([0;32])}\nrequires-staging\tfalse\nfilesystem\ttrue\nmarker-wire\t${std.enc.hex_str("pebble-format 2\nrequires filesystem-v1\nrequires staging-v1\n")}\nrecords\t2\nbytes\t100\nbatch-sha256\t${std.enc.hex_32([1;32])}\nindex-wire\t${std.enc.hex_str(wire.view_of())}\ncaptures\t1\ndeletions\t0\ncapture\ta\t1\t${pv2.id_text(manifest)?}\n"
+}
+test "strict sidecar binds typed index and selection"{
+    let raw=fixture_sidecar()?
+    let i=parse_intent(raw)?
+    assert i.state.head=="heads/main"
+    assert i.state.base==pebble.staging.zero()
+    assert i.state.next==pebble.staging.zero()
+    assert i.captures.len()==1 && i.captures[0].path=="a" && i.captures[0].mode==1
+    let extra=raw.clone()
+    extra.push("extra\tbad\n")
+    let _=parse_intent(extra) catch {PublishError{reason,..}=>{assert reason=="selection-count";return}}
+    assert false
+}
+test "sidecar decimal and prior index strictness"{
+    let raw=fixture_sidecar()?
+    // Alter count by inserting an extra canonical-breaking character.
+    let bad=raw.replace("records\t2","records\t02")
+    let _=parse_intent(bad) catch {PublishError{reason,..}=>{assert reason=="sidecar-number";return}}
+    assert false
+}

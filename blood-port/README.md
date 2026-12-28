@@ -20,6 +20,7 @@ Goal: make Pebble a genuinely better version-control system for source and large
 - [Durable bounded raw-pack append](pack-append/README.md): 35 disposable scenarios including dedup, exact pack/index/catalog, interrupted publication repair, concurrency and Go/Blood interoperability. Mixed loose or compressed stores not supported.
 - [Packed ref CAS](packed-ref-writer/README.md): 36 disposable exact Go wire, fault/race, raw-pack graph and durability scenarios.
 - [Canonical stage transport](stage-transport/README.md): 24 Go/Blood checks; exact canonical object bytes, pack append dedup, and prospective index parity. [Publication design](stage-transport/PUBLICATION_DESIGN.md) explicitly separates prepublication and durable index CAS.
-- [Integrated workspace](WORKSPACE.md): 33 native test definitions, zero lint findings and all ten native release builds.
+- [Guarded native staged-index writer](stage-writer/README.md): 54 disposable cases, exact Go-compatible bytes; Go status, fsck, commit and show verify its output, including fault and retry behavior. Requires staging enabled and complete raw packs.
+- [Integrated workspace](WORKSPACE.md): 35 native test definitions, zero lint findings and all eleven native release builds.
 
-Next: durable staging publication, prepared-index commit transactions, checkout and recovery. Preserve useful behavior and deliberate compatibility while improving designs that actually benefit developers. See tickets for gates. Do not use the partial CLI implementations on valuable or untrusted repositories.
+Next: native staging capability initialization and add orchestration, prepared-index commit intent and transactions, checkout and recovery. Preserve useful behavior and deliberate compatibility while improving designs that actually benefit developers. See tickets for gates. Do not use the partial CLI implementations on valuable or untrusted repositories.
