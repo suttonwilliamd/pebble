@@ -1,0 +1,499 @@
+{
+  "dataset": {
+    "binary_bytes": 16777216,
+    "asset_count": 1,
+    "source_files": 64,
+    "binary_random_seed": 20261228,
+    "localized_edit_bytes": 4096,
+    "revisions_after_initial": 4,
+    "source_changes": "one appended line per revision",
+    "initial_asset_sha256": "7308d10c21d77e99446deae2aec2b7a174b7bb38587916c0a94051a2b8c12993"
+  },
+  "conditions": {
+    "trials_per_tool": 3,
+    "order": "alternating tool across trials; fresh disposable repositories; generated/copied input before timer; no page-cache eviction",
+    "git_version": "git version 2.56.1",
+    "pebble_source_commit": "b27e8fbd38d37e4f79c57dc45133321165f36f6e",
+    "git_config": "global and system config excluded; stock defaults incl compression and auto-gc; explicit main branch, matching identity via environment; no hooks",
+    "pebble_config": "isolated combination of large-file policy (>=1MiB min64KiB max256KiB window48, old small/symlink policy) and candidate2 Linux same-inode verified durable reaffirm for duplicate Put/cold closure; no persistent cache, same format, no CLI packing/gc. Git stock baseline paired.",
+    "storage": "metadata directory logical file bytes and allocated filesystem blocks, excludes working tree; separate git gc after measurements",
+    "time": "process startup included, stdout/err captured, median; no CPU pinning/isolated hardware guarantee",
+    "machine": "x86_64",
+    "kernel": "6.18.64"
+  },
+  "samples": [
+    {
+      "tool": "git",
+      "metadata_history": [
+        {
+          "apparent_bytes": 16827790,
+          "allocated_bytes": 17465344,
+          "files": 92
+        },
+        {
+          "apparent_bytes": 33612468,
+          "allocated_bytes": 34295808,
+          "files": 98
+        },
+        {
+          "apparent_bytes": 50397150,
+          "allocated_bytes": 51122176,
+          "files": 104
+        },
+        {
+          "apparent_bytes": 67181836,
+          "allocated_bytes": 67948544,
+          "files": 110
+        },
+        {
+          "apparent_bytes": 83966525,
+          "allocated_bytes": 84774912,
+          "files": 116
+        }
+      ],
+      "init_s": 0.005143034,
+      "initial_add_s": 0.638239564,
+      "initial_commit_s": 0.008860115,
+      "edits": [
+        {
+          "status_dirty_s": 0.061673815,
+          "add_s": 0.632449086,
+          "commit_s": 0.14112078,
+          "add_commit_s": 0.7735698660000001
+        },
+        {
+          "status_dirty_s": 0.126742748,
+          "add_s": 0.600948646,
+          "commit_s": 0.101573213,
+          "add_commit_s": 0.702521859
+        },
+        {
+          "status_dirty_s": 0.189134061,
+          "add_s": 0.549200059,
+          "commit_s": 0.026102553,
+          "add_commit_s": 0.575302612
+        },
+        {
+          "status_dirty_s": 0.0474133,
+          "add_s": 0.47902062,
+          "commit_s": 0.072551276,
+          "add_commit_s": 0.551571896
+        }
+      ],
+      "status_clean_s": 0.002522204,
+      "status_clean_output": "",
+      "all_revision_bytes_verified": true,
+      "restore_s": 0.06665483,
+      "restored_bytes_verified": true,
+      "fsck_s": 0.318319389,
+      "metadata_final": {
+        "apparent_bytes": 83966525,
+        "allocated_bytes": 84774912,
+        "files": 116
+      },
+      "git_gc_s": 2.1836364,
+      "git_gc_metadata": {
+        "apparent_bytes": 16858579,
+        "allocated_bytes": 16998400,
+        "files": 29
+      }
+    },
+    {
+      "tool": "pebble",
+      "metadata_history": [
+        {
+          "apparent_bytes": 16838481,
+          "allocated_bytes": 18124800,
+          "files": 409
+        },
+        {
+          "apparent_bytes": 17016004,
+          "allocated_bytes": 18333696,
+          "files": 418
+        },
+        {
+          "apparent_bytes": 17128613,
+          "allocated_bytes": 18477056,
+          "files": 426
+        },
+        {
+          "apparent_bytes": 17275252,
+          "allocated_bytes": 18649088,
+          "files": 434
+        },
+        {
+          "apparent_bytes": 17446375,
+          "allocated_bytes": 18849792,
+          "files": 443
+        }
+      ],
+      "init_s": 0.017704438,
+      "initial_add_s": 1.365979064,
+      "initial_commit_s": 0.262878196,
+      "edits": [
+        {
+          "status_dirty_s": 0.156757719,
+          "add_s": 0.437799258,
+          "commit_s": 0.474349688,
+          "add_commit_s": 0.9121489460000001
+        },
+        {
+          "status_dirty_s": 0.217106373,
+          "add_s": 0.639158788,
+          "commit_s": 0.693453048,
+          "add_commit_s": 1.3326118359999999
+        },
+        {
+          "status_dirty_s": 0.277368816,
+          "add_s": 0.650488387,
+          "commit_s": 1.085036476,
+          "add_commit_s": 1.735524863
+        },
+        {
+          "status_dirty_s": 0.361270003,
+          "add_s": 0.722603975,
+          "commit_s": 1.311299903,
+          "add_commit_s": 2.0339038780000003
+        }
+      ],
+      "status_clean_s": 0.408220001,
+      "status_clean_output": "On branch main\nWorking tree clean\n",
+      "all_revision_bytes_verified": true,
+      "restore_s": 4.343769463,
+      "restored_bytes_verified": true,
+      "fsck_s": 2.642813627,
+      "metadata_final": {
+        "apparent_bytes": 17446375,
+        "allocated_bytes": 18849792,
+        "files": 443
+      }
+    },
+    {
+      "tool": "pebble",
+      "metadata_history": [
+        {
+          "apparent_bytes": 16838481,
+          "allocated_bytes": 18124800,
+          "files": 409
+        },
+        {
+          "apparent_bytes": 17016004,
+          "allocated_bytes": 18333696,
+          "files": 418
+        },
+        {
+          "apparent_bytes": 17128613,
+          "allocated_bytes": 18477056,
+          "files": 426
+        },
+        {
+          "apparent_bytes": 17275252,
+          "allocated_bytes": 18649088,
+          "files": 434
+        },
+        {
+          "apparent_bytes": 17446375,
+          "allocated_bytes": 18849792,
+          "files": 443
+        }
+      ],
+      "init_s": 0.021692957,
+      "initial_add_s": 1.105640836,
+      "initial_commit_s": 0.386968807,
+      "edits": [
+        {
+          "status_dirty_s": 0.155375061,
+          "add_s": 0.452938742,
+          "commit_s": 0.472405928,
+          "add_commit_s": 0.92534467
+        },
+        {
+          "status_dirty_s": 0.19182427,
+          "add_s": 0.507236257,
+          "commit_s": 0.86809456,
+          "add_commit_s": 1.375330817
+        },
+        {
+          "status_dirty_s": 0.251022255,
+          "add_s": 0.59957193,
+          "commit_s": 1.011403882,
+          "add_commit_s": 1.610975812
+        },
+        {
+          "status_dirty_s": 0.399996792,
+          "add_s": 0.760067537,
+          "commit_s": 1.221234977,
+          "add_commit_s": 1.9813025139999998
+        }
+      ],
+      "status_clean_s": 0.406259252,
+      "status_clean_output": "On branch main\nWorking tree clean\n",
+      "all_revision_bytes_verified": true,
+      "restore_s": 3.86958139,
+      "restored_bytes_verified": true,
+      "fsck_s": 2.213243111,
+      "metadata_final": {
+        "apparent_bytes": 17446375,
+        "allocated_bytes": 18849792,
+        "files": 443
+      }
+    },
+    {
+      "tool": "git",
+      "metadata_history": [
+        {
+          "apparent_bytes": 16827789,
+          "allocated_bytes": 17465344,
+          "files": 92
+        },
+        {
+          "apparent_bytes": 33612468,
+          "allocated_bytes": 34291712,
+          "files": 98
+        },
+        {
+          "apparent_bytes": 50397151,
+          "allocated_bytes": 51113984,
+          "files": 104
+        },
+        {
+          "apparent_bytes": 67181835,
+          "allocated_bytes": 67940352,
+          "files": 110
+        },
+        {
+          "apparent_bytes": 83966523,
+          "allocated_bytes": 84766720,
+          "files": 116
+        }
+      ],
+      "init_s": 0.005610965,
+      "initial_add_s": 0.682505187,
+      "initial_commit_s": 0.095654935,
+      "edits": [
+        {
+          "status_dirty_s": 0.211034119,
+          "add_s": 0.570694896,
+          "commit_s": 0.073574331,
+          "add_commit_s": 0.644269227
+        },
+        {
+          "status_dirty_s": 0.051659112,
+          "add_s": 0.579354813,
+          "commit_s": 0.09171758,
+          "add_commit_s": 0.671072393
+        },
+        {
+          "status_dirty_s": 0.049515812,
+          "add_s": 0.518567666,
+          "commit_s": 0.028762042,
+          "add_commit_s": 0.547329708
+        },
+        {
+          "status_dirty_s": 0.046195348,
+          "add_s": 0.599628963,
+          "commit_s": 0.120034717,
+          "add_commit_s": 0.71966368
+        }
+      ],
+      "status_clean_s": 0.045383672,
+      "status_clean_output": "",
+      "all_revision_bytes_verified": true,
+      "restore_s": 0.08479707,
+      "restored_bytes_verified": true,
+      "fsck_s": 0.367561508,
+      "metadata_final": {
+        "apparent_bytes": 83966523,
+        "allocated_bytes": 84766720,
+        "files": 116
+      },
+      "git_gc_s": 2.527007796,
+      "git_gc_metadata": {
+        "apparent_bytes": 16854461,
+        "allocated_bytes": 16994304,
+        "files": 29
+      }
+    },
+    {
+      "tool": "git",
+      "metadata_history": [
+        {
+          "apparent_bytes": 16827790,
+          "allocated_bytes": 17465344,
+          "files": 92
+        },
+        {
+          "apparent_bytes": 33612469,
+          "allocated_bytes": 34295808,
+          "files": 98
+        },
+        {
+          "apparent_bytes": 50397152,
+          "allocated_bytes": 51122176,
+          "files": 104
+        },
+        {
+          "apparent_bytes": 67181838,
+          "allocated_bytes": 67948544,
+          "files": 110
+        },
+        {
+          "apparent_bytes": 83966526,
+          "allocated_bytes": 84774912,
+          "files": 116
+        }
+      ],
+      "init_s": 0.004337944,
+      "initial_add_s": 0.558617052,
+      "initial_commit_s": 0.008547952,
+      "edits": [
+        {
+          "status_dirty_s": 0.052017818,
+          "add_s": 0.569665136,
+          "commit_s": 0.073715645,
+          "add_commit_s": 0.6433807810000001
+        },
+        {
+          "status_dirty_s": 0.053315679,
+          "add_s": 0.538625827,
+          "commit_s": 0.090763919,
+          "add_commit_s": 0.629389746
+        },
+        {
+          "status_dirty_s": 0.194001128,
+          "add_s": 0.548491741,
+          "commit_s": 0.029150833,
+          "add_commit_s": 0.577642574
+        },
+        {
+          "status_dirty_s": 0.055847328,
+          "add_s": 0.632413371,
+          "commit_s": 0.035582491,
+          "add_commit_s": 0.6679958619999999
+        }
+      ],
+      "status_clean_s": 0.016172373,
+      "status_clean_output": "",
+      "all_revision_bytes_verified": true,
+      "restore_s": 0.035632428,
+      "restored_bytes_verified": true,
+      "fsck_s": 0.302200427,
+      "metadata_final": {
+        "apparent_bytes": 83966526,
+        "allocated_bytes": 84774912,
+        "files": 116
+      },
+      "git_gc_s": 1.758409551,
+      "git_gc_metadata": {
+        "apparent_bytes": 16858579,
+        "allocated_bytes": 16998400,
+        "files": 29
+      }
+    },
+    {
+      "tool": "pebble",
+      "metadata_history": [
+        {
+          "apparent_bytes": 16838481,
+          "allocated_bytes": 18128896,
+          "files": 409
+        },
+        {
+          "apparent_bytes": 17016004,
+          "allocated_bytes": 18337792,
+          "files": 418
+        },
+        {
+          "apparent_bytes": 17128613,
+          "allocated_bytes": 18481152,
+          "files": 426
+        },
+        {
+          "apparent_bytes": 17275252,
+          "allocated_bytes": 18653184,
+          "files": 434
+        },
+        {
+          "apparent_bytes": 17446375,
+          "allocated_bytes": 18853888,
+          "files": 443
+        }
+      ],
+      "init_s": 0.015634731,
+      "initial_add_s": 1.724414649,
+      "initial_commit_s": 0.360564939,
+      "edits": [
+        {
+          "status_dirty_s": 0.209664455,
+          "add_s": 0.535481188,
+          "commit_s": 0.54015251,
+          "add_commit_s": 1.0756336979999999
+        },
+        {
+          "status_dirty_s": 0.41533006,
+          "add_s": 0.539031889,
+          "commit_s": 0.648021538,
+          "add_commit_s": 1.187053427
+        },
+        {
+          "status_dirty_s": 0.28145879,
+          "add_s": 0.961999553,
+          "commit_s": 0.763932434,
+          "add_commit_s": 1.725931987
+        },
+        {
+          "status_dirty_s": 0.36858183,
+          "add_s": 1.098147749,
+          "commit_s": 1.057299988,
+          "add_commit_s": 2.1554477370000003
+        }
+      ],
+      "status_clean_s": 0.386973036,
+      "status_clean_output": "On branch main\nWorking tree clean\n",
+      "all_revision_bytes_verified": true,
+      "restore_s": 4.849589101,
+      "restored_bytes_verified": true,
+      "fsck_s": 2.774355413,
+      "metadata_final": {
+        "apparent_bytes": 17446375,
+        "allocated_bytes": 18853888,
+        "files": 443
+      }
+    }
+  ],
+  "summaries": {
+    "git": {
+      "init_s": 0.005143034,
+      "initial_add_s": 0.638239564,
+      "initial_commit_s": 0.008860115,
+      "status_clean_s": 0.016172373,
+      "restore_s": 0.06665483,
+      "fsck_s": 0.318319389,
+      "initial_add_commit_s": 0.647099679,
+      "median_edit_add_commit_s": 0.643825004,
+      "median_edit_add_s": 0.570180016,
+      "median_edit_commit_s": 0.073644988,
+      "metadata_apparent_bytes": 83966525,
+      "metadata_allocated_bytes": 84774912,
+      "median_edit_status_s": 0.0545815035,
+      "metadata_after_gc_apparent_bytes": 16858579,
+      "metadata_after_gc_allocated_bytes": 16998400,
+      "git_gc_median_s": 2.1836364
+    },
+    "pebble": {
+      "init_s": 0.017704438,
+      "initial_add_s": 1.365979064,
+      "initial_commit_s": 0.360564939,
+      "status_clean_s": 0.406259252,
+      "restore_s": 4.343769463,
+      "fsck_s": 2.642813627,
+      "initial_add_commit_s": 1.62885726,
+      "median_edit_add_commit_s": 1.4931533145,
+      "median_edit_add_s": 0.619365359,
+      "median_edit_commit_s": 0.8160134969999999,
+      "metadata_apparent_bytes": 17446375,
+      "metadata_allocated_bytes": 18849792,
+      "median_edit_status_s": 0.2641955355
+    }
+  }
+}

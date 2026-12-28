@@ -1,0 +1,103 @@
+{
+  "candidate": [
+    {
+      "repo": "pebble-1",
+      "objects_by_kind": {
+        "03": 74,
+        "01": 279,
+        "02": 74,
+        "05": 5,
+        "04": 5
+      },
+      "chunk_objects": 279,
+      "chunk_envelope_bytes": 17374880
+    },
+    {
+      "repo": "pebble-2",
+      "objects_by_kind": {
+        "03": 74,
+        "01": 279,
+        "02": 74,
+        "05": 5,
+        "04": 5
+      },
+      "chunk_objects": 279,
+      "chunk_envelope_bytes": 17374880
+    },
+    {
+      "repo": "pebble-3",
+      "objects_by_kind": {
+        "03": 74,
+        "01": 279,
+        "02": 74,
+        "05": 5,
+        "04": 5
+      },
+      "chunk_objects": 279,
+      "chunk_envelope_bytes": 17374880
+    }
+  ],
+  "baseline": [
+    {
+      "repo": "pebble-1",
+      "objects_by_kind": {
+        "01": 4134,
+        "03": 74,
+        "02": 77,
+        "04": 5,
+        "05": 5
+      },
+      "chunk_objects": 4134,
+      "chunk_envelope_bytes": 16926830
+    },
+    {
+      "repo": "pebble-2",
+      "objects_by_kind": {
+        "01": 4134,
+        "03": 74,
+        "02": 77,
+        "04": 5,
+        "05": 5
+      },
+      "chunk_objects": 4134,
+      "chunk_envelope_bytes": 16926830
+    },
+    {
+      "repo": "pebble-3",
+      "objects_by_kind": {
+        "01": 4134,
+        "03": 74,
+        "02": 77,
+        "04": 5,
+        "05": 5
+      },
+      "chunk_objects": 4134,
+      "chunk_envelope_bytes": 16926830
+    }
+  ],
+  "old_go_reader_compatibility": [
+    {
+      "repo": "pebble-1",
+      "history_checks": 10,
+      "old_status_clean": true,
+      "old_fsck_ok": true,
+      "fsck_output": "Verified 437 stored objects and all references"
+    },
+    {
+      "repo": "pebble-2",
+      "history_checks": 10,
+      "old_status_clean": true,
+      "old_fsck_ok": true,
+      "fsck_output": "Verified 437 stored objects and all references"
+    },
+    {
+      "repo": "pebble-3",
+      "history_checks": 10,
+      "old_status_clean": true,
+      "old_fsck_ok": true,
+      "fsck_output": "Verified 437 stored objects and all references"
+    }
+  ],
+  "old_cli_commit": "b27e8fbd38d37e4f79c57dc45133321165f36f6e",
+  "method": "original unmodified Go CLI opens isolated candidate v2 repositories, reads both altered files in all five revisions, confirms clean status and fsck. Candidate restore verified during timed harness. Object counts based on canonical on-disk kind prefixes (01=chunk), not merely manifest reference count."
+}

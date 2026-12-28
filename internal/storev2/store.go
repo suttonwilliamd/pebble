@@ -396,6 +396,12 @@ func (s *Store) Put(ctx context.Context, id ID, source io.Reader) (err error) {
 		if _, err = s.load(ctx, id, nil, nil, buffer[:], nil); err != nil {
 			return err
 		}
+		// Linux can reestablish the real durability barrier without replacing
+		// an already-valid immutable loose object. The source still has to
+		// provide one exact valid canonical envelope at this address.
+		if handled, reuseErr := s.reaffirmExistingPut(ctx, id, source, buffer[:]); handled || reuseErr != nil {
+			return reuseErr
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return storageError("inspect existing object", err)
 	} else {
@@ -514,7 +520,7 @@ func (s *Store) rememberDurable(id ID) {
 // reaffirm is called under the writer lock for closure objects whose completed
 // namespace barrier this handle has not observed. Cold/reopened repositories
 // cannot infer durability from valid visible bytes after an uncertain operation.
-func (s *Store) reaffirm(ctx context.Context, id ID, buffer []byte, budget *uint64) error {
+func (s *Store) reaffirmByReplacement(ctx context.Context, id ID, buffer []byte, budget *uint64) error {
 	source, err := regular(s.objectPath(id))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

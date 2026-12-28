@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/suttonwilliamd/pebble/internal/rock"
 	"github.com/suttonwilliamd/pebble/internal/storev2"
 )
 
@@ -310,7 +311,14 @@ func (r *Repository) ingestWorking(files []workingFile) ([]storev2.TreeEntry, er
 				if !sameWorkingInfo(file.info, info) || measuresExecutable && (info.Mode()&0111 != 0) != file.executable {
 					return fmt.Errorf("file identity changed while staging: %s", file.name)
 				}
-				id, e = r.store.IngestFile(ctx, f, nil)
+				// EXPERIMENT: large regular working files only. Preserve existing
+				// small-file and symlink policy. No changes to canonical format,
+				// object validation or durable publication semantics.
+				var policy *rock.FastCDC
+				if file.size >= 1<<20 {
+					policy = rock.NewFastCDC(64<<10, 256<<10, 48)
+				}
+				id, e = r.store.IngestFile(ctx, f, policy)
 				return e
 			})
 		}
