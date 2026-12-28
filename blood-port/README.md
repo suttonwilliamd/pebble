@@ -9,12 +9,11 @@ Goal: make Pebble a genuinely better version-control system for source and large
 
 ## Implemented foundation
 
-- [Canonical v2 object codec and typed IDs](format/README.md): six object types; 164/164 scoped fixture checks passed, 6 Blood tests, native property testing and VM fuzzing. The companion [read-only loose object graph verifier](format/GRAPH_README.md) passes 124/124 checks, including all eight formerly deferred graph failures; and the [packed object reader](format/PACK_README.md) passed 65/65 checks.
+- [Canonical v2 object codec and typed IDs](format/README.md): six object types; 164/164 scoped fixture checks passed, 6 Blood tests, native property testing and VM fuzzing. Graph validation, repository writes and protocol records are not implemented by this codec.
 - [Pinned Go contract oracle](oracle/): 190 frozen fixture vectors verified with the original contract test. This is not the full Go end-to-end suite.
 
-- [Repository foundation](repo-foundation/README.md): Linux init and read-only discovery, 39 disposable integration scenarios, byte/mode compatibility, and Go workflows on Blood-initialized repositories.
+- [Read-only verified loose and packed graph](format/GRAPH_README.md), [packed reader](format/PACK_README.md) and [refs/HEAD/ordered history](format/REFS_README.md): 124 graph, 65 pack and 114 refs integration scenarios.
+- [Repository initialization/discovery](repo-foundation/README.md), [immutable durable publication](durability/README.md) and [first-pack batch publication](pack-writer/README.md): 37, 42 and 39 integrated disposable fixture checks respectively. First-pack scope is an empty destination, not full ingestion.
+- [Integrated workspace](WORKSPACE.md): 19 native test definitions, zero lint findings and all four native release builds.
 
-- [Guarded immutable object publication](durability/README.md): Linux-only, 42 disposable integration scenarios; verified no-clobber and durability barriers, not yet ref publication.
-- [Shared native build workspace](WORKSPACE.md): all three release commands build, 14/14 native tests pass, no lint findings.
-
-Next: verified ref publication and history reading; then staging, commit, checkout and recovery. Preserve useful behavior and deliberate compatibility while improving designs that actually benefit developers. See [GitHub issues #32–44](https://github.com/suttonwilliamd/pebble/issues?q=is%3Aissue+PB-BLD) for gates.
+Next: guarded ref CAS, worktree ingestion and staging, then commit, checkout, recovery and multi-pack publication. Preserve useful behavior and deliberate compatibility while improving designs that actually benefit developers. See tickets for gates. Do not use the partial CLI implementations on valuable or untrusted repositories.

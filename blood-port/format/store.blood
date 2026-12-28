@@ -144,6 +144,7 @@ pub struct GraphNode {
     pub checksum: [u8;32],
     pub edges: Vec<GraphEdge>,
     pub committer: bool,
+    pub tag_name: str,
     pub state: u8, // 1 visiting, 2 done
 }
 
@@ -160,7 +161,7 @@ priv fn load_node(meta: std.os.DirFd,objects: std.os.DirFd,packs: Vec<PackInfo>,
     // Retain only bounded metadata. Chunk bodies are not cached and are
     // revalidated each time encountered during manifest reconstruction.
     GraphNode{kind:obj.record.kind,size:obj.wire.len()-HEADER_SIZE,total:obj.record.total,checksum:obj.record.checksum,
-        edges:move edges,committer:!obj.record.identity.committer.is_empty(),state:1}
+        edges:move edges,committer:!obj.record.identity.committer.is_empty(),tag_name:obj.record.tag_name.clone(),state:1}
 }
 
 priv fn node_index(index: Map<ID,u64>,id: ID) -> u64 fails {CodecError} {
@@ -215,6 +216,55 @@ priv fn pop_frame(mut stack: Vec<Frame>) fails {CodecError} {
     let _ = stack.pop() catch {std.NotFound=>fail CodecError{rule:"internal-graph-stack"}}
 }
 
+// One bounded verified-closure cache can serve every root in a reference
+// catalog. Shared commits/manifests are validated once per operation.
+priv struct VerifiedGraph {
+    pub nodes: Vec<GraphNode>,
+    pub index: Map<ID,u64>,
+    pub metadata: u64,
+    pub edges: u64,
+    pub budget: u64,
+}
+
+priv fn verify_roots(meta:std.os.DirFd,objects:std.os.DirFd,packs:Vec<PackInfo>,roots:[ID],caps:StoreCaps) -> VerifiedGraph needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    let nodes: Vec<GraphNode> = []
+    let index = Map.new<ID,u64>()
+    let metadata: u64 = 0
+    let edges: u64 = 0
+    let budget = MAX_GRAPH_READ
+    for id in roots {
+        let stack: Vec<Frame> = [Frame{id,next:0}]
+        while !stack.is_empty() {
+            let top = stack.len()-1
+            let frame = stack[top]
+            if !index.contains(frame.id) {
+                require(nodes.len() < MAX_GRAPH_OBJECTS && stack.len() <= MAX_GRAPH_DEPTH,"graph-limit")?
+                let n = load_node(meta,objects,packs,frame.id,mut budget)?
+                let weight = 128+n.edges.len()*48+(if n.kind == 1 {0} else {n.size})
+                require(weight <= MAX_GRAPH_METADATA-metadata && n.edges.len() <= MAX_GRAPH_EDGES-edges,"graph-limit")?
+                metadata += weight
+                edges += n.edges.len()
+                index.insert(frame.id,nodes.len())
+                nodes.push(move n)
+            }
+            let idx = node_index(index,frame.id)?
+            if nodes[idx].state == 2 {pop_frame(mut stack)?;continue}
+            if frame.next < nodes[idx].edges.len() {
+                let child = nodes[idx].edges[frame.next].id
+                stack[top].next += 1
+                if index.contains(child) {
+                    require(nodes[node_index(index,child)?].state != 1,"cycle")?
+                } else {stack.push(Frame{id:child,next:0})}
+                continue
+            }
+            semantic(meta,objects,packs,nodes,index,idx,caps,mut budget)?
+            nodes[idx].state = 2
+            pop_frame(mut stack)?
+        }
+    }
+    VerifiedGraph{nodes:move nodes,index:move index,metadata,edges,budget}
+}
+
 pub fn verify_loose_graph(root_path: str,id: ID) -> GraphResult needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
     let root = open_root(root_path)?
     defer std.os.DirFd.close_quiet(move root)
@@ -224,38 +274,6 @@ pub fn verify_loose_graph(root_path: str,id: ID) -> GraphResult needs {std.os.Li
     let objects = open_child(meta,"objects")?
     defer std.os.DirFd.close_quiet(move objects)
     let packs=scan_packs(meta)?
-    let nodes: Vec<GraphNode> = []
-    let index = Map.new<ID,u64>()
-    let stack: Vec<Frame> = [Frame{id,next:0}]
-    let metadata: u64 = 0
-    let edges: u64 = 0
-    let budget = MAX_GRAPH_READ
-    while !stack.is_empty() {
-        let top = stack.len()-1
-        let frame = stack[top]
-        if !index.contains(frame.id) {
-            require(nodes.len() < MAX_GRAPH_OBJECTS && stack.len() <= MAX_GRAPH_DEPTH,"graph-limit")?
-            let n = load_node(meta,objects,packs,frame.id,mut budget)?
-            let weight = 128+n.edges.len()*48+(if n.kind == 1 {0} else {n.size})
-            require(weight <= MAX_GRAPH_METADATA-metadata && n.edges.len() <= MAX_GRAPH_EDGES-edges,"graph-limit")?
-            metadata += weight
-            edges += n.edges.len()
-            index.insert(frame.id,nodes.len())
-            nodes.push(move n)
-        }
-        let idx = node_index(index,frame.id)?
-        if nodes[idx].state == 2 {pop_frame(mut stack)?;continue}
-        if frame.next < nodes[idx].edges.len() {
-            let child = nodes[idx].edges[frame.next].id
-            stack[top].next += 1
-            if index.contains(child) {
-                require(nodes[node_index(index,child)?].state != 1,"cycle")?
-            } else {stack.push(Frame{id:child,next:0})}
-            continue
-        }
-        semantic(meta,objects,packs,nodes,index,idx,caps,mut budget)?
-        nodes[idx].state = 2
-        pop_frame(mut stack)?
-    }
-    GraphResult{objects:nodes.len(),edges,metadata,read_bytes:MAX_GRAPH_READ-budget}
+    let graph=verify_roots(meta,objects,packs,[id],caps)?
+    GraphResult{objects:graph.nodes.len(),edges:graph.edges,metadata:graph.metadata,read_bytes:MAX_GRAPH_READ-graph.budget}
 }

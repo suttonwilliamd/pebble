@@ -1,0 +1,64 @@
+namespace pv2
+
+priv fn ref_wire(name:str,id:ID) -> std.bytes.Bytes {
+    let data=std.bytes.Bytes.new()
+    data.push_u32_be(name.len().to_u32())
+    data.push_str(name)
+    data.push_byte(id.kind)
+    data.push_bytes(id.digest)
+    data
+}
+
+priv fn ref_rejected(data:[u8],filename:str,expected:str) -> bool {
+    let _=parse_ref(data,filename) catch {CodecError{rule}=>return rule==expected}
+    false
+}
+
+priv fn head_rejected(data:[u8]) -> bool {
+    let _=parse_head(data) catch {CodecError{..}=>return true}
+    false
+}
+
+test "Go local ref name hash and exact typed binary framing" {
+    let name="heads/main"
+    let filename=ref_filename(name)?
+    assert filename=="c316ccb36a95a977918874d43e722a5a7d9ef74b138f3b76078f6993c14a799f.ref"
+    let id=ID{kind:5,digest:[0;32]}
+    let wire=ref_wire(name,id)
+    let entry=parse_ref(wire.view_of(),filename)?
+    assert entry.name==name && entry.id==id
+    assert ref_rejected(wire.view_of(),"wrong.ref","ref-name-address")
+    wire.push_byte(0)
+    assert ref_rejected(wire.view_of(),filename,"ref-metadata-length")
+}
+
+test "branch refs require commits while tags are typed" {
+    let id=ID{kind:1,digest:[0;32]}
+    let wrong=ref_wire("heads/main",id)
+    assert ref_rejected(wrong.view_of(),ref_filename("heads/main")?,"branch-target-kind")
+    let valid=ref_wire("tags/raw",id)
+    assert parse_ref(valid.view_of(),ref_filename("tags/raw")?)?.id==id
+}
+
+test "symbolic HEAD accepts only exact native branches" {
+    assert parse_head("ref: heads/main\n")?=="heads/main"
+    assert parse_head("ref: heads/feature/sub\n")?=="heads/feature/sub"
+    assert head_rejected("ref: tags/v1\n")
+    assert head_rejected("ref: heads/main")
+    assert head_rejected("ref: heads/main\n\n")
+    assert head_rejected("ref: heads/../main\n")
+    assert head_rejected("ref: heads/main\r\n")
+}
+
+test "ref typed address roundtrip across random digests" (seed:u64,mut tape:std.Tape) {
+    let kind=1+tape.pick(6)
+    let digest:[u8;32]=[0;32]
+    for i in 0..32 {digest[i]=tape.pick(256).to_u8()}
+    let id=ID{kind:kind.to_u8(),digest}
+    let name="tags/fixture"
+    let filename=ref_filename(name)?
+    let raw=ref_wire(name,id)
+    let entry=parse_ref(raw.view_of(),filename)?
+    assert entry.id==id && entry.name==name
+    assert raw.len()==4+name.len()+33
+}

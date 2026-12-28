@@ -2,7 +2,7 @@ namespace pv2
 
 pub fn run_cli(args: [str]) -> u8 needs {std.sys.Fs,std.sys.Stdio,std.os.Libc} fails {CodecError,std.sys.IoError} {
     if args.len() < 2 {
-        std.sys.Stdio.eprintln("usage: pv2 <id|roundtrip|verify|parse-id> <path-or-id> [id] | pv2 new-id <kind-name> <payload-file> | pv2 <verify-graph|copy-loose> <repo> <id>")
+        std.sys.Stdio.eprintln("usage: pv2 <id|roundtrip|verify|parse-id> <path-or-id> [id] | pv2 new-id <kind-name> <payload-file> | pv2 <verify-graph|copy-object|get-ref|resolve> <repo> <id-or-ref> | pv2 <head|list-refs|history> <repo> [revision]")
         return 2
     }
     if args[0] == "parse-id" {
@@ -36,6 +36,38 @@ pub fn run_cli(args: [str]) -> u8 needs {std.sys.Fs,std.sys.Stdio,std.os.Libc} f
         require(args.len() == 3,"usage")?
         let obj = read_loose(args[1],parse_id(args[2])?)?
         std.sys.Stdio.write_out(obj.wire.view_of())?
+        return 0
+    }
+    if args[0] == "get-ref" {
+        require(args.len()==3,"usage")?
+        let id=get_ref(args[1],args[2])?
+        std.sys.Stdio.write_out("${id_text(id)?}\n")?
+        return 0
+    }
+    if args[0] == "list-refs" {
+        require(args.len()==2,"usage")?
+        let refs=list_refs(args[1])?
+        for ref in refs {std.sys.Stdio.write_out("${ref.name}\t${id_text(ref.id)?}\n")?}
+        return 0
+    }
+    if args[0] == "head" {
+        require(args.len()==2,"usage")?
+        let h=read_head(args[1])?
+        let target=if h.target is .Some(id) {id_text(id)?} else {"unborn"}
+        std.sys.Stdio.write_out("${h.name}\t$target\n")?
+        return 0
+    }
+    if args[0] == "resolve" {
+        require(args.len()==3,"usage")?
+        let id=resolve_revision(args[1],args[2])?
+        std.sys.Stdio.write_out("${id_text(id)?}\n")?
+        return 0
+    }
+    if args[0] == "history" {
+        require(args.len()==2 || args.len()==3,"usage")?
+        let revision:Option<str>=if args.len()==3 {.Some(args[2].clone())} else {.None}
+        let entries=revision_history(args[1],revision)?
+        for entry in entries {std.sys.Stdio.write_out("${id_text(entry.id)?}\n")?}
         return 0
     }
     let wire = std.sys.Fs.read_regular_bounded(args[1], MAX_CHUNK+HEADER_SIZE)?

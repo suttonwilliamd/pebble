@@ -85,7 +85,9 @@ reproducible evidence, not formal proof or a claim of secure production crypto.
 
 The later read-only loose graph milestone is documented in [GRAPH_README.md](GRAPH_README.md);
 its separate graph suite verifies previously deferred graph-only cases. Still deferred:
-pack writes/repair (see the [read-only packed reader](PACK_README.md)), refs and CAS, physical writes, durable writer locks, worktree recovery,
+pack writes/repair (see the [read-only packed reader](PACK_README.md)), ref CAS
+publication (see [read-only refs and history](REFS_README.md)), physical writes,
+durable writer locks, worktree recovery,
 staging, legacy migration, Git metadata preservation, network negotiation
 and sync. These belong in separate dependent milestones and must pass the
 remaining official goldens before use with actual repositories.
