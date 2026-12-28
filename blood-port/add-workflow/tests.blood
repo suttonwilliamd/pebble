@@ -1,0 +1,27 @@
+namespace pebble.addworkflow
+
+test "durable intent bundle exact binary roundtrip"{
+    let data=std.bytes.Bytes.new();data.push_bytes([1u8,0u8,255u8])
+    let plan=std.bytes.Bytes.new();plan.push_str("sidecar\n")
+    let b=Bundle{binding:Binding{root_dev:1,root_ino:2,meta_dev:3,meta_ino:4},batch:move data,sidecar:move plan}
+    let wire=encode_bundle(b)?
+    let decoded=decode_bundle(wire.view_of())?
+    assert decoded.binding==b.binding
+    assert std.bytes.cmp(decoded.batch.view_of(),b.batch.view_of())==.Equal
+    assert std.bytes.cmp(decoded.sidecar.view_of(),b.sidecar.view_of())==.Equal
+    assert std.bytes.cmp(encode_bundle(decoded)?.view_of(),wire.view_of())==.Equal
+    wire.set(wire.len()-1,wire.byte(wire.len()-1)^1)
+    let _=decode_bundle(wire.view_of()) catch {PublishError{reason,..}=>{assert reason=="bundle-envelope";return}}
+    assert false
+}
+test "arbitrary bounded bundle bytes survive roundtrip" (seed:u64,mut tape:std.Tape){
+    let a=std.bytes.Bytes.new();let b=std.bytes.Bytes.new()
+    for i in 0..tape.pick(300){a.push_byte(tape.pick(256).to_u8())}
+    for i in 0..tape.pick(300){b.push_byte(tape.pick(256).to_u8())}
+    let bundle=Bundle{binding:Binding{root_dev:seed,root_ino:tape.pick(100000),meta_dev:seed,meta_ino:tape.pick(100000)},batch:move a,sidecar:move b}
+    let wire=encode_bundle(bundle)?
+    let got=decode_bundle(wire.view_of())?
+    assert bundle.binding==got.binding
+    assert std.bytes.cmp(bundle.sidecar.view_of(),got.sidecar.view_of())==.Equal
+    assert std.bytes.cmp(bundle.batch.view_of(),got.batch.view_of())==.Equal
+}

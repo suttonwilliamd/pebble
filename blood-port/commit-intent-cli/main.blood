@@ -1,0 +1,5 @@
+namespace pebble.commitintentcli
+
+pub fn main()->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.sys.Env} fails {std.sys.IoError}{
+    pebble.commitintent.run_cli(std.os.args())?
+}

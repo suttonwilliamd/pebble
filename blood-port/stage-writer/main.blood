@@ -384,11 +384,10 @@ priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.
     std.sys.Stdio.write_out("OK file_syncs=${out.file_syncs} directory_syncs=${out.directory_syncs} reaffirmed=${out.reaffirmed}\n") catch {std.sys.IoError{..}=>fail error("ack","stdout",true,0)}
     0
 }
-pub fn main()->u8{
-    provide {Native,std.os.Libc,std.sys.Host}{
-        run(std.os.args()) catch{PublishError{stage,reason,uncertain,native_code}=>{
+pub fn run_cli(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native}{
+    run(args) catch{PublishError{stage,reason,uncertain,native_code}=>{
             std.sys.Stdio.eprintln("stage=$stage reason=$reason uncertain=$uncertain errno=$native_code")
             if uncertain{3}else{1}
         }}
-    }
+
 }

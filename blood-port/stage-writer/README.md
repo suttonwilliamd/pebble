@@ -22,12 +22,12 @@ refactoring is a future maintenance target, not a different repository format.
 
 ## Build and reproduce
 
-After root adds `stage-writer` to the shared workspace:
+After root adds `stage-writer` and `stage-writer-cli` to the shared workspace:
 ```sh
-blood check pebble_stagewriter
-blood lint pebble_stagewriter
+blood check pebble_stagewriter pebble_stagewriter_cli
+blood lint pebble_stagewriter pebble_stagewriter_cli
 blood test pebble_stagewriter --engine native
-(cd stage-writer && blood build --release -o pebble-stagewriter)
+(cd stage-writer-cli && blood build --release -o ../stage-writer/pebble-stagewriter)
 python stage-writer/test_integration.py --go-pebble /path/to/pinned/pebble
 ```
 Harness also requires previous `stage-transport/pebble-stage-transport`,

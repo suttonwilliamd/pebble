@@ -21,6 +21,10 @@ Goal: make Pebble a genuinely better version-control system for source and large
 - [Packed ref CAS](packed-ref-writer/README.md): 36 disposable exact Go wire, fault/race, raw-pack graph and durability scenarios.
 - [Canonical stage transport](stage-transport/README.md): 24 Go/Blood checks; exact canonical object bytes, pack append dedup, and prospective index parity. [Publication design](stage-transport/PUBLICATION_DESIGN.md) explicitly separates prepublication and durable index CAS.
 - [Guarded native staged-index writer](stage-writer/README.md): 54 disposable cases, exact Go-compatible bytes; Go status, fsck, commit and show verify its output, including fault and retry behavior. Requires staging enabled and complete raw packs.
-- [Integrated workspace](WORKSPACE.md): 35 native test definitions, zero lint findings and all eleven native release builds.
+- [Native add workflow](add-workflow/README.md): 59 cases covering native init, marker enablement, canonical packing, exact durable intent, guarded stage publication, interruption and original Go reads.
+- [Deterministic commit intent](commit-intent/README.md) and [guarded commit writer](commit-writer/README.md): 18 and 41 disposable cases; exact Go commit bytes, two native staged commits, reverse recovery interoperability, preserved unstaged and untracked bytes. [Transaction design](commit-transaction/DESIGN.md).
+- [Integrated workspace](WORKSPACE.md): 18 packages, 39 native test definitions, zero lint findings and 14 native release roots.
 
-Next: native staging capability initialization and add orchestration, prepared-index commit intent and transactions, checkout and recovery. Preserve useful behavior and deliberate compatibility while improving designs that actually benefit developers. See tickets for gates. Do not use the partial CLI implementations on valuable or untrusted repositories.
+The first bounded native init/add/commit prototype is operational. It is not yet a full command-compatible replacement for Go or Git.
+
+Next: fair bounded benchmarks, native status/show and checkout/restore/recovery, scalable ingestion, and remaining workflow parity. Preserve useful behavior and deliberate compatibility while improving designs that actually benefit developers. See tickets for gates. Do not use the partial CLI implementations on valuable or untrusted repositories.

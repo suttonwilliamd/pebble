@@ -15,25 +15,25 @@ prototype validates canonical individual object envelopes, not graph closure.
 
 ## Build / test
 
-Root adds `"pack-append"` to common workspace members (not edited here).
+The common workspace includes `"pack-append"` and `"pack-append-cli"`.
 
 ```sh
 # Activate Blood 0.0.26 with the native Clang 19 toolchain.
 cd pack-append
-blood check pebble_packappend
+blood check pebble_packappend pebble_packappend_cli
 blood test pebble_packappend
-blood lint pebble_packappend
-blood build --release pebble.packappend.main -o pebble-packappend
+blood lint pebble_packappend pebble_packappend_cli
+(cd ../pack-append-cli && blood build --release -o ../pack-append/pebble-packappend)
 python3 test_integration.py --blood ./pebble-packappend \
   --go /path/to/pinned/go/pebble --reader ../format/pv2-codec \
   --first ../pack-writer/pebble-packwriter
 ```
 
 An independent workspace can instead contain
-`Workspace { members: ["pack-append", "format"] }` at
+`Workspace { members: ["pack-append", "pack-append-cli", "format"] }` at
 `pack-append/.verify-workspace/workspace.blood` with each member's
 `.blood` files copied into sibling children. Build from isolated
-`pack-append` with `-o ../../pebble-packappend`. The Python suite imports
+`pack-append-cli` with `-o ../pack-append/pebble-packappend`. The Python suite imports
 independent first-pack framing and durability fixture helpers from sibling
 packages; compile their executables separately. Dependency uses local format
 package with `allow_ffi:true` and explicit Linux `renameat2` FFI.

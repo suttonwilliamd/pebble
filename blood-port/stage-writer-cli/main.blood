@@ -1,0 +1,7 @@
+namespace pebble.stagewritercli
+
+pub fn main()->u8{
+    provide {pebble.stagewriter.Native,std.os.Libc,std.sys.Host}{
+        pebble.stagewriter.run_cli(std.os.args())
+    }
+}

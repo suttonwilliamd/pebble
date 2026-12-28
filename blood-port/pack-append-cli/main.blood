@@ -1,0 +1,7 @@
+namespace pebble.packappendcli
+
+pub fn main()->u8{
+    provide {pebble.packappend.Native,std.os.Libc,std.sys.Host}{
+        pebble.packappend.run_cli(std.os.args())
+    }
+}

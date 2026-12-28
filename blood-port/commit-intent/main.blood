@@ -1,0 +1,126 @@
+namespace pebble.commitintent
+
+// Read-only deterministic ordinary commit plan, never mutates or locks a repo.
+// A future transaction coordinator must revalidate under both persistent guards.
+pub struct CommitPlan {
+    pub mode:str, // new / resume / consumed
+    pub head:str,
+    pub base:pv2.ID,
+    pub tree:pv2.ID,
+    pub id:pv2.ID,
+    pub fingerprint:str,
+    pub wire:std.bytes.Bytes,
+    pub prepared:std.bytes.Bytes,
+}
+priv fn zero()->pv2.ID {pebble.staging.zero()}
+pub fn construct(tree:pv2.ID,base:pv2.ID,identity:pv2.Identity)->std.bytes.Bytes fails {pv2.CodecError} {
+    pv2.require(tree.kind==4&&(base==zero()||base.kind==5),"commit-intent-kind")?
+    // Repository.Commit requires nonblank all five fields, preserving original
+    // exact bytes (including leading/trailing whitespace around actual text).
+    pv2.require(!identity.author.trim().is_empty()&&!identity.email.trim().is_empty()&&!identity.committer.trim().is_empty()&&!identity.committer_email.trim().is_empty()&&!identity.message.trim().is_empty(),"commit-identity-message")?
+    let record=pv2.empty_record(5)
+    record.edges.push(pv2.Edge{id:tree,length:0,mode:0,path:""})
+    if base!=zero(){record.edges.push(pv2.Edge{id:base,length:0,mode:0,path:""})}
+    record.identity=identity.clone()
+    pv2.encode(record)?
+}
+priv fn check_state(snapshot:pebble.staging.Snapshot)->pebble.staging.IndexState fails {pv2.CodecError} {
+    pv2.require(snapshot.metadata.caps.staging,"staging-capability")?
+    let .Some(state)=snapshot.metadata.state else{fail pv2.CodecError{rule:"nothing-staged"}}
+    pv2.require(snapshot.state=="staged"||snapshot.state=="prepared"||snapshot.state=="consumed","stale-index")?
+    pv2.require(state.head==snapshot.head&&state.tree==snapshot.tree,"state-mismatch")?
+    pv2.require((snapshot.state=="staged"&&state.next==zero()&&snapshot.current==state.base)||(snapshot.state=="prepared"&&state.next!=zero()&&snapshot.current==state.base)||(snapshot.state=="consumed"&&state.next!=zero()&&snapshot.current==state.next),"state-mismatch")?
+    pebble.staging.IndexState{head:state.head.clone(),base:state.base,tree:state.tree,next:state.next}
+}
+priv fn unchanged(root:str,old:pebble.staging.Snapshot) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+    // Compare a second logical snapshot; no guarantee against hostile ABA.
+    // Later writer must pin exact bytes and descriptors inside writer guards.
+    let current=pebble.staging.inspect(root)?
+    pv2.require(old.head==current.head&&old.current==current.current&&old.tree==current.tree&&old.state==current.state&&old.metadata.fingerprint==current.metadata.fingerprint&&old.metadata.caps.staging==current.metadata.caps.staging&&old.metadata.caps.filesystem==current.metadata.caps.filesystem,"state-changed")?
+}
+priv fn changed_tree(root:str,state:pebble.staging.IndexState) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+    if state.base!=zero(){
+        let base=pv2.read_loose(root,state.base)?
+        pv2.require(base.record.kind==5&&base.record.edges.len()>0,"base-commit")?
+        pv2.require(base.record.edges[0].id!=state.tree,"nothing-staged")?
+    }
+}
+priv fn make_plan(snapshot:pebble.staging.Snapshot,state:pebble.staging.IndexState,id:pv2.ID,move wire:std.bytes.Bytes,mode:str)->CommitPlan fails {pv2.CodecError} {
+    let prepared=pebble.staging.encode_index(.Some(pebble.staging.IndexState{head:state.head.clone(),base:state.base,tree:state.tree,next:id}))?
+    CommitPlan{mode:mode.clone(),head:state.head.clone(),base:state.base,tree:state.tree,id,fingerprint:snapshot.metadata.fingerprint.clone(),wire:move wire,prepared:move prepared}
+}
+pub fn plan(root:str,identity:pv2.Identity)->CommitPlan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+    let snapshot=pebble.staging.inspect(root)?
+    let state=check_state(snapshot)?
+    pv2.require(snapshot.state!="consumed","already-consumed")?
+    changed_tree(root,state)?
+    let wire=construct(state.tree,state.base,identity)?
+    let id=pv2.object_id(wire.view_of())?
+    if snapshot.state=="prepared" {
+        pv2.require(id==state.next,"divergent-prepared-intent")?
+        let next=pv2.read_loose(root,state.next)?
+        pv2.require(std.bytes.cmp(next.wire.view_of(),wire.view_of())==.Equal,"divergent-prepared-intent")?
+    }
+    unchanged(root,snapshot)?
+    make_plan(snapshot,state,id,move wire,if snapshot.state=="prepared"{"resume"}else{"new"})?
+}
+
+pub fn resume(root:str)->CommitPlan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+    let snapshot=pebble.staging.inspect(root)?
+    let state=check_state(snapshot)?
+    pv2.require(state.next!=zero(),"not-prepared")?
+    let next=pv2.read_loose(root,state.next)?
+    // inspect/read_index already validates the complete Next graph, parent,
+    // tree; reconstruct to verify exact canonical ordinary intent fields.
+    let wire=construct(state.tree,state.base,next.record.identity)?
+    pv2.require(pv2.object_id(wire.view_of())?==state.next&&std.bytes.cmp(wire.view_of(),next.wire.view_of())==.Equal,"prepared-commit")?
+    if snapshot.state!="consumed"{changed_tree(root,state)?}
+    unchanged(root,snapshot)?
+    make_plan(snapshot,state,state.next,move wire,if snapshot.state=="consumed"{"consumed"}else{"resume"})?
+}
+
+priv fn id_or_absent(id:pv2.ID)->str fails {pv2.CodecError} {
+    if id==zero(){"-"}else{pv2.id_text(id)?}
+}
+priv fn parse_identity(args:Vec<str>)->pv2.Identity fails {pv2.CodecError} {
+    let seconds=std.num.parse_i64(args[6]) catch {_=>fail pv2.CodecError{rule:"timestamp-seconds"}}
+    let nanos=std.num.parse_u32(args[7]) catch {_=>fail pv2.CodecError{rule:"timestamp-nanos"}}
+    pv2.Identity{author:args[2].clone(),email:args[3].clone(),committer:args[4].clone(),committer_email:args[5].clone(),seconds_bits:seconds.to_u64(),nanos,offset:args[8].clone(),message:args[9].clone()}
+}
+priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {pv2.CodecError,std.sys.IoError} {
+    if args.len()<2{
+        std.sys.Stdio.eprintln("Read-only: plan|wire|prepared <repo> <author> <email> <committer> <committer-email> <seconds> <nanos> <offset> <message>; resume|resume-wire|resume-prepared <repo>")
+        return 2
+    }
+    let verb=args[0]
+    let p=if verb=="plan"||verb=="wire"||verb=="prepared"{
+        pv2.require(args.len()==10,"args")?
+        plan(args[1],parse_identity(args)?)?
+    }else if verb=="resume"||verb=="resume-wire"||verb=="resume-prepared"{
+        pv2.require(args.len()==2,"args")?
+        resume(args[1])?
+    }else{fail pv2.CodecError{rule:"args"}}
+    if verb=="wire"||verb=="resume-wire"{
+        pv2.require(p.mode!="consumed","already-consumed")?
+        std.sys.Stdio.write_out(p.wire.view_of())?
+    }else if verb=="prepared"||verb=="resume-prepared"{
+        pv2.require(p.mode!="consumed","already-consumed")?
+        std.sys.Stdio.write_out(p.prepared.view_of())?
+    }else {
+        std.sys.Stdio.write_out("mode=${p.mode}\nhead=${p.head}\nbase=${id_or_absent(p.base)?}\ntree=${pv2.id_text(p.tree)?}\nnext=${pv2.id_text(p.id)?}\nprior_fingerprint=${p.fingerprint}\n")?
+    }
+    0
+}
+pub fn run_cli(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError}{
+    run(args) catch {pv2.CodecError{rule}=>{std.sys.Stdio.eprintln(rule);1},_=>?}
+}
+
+test "same explicit intent creates identical canonical bytes"{
+    let tree=pv2.new_id(4,[0,0,0,0])?
+    let i=pv2.Identity{author:"A",email:"a@example.invalid",committer:"C",committer_email:"c@example.invalid",seconds_bits:18446744073709551615,nanos:999999999,offset:"-0000",message:"hello\nworld"}
+    let a=construct(tree,zero(),i)?
+    let b=construct(tree,zero(),i)?
+    assert std.bytes.cmp(a.view_of(),b.view_of())==.Equal
+    let r=pv2.decode(a.view_of())?
+    assert r.identity.seconds_bits==18446744073709551615&&r.identity.nanos==999999999&&r.identity.offset=="-0000"
+}

@@ -1,0 +1,152 @@
+namespace pebble.addworkflow
+
+priv const NEUTRAL:str="pebble-index 1\nempty\n"
+priv fn worktree_guard(meta:std.os.DirFd,uncertain:bool) needs {std.os.Libc} fails {PublishError}{
+    for name in ["worktree.lock","worktree-journal"]{
+        let _=meta.fstatat_bytes(name,NOFOLLOW) catch {std.os.Errno{code}=>{if code==2{continue};fail error("guard","worktree-state-stat",uncertain,code)}}
+        fail error("guard","worktree-recovery-or-legacy-lock",uncertain,0)
+    }
+}
+priv fn worktree_pin(meta:std.os.DirFd,lock:std.os.Fd,uncertain:bool) needs {std.os.Libc} fails {PublishError}{
+    let held=lock.fstat() catch {std.os.Errno{code}=>fail error("pins","worktree-guard-stat",uncertain,code)}
+    let named=meta.fstatat_bytes("worktree.guard",NOFOLLOW) catch {std.os.Errno{code}=>fail error("pins","worktree-guard-stat",uncertain,code)}
+    require(ordinary(named) && same_inode(held,named),"pins","worktree-guard-replaced",uncertain)?
+    worktree_guard(meta,uncertain)?
+}
+priv struct CapProof{
+    marker:Old,head:Old,index:Old,refs:Vec<pv2.RefEntry>,ns:Names,existing:Option<Existing>,caps:pv2.StoreCaps,
+}
+priv fn cap_proof(path:str,meta:std.os.DirFd,objects:std.os.DirFd)->CapProof needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let marker=old_value(meta,"format",128)?
+    require(marker.exists,"capability","missing-format",false)?
+    let caps=pv2.marker_caps(marker.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let head=old_value(meta,"HEAD",4102)?
+    require(head.exists,"capability","missing-head",false)?
+    let _=pv2.read_head(path) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let refs=catalog(path)?
+    let index=old_value(meta,"index",8192)?
+    if !caps.staging{
+        require(!index.exists || std.bytes.cmp(index.bytes.view_of(),NEUTRAL)==.Equal,"capability","unexpected-nonneutral-index",false)?
+    }else{
+        require(index.exists,"capability","missing-index",false)?
+        let _=pebble.staging.inspect(path) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    }
+    empty_loose(objects)?
+    let ns=names(meta)?
+    let existing:Option<Existing>=.None
+    if ns.packs.is_empty(){
+        require(ns.indexes.is_empty() && !ns.catalog && refs.is_empty(),"capability","empty-store-state",false)?
+    }else{
+        let e=open_existing(meta,caps)?
+        // Pinned Go enableCapability verifies full inventory and refs before
+        // enabling. Existing raw packs already prove every physical address;
+        // independently prove every logical root when newly enabling.
+        if !caps.staging{
+            let all:Vec<pv2.ID>=[]
+            for key in e.objects.keys_view(){all.push(key)}
+            for id in all{let _=pv2.verify_loose_graph(path,id) catch {pv2.CodecError{rule}=>fail codec(rule)}}
+            pin_closure(e,all)?
+        }
+        existing=.Some(move e)
+    }
+    CapProof{marker:move marker,head:move head,index:move index,refs:move refs,ns:move ns,existing:move existing,caps}
+}
+priv fn cap_pins(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,p:CapProof,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let proof=try{
+        check_pins(path,root,meta,objects,writer,uncertain)?
+        refs_pin(meta,refs,uncertain)?
+        worktree_pin(meta,worktree,uncertain)?
+        require(same_old(p.marker,old_value(meta,"format",128)?)&&same_old(p.head,old_value(meta,"HEAD",4102)?)&&same_old(p.index,old_value(meta,"index",8192)?),"cas","capability-metadata-changed",uncertain)?
+        empty_loose(objects)?
+        require(names_equal(p.ns,names(meta)?),"cas","pack-namespace-changed",uncertain)?
+        if p.existing is .Some(e){validate_existing(meta,e,uncertain)?}
+        require(equal_catalog(p.refs,catalog(path)?),"cas","ref-catalog-changed",uncertain)?
+        require(same_old(p.marker,old_value(meta,"format",128)?)&&same_old(p.head,old_value(meta,"HEAD",4102)?)&&same_old(p.index,old_value(meta,"index",8192)?),"cas","capability-metadata-changed",uncertain)?
+    }
+    proof? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+}
+priv fn cap_reaffirm(meta:std.os.DirFd,refs:std.os.DirFd,p:CapProof,fault:Fault) needs {std.os.Libc,std.sys.Stdio} fails {PublishError}{
+    if p.existing is .Some(e){let _=reaffirm_all(meta,e,fault)?}
+    reaffirm(meta,"format",p.marker,fault)?
+    reaffirm(meta,"HEAD",p.head,fault)?
+    if p.index.exists{reaffirm(meta,"index",p.index,fault)?}
+    // All current ref namespace entries verified by catalog; file barriers
+    // for every exact typed ref are added by fresh read in caller.
+    dir_sync(refs,false)?
+    dir_sync(meta,false)?
+}
+priv fn publish_cap_file(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,mut p:CapProof,leaf:str,data:[u8],label:str,fault:Fault,uncertain_before:bool) needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.sys.Random,Native} fails {PublishError}{
+    let old=if leaf=="index"{old_value(meta,"index",8192)?}else{old_value(meta,"format",128)?}
+    let staged=stage(meta,leaf,data,label,fault)?
+    let result=try{
+        hook(fault,"$label-before-publish",uncertain_before)?
+        cap_pins(path,root,meta,objects,refs,worktree,writer,p,uncertain_before)?
+        let candidate=old_value(meta,staged.temp,8192)?
+        require(candidate.exists && std.bytes.cmp(candidate.bytes.view_of(),data)==.Equal,"capability","stage-changed",uncertain_before)?
+        let stamp=write_metadata(meta,staged,old)?
+        hook(fault,"$label-visible",true)?
+        dir_sync(meta,true)?
+        hook(fault,"$label-durable",true)?
+        let new=old_value(meta,leaf,8192) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+        require(new.exists && std.bytes.cmp(new.bytes.view_of(),data)==.Equal,"ack","capability-published-changed",true)?
+        assert_visible(meta,staged,stamp)?
+        if leaf=="index"{p.index=move new}else{p.marker=move new}
+        cap_pins(path,root,meta,objects,refs,worktree,writer,p,true)?
+    }
+    let cleanup=try cleanup_stage(meta,staged.temp,staged.stamp)
+    result?
+    cleanup? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+}
+priv fn enable_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,fault:Fault)->bool needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    let p=cap_proof(path,meta,objects)?
+    cap_pins(path,root,meta,objects,refs,worktree,writer,p,false)?
+    cap_reaffirm(meta,refs,p,fault)?
+    // Reaffirm the exact verified existing ref values before enabling.
+    for entry in p.refs{
+        let leaf=pv2.ref_filename(entry.name) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        let old=old_value(refs,leaf,pv2.MAX_REF_BYTES)?
+        require(old.exists,"capability","missing-ref",false)?
+        let ref=pv2.parse_ref(old.bytes.view_of(),leaf) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        require(ref.name==entry.name&&ref.id==entry.id,"capability","ref-changed",false)?
+        reaffirm(refs,leaf,old,fault)?
+    }
+    dir_sync(refs,false)?
+    cap_pins(path,root,meta,objects,refs,worktree,writer,p,false)?
+    if p.caps.staging{return false}
+    // Neutral index must be durably visible before staging marker. If an
+    // interrupted enable left a canonical neutral index, reaffirm it.
+    let made_neutral=false
+    if !p.index.exists{
+        publish_cap_file(path,root,meta,objects,refs,worktree,writer,mut p,"index",NEUTRAL,"neutral",fault,false)?
+        made_neutral=true
+    }
+    let marker=if p.caps.filesystem{"pebble-format 2\nrequires filesystem-v1\nrequires staging-v1\n"}else{"pebble-format 2\nrequires staging-v1\n"}
+    let result=try{publish_cap_file(path,root,meta,objects,refs,worktree,writer,mut p,"format",marker,"marker",fault,made_neutral)?}
+    result? catch {PublishError{stage,reason,uncertain,native_code}=>fail error(stage,reason,uncertain||made_neutral,native_code)}
+    true
+}
+pub fn enable_staging(path:str,fault:Fault)->bool needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    let root=open_root(path)?
+    defer std.os.DirFd.close_quiet(move root)
+    let meta=open_child(root,".pebble")?
+    defer std.os.DirFd.close_quiet(move meta)
+    let objects=open_child(meta,"objects")?
+    defer std.os.DirFd.close_quiet(move objects)
+    let refs=open_child(meta,"refs")?
+    defer std.os.DirFd.close_quiet(move refs)
+    worktree_guard(meta,false)?
+    let worktree=acquire(meta,"worktree.guard")?
+    let result=try{
+        worktree_pin(meta,worktree,false)?
+        let writer=acquire(meta,"write.guard")?
+        let result=try{enable_locked(path,root,meta,objects,refs,worktree,writer,fault)?}
+        let released=try release(move writer)
+        let out=result?
+        released?
+        out
+    }
+    let released=try release(move worktree)
+    let out=result?
+    released?
+    out
+}
