@@ -1,0 +1,409 @@
+namespace pv2
+
+pub const MAX_CHUNK: u64 = 8388608
+pub const MAX_META: u64 = 1048576
+pub const MAX_LENGTH: u64 = 9223372036854775807
+pub const HEADER_SIZE: u64 = 13
+pub const PAGE_ENTRIES: u64 = 1024
+pub const MAX_PAGES: u64 = 16384
+
+pub struct CodecError { pub rule: str }
+pub fn require(ok: bool, rule: str) fails { CodecError } {
+    if !ok { fail CodecError { rule: rule.clone() } }
+}
+
+@derive(Copy, Eq, Hash)
+pub struct ID {
+    pub kind: u8,
+    pub digest: [u8; 32],
+}
+
+pub fn native_kind(kind: u8) -> bool { kind >= 1 && kind <= 6 }
+
+pub fn kind_name(kind: u8) -> str fails { CodecError } {
+    match kind {
+        1 => "chunk",
+        2 => "manifest-page",
+        3 => "manifest",
+        4 => "tree",
+        5 => "commit",
+        6 => "tag",
+        _ => fail CodecError { rule: "kind" },
+    }
+}
+
+pub fn id_text(id: ID) -> str fails { CodecError } {
+    let name = kind_name(id.kind)?
+    "pv2:${name}:sha256:${std.enc.hex_32(id.digest)}"
+}
+
+pub fn parse_id(text: str) -> ID fails { CodecError } {
+    let parts = text.split(":")
+    require(parts.len() == 4, "id")?
+    require(parts[0] == "pv2" && parts[2] == "sha256", "id")?
+    let kind: u8 = 0
+    for i in 1..=6 {
+        if parts[1] == kind_name(i.to_u8())? { kind = i.to_u8() }
+    }
+    require(native_kind(kind) && parts[3].len() == 64 && std.enc.is_lower_hex(parts[3]), "id")?
+    let digest: [u8; 32] = [0; 32]
+    let n = std.enc.hex_decode(parts[3], mut digest) catch {
+        std.Malformed { .. } => fail CodecError { rule: "id" },
+    }
+    require(n == 32, "id")?
+    ID { kind, digest }
+}
+
+pub fn header(kind: u8, length: u64) -> std.bytes.Bytes fails { CodecError } {
+    require(native_kind(kind), "kind")?
+    let limit = if kind == 1 { MAX_CHUNK } else { MAX_META }
+    require(length <= limit, "limit")?
+    let b = std.bytes.Bytes.with_capacity(HEADER_SIZE)
+    b.push_byte(80)
+    b.push_byte(66)
+    b.push_byte(50)
+    b.push_byte(0)
+    b.push_byte(kind)
+    b.push_u64_be(length)
+    b
+}
+
+pub struct Edge {
+    pub id: ID,
+    pub length: u64,
+    pub mode: u8,
+    pub path: str,
+}
+
+pub struct Identity {
+    pub author: str,
+    pub email: str,
+    // Exact two's-complement signed second bits. Do not normalize the offset.
+    pub seconds_bits: u64,
+    pub nanos: u32,
+    pub offset: str,
+    pub message: str,
+    pub committer: str,
+    pub committer_email: str,
+}
+
+pub fn empty_identity() -> Identity {
+    Identity { author:"", email:"", seconds_bits:0, nanos:0, offset:"", message:"", committer:"", committer_email:"" }
+}
+
+pub struct Record {
+    pub kind: u8,
+    pub chunk: std.bytes.Bytes,
+    pub total: u64,
+    pub checksum: [u8; 32],
+    pub edges: Vec<Edge>, // manifest/page: ordered references; tree: paths/modes; commit: tree then parents; tag: target
+    pub tag_name: str,
+    pub identity: Identity,
+}
+
+pub fn empty_record(kind: u8) -> Record {
+    Record { kind, chunk:std.bytes.Bytes.new(), total:0, checksum:[0; 32],
+        edges:[], tag_name:"", identity:empty_identity() }
+}
+
+priv fn read_u8(mut r: std.bytes.Reader) -> u8 fails { CodecError } {
+    let .Some(n) = r.u8() else { fail CodecError { rule:"truncated" } }
+    n
+}
+
+priv fn read_u32(mut r: std.bytes.Reader) -> u32 fails { CodecError } {
+    let .Some(n) = r.u32_be() else { fail CodecError { rule:"truncated" } }
+    n
+}
+
+priv fn read_u64(mut r: std.bytes.Reader) -> u64 fails { CodecError } {
+    let .Some(n) = r.u64_be() else { fail CodecError { rule:"truncated" } }
+    n
+}
+
+priv fn read_digest(mut r: std.bytes.Reader) -> [u8; 32] fails { CodecError } {
+    let .Some(b) = r.take(32) else { fail CodecError { rule:"truncated" } }
+    let digest: [u8; 32] = [0; 32]
+    for i in 0..32 { digest[i] = b[i] }
+    digest
+}
+
+priv fn read_count(mut r: std.bytes.Reader, max: u64) -> u64 fails { CodecError } {
+    let n = read_u32(mut r)?.to_u64()
+    require(n <= max, "limit")?
+    n
+}
+
+priv fn read_utf8(mut r: std.bytes.Reader, n: u64) -> str fails { CodecError } {
+    let .Some(b) = r.take(n) else { fail CodecError { rule:"truncated" } }
+    std.text.from_utf8_slice(b) catch { std.Malformed { .. } => fail CodecError { rule:"text" } }
+}
+
+pub fn valid_text(s: str, message: bool) -> bool {
+    if s.len() > 65535 { return false }
+    for c in s.chars() {
+        if (c < 32 || (c >= 127 && c <= 159)) && !(message && (c == 10 || c == 9)) { return false }
+    }
+    true
+}
+
+priv fn read_text(mut r: std.bytes.Reader, message: bool) -> str fails { CodecError } {
+    let n = read_count(mut r, 65535)?
+    let s = read_utf8(mut r, n)?
+    require(valid_text(s, message), "text")?
+    s
+}
+
+priv fn read_link(mut r: std.bytes.Reader, want: u8) -> ID fails { CodecError } {
+    let kind = read_u8(mut r)?
+    require(native_kind(kind) && (want == 0 || want == kind), "id-type")?
+    ID { kind, digest:read_digest(mut r)? }
+}
+
+priv fn valid_offset(offset: str) -> bool {
+    if offset.len() != 5 { return false }
+    if offset.byte(0) != 43 && offset.byte(0) != 45 { return false }
+    for i in 1..5 {
+        if offset.byte(i) < 48 || offset.byte(i) > 57 { return false }
+    }
+    let hour = (offset.byte(1).to_u64()-48)*10 + offset.byte(2).to_u64()-48
+    let minute = (offset.byte(3).to_u64()-48)*10 + offset.byte(4).to_u64()-48
+    hour <= 23 && minute <= 59
+}
+
+priv fn read_identity(mut r: std.bytes.Reader) -> Identity fails { CodecError } {
+    let author = read_text(mut r, false)?
+    require(!author.is_empty(), "identity")?
+    let email = read_text(mut r, false)?
+    require(!email.is_empty(), "identity")?
+    let seconds_bits = read_u64(mut r)?
+    let nanos = read_u32(mut r)?
+    require(nanos < 1000000000, "timestamp")?
+    let offset = read_utf8(mut r, 5)?
+    require(valid_offset(offset), "timestamp")?
+    let message = read_text(mut r, true)?
+    Identity { author:move author, email:move email, seconds_bits, nanos,
+        offset:move offset, message:move message, committer:"", committer_email:"" }
+}
+
+pub fn valid_path(path: str) -> bool {
+    if path.is_empty() || path.len() > 4096 || path.contains("\\") || path.contains(":") || !valid_text(path,false) { return false }
+    let parts = path.split("/")
+    for part in parts {
+        if part == "" || part == "." || part == ".." || std.text.eq_ignore_ascii_case(part,".git") || std.text.eq_ignore_ascii_case(part,".pebble") { return false }
+    }
+    true
+}
+
+pub fn valid_ref(name: str) -> bool {
+    if !valid_path(name) { return false }
+    let parts = name.split("/")
+    if parts.len() < 2 || (parts[0] != "heads" && parts[0] != "tags") { return false }
+    for i in 1..parts.len() {
+        let part = parts[i]
+        if part.starts_with(".") || part.ends_with(".") || part.ends_with(".lock") { return false }
+        for c in part.chars() {
+            if !((c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 46 || c == 45 || c == 95) { return false }
+        }
+    }
+    true
+}
+
+priv fn read_manifest(mut rec: Record, mut r: std.bytes.Reader) fails { CodecError } {
+    let want: u8 = if rec.kind == 3 { 2 } else { 1 }
+    let max = if rec.kind == 3 { MAX_PAGES } else { PAGE_ENTRIES }
+    if rec.kind == 3 {
+        rec.total = read_u64(mut r)?
+        require(rec.total <= MAX_LENGTH, "length")?
+        rec.checksum = read_digest(mut r)?
+    }
+    let n = read_count(mut r, max)?
+    require(rec.kind != 2 || n > 0, "length")?
+    require(n <= r.remaining() / 41, "truncated")?
+    let total: u64 = 0
+    for i in 0..n {
+        let id = read_link(mut r, want)?
+        let length = read_u64(mut r)?
+        require(length > 0 && length <= MAX_LENGTH - total && (rec.kind != 2 || length <= MAX_CHUNK), "length")?
+        total += length
+        rec.edges.push(Edge{id, length, mode:0, path:""})
+    }
+    if rec.kind == 3 {
+        require(total == rec.total, "length")?
+        if n == 0 { require(rec.checksum == std.crypto.sha256(""), "checksum")? }
+    } else { rec.total = total }
+}
+
+priv fn read_tree(mut rec: Record, mut r: std.bytes.Reader) fails { CodecError } {
+    let n = read_count(mut r, 10000)?
+    require(n <= r.remaining() / 39, "truncated")?
+    let previous = ""
+    let seen = Set.new<str>()
+    for i in 0..n {
+        let path = read_text(mut r, false)?
+        require(valid_path(path), "path")?
+        require(i == 0 || std.bytes.cmp(previous,path) == .Less, "order")?
+        let parts = path.split("/")
+        let prefix = ""
+        for j in 0..parts.len()-1 {
+            if j != 0 { prefix.push("/") }
+            prefix.push(parts[j])
+            require(!seen.contains(prefix), "path")?
+        }
+        seen.insert(path.clone())
+        previous = path.clone()
+        let mode = read_u8(mut r)?
+        require(mode <= 3, "mode")?
+        let id = read_link(mut r,3)?
+        rec.edges.push(Edge{id, length:0,mode,path:move path})
+    }
+}
+
+priv fn read_commit(mut rec: Record, mut r: std.bytes.Reader) fails { CodecError } {
+    let tree = read_link(mut r,4)?
+    let n = read_count(mut r,64)?
+    require(n <= r.remaining()/33, "truncated")?
+    rec.edges.push(Edge{id:tree,length:0,mode:0,path:""})
+    let seen = Set.new<ID>()
+    for i in 0..n {
+        let id = read_link(mut r,5)?
+        require(!seen.contains(id),"parents")?
+        seen.insert(id)
+        rec.edges.push(Edge{id,length:0,mode:0,path:""})
+    }
+    rec.identity = read_identity(mut r)?
+    if !r.is_empty() {
+        require(read_u8(mut r)? == 1, "committer-version")?
+        rec.identity.committer = read_text(mut r,false)?
+        rec.identity.committer_email = read_text(mut r,false)?
+        require(!rec.identity.committer.is_empty() && !rec.identity.committer_email.is_empty(),"identity")?
+    }
+}
+
+pub fn decode_payload(kind: u8, payload: [u8]) -> Record fails { CodecError } {
+    let _ = header(kind,payload.len())?
+    let rec = empty_record(kind)
+    if kind == 1 {
+        rec.total = payload.len()
+        rec.chunk.push_bytes(payload)
+        return rec
+    }
+    let r = std.bytes.Reader.new(payload)
+    if kind == 2 || kind == 3 { read_manifest(mut rec,mut r)? }
+    else if kind == 4 { read_tree(mut rec,mut r)? }
+    else if kind == 5 { read_commit(mut rec,mut r)? }
+    else if kind == 6 {
+        rec.tag_name = read_text(mut r,false)?
+        require(valid_ref("tags/${rec.tag_name}"), "ref")?
+        let id = read_link(mut r,0)?
+        rec.edges.push(Edge{id,length:0,mode:0,path:""})
+        rec.identity = read_identity(mut r)?
+    }
+    require(r.is_empty(),"trailing")?
+    rec
+}
+
+pub fn decode(wire: [u8]) -> Record fails { CodecError } {
+    require(wire.len() >= 4,"truncated")?
+    require(wire[0] == 80 && wire[1] == 66 && wire[2] == 50 && wire[3] == 0,"version")?
+    require(wire.len() >= HEADER_SIZE,"truncated")?
+    let kind = wire[4]
+    require(native_kind(kind),"kind")?
+    let r = std.bytes.Reader.new(wire[5..HEADER_SIZE])
+    let n = read_u64(mut r)?
+    let _ = header(kind,n)?
+    require(n <= wire.len()-HEADER_SIZE,"truncated")?
+    require(n == wire.len()-HEADER_SIZE,"trailing")?
+    decode_payload(kind,wire[HEADER_SIZE..])?
+}
+
+priv fn append_text(mut b: std.bytes.Bytes, s: str) fails { CodecError } {
+    require(s.len() <= 65535,"limit")?
+    b.push_u32_be(s.len().to_u32())
+    b.push_str(s)
+}
+priv fn append_link(mut b: std.bytes.Bytes,id: ID) {
+    b.push_byte(id.kind)
+    b.push_bytes(id.digest)
+}
+priv fn append_identity(mut b: std.bytes.Bytes,i: Identity) fails {CodecError} {
+    append_text(mut b,i.author)?
+    append_text(mut b,i.email)?
+    b.push_u64_be(i.seconds_bits)
+    b.push_u32_be(i.nanos)
+    require(i.offset.len() == 5,"timestamp")?
+    b.push_str(i.offset)
+    append_text(mut b,i.message)?
+}
+
+pub fn encode_payload(rec: Record) -> std.bytes.Bytes fails { CodecError } {
+    require(native_kind(rec.kind),"kind")?
+    let b = std.bytes.Bytes.new()
+    if rec.kind == 1 {
+        require(rec.chunk.len() <= MAX_CHUNK,"limit")?
+        b.push_bytes(rec.chunk.view_of())
+    } else if rec.kind == 2 || rec.kind == 3 {
+        if rec.kind == 3 {
+            b.push_u64_be(rec.total)
+            b.push_bytes(rec.checksum)
+            require(rec.edges.len() <= MAX_PAGES,"limit")?
+        } else { require(rec.edges.len() <= PAGE_ENTRIES,"limit")? }
+        b.push_u32_be(rec.edges.len().to_u32())
+        for edge in rec.edges { append_link(mut b,edge.id); b.push_u64_be(edge.length) }
+    } else if rec.kind == 4 {
+        require(rec.edges.len() <= 10000,"limit")?
+        b.push_u32_be(rec.edges.len().to_u32())
+        for edge in rec.edges {
+            require(edge.path.len() <= 4096,"path")?
+            require(b.len()+38+edge.path.len() <= MAX_META,"limit")?
+            append_text(mut b,edge.path)?
+            b.push_byte(edge.mode)
+            append_link(mut b,edge.id)
+        }
+    } else if rec.kind == 5 {
+        require(rec.edges.len() >= 1,"id-type")?
+        require(rec.edges.len() <= 65,"limit")?
+        append_link(mut b,rec.edges[0].id)
+        b.push_u32_be((rec.edges.len()-1).to_u32())
+        for i in 1..rec.edges.len() { append_link(mut b,rec.edges[i].id) }
+        append_identity(mut b,rec.identity)?
+        if !rec.identity.committer.is_empty() || !rec.identity.committer_email.is_empty() {
+            b.push_byte(1)
+            append_text(mut b,rec.identity.committer)?
+            append_text(mut b,rec.identity.committer_email)?
+        }
+    } else if rec.kind == 6 {
+        require(rec.edges.len() == 1,"id-type")?
+        append_text(mut b,rec.tag_name)?
+        append_link(mut b,rec.edges[0].id)
+        append_identity(mut b,rec.identity)?
+    }
+    // Constructors cannot bypass canonical structural validation.
+    let _ = decode_payload(rec.kind,b.view_of())?
+    b
+}
+
+pub fn encode(rec: Record) -> std.bytes.Bytes fails { CodecError } {
+    let payload = encode_payload(rec)?
+    let b = header(rec.kind,payload.len())?
+    b.push_bytes(payload.view_of())
+    b
+}
+
+pub fn object_id(wire: [u8]) -> ID fails { CodecError } {
+    let rec = decode(wire)?
+    ID { kind:rec.kind,digest:std.crypto.sha256(wire) }
+}
+
+pub fn new_id(kind: u8, payload: [u8]) -> ID fails { CodecError } {
+    let _ = decode_payload(kind,payload)?
+    let h = header(kind,payload.len())?
+    let digest = std.crypto.Sha256.new()
+    digest.update(h.view_of())
+    digest.update(payload)
+    ID { kind,digest:digest.finish() }
+}
+
+pub fn verify_id(wire: [u8], expected: ID) fails { CodecError } {
+    require(object_id(wire)? == expected,"address")?
+}

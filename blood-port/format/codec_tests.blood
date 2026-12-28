@@ -1,0 +1,71 @@
+namespace pv2
+
+test "canonical empty chunk identity" {
+    let rec = empty_record(1)
+    let wire = encode(rec)?
+    assert std.enc.hex_str(wire.view_of()) == "50423200010000000000000000"
+    let id = object_id(wire.view_of())?
+    assert id == new_id(1,"")?
+    assert parse_id(id_text(id)?)? == id
+}
+
+test "canonical chunk A ID" {
+    let rec = empty_record(1)
+    rec.chunk.push_str("A")
+    let wire = encode(rec)?
+    assert std.enc.hex_str(wire.view_of()) == "5042320001000000000000000141"
+    assert id_text(object_id(wire.view_of())?)? == "pv2:chunk:sha256:5e6017fb3f0cd4b9d16342bd284d2cd5864701c95ebdaae28199cfcfdbcb216e"
+}
+
+test "equal cross-kind payloads have distinct addresses" {
+    let rec = empty_record(4)
+    let wire = encode(rec)?
+    let raw = decode_payload(1,wire.view_of()[13..])?
+    let raw_wire = encode(raw)?
+    assert std.enc.hex_str(wire.view_of()) == "5042320004000000000000000400000000"
+    assert object_id(raw_wire.view_of())? != object_id(wire.view_of())?
+}
+
+test "safe relative names and public ref grammar" {
+    assert valid_path("dir/file.txt")
+    assert !valid_path("dir/../file.txt")
+    assert !valid_path(".GiT/config")
+    assert !valid_path("dir//file.txt")
+    assert !valid_path("c:/file.txt")
+    assert valid_ref("heads/release/2.0")
+    assert valid_ref("tags/v2")
+    assert !valid_ref("heads/a.lock")
+    assert !valid_ref("refs/no")
+}
+
+test "PB12 commit metadata and ordering preserved" {
+    let tree = object_id(encode(empty_record(4))?.view_of())?
+    let rec = empty_record(5)
+    rec.edges.push(Edge{id:tree,length:0,mode:0,path:""})
+    let root = parse_id("pv2:commit:sha256:0000000000000000000000000000000000000000000000000000000000000000")?
+    let another = parse_id("pv2:commit:sha256:0100000000000000000000000000000000000000000000000000000000000000")?
+    rec.edges.push(Edge{id:root,length:0,mode:0,path:""})
+    rec.edges.push(Edge{id:another,length:0,mode:0,path:""})
+    rec.identity = Identity{author:"A",email:"a@example",seconds_bits:18446744073709551615,nanos:500000000,offset:"-0000",message:"line\nnext\t",committer:"B",committer_email:"b@example"}
+    let wire = encode(rec)?
+    let decoded = decode(wire.view_of())?
+    assert decoded.edges[1].id == root
+    assert decoded.edges[2].id == another
+    assert decoded.identity.seconds_bits == 18446744073709551615
+    assert decoded.identity.offset == "-0000"
+    assert decoded.identity.committer == "B"
+    assert std.bytes.cmp(encode(decoded)?.view_of(),wire.view_of()) == .Equal
+}
+
+test "chunk roundtrip and typed address property" (seed: u64, mut tape: std.Tape) {
+    let rec = empty_record(1)
+    let n = tape.pick(256)
+    for i in 0..n { rec.chunk.push_byte(tape.pick(256).to_u8()) }
+    let wire = encode(rec)?
+    let decoded = decode(wire.view_of())?
+    assert decoded.kind == rec.kind && decoded.total == n
+    assert std.bytes.cmp(decoded.chunk.view_of(),rec.chunk.view_of()) == .Equal
+    assert std.bytes.cmp(encode(decoded)?.view_of(),wire.view_of()) == .Equal
+    assert object_id(wire.view_of())? == new_id(rec.kind,rec.chunk.view_of())?
+    assert parse_id(id_text(object_id(wire.view_of())?)?)? == object_id(wire.view_of())?
+}
