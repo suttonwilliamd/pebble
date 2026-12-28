@@ -1,0 +1,286 @@
+namespace pebble.staging
+
+pub const MAGIC:str="pebble-index 1\n"
+pub const NEUTRAL:str="pebble-index 1\nempty\n"
+priv const READ_SAFE:i32=657408
+pub struct IndexState {pub head:str,pub base:pv2.ID,pub tree:pv2.ID,pub next:pv2.ID}
+pub fn zero()->pv2.ID {pv2.ID{kind:0,digest:[0;32]}}
+priv fn valid_state(s:IndexState) fails {pv2.CodecError} {
+    pv2.require(s.head.starts_with("heads/") && pv2.valid_ref(s.head) && s.tree.kind==4 && (s.base==zero() || s.base.kind==5) && (s.next==zero() || s.next.kind==5),"index-fields")?
+}
+priv fn read_id(mut r:std.bytes.Reader,kind:u8,optional:bool)->pv2.ID fails {pv2.CodecError} {
+    let .Some(raw)=r.take(33) else {fail pv2.CodecError{rule:"index-fields"}}
+    let digest:[u8;32]=[0;32]
+    for i in 0..32 {digest[i]=raw[i+1]}
+    let id=pv2.ID{kind:raw[0],digest}
+    pv2.require(id.kind==kind || (optional && id==zero()),"index-fields")?
+    id
+}
+pub fn decode_index(data:[u8])->Option<IndexState> fails {pv2.CodecError} {
+    pv2.require(data.len()<=8192,"index-length")?
+    if std.bytes.cmp(data,NEUTRAL)==.Equal {return .None}
+    pv2.require(data.len()>=MAGIC.len()+4+99+32 && std.bytes.cmp(data[..MAGIC.len()],MAGIC)==.Equal,"index-envelope")?
+    let body=data[..data.len()-32]
+    pv2.require(std.bytes.cmp(std.crypto.sha256(body),data[data.len()-32..])==.Equal,"index-checksum")?
+    let r=std.bytes.Reader.new(body[MAGIC.len()..])
+    let .Some(n)=r.u32_be() else {fail pv2.CodecError{rule:"index-fields"}}
+    pv2.require(n<=4096 && r.remaining()==n.to_u64()+99,"index-fields")?
+    let .Some(h)=r.take(n.to_u64()) else {fail pv2.CodecError{rule:"index-fields"}}
+    let head=std.text.from_utf8_slice(h) catch {std.Malformed{..}=>fail pv2.CodecError{rule:"index-fields"}}
+    let base=read_id(mut r,5,true)?
+    let tree=read_id(mut r,4,false)?
+    let next=read_id(mut r,5,true)?
+    let state=IndexState{head:move head,base,tree,next}
+    valid_state(state)?
+    .Some(move state)
+}
+pub fn encode_index(state:Option<IndexState>)->std.bytes.Bytes fails {pv2.CodecError} {
+    let b=std.bytes.Bytes.new()
+    let .Some(s)=state else {b.push_str(NEUTRAL);return b}
+    valid_state(s)?
+    b.push_str(MAGIC)
+    b.push_u32_be(s.head.len().to_u32())
+    b.push_str(s.head)
+    for id in [s.base,s.tree,s.next]{b.push_byte(id.kind);b.push_bytes(id.digest)}
+    let sum=std.crypto.sha256(b.view_of())
+    b.push_bytes(sum)
+    b
+}
+
+priv fn root_dir(path:str)->std.os.DirFd from {} needs {std.os.Libc} fails {pv2.CodecError} {
+    pv2.require(std.os.target() is .Linux && !path.is_empty() && std.bytes.find_byte(path,0,path.len(),0)==path.len(),"unsafe-repository-path")?
+    let current=std.os.DirFd.open_dir_nofollow(if path.starts_with("/") {"/"} else {"."}) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-repository-path"}}
+    for part in path.split("/") {
+        if part.is_empty() || part=="." {continue}
+        let next=current.open_dir_at_nofollow(part) catch {std.os.Errno{..}=>{std.os.DirFd.close_quiet(move current);fail pv2.CodecError{rule:"unsafe-repository-path"}}}
+        std.os.DirFd.close_quiet(move current)
+        current=move next
+    }
+    current
+}
+priv fn unchanged(a:std.sys.Stat,b:std.sys.Stat)->bool {a.dev==b.dev && a.inode==b.inode && a.len==b.len && a.mode==b.mode && a.modified==b.modified && a.changed==b.changed}
+priv fn read_optional(dir:std.os.DirFd,name:str,max:u64)->Option<std.bytes.Bytes> needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+    let fd=dir.open_at_bytes(name,READ_SAFE,0) catch {std.os.Errno{code}=>{if code==2{return .None};fail pv2.CodecError{rule:"metadata-open"}}}
+    defer std.os.close_quiet(move fd)
+    let st=fd.fstat() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"metadata-stat"}}
+    pv2.require((std.sys.stat_mode(st)&61440)==32768 && std.sys.stat_size(st)>=0 && std.sys.stat_size(st).to_u64()<=max,"metadata-length-or-type")?
+    let data=std.sys.Fs.read_regular_bounded_fd(fd,max) catch {std.sys.IoError{..}=>fail pv2.CodecError{rule:"metadata-read"}}
+    let after=dir.fstatat(name,256) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"metadata-changed"}}
+    pv2.require(unchanged(std.sys.stat_meta(st),std.sys.stat_meta(after)),"metadata-changed")?
+    .Some(move data)
+}
+priv fn absent_meta(meta:std.os.DirFd,name:str,reason:str) needs {std.os.Libc} fails {pv2.CodecError} {
+    let _=meta.fstatat(name,256) catch {std.os.Errno{code}=>{if code==2{return};fail pv2.CodecError{rule:"metadata-stat"}}}
+    fail pv2.CodecError{rule:reason.clone()}
+}
+pub struct RawIndex {pub caps:pv2.StoreCaps,pub fingerprint:str,pub state:Option<IndexState>}
+pub fn read_index(root:str)->RawIndex needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+    let repo=root_dir(root)?
+    defer std.os.DirFd.close_quiet(move repo)
+    let meta=repo.open_dir_at_nofollow(".pebble") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-repository-path"}}
+    defer std.os.DirFd.close_quiet(move meta)
+    absent_meta(meta,"worktree-journal","recovery-required")?
+    absent_meta(meta,"worktree.lock","legacy-lock")?
+    absent_meta(meta,"write.lock","legacy-lock")?
+    let .Some(marker)=read_optional(meta,"format",128)? else {fail pv2.CodecError{rule:"version"}}
+    let caps=pv2.marker_caps(marker.view_of())?
+    let data=read_optional(meta,"index",8192)?
+    let .Some(bytes)=data else {
+        pv2.require(!caps.staging,"missing-index")?
+        return RawIndex{caps,fingerprint:"missing",state:.None}
+    }
+    let state=decode_index(bytes.view_of())?
+    pv2.require(caps.staging || state is .None,"unexpected-index")?
+    if state is .Some(s) {
+        let _=pv2.verify_loose_graph(root,s.tree)?
+        if s.base!=zero(){let _=pv2.verify_loose_graph(root,s.base)?}
+        if s.next!=zero(){
+            let c=pv2.read_loose(root,s.next)?.record
+            let parents_ok=if s.base==zero(){c.edges.len()==1}else{c.edges.len()==2 && c.edges[1].id==s.base}
+            pv2.require(c.edges[0].id==s.tree && parents_ok,"prepared-commit")?
+            let _=pv2.verify_loose_graph(root,s.next)?
+        }
+    }
+    RawIndex{caps,fingerprint:std.enc.hex_32(std.crypto.sha256(bytes.view_of())),state:move state}
+}
+priv fn portable_path(path:str)->bool {
+    if !pv2.valid_path(path){return false}
+    for part in path.split("/") {
+        if part.ends_with(".") || part.ends_with(" ") || part.contains("<") || part.contains(">") || part.contains("\"") || part.contains("|") || part.contains("?") || part.contains("*"){return false}
+        let base=std.text.upper(part.split(".")[0]).trim_end()
+        for reserved in ["CON","PRN","AUX","NUL","CLOCK$","CONIN$","CONOUT$"] {if base==reserved{return false}}
+        for prefix in ["COM","LPT"]{if base.starts_with(prefix){for d in ["1","2","3","4","5","6","7","8","9","¹","²","³"]{if base[3..]==d{return false}}}}
+    }
+    true
+}
+priv fn check_entries(entries:Vec<pv2.Edge>) fails {pv2.CodecError} {
+    let spellings=Map.new<str,str>()
+    let leaves=Set.new<str>()
+    for e in entries {
+        pv2.require(portable_path(e.path),"path")?
+        let prefix=""
+        for part in e.path.split("/") {
+            if !prefix.is_empty(){prefix.push("/")}
+            prefix.push(part)
+            let key=std.text.lower(prefix)
+            if spellings.get_view(key) is .Some(previous) {pv2.require(previous==prefix,"path-alias")?}
+            else {spellings.insert(key,prefix.clone())}
+        }
+        pv2.require(leaves.insert(std.text.lower(e.path)),"path-alias")?
+    }
+    for entry in entries {
+        let prefix=""
+        let parts=entry.path.split("/")
+        for j in 0..parts.len()-1{
+            if j!=0{prefix.push("/")}
+            prefix.push(parts[j])
+            pv2.require(!leaves.contains(std.text.lower(prefix)),"path-collision")?
+        }
+    }
+}
+pub struct Snapshot {
+    pub head:str,pub current:pv2.ID,pub tree:pv2.ID,pub state:str,
+    pub entries:Vec<pv2.Edge>,pub metadata:RawIndex,
+}
+pub fn inspect(root:str)->Snapshot needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+    let head=pv2.read_head(root)?
+    let current=if head.target is .Some(id){id}else{zero()}
+    let metadata=read_index(root)?
+    let state="neutral"
+    let tree=zero()
+    if metadata.state is .Some(s) {
+        pv2.require(s.head==head.name && (s.base==current || (s.next!=zero() && s.next==current)),"stale-index")?
+        tree=s.tree
+        state=if s.next==zero(){"staged"}else{if current==s.next{"consumed"}else{"prepared"}}
+    }else if current!=zero(){
+        tree=pv2.read_loose(root,current)?.record.edges[0].id
+    }
+    let entries:Vec<pv2.Edge>=[]
+    if tree!=zero(){entries=pv2.read_loose(root,tree)?.record.edges}
+    check_entries(entries)?
+    Snapshot{head:move head.name,current,tree,state:move state,entries:move entries,metadata:move metadata}
+}
+// Missing leaf detection without following symlink or file ancestors.
+// Raw scan avoids filesystem aliases being silently treated as deleted.
+priv fn exact_or_absent(dir:std.os.DirFd,leaf:str)->bool needs {std.os.Libc} fails {pv2.CodecError} {
+    let scan=dir.open_dir_at_nofollow(".") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-worktree-path"}}
+    defer std.os.DirFd.close_quiet(move scan)
+    let cursor=std.os.DirCursor.new()
+    let buffer=std.bytes.Bytes.new()
+    let found=false
+    let n:u64=0
+    loop{
+        let next=cursor.next(scan,mut buffer,32768) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"io"}}
+        let .Some(e)=next else {break}
+        n+=1
+        pv2.require(n<=100000 && e.name_off<=buffer.len() && e.name_len<=buffer.len()-e.name_off,"directory-limit")?
+        let raw=buffer.view_of()[e.name_off..e.name_off+e.name_len]
+        if std.bytes.cmp(raw,leaf)==.Equal{found=true;continue}
+        let name=std.text.from_utf8_slice(raw) catch {std.Malformed{..}=>continue}
+        pv2.require(!std.text.eq_fold(name,leaf),"path-alias")?
+    }
+    found
+}
+priv fn missing_leaf(root:str,path:str)->bool needs {std.os.Libc} fails {pv2.CodecError} {
+    let dir=root_dir(root)?
+    let parts=path.split("/")
+    for i in 0..parts.len(){
+        let leaf=parts[i]
+        let exact=exact_or_absent(dir,leaf) catch {pv2.CodecError{rule}=>{std.os.DirFd.close_quiet(move dir);fail pv2.CodecError{rule:move rule}}}
+        let st=dir.fstatat(leaf,256) catch {std.os.Errno{code}=>{std.os.DirFd.close_quiet(move dir);if code==2 && !exact{return true};fail pv2.CodecError{rule:"changed-or-unsafe-path"}}}
+        if !exact{std.os.DirFd.close_quiet(move dir);fail pv2.CodecError{rule:"path-alias"}}
+        let isdir=(std.sys.stat_mode(st)&61440)==16384
+        if i+1==parts.len(){std.os.DirFd.close_quiet(move dir);return isdir}
+        if !isdir{std.os.DirFd.close_quiet(move dir);return true}
+        let next=dir.open_dir_at_nofollow(leaf) catch {std.os.Errno{..}=>{std.os.DirFd.close_quiet(move dir);fail pv2.CodecError{rule:"changed-or-unsafe-path"}}}
+        std.os.DirFd.close_quiet(move dir)
+        dir=move next
+    }
+    std.os.DirFd.close_quiet(move dir)
+    false
+}
+pub struct StagePlan {pub state:IndexState,pub wire:std.bytes.Bytes,pub entries:Vec<pv2.Edge>,pub objects:Vec<pebble.ingest.PlannedObject>,pub prior_fingerprint:str,pub requires_staging:bool}
+pub fn plan_stage(root:str,captures:Vec<str>,deletions:Vec<str>)->StagePlan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+    pv2.require(captures.len()+deletions.len()>0 && captures.len()+deletions.len()<=10000,"selection")?
+    let before=inspect(root)?
+    let seen=Set.new<str>()
+    for path in captures{pv2.require(portable_path(path) && seen.insert(path.clone()),"selection")?}
+    let tracked_names=Set.new<str>()
+    for entry in before.entries{tracked_names.insert(entry.path.clone())}
+    let removed=Set.new<str>()
+    for path in deletions {
+        pv2.require(portable_path(path) && seen.insert(path.clone()),"selection")?
+        pv2.require(tracked_names.contains(path) && missing_leaf(root,path)?,"deletion-not-missing-tracked-path")?
+        removed.insert(path.clone())
+    }
+    let captured=pebble.ingest.plan(root,captures)?
+    let tree=pv2.empty_record(4)
+    let captured_names=Set.new<str>()
+    let ancestors=Set.new<str>()
+    for c in captured.entries{
+        captured_names.insert(c.path.clone())
+        let parts=c.path.split("/")
+        let prefix=""
+        for j in 0..parts.len()-1{
+            if j!=0{prefix.push("/")}
+            prefix.push(parts[j])
+            ancestors.insert(prefix.clone())
+        }
+    }
+    for e in before.entries {
+        let replace=removed.contains(e.path) || captured_names.contains(e.path) || ancestors.contains(e.path)
+        if !replace{
+            let prefix=""
+            let parts=e.path.split("/")
+            for j in 0..parts.len()-1{
+                if j!=0{prefix.push("/")}
+                prefix.push(parts[j])
+                if captured_names.contains(prefix){replace=true;break}
+            }
+        }
+        if !replace{tree.edges.push(pv2.Edge{id:e.id,length:e.length,mode:e.mode,path:e.path.clone()})}
+    }
+    for e in captured.entries {
+        pv2.require(e.mode<2 || before.metadata.caps.filesystem,"filesystem-capability")?
+        tree.edges.push(pv2.Edge{id:e.id,length:e.length,mode:e.mode,path:e.path.clone()})
+    }
+    tree.edges.sort_by{a,b=>std.bytes.cmp(a.path,b.path)}
+    check_entries(tree.edges)?
+    let wire=pv2.encode(tree)?
+    let id=pv2.object_id(wire.view_of())?
+    let objects:Vec<pebble.ingest.PlannedObject>=[]
+    for o in captured.objects{if o.id.kind!=4{objects.push(o)}}
+    objects.push(pebble.ingest.PlannedObject{id,wire_bytes:wire.len()})
+    let state=IndexState{head:before.head.clone(),base:before.current,tree:id,next:zero()}
+    let encoded=encode_index(.Some(IndexState{head:state.head.clone(),base:state.base,tree:state.tree,next:state.next}))?
+    let after=inspect(root)?
+    pv2.require(before.head==after.head && before.current==after.current && before.metadata.fingerprint==after.metadata.fingerprint && before.metadata.caps.staging==after.metadata.caps.staging && before.metadata.caps.filesystem==after.metadata.caps.filesystem,"metadata-changed")?
+    for path in deletions{pv2.require(missing_leaf(root,path)?,"deletion-changed")?}
+    StagePlan{state:move state,wire:move encoded,entries:move tree.edges,objects:move objects,prior_fingerprint:before.metadata.fingerprint.clone(),requires_staging:!before.metadata.caps.staging}
+}
+priv fn idtext(id:pv2.ID)->str fails {pv2.CodecError} {if id==zero(){"none"}else{pv2.id_text(id)?}}
+priv fn display_entry(e:pv2.Edge)->str fails {pv2.CodecError} {"file\t${e.mode}\t${idtext(e.id)?}\t${e.path}\n"}
+pub fn main()->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.sys.Env} fails {std.sys.IoError} {
+    let args=std.os.args()
+    if args.len()<2{std.sys.Stdio.eprintln("usage: pebble-stageplan inspect <repo> | plan <repo> [--file leaf | --delete vanished-tracked-leaf]...");return 2}
+    let root=args[1]
+    let output=""
+    try {
+        if args[0]=="inspect" && args.len()==2{
+            let s=inspect(root)?
+            output.push("state\t${s.state}\nhead\t${s.head}\ncurrent\t${idtext(s.current)?}\ntree\t${idtext(s.tree)?}\nfingerprint\t${s.metadata.fingerprint}\n")
+            for e in s.entries{output.push(display_entry(e)?)}
+        }else if args[0]=="plan" && args.len()>=4 && args.len()%2==0{
+            let files:Vec<str>=[]
+            let deletes:Vec<str>=[]
+            let i:u64=2
+            while i<args.len(){if args[i]=="--file"{files.push(args[i+1].clone())}else if args[i]=="--delete"{deletes.push(args[i+1].clone())}else{std.sys.Stdio.eprintln("invalid selection flag");return 2};i+=2}
+            let p=plan_stage(root,files,deletes)?
+            output.push("state\tstaged\nhead\t${p.state.head}\ncurrent\t${idtext(p.state.base)?}\ntree\t${idtext(p.state.tree)?}\nfingerprint\t${p.prior_fingerprint}\nrequires-staging\t${p.requires_staging}\nwire\t${std.enc.hex_str(p.wire.view_of())}\n")
+            for e in p.entries{output.push(display_entry(e)?)}
+            for o in p.objects{output.push("object\t${idtext(o.id)?}\t${o.wire_bytes}\n")}
+        }else{std.sys.Stdio.eprintln("invalid arguments");return 2}
+    }catch{pv2.CodecError{rule}=>{std.sys.Stdio.eprintln(rule);return 1}}
+    std.sys.Stdio.write_out(output)?
+    0
+}

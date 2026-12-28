@@ -1,0 +1,34 @@
+namespace pebble.staging
+
+test "neutral index exact spelling" {
+    assert std.bytes.cmp(encode_index(.None)?.view_of(),NEUTRAL)==.Equal
+    assert decode_index(NEUTRAL)? is .None
+    let _=decode_index("pebble-index 1\nempty") catch {pv2.CodecError{rule}=>{assert rule=="index-envelope";return}}
+    assert false
+}
+test "index state checksummed wire roundtrip" {
+    let s=IndexState{head:"heads/main",base:zero(),tree:pv2.ID{kind:4,digest:[7;32]},next:pv2.ID{kind:5,digest:[9;32]}}
+    let b=encode_index(.Some(s))?
+    let .Some(decoded)=decode_index(b.view_of())? else {assert false;return}
+    assert decoded.head=="heads/main"
+    assert decoded.base==zero()
+    assert decoded.tree==pv2.ID{kind:4,digest:[7;32]}
+    assert decoded.next==pv2.ID{kind:5,digest:[9;32]}
+    assert std.bytes.cmp(b.view_of(),encode_index(.Some(decoded))?.view_of())==.Equal
+    b.set(b.len()-1,b.view_of()[b.len()-1]^1)
+    let _=decode_index(b.view_of()) catch {pv2.CodecError{rule}=>{assert rule=="index-checksum";return}}
+    assert false
+}
+test "arbitrary typed index state roundtrip" (seed:u64,mut tape:std.Tape) {
+    let n=tape.pick(40)+1
+    let name="heads/"
+    for i in 0..n {name.push(std.text.from_scalar((97+tape.pick(26)).to_u32()))}
+    let tree:[u8;32]=[0;32]
+    let commit:[u8;32]=[0;32]
+    for i in 0..32 {tree[i]=tape.pick(256).to_u8();commit[i]=tape.pick(256).to_u8()}
+    let base=if tape.pick(2)==1{zero()}else{pv2.ID{kind:5,digest:commit}}
+    let next=if tape.pick(2)==1{zero()}else{pv2.ID{kind:5,digest:tree}}
+    let b=encode_index(.Some(IndexState{head:name.clone(),base,tree:pv2.ID{kind:4,digest:tree},next}))?
+    let .Some(decoded)=decode_index(b.view_of())? else {assert false;return}
+    assert decoded.head==name && decoded.base==base && decoded.tree==pv2.ID{kind:4,digest:tree} && decoded.next==next
+}
