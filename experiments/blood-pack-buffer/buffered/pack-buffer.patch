@@ -1,0 +1,102 @@
+--- a/format/pack.blood
++++ b/format/pack.blood
+@@ -77,46 +77,69 @@
+     PackEntry{id,codec,raw_size,stored_size,offset}
+ }
+ 
+-// Scan physical checksummed framing once, without allocating a whole pack.
++// One 32KiB read-ahead window per physical scan. All bytes are hashed
++// when read and consumed from that exact buffer, so framing and checksum
++// refer to the same bytes. Never cache a whole pack or cross a scan boundary.
++priv struct ScanCursor {
++    block: std.bytes.Bytes,
++    base: u64,
++    at: u64,
++    end: u64,
++}
++priv fn cursor_take(fd:std.os.Fd,mut cur:ScanCursor,mut digest:std.crypto.Sha256,n:u64,collect:bool)->std.bytes.Bytes needs {std.sys.Fs} fails {CodecError} {
++    require(cur.at<=cur.end && n<=cur.end-cur.at,"pack-truncated")?
++    let out=std.bytes.Bytes.with_capacity(if collect {n} else {0})
++    let finish=cur.at+n
++    while cur.at<finish {
++        if cur.at==cur.base+cur.block.len() {
++            cur.base=cur.at
++            cur.block.clear()
++            let count=std.num.min(IO_BLOCK,cur.end-cur.base)
++            let got=std.sys.Fs.read_at(fd,cur.base,count,mut cur.block) catch {std.sys.IoError{..}=>fail CodecError{rule:"io"}}
++            require(got==count && cur.block.len()==count,"pack-truncated")?
++            digest.update(cur.block.view_of())
++        }
++        let begin=cur.at-cur.base
++        let count=std.num.min(finish-cur.at,cur.block.len()-begin)
++        require(count>0,"pack-truncated")?
++        if collect {out.push_bytes(cur.block.view_of()[begin..begin+count])}
++        cur.at+=count
++    }
++    out
++}
++
++// Validate complete physical framing, order, checksum and original/final
++// file identity exactly as before; all record headers are parsed from the
++// same sequentially read authenticated bytes. Only 32KiB data and a bounded
++// header are retained during the scan; requested records still freshly reopen,
++// validate header, stamp, logical checksum and duplicate copies in original path.
+ priv fn scan_pack(meta: std.os.DirFd,name: str) -> PackInfo needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+     let fd = open_pack(meta,name)?
+     defer std.os.close_quiet(move fd)
+     let stamp = regular_pack_stamp(fd)?
+     require(stamp.len >= 44 && stamp.len <= MAX_PACK_BYTES,"pack-size")?
+     let body_size = stamp.len-32
+-    let head = pread_bytes(fd,0,12)?
++    let digest=std.crypto.Sha256.new()
++    let cur=ScanCursor{block:std.bytes.Bytes.with_capacity(IO_BLOCK),base:0,at:0,end:body_size}
++    let head=cursor_take(fd,mut cur,mut digest,12,true)?
+     require(pack_magic(head.view_of(),"PBPACK"),"pack-version")?
+-    let reader = std.bytes.Reader.new(head.view_of()[8..])
+-    let count = read_u32(mut reader)?.to_u64()
+-    require(count > 0 && count <= MAX_PACK_OBJECTS,"pack-count")?
+-    require(count <= (body_size-12)/(RECORD_HEADER+1),"pack-truncated")?
+-    let digest = std.crypto.Sha256.new()
+-    digest.update(head.view_of())
+-    let entries = Vec.with_capacity<PackEntry>(count)
+-    let offset: u64 = 12
+-    let scratch = std.bytes.Bytes.with_capacity(IO_BLOCK)
++    let reader=std.bytes.Reader.new(head.view_of()[8..])
++    let count=read_u32(mut reader)?.to_u64()
++    require(count>0 && count<=MAX_PACK_OBJECTS,"pack-count")?
++    require(count<=(body_size-12)/(RECORD_HEADER+1),"pack-truncated")?
++    let entries=Vec.with_capacity<PackEntry>(count)
+     for i in 0..count {
+-        require(offset <= body_size && RECORD_HEADER <= body_size-offset,"pack-truncated")?
+-        let rh = pread_bytes(fd,offset,RECORD_HEADER)?
+-        digest.update(rh.view_of())
+-        let e = parse_pack_header(rh.view_of(),offset+RECORD_HEADER)?
+-        require(e.offset <= body_size && e.stored_size <= body_size-e.offset,"pack-record-bounds")?
+-        if i > 0 {require(id_less(entries[i-1].id,e.id),"pack-order")?}
+-        let at=e.offset
+-        let end=at+e.stored_size
+-        while at < end {
+-            scratch.clear()
+-            let n=std.num.min(IO_BLOCK,end-at)
+-            let got=std.sys.Fs.read_at(fd,at,n,mut scratch) catch {std.sys.IoError{..}=>fail CodecError{rule:"io"}}
+-            require(got == n && scratch.len()==n,"pack-truncated")?
+-            digest.update(scratch.view_of())
+-            at+=n
+-        }
+-        offset=end
++        let offset=cur.at
++        require(offset<=body_size && RECORD_HEADER<=body_size-offset,"pack-truncated")?
++        let rh=cursor_take(fd,mut cur,mut digest,RECORD_HEADER,true)?
++        let e=parse_pack_header(rh.view_of(),offset+RECORD_HEADER)?
++        require(e.offset<=body_size && e.stored_size<=body_size-e.offset,"pack-record-bounds")?
++        if i>0{require(id_less(entries[i-1].id,e.id),"pack-order")?}
++        let _=cursor_take(fd,mut cur,mut digest,e.stored_size,false)?
+         entries.push(e)
+     }
+-    require(offset==body_size,"pack-trailing")?
+-    let footer=pread_bytes(fd,offset,32)?
++    require(cur.at==body_size,"pack-trailing")?
++    let footer=pread_bytes(fd,body_size,32)?
+     let sum=digest.finish()
+     require(std.bytes.cmp(footer.view_of(),sum)==.Equal && std.enc.hex_32(sum)==name,"pack-checksum")?
+     require(regular_pack_stamp(fd)?==stamp,"pack-changed")?

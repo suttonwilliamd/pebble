@@ -1,0 +1,2416 @@
+{
+  "hashes": {
+    "original": {
+      "blood_init": "33cc7061a64092dcca08f6758c2e14cb8aa4eb4da93e011f3ef29f56093d8b60",
+      "blood_add": "e4d19b0c3de73098777ea6b83ad26d9d95b9e5568c88c97d90f32e576afa683e",
+      "blood_intent": "09786afb3782ded705923bd3a212f2d0119d4a906cdda31600ab7b895dc7121f",
+      "blood_packappend": "253a0724c6c774d46bca19d6458351a901e108023633cc7cddd41ea46cc65f44",
+      "blood_commit": "98a4ae61a6c2bfbdd875c12505e993888ca8f4e312813f82ec6f6e35cb5240d5",
+      "blood_reader": "c389dfdcb39ff92e57aafbb99fc13111382718c054df78e6e9cf89184b22a9fd",
+      "go": "d98fbf932b480c5035af8b50dac9aec34d99f974fe192106e84dac2d30af0402"
+    },
+    "buffered": {
+      "blood_init": "33cc7061a64092dcca08f6758c2e14cb8aa4eb4da93e011f3ef29f56093d8b60",
+      "blood_add": "3669ab7f43e39f2066ab37685a82f67289f940cf8bc7c1e1fba6439eb50aed05",
+      "blood_intent": "988d904384f38da078772b598ae5ccf5eb7e5fedc2fd974fb7ba4088f74c77f6",
+      "blood_packappend": "253a0724c6c774d46bca19d6458351a901e108023633cc7cddd41ea46cc65f44",
+      "blood_commit": "276ad67512f9ca5908874b8accb5f0b844ba0cbe0246348094005682dff5e05f",
+      "blood_reader": "6b345577a31fd96068a15b2fcf813c50e0f06ac9597c86f36aadb902522fde8d",
+      "go": "d98fbf932b480c5035af8b50dac9aec34d99f974fe192106e84dac2d30af0402"
+    }
+  },
+  "method": "same original first native 1MiB+64-source+config explicit leaves, 5 stages/commits. Three randomized fresh before/after pairs using exact all-required-phase native harness. Diagnostic extra edit separate and identical physical bytes/hash to earlier frozen actual profile. Uninstrumented release timing only for fresh pairs. All verification outside timers.",
+  "diagnostic_same_extra_edit": {
+    "add": {
+      "wall_s": 0.60557751,
+      "user_cpu_s": 0.382444,
+      "system_cpu_s": 0.17546799999999999,
+      "returncode": 0,
+      "libc": {
+        "open/directory": {
+          "calls": 95,
+          "bytes": 0,
+          "ns": 226643,
+          "errors": 0
+        },
+        "open/temporary": {
+          "calls": 2,
+          "bytes": 0,
+          "ns": 40441,
+          "errors": 0
+        },
+        "openat/directory": {
+          "calls": 1269,
+          "bytes": 0,
+          "ns": 1770562,
+          "errors": 0
+        },
+        "openat/pack_data": {
+          "calls": 37394,
+          "bytes": 0,
+          "ns": 23925029,
+          "errors": 0
+        },
+        "openat/pack_index": {
+          "calls": 551,
+          "bytes": 0,
+          "ns": 590213,
+          "errors": 0
+        },
+        "openat/pack_catalog": {
+          "calls": 53,
+          "bytes": 0,
+          "ns": 43302,
+          "errors": 0
+        },
+        "openat/loose_object": {
+          "calls": 36843,
+          "bytes": 0,
+          "ns": 33827450,
+          "errors": 36843
+        },
+        "openat/ref": {
+          "calls": 29,
+          "bytes": 0,
+          "ns": 54324,
+          "errors": 0
+        },
+        "openat/metadata": {
+          "calls": 137,
+          "bytes": 0,
+          "ns": 138826,
+          "errors": 0
+        },
+        "openat/guard": {
+          "calls": 5,
+          "bytes": 0,
+          "ns": 7271,
+          "errors": 0
+        },
+        "openat/working_file": {
+          "calls": 12,
+          "bytes": 0,
+          "ns": 9065,
+          "errors": 0
+        },
+        "openat/intent_bundle": {
+          "calls": 7,
+          "bytes": 0,
+          "ns": 22503,
+          "errors": 3
+        },
+        "openat/temporary": {
+          "calls": 6,
+          "bytes": 0,
+          "ns": 214334,
+          "errors": 0
+        },
+        "read/working_file": {
+          "calls": 1494,
+          "bytes": 6294960,
+          "ns": 2320044,
+          "errors": 0
+        },
+        "pread/pack_data": {
+          "calls": 76465,
+          "bytes": 201495281,
+          "ns": 43624988,
+          "errors": 0
+        },
+        "pread/pack_index": {
+          "calls": 1040,
+          "bytes": 1501120,
+          "ns": 1382388,
+          "errors": 0
+        },
+        "pread/pack_catalog": {
+          "calls": 102,
+          "bytes": 19204,
+          "ns": 143902,
+          "errors": 0
+        },
+        "pread/ref": {
+          "calls": 54,
+          "bytes": 1269,
+          "ns": 92597,
+          "errors": 0
+        },
+        "pread/metadata": {
+          "calls": 262,
+          "bytes": 5919,
+          "ns": 167438,
+          "errors": 0
+        },
+        "pread/intent_bundle": {
+          "calls": 6,
+          "bytes": 3233514,
+          "ns": 403980,
+          "errors": 0
+        },
+        "pread/temporary": {
+          "calls": 134,
+          "bytes": 4306628,
+          "ns": 1547267,
+          "errors": 0
+        },
+        "write/temporary": {
+          "calls": 5,
+          "bytes": 1110387,
+          "ns": 3601402,
+          "errors": 0
+        },
+        "write/stdio": {
+          "calls": 2,
+          "bytes": 82,
+          "ns": 30406,
+          "errors": 0
+        },
+        "pwrite/temporary": {
+          "calls": 1014,
+          "bytes": 2153234,
+          "ns": 9645500,
+          "errors": 0
+        },
+        "fstat/directory": {
+          "calls": 203,
+          "bytes": 0,
+          "ns": 57205,
+          "errors": 0
+        },
+        "fstat/pack_data": {
+          "calls": 74757,
+          "bytes": 0,
+          "ns": 16627981,
+          "errors": 0
+        },
+        "fstat/pack_index": {
+          "calls": 1071,
+          "bytes": 0,
+          "ns": 203215,
+          "errors": 0
+        },
+        "fstat/pack_catalog": {
+          "calls": 104,
+          "bytes": 0,
+          "ns": 18812,
+          "errors": 0
+        },
+        "fstat/ref": {
+          "calls": 56,
+          "bytes": 0,
+          "ns": 12115,
+          "errors": 0
+        },
+        "fstat/metadata": {
+          "calls": 268,
+          "bytes": 0,
+          "ns": 67714,
+          "errors": 0
+        },
+        "fstat/guard": {
+          "calls": 21,
+          "bytes": 0,
+          "ns": 8902,
+          "errors": 0
+        },
+        "fstat/working_file": {
+          "calls": 12,
+          "bytes": 0,
+          "ns": 2863,
+          "errors": 0
+        },
+        "fstat/intent_bundle": {
+          "calls": 7,
+          "bytes": 0,
+          "ns": 1693,
+          "errors": 0
+        },
+        "fstat/temporary": {
+          "calls": 19,
+          "bytes": 0,
+          "ns": 18090,
+          "errors": 0
+        },
+        "fstatat/other": {
+          "calls": 45,
+          "bytes": 0,
+          "ns": 36245,
+          "errors": 22
+        },
+        "fstatat/pack_data": {
+          "calls": 730,
+          "bytes": 0,
+          "ns": 579725,
+          "errors": 0
+        },
+        "fstatat/pack_index": {
+          "calls": 729,
+          "bytes": 0,
+          "ns": 654363,
+          "errors": 0
+        },
+        "fstatat/pack_catalog": {
+          "calls": 71,
+          "bytes": 0,
+          "ns": 52843,
+          "errors": 0
+        },
+        "fstatat/ref": {
+          "calls": 15,
+          "bytes": 0,
+          "ns": 13601,
+          "errors": 0
+        },
+        "fstatat/metadata": {
+          "calls": 78,
+          "bytes": 0,
+          "ns": 52182,
+          "errors": 0
+        },
+        "fstatat/guard": {
+          "calls": 74,
+          "bytes": 0,
+          "ns": 48811,
+          "errors": 48
+        },
+        "fstatat/working_file": {
+          "calls": 32,
+          "bytes": 0,
+          "ns": 67919,
+          "errors": 0
+        },
+        "fstatat/intent_bundle": {
+          "calls": 6,
+          "bytes": 0,
+          "ns": 10015,
+          "errors": 0
+        },
+        "fstatat/temporary": {
+          "calls": 11,
+          "bytes": 0,
+          "ns": 20481,
+          "errors": 5
+        },
+        "fsync/directory": {
+          "calls": 12,
+          "bytes": 0,
+          "ns": 3373751,
+          "errors": 0
+        },
+        "fsync/pack_data": {
+          "calls": 31,
+          "bytes": 0,
+          "ns": 15707651,
+          "errors": 0
+        },
+        "fsync/pack_index": {
+          "calls": 31,
+          "bytes": 0,
+          "ns": 15074709,
+          "errors": 0
+        },
+        "fsync/pack_catalog": {
+          "calls": 2,
+          "bytes": 0,
+          "ns": 1009975,
+          "errors": 0
+        },
+        "fsync/ref": {
+          "calls": 2,
+          "bytes": 0,
+          "ns": 1026821,
+          "errors": 0
+        },
+        "fsync/metadata": {
+          "calls": 6,
+          "bytes": 0,
+          "ns": 3119813,
+          "errors": 0
+        },
+        "fsync/intent_bundle": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 514287,
+          "errors": 0
+        },
+        "fsync/temporary": {
+          "calls": 5,
+          "bytes": 0,
+          "ns": 8310180,
+          "errors": 0
+        },
+        "close/directory": {
+          "calls": 1364,
+          "bytes": 0,
+          "ns": 774896,
+          "errors": 0
+        },
+        "close/pack_data": {
+          "calls": 37394,
+          "bytes": 0,
+          "ns": 9804898,
+          "errors": 0
+        },
+        "close/pack_index": {
+          "calls": 551,
+          "bytes": 0,
+          "ns": 223652,
+          "errors": 0
+        },
+        "close/pack_catalog": {
+          "calls": 53,
+          "bytes": 0,
+          "ns": 13188,
+          "errors": 0
+        },
+        "close/ref": {
+          "calls": 29,
+          "bytes": 0,
+          "ns": 6681,
+          "errors": 0
+        },
+        "close/metadata": {
+          "calls": 137,
+          "bytes": 0,
+          "ns": 36384,
+          "errors": 0
+        },
+        "close/guard": {
+          "calls": 5,
+          "bytes": 0,
+          "ns": 4826,
+          "errors": 0
+        },
+        "close/working_file": {
+          "calls": 12,
+          "bytes": 0,
+          "ns": 15494,
+          "errors": 0
+        },
+        "close/intent_bundle": {
+          "calls": 4,
+          "bytes": 0,
+          "ns": 2584,
+          "errors": 0
+        },
+        "close/temporary": {
+          "calls": 8,
+          "bytes": 0,
+          "ns": 218188,
+          "errors": 0
+        },
+        "renameat2/pack_data": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 16274,
+          "errors": 0
+        },
+        "renameat2/pack_index": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 13370,
+          "errors": 0
+        },
+        "renameat2/pack_catalog": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 31668,
+          "errors": 0
+        },
+        "renameat2/metadata": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 53031,
+          "errors": 0
+        },
+        "renameat2/intent_bundle": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 18498,
+          "errors": 0
+        },
+        "flock/guard": {
+          "calls": 10,
+          "bytes": 0,
+          "ns": 19971,
+          "errors": 0
+        }
+      },
+      "ack": "OK staged reaffirmed=false file_syncs=28 directory_syncs=4",
+      "diagnostics": "pack new=10 reused=243"
+    },
+    "intent": {
+      "wall_s": 0.098103591,
+      "user_cpu_s": 0.07695799999999997,
+      "system_cpu_s": 0.02063900000000002,
+      "returncode": 0,
+      "libc": {
+        "open/directory": {
+          "calls": 11,
+          "bytes": 0,
+          "ns": 73702,
+          "errors": 0
+        },
+        "openat/directory": {
+          "calls": 139,
+          "bytes": 0,
+          "ns": 124964,
+          "errors": 0
+        },
+        "openat/pack_data": {
+          "calls": 8828,
+          "bytes": 0,
+          "ns": 6180662,
+          "errors": 0
+        },
+        "openat/pack_index": {
+          "calls": 99,
+          "bytes": 0,
+          "ns": 80689,
+          "errors": 0
+        },
+        "openat/pack_catalog": {
+          "calls": 9,
+          "bytes": 0,
+          "ns": 76787,
+          "errors": 0
+        },
+        "openat/loose_object": {
+          "calls": 8729,
+          "bytes": 0,
+          "ns": 5008739,
+          "errors": 8729
+        },
+        "openat/ref": {
+          "calls": 2,
+          "bytes": 0,
+          "ns": 2473,
+          "errors": 0
+        },
+        "openat/metadata": {
+          "calls": 15,
+          "bytes": 0,
+          "ns": 13776,
+          "errors": 0
+        },
+        "pread/pack_data": {
+          "calls": 17989,
+          "bytes": 43176594,
+          "ns": 8881564,
+          "errors": 0
+        },
+        "pread/pack_index": {
+          "calls": 198,
+          "bytes": 273744,
+          "ns": 198822,
+          "errors": 0
+        },
+        "pread/pack_catalog": {
+          "calls": 18,
+          "bytes": 3564,
+          "ns": 9436,
+          "errors": 0
+        },
+        "pread/ref": {
+          "calls": 4,
+          "bytes": 94,
+          "ns": 1894,
+          "errors": 0
+        },
+        "pread/metadata": {
+          "calls": 30,
+          "bytes": 1001,
+          "ns": 18050,
+          "errors": 0
+        },
+        "write/stdio": {
+          "calls": 1,
+          "bytes": 216,
+          "ns": 18558,
+          "errors": 0
+        },
+        "fstat/pack_data": {
+          "calls": 17656,
+          "bytes": 0,
+          "ns": 4025530,
+          "errors": 0
+        },
+        "fstat/pack_index": {
+          "calls": 198,
+          "bytes": 0,
+          "ns": 32167,
+          "errors": 0
+        },
+        "fstat/pack_catalog": {
+          "calls": 18,
+          "bytes": 0,
+          "ns": 3266,
+          "errors": 0
+        },
+        "fstat/ref": {
+          "calls": 4,
+          "bytes": 0,
+          "ns": 941,
+          "errors": 0
+        },
+        "fstat/metadata": {
+          "calls": 30,
+          "bytes": 0,
+          "ns": 6644,
+          "errors": 0
+        },
+        "fstatat/other": {
+          "calls": 2,
+          "bytes": 0,
+          "ns": 2354,
+          "errors": 2
+        },
+        "fstatat/pack_data": {
+          "calls": 99,
+          "bytes": 0,
+          "ns": 298338,
+          "errors": 0
+        },
+        "fstatat/pack_index": {
+          "calls": 99,
+          "bytes": 0,
+          "ns": 70827,
+          "errors": 0
+        },
+        "fstatat/pack_catalog": {
+          "calls": 9,
+          "bytes": 0,
+          "ns": 5699,
+          "errors": 0
+        },
+        "fstatat/metadata": {
+          "calls": 4,
+          "bytes": 0,
+          "ns": 1772,
+          "errors": 0
+        },
+        "fstatat/guard": {
+          "calls": 4,
+          "bytes": 0,
+          "ns": 2754,
+          "errors": 4
+        },
+        "close/directory": {
+          "calls": 150,
+          "bytes": 0,
+          "ns": 64965,
+          "errors": 0
+        },
+        "close/pack_data": {
+          "calls": 8828,
+          "bytes": 0,
+          "ns": 1848823,
+          "errors": 0
+        },
+        "close/pack_index": {
+          "calls": 99,
+          "bytes": 0,
+          "ns": 16271,
+          "errors": 0
+        },
+        "close/pack_catalog": {
+          "calls": 9,
+          "bytes": 0,
+          "ns": 2403,
+          "errors": 0
+        },
+        "close/ref": {
+          "calls": 2,
+          "bytes": 0,
+          "ns": 441,
+          "errors": 0
+        },
+        "close/metadata": {
+          "calls": 15,
+          "bytes": 0,
+          "ns": 3614,
+          "errors": 0
+        }
+      }
+    },
+    "pack": {
+      "wall_s": 0.024498348,
+      "user_cpu_s": 0.0,
+      "system_cpu_s": 0.01474499999999998,
+      "returncode": 0,
+      "libc": {
+        "open/directory": {
+          "calls": 5,
+          "bytes": 0,
+          "ns": 12909,
+          "errors": 0
+        },
+        "open/batch": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 8332,
+          "errors": 0
+        },
+        "openat/directory": {
+          "calls": 58,
+          "bytes": 0,
+          "ns": 66012,
+          "errors": 0
+        },
+        "openat/pack_data": {
+          "calls": 22,
+          "bytes": 0,
+          "ns": 30135,
+          "errors": 0
+        },
+        "openat/pack_index": {
+          "calls": 22,
+          "bytes": 0,
+          "ns": 42151,
+          "errors": 0
+        },
+        "openat/pack_catalog": {
+          "calls": 2,
+          "bytes": 0,
+          "ns": 2424,
+          "errors": 0
+        },
+        "openat/metadata": {
+          "calls": 4,
+          "bytes": 0,
+          "ns": 4526,
+          "errors": 0
+        },
+        "openat/guard": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 2674,
+          "errors": 0
+        },
+        "openat/temporary": {
+          "calls": 3,
+          "bytes": 0,
+          "ns": 72230,
+          "errors": 0
+        },
+        "pread/pack_data": {
+          "calls": 22,
+          "bytes": 1336205,
+          "ns": 2990915,
+          "errors": 0
+        },
+        "pread/pack_index": {
+          "calls": 22,
+          "bytes": 30416,
+          "ns": 71237,
+          "errors": 0
+        },
+        "pread/pack_catalog": {
+          "calls": 4,
+          "bytes": 792,
+          "ns": 3355,
+          "errors": 0
+        },
+        "pread/metadata": {
+          "calls": 8,
+          "bytes": 236,
+          "ns": 6170,
+          "errors": 0
+        },
+        "pread/batch": {
+          "calls": 2,
+          "bytes": 269,
+          "ns": 6839,
+          "errors": 0
+        },
+        "write/temporary": {
+          "calls": 3,
+          "bytes": 872,
+          "ns": 106300,
+          "errors": 0
+        },
+        "write/stdio": {
+          "calls": 1,
+          "bytes": 122,
+          "ns": 14172,
+          "errors": 0
+        },
+        "fstat/directory": {
+          "calls": 16,
+          "bytes": 0,
+          "ns": 5287,
+          "errors": 0
+        },
+        "fstat/pack_data": {
+          "calls": 33,
+          "bytes": 0,
+          "ns": 8593,
+          "errors": 0
+        },
+        "fstat/pack_index": {
+          "calls": 33,
+          "bytes": 0,
+          "ns": 11681,
+          "errors": 0
+        },
+        "fstat/pack_catalog": {
+          "calls": 4,
+          "bytes": 0,
+          "ns": 1041,
+          "errors": 0
+        },
+        "fstat/metadata": {
+          "calls": 8,
+          "bytes": 0,
+          "ns": 1794,
+          "errors": 0
+        },
+        "fstat/guard": {
+          "calls": 5,
+          "bytes": 0,
+          "ns": 1894,
+          "errors": 0
+        },
+        "fstat/temporary": {
+          "calls": 9,
+          "bytes": 0,
+          "ns": 8232,
+          "errors": 0
+        },
+        "fstat/batch": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 921,
+          "errors": 0
+        },
+        "fstatat/other": {
+          "calls": 8,
+          "bytes": 0,
+          "ns": 4616,
+          "errors": 0
+        },
+        "fstatat/pack_data": {
+          "calls": 92,
+          "bytes": 0,
+          "ns": 63651,
+          "errors": 0
+        },
+        "fstatat/pack_index": {
+          "calls": 91,
+          "bytes": 0,
+          "ns": 56915,
+          "errors": 0
+        },
+        "fstatat/pack_catalog": {
+          "calls": 9,
+          "bytes": 0,
+          "ns": 5169,
+          "errors": 0
+        },
+        "fstatat/metadata": {
+          "calls": 4,
+          "bytes": 0,
+          "ns": 2132,
+          "errors": 0
+        },
+        "fstatat/guard": {
+          "calls": 11,
+          "bytes": 0,
+          "ns": 7030,
+          "errors": 5
+        },
+        "fstatat/temporary": {
+          "calls": 6,
+          "bytes": 0,
+          "ns": 6871,
+          "errors": 3
+        },
+        "fsync/directory": {
+          "calls": 2,
+          "bytes": 0,
+          "ns": 1241341,
+          "errors": 0
+        },
+        "fsync/pack_data": {
+          "calls": 11,
+          "bytes": 0,
+          "ns": 3051010,
+          "errors": 0
+        },
+        "fsync/pack_index": {
+          "calls": 11,
+          "bytes": 0,
+          "ns": 1334106,
+          "errors": 0
+        },
+        "fsync/temporary": {
+          "calls": 3,
+          "bytes": 0,
+          "ns": 3863622,
+          "errors": 0
+        },
+        "close/directory": {
+          "calls": 63,
+          "bytes": 0,
+          "ns": 23966,
+          "errors": 0
+        },
+        "close/pack_data": {
+          "calls": 22,
+          "bytes": 0,
+          "ns": 11397,
+          "errors": 0
+        },
+        "close/pack_index": {
+          "calls": 22,
+          "bytes": 0,
+          "ns": 9604,
+          "errors": 0
+        },
+        "close/pack_catalog": {
+          "calls": 2,
+          "bytes": 0,
+          "ns": 741,
+          "errors": 0
+        },
+        "close/metadata": {
+          "calls": 4,
+          "bytes": 0,
+          "ns": 1201,
+          "errors": 0
+        },
+        "close/guard": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 801,
+          "errors": 0
+        },
+        "close/temporary": {
+          "calls": 3,
+          "bytes": 0,
+          "ns": 8032,
+          "errors": 0
+        },
+        "close/batch": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 801,
+          "errors": 0
+        },
+        "renameat2/pack_data": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 26560,
+          "errors": 0
+        },
+        "renameat2/pack_index": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 10205,
+          "errors": 0
+        },
+        "renameat2/pack_catalog": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 29014,
+          "errors": 0
+        },
+        "flock/guard": {
+          "calls": 2,
+          "bytes": 0,
+          "ns": 5438,
+          "errors": 0
+        }
+      },
+      "ack": "OK name=4236105e48b635a5d676f307cf8a5ae0a95b60dce589012684346ca2cda534cc count=1 reused=0 file_syncs=25 directory_syncs=2",
+      "diagnostics": ""
+    },
+    "commit": {
+      "wall_s": 0.333774123,
+      "user_cpu_s": 0.234118,
+      "system_cpu_s": 0.08848800000000001,
+      "returncode": 0,
+      "libc": {
+        "open/directory": {
+          "calls": 29,
+          "bytes": 0,
+          "ns": 73808,
+          "errors": 0
+        },
+        "openat/directory": {
+          "calls": 381,
+          "bytes": 0,
+          "ns": 362482,
+          "errors": 0
+        },
+        "openat/pack_data": {
+          "calls": 26232,
+          "bytes": 0,
+          "ns": 16723285,
+          "errors": 0
+        },
+        "openat/pack_index": {
+          "calls": 240,
+          "bytes": 0,
+          "ns": 217071,
+          "errors": 0
+        },
+        "openat/pack_catalog": {
+          "calls": 20,
+          "bytes": 0,
+          "ns": 15818,
+          "errors": 0
+        },
+        "openat/loose_object": {
+          "calls": 25992,
+          "bytes": 0,
+          "ns": 24106124,
+          "errors": 25992
+        },
+        "openat/ref": {
+          "calls": 27,
+          "bytes": 0,
+          "ns": 28055,
+          "errors": 0
+        },
+        "openat/metadata": {
+          "calls": 83,
+          "bytes": 0,
+          "ns": 86887,
+          "errors": 0
+        },
+        "openat/guard": {
+          "calls": 2,
+          "bytes": 0,
+          "ns": 2634,
+          "errors": 0
+        },
+        "openat/temporary": {
+          "calls": 6,
+          "bytes": 0,
+          "ns": 106140,
+          "errors": 0
+        },
+        "pread/pack_data": {
+          "calls": 53106,
+          "bytes": 120932258,
+          "ns": 34816801,
+          "errors": 0
+        },
+        "pread/pack_index": {
+          "calls": 456,
+          "bytes": 580450,
+          "ns": 284734,
+          "errors": 0
+        },
+        "pread/pack_catalog": {
+          "calls": 38,
+          "bytes": 8132,
+          "ns": 36323,
+          "errors": 0
+        },
+        "pread/ref": {
+          "calls": 52,
+          "bytes": 1222,
+          "ns": 27223,
+          "errors": 0
+        },
+        "pread/metadata": {
+          "calls": 160,
+          "bytes": 5491,
+          "ns": 90222,
+          "errors": 0
+        },
+        "pread/temporary": {
+          "calls": 6,
+          "bytes": 228,
+          "ns": 25368,
+          "errors": 0
+        },
+        "write/temporary": {
+          "calls": 3,
+          "bytes": 228,
+          "ns": 81955,
+          "errors": 0
+        },
+        "write/stdio": {
+          "calls": 1,
+          "bytes": 134,
+          "ns": 30016,
+          "errors": 0
+        },
+        "fstat/directory": {
+          "calls": 40,
+          "bytes": 0,
+          "ns": 12038,
+          "errors": 0
+        },
+        "fstat/pack_data": {
+          "calls": 52452,
+          "bytes": 0,
+          "ns": 11853482,
+          "errors": 0
+        },
+        "fstat/pack_index": {
+          "calls": 468,
+          "bytes": 0,
+          "ns": 148531,
+          "errors": 0
+        },
+        "fstat/pack_catalog": {
+          "calls": 39,
+          "bytes": 0,
+          "ns": 6768,
+          "errors": 0
+        },
+        "fstat/ref": {
+          "calls": 53,
+          "bytes": 0,
+          "ns": 9794,
+          "errors": 0
+        },
+        "fstat/metadata": {
+          "calls": 163,
+          "bytes": 0,
+          "ns": 33591,
+          "errors": 0
+        },
+        "fstat/guard": {
+          "calls": 19,
+          "bytes": 0,
+          "ns": 12089,
+          "errors": 0
+        },
+        "fstat/temporary": {
+          "calls": 15,
+          "bytes": 0,
+          "ns": 8854,
+          "errors": 0
+        },
+        "fstatat/other": {
+          "calls": 36,
+          "bytes": 0,
+          "ns": 20212,
+          "errors": 12
+        },
+        "fstatat/pack_data": {
+          "calls": 420,
+          "bytes": 0,
+          "ns": 224304,
+          "errors": 0
+        },
+        "fstatat/pack_index": {
+          "calls": 420,
+          "bytes": 0,
+          "ns": 293030,
+          "errors": 0
+        },
+        "fstatat/pack_catalog": {
+          "calls": 35,
+          "bytes": 0,
+          "ns": 32446,
+          "errors": 0
+        },
+        "fstatat/ref": {
+          "calls": 27,
+          "bytes": 0,
+          "ns": 33240,
+          "errors": 0
+        },
+        "fstatat/metadata": {
+          "calls": 67,
+          "bytes": 0,
+          "ns": 40711,
+          "errors": 0
+        },
+        "fstatat/guard": {
+          "calls": 46,
+          "bytes": 0,
+          "ns": 32818,
+          "errors": 25
+        },
+        "fstatat/temporary": {
+          "calls": 10,
+          "bytes": 0,
+          "ns": 16096,
+          "errors": 3
+        },
+        "fsync/directory": {
+          "calls": 6,
+          "bytes": 0,
+          "ns": 4532884,
+          "errors": 0
+        },
+        "fsync/pack_data": {
+          "calls": 12,
+          "bytes": 0,
+          "ns": 1822685,
+          "errors": 0
+        },
+        "fsync/pack_index": {
+          "calls": 12,
+          "bytes": 0,
+          "ns": 906199,
+          "errors": 0
+        },
+        "fsync/pack_catalog": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 42194,
+          "errors": 0
+        },
+        "fsync/ref": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 96767,
+          "errors": 0
+        },
+        "fsync/metadata": {
+          "calls": 3,
+          "bytes": 0,
+          "ns": 171258,
+          "errors": 0
+        },
+        "fsync/temporary": {
+          "calls": 3,
+          "bytes": 0,
+          "ns": 3612729,
+          "errors": 0
+        },
+        "close/directory": {
+          "calls": 410,
+          "bytes": 0,
+          "ns": 214922,
+          "errors": 0
+        },
+        "close/pack_data": {
+          "calls": 26232,
+          "bytes": 0,
+          "ns": 6619534,
+          "errors": 0
+        },
+        "close/pack_index": {
+          "calls": 240,
+          "bytes": 0,
+          "ns": 45024,
+          "errors": 0
+        },
+        "close/pack_catalog": {
+          "calls": 20,
+          "bytes": 0,
+          "ns": 4888,
+          "errors": 0
+        },
+        "close/ref": {
+          "calls": 27,
+          "bytes": 0,
+          "ns": 5536,
+          "errors": 0
+        },
+        "close/metadata": {
+          "calls": 83,
+          "bytes": 0,
+          "ns": 20001,
+          "errors": 0
+        },
+        "close/guard": {
+          "calls": 2,
+          "bytes": 0,
+          "ns": 2414,
+          "errors": 0
+        },
+        "close/temporary": {
+          "calls": 6,
+          "bytes": 0,
+          "ns": 10636,
+          "errors": 0
+        },
+        "renameat2/ref": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 43977,
+          "errors": 0
+        },
+        "renameat2/metadata": {
+          "calls": 2,
+          "bytes": 0,
+          "ns": 108032,
+          "errors": 0
+        },
+        "flock/guard": {
+          "calls": 4,
+          "bytes": 0,
+          "ns": 5889,
+          "errors": 0
+        }
+      },
+      "ack": "OK mode=new commit=pv2:commit:sha256:77c840f9d774545aa0483affc8988516b997b07f515294dc7b8512438d3e6754 file_syncs=32 directory_syncs=6"
+    }
+  },
+  "timing_complete": true,
+  "verified": true,
+  "runs": 3,
+  "samples": [
+    {
+      "tool": "blood",
+      "edits": [
+        {
+          "add_s": 0.255442243,
+          "commit_s": 0.211402506,
+          "add_commit_s": 0.466844749,
+          "add_phases": {
+            "native_add_cli_s": 0.255375112
+          },
+          "commit_phases": {
+            "intent_cli_s": 0.068491474,
+            "frame_and_write_s": 0.000314305,
+            "pack_append_cli_s": 0.011752556,
+            "commit_writer_cli_s": 0.130695738
+          }
+        },
+        {
+          "add_s": 0.28507666,
+          "commit_s": 0.227252217,
+          "add_commit_s": 0.512328877,
+          "add_phases": {
+            "native_add_cli_s": 0.28501686
+          },
+          "commit_phases": {
+            "intent_cli_s": 0.05500622,
+            "frame_and_write_s": 0.000255516,
+            "pack_append_cli_s": 0.010442031,
+            "commit_writer_cli_s": 0.161408098
+          }
+        },
+        {
+          "add_s": 0.382064651,
+          "commit_s": 0.260131335,
+          "add_commit_s": 0.6421959859999999,
+          "add_phases": {
+            "native_add_cli_s": 0.381955136
+          },
+          "commit_phases": {
+            "intent_cli_s": 0.067755497,
+            "frame_and_write_s": 0.000223047,
+            "pack_append_cli_s": 0.011158632,
+            "commit_writer_cli_s": 0.180767616
+          }
+        },
+        {
+          "add_s": 0.406244906,
+          "commit_s": 0.307525832,
+          "add_commit_s": 0.713770738,
+          "add_phases": {
+            "native_add_cli_s": 0.406163403
+          },
+          "commit_phases": {
+            "intent_cli_s": 0.0754591,
+            "frame_and_write_s": 0.000238169,
+            "pack_append_cli_s": 0.01168271,
+            "commit_writer_cli_s": 0.219951708
+          }
+        }
+      ],
+      "native_commit_ids": [
+        "pv2:commit:sha256:2e4f1820e23e26344f12319dbc0c52ff40324924534bafcfd0d8728063b799e4",
+        "pv2:commit:sha256:c327136ec5c7c682b7ea58882085ca016255872d341f71dd4cd0fa12a1793fc3",
+        "pv2:commit:sha256:f4df9245a768cf2495b5ec5c1b3489be5db67d4c60c2007e9a6daca6357837d2",
+        "pv2:commit:sha256:4cd2030b90d4d9e1e979ed75ab0a4dd58001052ee71c242f744b65702eda0daa",
+        "pv2:commit:sha256:079ee5ecd80d89098b1e5a8723b1885e932ca84a3692a9976b375268ffa959fe"
+      ],
+      "native_add_acks": [
+        "OK staged reaffirmed=false file_syncs=7 directory_syncs=4",
+        "OK staged reaffirmed=false file_syncs=12 directory_syncs=4",
+        "OK staged reaffirmed=false file_syncs=16 directory_syncs=4",
+        "OK staged reaffirmed=false file_syncs=20 directory_syncs=4",
+        "OK staged reaffirmed=false file_syncs=24 directory_syncs=4"
+      ],
+      "native_pack_acks": [
+        "pack new=445 reused=0",
+        "pack new=10 reused=243",
+        "pack new=17 reused=236",
+        "pack new=12 reused=240",
+        "pack new=11 reused=242"
+      ],
+      "init_s": 0.008502906,
+      "initial_add_s": 0.120521547,
+      "initial_commit_s": 0.094279684,
+      "initial_add_commit_s": 0.214801231,
+      "initial_add_phases": {
+        "native_add_cli_s": 0.120390709
+      },
+      "initial_commit_phases": {
+        "intent_cli_s": 0.019088399,
+        "frame_and_write_s": 0.000163057,
+        "pack_append_cli_s": 0.012674634,
+        "commit_writer_cli_s": 0.062216418
+      },
+      "metadata_final": {
+        "apparent_bytes": 1335135,
+        "allocated_bytes": 1429504,
+        "files": 27
+      },
+      "external_intent_artifacts": {
+        "apparent_bytes": 5450564,
+        "allocated_bytes": 5529600,
+        "files": 10
+      },
+      "variant": "original",
+      "trial": 1
+    },
+    {
+      "tool": "blood",
+      "edits": [
+        {
+          "add_s": 0.247852389,
+          "commit_s": 0.159257303,
+          "add_commit_s": 0.407109692,
+          "add_phases": {
+            "native_add_cli_s": 0.247794401
+          },
+          "commit_phases": {
+            "intent_cli_s": 0.036198342,
+            "frame_and_write_s": 0.000170127,
+            "pack_append_cli_s": 0.010500072,
+            "commit_writer_cli_s": 0.112223552
+          }
+        },
+        {
+          "add_s": 0.316221488,
+          "commit_s": 0.218037217,
+          "add_commit_s": 0.5342587050000001,
+          "add_phases": {
+            "native_add_cli_s": 0.316148578
+          },
+          "commit_phases": {
+            "intent_cli_s": 0.050915641,
+            "frame_and_write_s": 0.000171369,
+            "pack_append_cli_s": 0.013161889,
+            "commit_writer_cli_s": 0.153474573
+          }
+        },
+        {
+          "add_s": 0.386352108,
+          "commit_s": 0.2749021,
+          "add_commit_s": 0.661254208,
+          "add_phases": {
+            "native_add_cli_s": 0.386275082
+          },
+          "commit_phases": {
+            "intent_cli_s": 0.071129034,
+            "frame_and_write_s": 0.000196537,
+            "pack_append_cli_s": 0.011471651,
+            "commit_writer_cli_s": 0.191917906
+          }
+        },
+        {
+          "add_s": 0.42032688,
+          "commit_s": 0.362308725,
+          "add_commit_s": 0.7826356050000001,
+          "add_phases": {
+            "native_add_cli_s": 0.420253981
+          },
+          "commit_phases": {
+            "intent_cli_s": 0.07719271,
+            "frame_and_write_s": 0.000180783,
+            "pack_append_cli_s": 0.01538615,
+            "commit_writer_cli_s": 0.269316962
+          }
+        }
+      ],
+      "native_commit_ids": [
+        "pv2:commit:sha256:2e4f1820e23e26344f12319dbc0c52ff40324924534bafcfd0d8728063b799e4",
+        "pv2:commit:sha256:c327136ec5c7c682b7ea58882085ca016255872d341f71dd4cd0fa12a1793fc3",
+        "pv2:commit:sha256:f4df9245a768cf2495b5ec5c1b3489be5db67d4c60c2007e9a6daca6357837d2",
+        "pv2:commit:sha256:4cd2030b90d4d9e1e979ed75ab0a4dd58001052ee71c242f744b65702eda0daa",
+        "pv2:commit:sha256:079ee5ecd80d89098b1e5a8723b1885e932ca84a3692a9976b375268ffa959fe"
+      ],
+      "native_add_acks": [
+        "OK staged reaffirmed=false file_syncs=7 directory_syncs=4",
+        "OK staged reaffirmed=false file_syncs=12 directory_syncs=4",
+        "OK staged reaffirmed=false file_syncs=16 directory_syncs=4",
+        "OK staged reaffirmed=false file_syncs=20 directory_syncs=4",
+        "OK staged reaffirmed=false file_syncs=24 directory_syncs=4"
+      ],
+      "native_pack_acks": [
+        "pack new=445 reused=0",
+        "pack new=10 reused=243",
+        "pack new=17 reused=236",
+        "pack new=12 reused=240",
+        "pack new=11 reused=242"
+      ],
+      "init_s": 0.008728086,
+      "initial_add_s": 0.099310028,
+      "initial_commit_s": 0.093874476,
+      "initial_add_commit_s": 0.19318450399999998,
+      "initial_add_phases": {
+        "native_add_cli_s": 0.099149946
+      },
+      "initial_commit_phases": {
+        "intent_cli_s": 0.017598066,
+        "frame_and_write_s": 0.000156917,
+        "pack_append_cli_s": 0.014291305,
+        "commit_writer_cli_s": 0.061669458
+      },
+      "metadata_final": {
+        "apparent_bytes": 1335135,
+        "allocated_bytes": 1429504,
+        "files": 27
+      },
+      "external_intent_artifacts": {
+        "apparent_bytes": 5450564,
+        "allocated_bytes": 5529600,
+        "files": 10
+      },
+      "variant": "buffered",
+      "trial": 1
+    },
+    {
+      "tool": "blood",
+      "edits": [
+        {
+          "add_s": 0.32552269,
+          "commit_s": 0.202957805,
+          "add_commit_s": 0.5284804949999999,
+          "add_phases": {
+            "native_add_cli_s": 0.32536334
+          },
+          "commit_phases": {
+            "intent_cli_s": 0.056382004,
+            "frame_and_write_s": 0.000275586,
+            "pack_append_cli_s": 0.011301798,
+            "commit_writer_cli_s": 0.134815629
+          }
+        },
+        {
+          "add_s": 0.343895977,
+          "commit_s": 0.271250808,
+          "add_commit_s": 0.6151467850000001,
+          "add_phases": {
+            "native_add_cli_s": 0.343823648
+          },
+          "commit_phases": {
+            "intent_cli_s": 0.069271337,
+            "frame_and_write_s": 0.001389459,
+            "pack_append_cli_s": 0.014595665,
+            "commit_writer_cli_s": 0.185842056
+          }
+        },
+        {
+          "add_s": 0.414213966,
+          "commit_s": 0.291048793,
+          "add_commit_s": 0.705262759,
+          "add_phases": {
+            "native_add_cli_s": 0.413424533
+          },
+          "commit_phases": {
+            "intent_cli_s": 0.071975437,
+            "frame_and_write_s": 0.000325451,
+            "pack_append_cli_s": 0.012901601,
+            "commit_writer_cli_s": 0.205702096
+          }
+        },
+        {
+          "add_s": 0.40413201,
+          "commit_s": 0.341858315,
+          "add_commit_s": 0.745990325,
+          "add_phases": {
+            "native_add_cli_s": 0.404031147
+          },
+          "commit_phases": {
+            "intent_cli_s": 0.08811796,
+            "frame_and_write_s": 0.000182636,
+            "pack_append_cli_s": 0.0121267,
+            "commit_writer_cli_s": 0.241237988
+          }
+        }
+      ],
+      "native_commit_ids": [
+        "pv2:commit:sha256:2e4f1820e23e26344f12319dbc0c52ff40324924534bafcfd0d8728063b799e4",
+        "pv2:commit:sha256:c327136ec5c7c682b7ea58882085ca016255872d341f71dd4cd0fa12a1793fc3",
+        "pv2:commit:sha256:f4df9245a768cf2495b5ec5c1b3489be5db67d4c60c2007e9a6daca6357837d2",
+        "pv2:commit:sha256:4cd2030b90d4d9e1e979ed75ab0a4dd58001052ee71c242f744b65702eda0daa",
+        "pv2:commit:sha256:079ee5ecd80d89098b1e5a8723b1885e932ca84a3692a9976b375268ffa959fe"
+      ],
+      "native_add_acks": [
+        "OK staged reaffirmed=false file_syncs=7 directory_syncs=4",
+        "OK staged reaffirmed=false file_syncs=12 directory_syncs=4",
+        "OK staged reaffirmed=false file_syncs=16 directory_syncs=4",
+        "OK staged reaffirmed=false file_syncs=20 directory_syncs=4",
+        "OK staged reaffirmed=false file_syncs=24 directory_syncs=4"
+      ],
+      "native_pack_acks": [
+        "pack new=445 reused=0",
+        "pack new=10 reused=243",
+        "pack new=17 reused=236",
+        "pack new=12 reused=240",
+        "pack new=11 reused=242"
+      ],
+      "init_s": 0.009227826,
+      "initial_add_s": 0.125839282,
+      "initial_commit_s": 0.121152241,
+      "initial_add_commit_s": 0.246991523,
+      "initial_add_phases": {
+        "native_add_cli_s": 0.125613341
+      },
+      "initial_commit_phases": {
+        "intent_cli_s": 0.02045334,
+        "frame_and_write_s": 0.000199491,
+        "pack_append_cli_s": 0.011708879,
+        "commit_writer_cli_s": 0.088538189
+      },
+      "metadata_final": {
+        "apparent_bytes": 1335135,
+        "allocated_bytes": 1429504,
+        "files": 27
+      },
+      "external_intent_artifacts": {
+        "apparent_bytes": 5450564,
+        "allocated_bytes": 5529600,
+        "files": 10
+      },
+      "variant": "original",
+      "trial": 2
+    },
+    {
+      "tool": "blood",
+      "edits": [
+        {
+          "add_s": 0.238167127,
+          "commit_s": 0.172495699,
+          "add_commit_s": 0.41066282600000004,
+          "add_phases": {
+            "native_add_cli_s": 0.238017271
+          },
+          "commit_phases": {
+            "intent_cli_s": 0.042431594,
+            "frame_and_write_s": 0.000193593,
+            "pack_append_cli_s": 0.009333711,
+            "commit_writer_cli_s": 0.120398072
+          }
+        },
+        {
+          "add_s": 0.2824408,
+          "commit_s": 0.237763546,
+          "add_commit_s": 0.520204346,
+          "add_phases": {
+            "native_add_cli_s": 0.282372817
+          },
+          "commit_phases": {
+            "intent_cli_s": 0.053921534,
+            "frame_and_write_s": 0.000222707,
+            "pack_append_cli_s": 0.011124101,
+            "commit_writer_cli_s": 0.172337776
+          }
+        },
+        {
+          "add_s": 0.354060061,
+          "commit_s": 0.321623691,
+          "add_commit_s": 0.675683752,
+          "add_phases": {
+            "native_add_cli_s": 0.353961683
+          },
+          "commit_phases": {
+            "intent_cli_s": 0.07390219,
+            "frame_and_write_s": 0.000174113,
+            "pack_append_cli_s": 0.016106734,
+            "commit_writer_cli_s": 0.231041401
+          }
+        },
+        {
+          "add_s": 0.422410795,
+          "commit_s": 0.336339058,
+          "add_commit_s": 0.7587498530000001,
+          "add_phases": {
+            "native_add_cli_s": 0.422276482
+          },
+          "commit_phases": {
+            "intent_cli_s": 0.077257064,
+            "frame_and_write_s": 0.000248595,
+            "pack_append_cli_s": 0.015832891,
+            "commit_writer_cli_s": 0.242834697
+          }
+        }
+      ],
+      "native_commit_ids": [
+        "pv2:commit:sha256:2e4f1820e23e26344f12319dbc0c52ff40324924534bafcfd0d8728063b799e4",
+        "pv2:commit:sha256:c327136ec5c7c682b7ea58882085ca016255872d341f71dd4cd0fa12a1793fc3",
+        "pv2:commit:sha256:f4df9245a768cf2495b5ec5c1b3489be5db67d4c60c2007e9a6daca6357837d2",
+        "pv2:commit:sha256:4cd2030b90d4d9e1e979ed75ab0a4dd58001052ee71c242f744b65702eda0daa",
+        "pv2:commit:sha256:079ee5ecd80d89098b1e5a8723b1885e932ca84a3692a9976b375268ffa959fe"
+      ],
+      "native_add_acks": [
+        "OK staged reaffirmed=false file_syncs=7 directory_syncs=4",
+        "OK staged reaffirmed=false file_syncs=12 directory_syncs=4",
+        "OK staged reaffirmed=false file_syncs=16 directory_syncs=4",
+        "OK staged reaffirmed=false file_syncs=20 directory_syncs=4",
+        "OK staged reaffirmed=false file_syncs=24 directory_syncs=4"
+      ],
+      "native_pack_acks": [
+        "pack new=445 reused=0",
+        "pack new=10 reused=243",
+        "pack new=17 reused=236",
+        "pack new=12 reused=240",
+        "pack new=11 reused=242"
+      ],
+      "init_s": 0.010503538,
+      "initial_add_s": 0.090677151,
+      "initial_commit_s": 0.094754281,
+      "initial_add_commit_s": 0.185431432,
+      "initial_add_phases": {
+        "native_add_cli_s": 0.090448625
+      },
+      "initial_commit_phases": {
+        "intent_cli_s": 0.018979494,
+        "frame_and_write_s": 0.000203487,
+        "pack_append_cli_s": 0.014429029,
+        "commit_writer_cli_s": 0.060980787
+      },
+      "metadata_final": {
+        "apparent_bytes": 1335135,
+        "allocated_bytes": 1429504,
+        "files": 27
+      },
+      "external_intent_artifacts": {
+        "apparent_bytes": 5450564,
+        "allocated_bytes": 5529600,
+        "files": 10
+      },
+      "variant": "buffered",
+      "trial": 2
+    },
+    {
+      "tool": "blood",
+      "edits": [
+        {
+          "add_s": 0.241883967,
+          "commit_s": 0.163154973,
+          "add_commit_s": 0.40503894,
+          "add_phases": {
+            "native_add_cli_s": 0.241815913
+          },
+          "commit_phases": {
+            "intent_cli_s": 0.037379342,
+            "frame_and_write_s": 0.000173462,
+            "pack_append_cli_s": 0.009084936,
+            "commit_writer_cli_s": 0.116376881
+          }
+        },
+        {
+          "add_s": 0.282011065,
+          "commit_s": 0.211958641,
+          "add_commit_s": 0.493969706,
+          "add_phases": {
+            "native_add_cli_s": 0.281839806
+          },
+          "commit_phases": {
+            "intent_cli_s": 0.049678885,
+            "frame_and_write_s": 0.000307505,
+            "pack_append_cli_s": 0.011275865,
+            "commit_writer_cli_s": 0.150480129
+          }
+        },
+        {
+          "add_s": 0.347491557,
+          "commit_s": 0.263842967,
+          "add_commit_s": 0.611334524,
+          "add_phases": {
+            "native_add_cli_s": 0.347410875
+          },
+          "commit_phases": {
+            "intent_cli_s": 0.065268657,
+            "frame_and_write_s": 0.000281966,
+            "pack_append_cli_s": 0.01144795,
+            "commit_writer_cli_s": 0.186682899
+          }
+        },
+        {
+          "add_s": 0.420692379,
+          "commit_s": 0.31373957,
+          "add_commit_s": 0.734431949,
+          "add_phases": {
+            "native_add_cli_s": 0.420623885
+          },
+          "commit_phases": {
+            "intent_cli_s": 0.072186739,
+            "frame_and_write_s": 0.000280654,
+            "pack_append_cli_s": 0.012575949,
+            "commit_writer_cli_s": 0.228389644
+          }
+        }
+      ],
+      "native_commit_ids": [
+        "pv2:commit:sha256:2e4f1820e23e26344f12319dbc0c52ff40324924534bafcfd0d8728063b799e4",
+        "pv2:commit:sha256:c327136ec5c7c682b7ea58882085ca016255872d341f71dd4cd0fa12a1793fc3",
+        "pv2:commit:sha256:f4df9245a768cf2495b5ec5c1b3489be5db67d4c60c2007e9a6daca6357837d2",
+        "pv2:commit:sha256:4cd2030b90d4d9e1e979ed75ab0a4dd58001052ee71c242f744b65702eda0daa",
+        "pv2:commit:sha256:079ee5ecd80d89098b1e5a8723b1885e932ca84a3692a9976b375268ffa959fe"
+      ],
+      "native_add_acks": [
+        "OK staged reaffirmed=false file_syncs=7 directory_syncs=4",
+        "OK staged reaffirmed=false file_syncs=12 directory_syncs=4",
+        "OK staged reaffirmed=false file_syncs=16 directory_syncs=4",
+        "OK staged reaffirmed=false file_syncs=20 directory_syncs=4",
+        "OK staged reaffirmed=false file_syncs=24 directory_syncs=4"
+      ],
+      "native_pack_acks": [
+        "pack new=445 reused=0",
+        "pack new=10 reused=243",
+        "pack new=17 reused=236",
+        "pack new=12 reused=240",
+        "pack new=11 reused=242"
+      ],
+      "init_s": 0.008526032,
+      "initial_add_s": 0.095918999,
+      "initial_commit_s": 0.101948648,
+      "initial_add_commit_s": 0.197867647,
+      "initial_add_phases": {
+        "native_add_cli_s": 0.095733708
+      },
+      "initial_commit_phases": {
+        "intent_cli_s": 0.019720674,
+        "frame_and_write_s": 0.000162446,
+        "pack_append_cli_s": 0.012171629,
+        "commit_writer_cli_s": 0.069733709
+      },
+      "metadata_final": {
+        "apparent_bytes": 1335135,
+        "allocated_bytes": 1429504,
+        "files": 27
+      },
+      "external_intent_artifacts": {
+        "apparent_bytes": 5450564,
+        "allocated_bytes": 5529600,
+        "files": 10
+      },
+      "variant": "buffered",
+      "trial": 3
+    },
+    {
+      "tool": "blood",
+      "edits": [
+        {
+          "add_s": 0.23442361,
+          "commit_s": 0.178563823,
+          "add_commit_s": 0.412987433,
+          "add_phases": {
+            "native_add_cli_s": 0.234353954
+          },
+          "commit_phases": {
+            "intent_cli_s": 0.043916845,
+            "frame_and_write_s": 0.000179491,
+            "pack_append_cli_s": 0.011883023,
+            "commit_writer_cli_s": 0.122353616
+          }
+        },
+        {
+          "add_s": 0.282306252,
+          "commit_s": 0.218304242,
+          "add_commit_s": 0.500610494,
+          "add_phases": {
+            "native_add_cli_s": 0.282209645
+          },
+          "commit_phases": {
+            "intent_cli_s": 0.050565038,
+            "frame_and_write_s": 0.000205029,
+            "pack_append_cli_s": 0.014567454,
+            "commit_writer_cli_s": 0.152815532
+          }
+        },
+        {
+          "add_s": 0.342797366,
+          "commit_s": 0.276197528,
+          "add_commit_s": 0.6189948940000001,
+          "add_phases": {
+            "native_add_cli_s": 0.342733859
+          },
+          "commit_phases": {
+            "intent_cli_s": 0.065907478,
+            "frame_and_write_s": 0.000202286,
+            "pack_append_cli_s": 0.01043118,
+            "commit_writer_cli_s": 0.199292515
+          }
+        },
+        {
+          "add_s": 0.432912565,
+          "commit_s": 0.336728687,
+          "add_commit_s": 0.769641252,
+          "add_phases": {
+            "native_add_cli_s": 0.432828829
+          },
+          "commit_phases": {
+            "intent_cli_s": 0.083301221,
+            "frame_and_write_s": 0.000222947,
+            "pack_append_cli_s": 0.011264849,
+            "commit_writer_cli_s": 0.241767741
+          }
+        }
+      ],
+      "native_commit_ids": [
+        "pv2:commit:sha256:2e4f1820e23e26344f12319dbc0c52ff40324924534bafcfd0d8728063b799e4",
+        "pv2:commit:sha256:c327136ec5c7c682b7ea58882085ca016255872d341f71dd4cd0fa12a1793fc3",
+        "pv2:commit:sha256:f4df9245a768cf2495b5ec5c1b3489be5db67d4c60c2007e9a6daca6357837d2",
+        "pv2:commit:sha256:4cd2030b90d4d9e1e979ed75ab0a4dd58001052ee71c242f744b65702eda0daa",
+        "pv2:commit:sha256:079ee5ecd80d89098b1e5a8723b1885e932ca84a3692a9976b375268ffa959fe"
+      ],
+      "native_add_acks": [
+        "OK staged reaffirmed=false file_syncs=7 directory_syncs=4",
+        "OK staged reaffirmed=false file_syncs=12 directory_syncs=4",
+        "OK staged reaffirmed=false file_syncs=16 directory_syncs=4",
+        "OK staged reaffirmed=false file_syncs=20 directory_syncs=4",
+        "OK staged reaffirmed=false file_syncs=24 directory_syncs=4"
+      ],
+      "native_pack_acks": [
+        "pack new=445 reused=0",
+        "pack new=10 reused=243",
+        "pack new=17 reused=236",
+        "pack new=12 reused=240",
+        "pack new=11 reused=242"
+      ],
+      "init_s": 0.00971319,
+      "initial_add_s": 0.114474742,
+      "initial_commit_s": 0.095748327,
+      "initial_add_commit_s": 0.21022306899999998,
+      "initial_add_phases": {
+        "native_add_cli_s": 0.11429481
+      },
+      "initial_commit_phases": {
+        "intent_cli_s": 0.020491558,
+        "frame_and_write_s": 0.000182776,
+        "pack_append_cli_s": 0.009876406,
+        "commit_writer_cli_s": 0.065059988
+      },
+      "metadata_final": {
+        "apparent_bytes": 1335135,
+        "allocated_bytes": 1429504,
+        "files": 27
+      },
+      "external_intent_artifacts": {
+        "apparent_bytes": 5450564,
+        "allocated_bytes": 5529600,
+        "files": 10
+      },
+      "variant": "original",
+      "trial": 3
+    }
+  ],
+  "verification": [
+    {
+      "variant": "original",
+      "trial": 1,
+      "exact_physical_and_canonical_metadata": true,
+      "native_history_ids": [
+        "pv2:commit:sha256:079ee5ecd80d89098b1e5a8723b1885e932ca84a3692a9976b375268ffa959fe",
+        "pv2:commit:sha256:4cd2030b90d4d9e1e979ed75ab0a4dd58001052ee71c242f744b65702eda0daa",
+        "pv2:commit:sha256:f4df9245a768cf2495b5ec5c1b3489be5db67d4c60c2007e9a6daca6357837d2",
+        "pv2:commit:sha256:c327136ec5c7c682b7ea58882085ca016255872d341f71dd4cd0fa12a1793fc3",
+        "pv2:commit:sha256:2e4f1820e23e26344f12319dbc0c52ff40324924534bafcfd0d8728063b799e4"
+      ],
+      "native_graph_verified": true,
+      "batch_identity_verified": true
+    },
+    {
+      "variant": "buffered",
+      "trial": 1,
+      "exact_physical_and_canonical_metadata": true,
+      "native_history_ids": [
+        "pv2:commit:sha256:079ee5ecd80d89098b1e5a8723b1885e932ca84a3692a9976b375268ffa959fe",
+        "pv2:commit:sha256:4cd2030b90d4d9e1e979ed75ab0a4dd58001052ee71c242f744b65702eda0daa",
+        "pv2:commit:sha256:f4df9245a768cf2495b5ec5c1b3489be5db67d4c60c2007e9a6daca6357837d2",
+        "pv2:commit:sha256:c327136ec5c7c682b7ea58882085ca016255872d341f71dd4cd0fa12a1793fc3",
+        "pv2:commit:sha256:2e4f1820e23e26344f12319dbc0c52ff40324924534bafcfd0d8728063b799e4"
+      ],
+      "native_graph_verified": true,
+      "batch_identity_verified": true
+    },
+    {
+      "variant": "original",
+      "trial": 2,
+      "exact_physical_and_canonical_metadata": true,
+      "native_history_ids": [
+        "pv2:commit:sha256:079ee5ecd80d89098b1e5a8723b1885e932ca84a3692a9976b375268ffa959fe",
+        "pv2:commit:sha256:4cd2030b90d4d9e1e979ed75ab0a4dd58001052ee71c242f744b65702eda0daa",
+        "pv2:commit:sha256:f4df9245a768cf2495b5ec5c1b3489be5db67d4c60c2007e9a6daca6357837d2",
+        "pv2:commit:sha256:c327136ec5c7c682b7ea58882085ca016255872d341f71dd4cd0fa12a1793fc3",
+        "pv2:commit:sha256:2e4f1820e23e26344f12319dbc0c52ff40324924534bafcfd0d8728063b799e4"
+      ],
+      "native_graph_verified": true,
+      "batch_identity_verified": true
+    },
+    {
+      "variant": "buffered",
+      "trial": 2,
+      "exact_physical_and_canonical_metadata": true,
+      "native_history_ids": [
+        "pv2:commit:sha256:079ee5ecd80d89098b1e5a8723b1885e932ca84a3692a9976b375268ffa959fe",
+        "pv2:commit:sha256:4cd2030b90d4d9e1e979ed75ab0a4dd58001052ee71c242f744b65702eda0daa",
+        "pv2:commit:sha256:f4df9245a768cf2495b5ec5c1b3489be5db67d4c60c2007e9a6daca6357837d2",
+        "pv2:commit:sha256:c327136ec5c7c682b7ea58882085ca016255872d341f71dd4cd0fa12a1793fc3",
+        "pv2:commit:sha256:2e4f1820e23e26344f12319dbc0c52ff40324924534bafcfd0d8728063b799e4"
+      ],
+      "native_graph_verified": true,
+      "batch_identity_verified": true
+    },
+    {
+      "variant": "original",
+      "trial": 3,
+      "exact_physical_and_canonical_metadata": true,
+      "native_history_ids": [
+        "pv2:commit:sha256:079ee5ecd80d89098b1e5a8723b1885e932ca84a3692a9976b375268ffa959fe",
+        "pv2:commit:sha256:4cd2030b90d4d9e1e979ed75ab0a4dd58001052ee71c242f744b65702eda0daa",
+        "pv2:commit:sha256:f4df9245a768cf2495b5ec5c1b3489be5db67d4c60c2007e9a6daca6357837d2",
+        "pv2:commit:sha256:c327136ec5c7c682b7ea58882085ca016255872d341f71dd4cd0fa12a1793fc3",
+        "pv2:commit:sha256:2e4f1820e23e26344f12319dbc0c52ff40324924534bafcfd0d8728063b799e4"
+      ],
+      "native_graph_verified": true,
+      "batch_identity_verified": true
+    },
+    {
+      "variant": "buffered",
+      "trial": 3,
+      "exact_physical_and_canonical_metadata": true,
+      "native_history_ids": [
+        "pv2:commit:sha256:079ee5ecd80d89098b1e5a8723b1885e932ca84a3692a9976b375268ffa959fe",
+        "pv2:commit:sha256:4cd2030b90d4d9e1e979ed75ab0a4dd58001052ee71c242f744b65702eda0daa",
+        "pv2:commit:sha256:f4df9245a768cf2495b5ec5c1b3489be5db67d4c60c2007e9a6daca6357837d2",
+        "pv2:commit:sha256:c327136ec5c7c682b7ea58882085ca016255872d341f71dd4cd0fa12a1793fc3",
+        "pv2:commit:sha256:2e4f1820e23e26344f12319dbc0c52ff40324924534bafcfd0d8728063b799e4"
+      ],
+      "native_graph_verified": true,
+      "batch_identity_verified": true
+    }
+  ],
+  "additional_old_go_candidate_read_checks": 4,
+  "summaries": {
+    "original": {
+      "init_s": {
+        "samples_s": [
+          0.008502906,
+          0.009227826,
+          0.00971319
+        ],
+        "median_s": 0.009227826,
+        "min_s": 0.008502906,
+        "max_s": 0.00971319
+      },
+      "initial_add_s": {
+        "samples_s": [
+          0.120521547,
+          0.125839282,
+          0.114474742
+        ],
+        "median_s": 0.120521547,
+        "min_s": 0.114474742,
+        "max_s": 0.125839282
+      },
+      "initial_commit_s": {
+        "samples_s": [
+          0.094279684,
+          0.121152241,
+          0.095748327
+        ],
+        "median_s": 0.095748327,
+        "min_s": 0.094279684,
+        "max_s": 0.121152241
+      },
+      "initial_add_commit_s": {
+        "samples_s": [
+          0.214801231,
+          0.246991523,
+          0.21022306899999998
+        ],
+        "median_s": 0.214801231,
+        "min_s": 0.21022306899999998,
+        "max_s": 0.246991523
+      },
+      "repeat_add_s": {
+        "samples_s": [
+          0.255442243,
+          0.28507666,
+          0.382064651,
+          0.406244906,
+          0.32552269,
+          0.343895977,
+          0.414213966,
+          0.40413201,
+          0.23442361,
+          0.282306252,
+          0.342797366,
+          0.432912565
+        ],
+        "median_s": 0.3433466715,
+        "min_s": 0.23442361,
+        "max_s": 0.432912565
+      },
+      "repeat_commit_s": {
+        "samples_s": [
+          0.211402506,
+          0.227252217,
+          0.260131335,
+          0.307525832,
+          0.202957805,
+          0.271250808,
+          0.291048793,
+          0.341858315,
+          0.178563823,
+          0.218304242,
+          0.276197528,
+          0.336728687
+        ],
+        "median_s": 0.26569107150000004,
+        "min_s": 0.178563823,
+        "max_s": 0.341858315
+      },
+      "repeat_add_commit_s": {
+        "samples_s": [
+          0.466844749,
+          0.512328877,
+          0.6421959859999999,
+          0.713770738,
+          0.5284804949999999,
+          0.6151467850000001,
+          0.705262759,
+          0.745990325,
+          0.412987433,
+          0.500610494,
+          0.6189948940000001,
+          0.769641252
+        ],
+        "median_s": 0.6170708395000001,
+        "min_s": 0.412987433,
+        "max_s": 0.769641252
+      },
+      "initial_intent_cli_s": {
+        "samples_s": [
+          0.019088399,
+          0.02045334,
+          0.020491558
+        ],
+        "median_s": 0.02045334,
+        "min_s": 0.019088399,
+        "max_s": 0.020491558
+      },
+      "repeat_intent_cli_s": {
+        "samples_s": [
+          0.068491474,
+          0.05500622,
+          0.067755497,
+          0.0754591,
+          0.056382004,
+          0.069271337,
+          0.071975437,
+          0.08811796,
+          0.043916845,
+          0.050565038,
+          0.065907478,
+          0.083301221
+        ],
+        "median_s": 0.0681234855,
+        "min_s": 0.043916845,
+        "max_s": 0.08811796
+      },
+      "initial_frame_and_write_s": {
+        "samples_s": [
+          0.000163057,
+          0.000199491,
+          0.000182776
+        ],
+        "median_s": 0.000182776,
+        "min_s": 0.000163057,
+        "max_s": 0.000199491
+      },
+      "repeat_frame_and_write_s": {
+        "samples_s": [
+          0.000314305,
+          0.000255516,
+          0.000223047,
+          0.000238169,
+          0.000275586,
+          0.001389459,
+          0.000325451,
+          0.000182636,
+          0.000179491,
+          0.000205029,
+          0.000202286,
+          0.000222947
+        ],
+        "median_s": 0.00023060799999999998,
+        "min_s": 0.000179491,
+        "max_s": 0.001389459
+      },
+      "initial_pack_append_cli_s": {
+        "samples_s": [
+          0.012674634,
+          0.011708879,
+          0.009876406
+        ],
+        "median_s": 0.011708879,
+        "min_s": 0.009876406,
+        "max_s": 0.012674634
+      },
+      "repeat_pack_append_cli_s": {
+        "samples_s": [
+          0.011752556,
+          0.010442031,
+          0.011158632,
+          0.01168271,
+          0.011301798,
+          0.014595665,
+          0.012901601,
+          0.0121267,
+          0.011883023,
+          0.014567454,
+          0.01043118,
+          0.011264849
+        ],
+        "median_s": 0.011717633000000002,
+        "min_s": 0.01043118,
+        "max_s": 0.014595665
+      },
+      "initial_commit_writer_cli_s": {
+        "samples_s": [
+          0.062216418,
+          0.088538189,
+          0.065059988
+        ],
+        "median_s": 0.065059988,
+        "min_s": 0.062216418,
+        "max_s": 0.088538189
+      },
+      "repeat_commit_writer_cli_s": {
+        "samples_s": [
+          0.130695738,
+          0.161408098,
+          0.180767616,
+          0.219951708,
+          0.134815629,
+          0.185842056,
+          0.205702096,
+          0.241237988,
+          0.122353616,
+          0.152815532,
+          0.199292515,
+          0.241767741
+        ],
+        "median_s": 0.183304836,
+        "min_s": 0.122353616,
+        "max_s": 0.241767741
+      }
+    },
+    "buffered": {
+      "init_s": {
+        "samples_s": [
+          0.008728086,
+          0.010503538,
+          0.008526032
+        ],
+        "median_s": 0.008728086,
+        "min_s": 0.008526032,
+        "max_s": 0.010503538
+      },
+      "initial_add_s": {
+        "samples_s": [
+          0.099310028,
+          0.090677151,
+          0.095918999
+        ],
+        "median_s": 0.095918999,
+        "min_s": 0.090677151,
+        "max_s": 0.099310028
+      },
+      "initial_commit_s": {
+        "samples_s": [
+          0.093874476,
+          0.094754281,
+          0.101948648
+        ],
+        "median_s": 0.094754281,
+        "min_s": 0.093874476,
+        "max_s": 0.101948648
+      },
+      "initial_add_commit_s": {
+        "samples_s": [
+          0.19318450399999998,
+          0.185431432,
+          0.197867647
+        ],
+        "median_s": 0.19318450399999998,
+        "min_s": 0.185431432,
+        "max_s": 0.197867647
+      },
+      "repeat_add_s": {
+        "samples_s": [
+          0.247852389,
+          0.316221488,
+          0.386352108,
+          0.42032688,
+          0.238167127,
+          0.2824408,
+          0.354060061,
+          0.422410795,
+          0.241883967,
+          0.282011065,
+          0.347491557,
+          0.420692379
+        ],
+        "median_s": 0.3318565225,
+        "min_s": 0.238167127,
+        "max_s": 0.422410795
+      },
+      "repeat_commit_s": {
+        "samples_s": [
+          0.159257303,
+          0.218037217,
+          0.2749021,
+          0.362308725,
+          0.172495699,
+          0.237763546,
+          0.321623691,
+          0.336339058,
+          0.163154973,
+          0.211958641,
+          0.263842967,
+          0.31373957
+        ],
+        "median_s": 0.2508032565,
+        "min_s": 0.159257303,
+        "max_s": 0.362308725
+      },
+      "repeat_add_commit_s": {
+        "samples_s": [
+          0.407109692,
+          0.5342587050000001,
+          0.661254208,
+          0.7826356050000001,
+          0.41066282600000004,
+          0.520204346,
+          0.675683752,
+          0.7587498530000001,
+          0.40503894,
+          0.493969706,
+          0.611334524,
+          0.734431949
+        ],
+        "median_s": 0.5727966145000001,
+        "min_s": 0.40503894,
+        "max_s": 0.7826356050000001
+      },
+      "initial_intent_cli_s": {
+        "samples_s": [
+          0.017598066,
+          0.018979494,
+          0.019720674
+        ],
+        "median_s": 0.018979494,
+        "min_s": 0.017598066,
+        "max_s": 0.019720674
+      },
+      "repeat_intent_cli_s": {
+        "samples_s": [
+          0.036198342,
+          0.050915641,
+          0.071129034,
+          0.07719271,
+          0.042431594,
+          0.053921534,
+          0.07390219,
+          0.077257064,
+          0.037379342,
+          0.049678885,
+          0.065268657,
+          0.072186739
+        ],
+        "median_s": 0.0595950955,
+        "min_s": 0.036198342,
+        "max_s": 0.077257064
+      },
+      "initial_frame_and_write_s": {
+        "samples_s": [
+          0.000156917,
+          0.000203487,
+          0.000162446
+        ],
+        "median_s": 0.000162446,
+        "min_s": 0.000156917,
+        "max_s": 0.000203487
+      },
+      "repeat_frame_and_write_s": {
+        "samples_s": [
+          0.000170127,
+          0.000171369,
+          0.000196537,
+          0.000180783,
+          0.000193593,
+          0.000222707,
+          0.000174113,
+          0.000248595,
+          0.000173462,
+          0.000307505,
+          0.000281966,
+          0.000280654
+        ],
+        "median_s": 0.000195065,
+        "min_s": 0.000170127,
+        "max_s": 0.000307505
+      },
+      "initial_pack_append_cli_s": {
+        "samples_s": [
+          0.014291305,
+          0.014429029,
+          0.012171629
+        ],
+        "median_s": 0.014291305,
+        "min_s": 0.012171629,
+        "max_s": 0.014429029
+      },
+      "repeat_pack_append_cli_s": {
+        "samples_s": [
+          0.010500072,
+          0.013161889,
+          0.011471651,
+          0.01538615,
+          0.009333711,
+          0.011124101,
+          0.016106734,
+          0.015832891,
+          0.009084936,
+          0.011275865,
+          0.01144795,
+          0.012575949
+        ],
+        "median_s": 0.011459800499999999,
+        "min_s": 0.009084936,
+        "max_s": 0.016106734
+      },
+      "initial_commit_writer_cli_s": {
+        "samples_s": [
+          0.061669458,
+          0.060980787,
+          0.069733709
+        ],
+        "median_s": 0.061669458,
+        "min_s": 0.060980787,
+        "max_s": 0.069733709
+      },
+      "repeat_commit_writer_cli_s": {
+        "samples_s": [
+          0.112223552,
+          0.153474573,
+          0.191917906,
+          0.269316962,
+          0.120398072,
+          0.172337776,
+          0.231041401,
+          0.242834697,
+          0.116376881,
+          0.150480129,
+          0.186682899,
+          0.228389644
+        ],
+        "median_s": 0.1795103375,
+        "min_s": 0.112223552,
+        "max_s": 0.269316962
+      }
+    }
+  }
+}
