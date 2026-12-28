@@ -1,0 +1,29 @@
+=== RUN   TestCheckoutFailureExplainsStepAndRecovers
+    checkout_diagnostics_exec_test.go:112: reported: Error: checkout before: failed while checking that the working tree can be changed: directory dir durability/permission preflight: permission denied; no working files were changed
+--- PASS: TestCheckoutFailureExplainsStepAndRecovers (1.23s)
+=== RUN   TestCheckoutCLIKeepsUnrelatedEditsAndNamesConflicts
+--- PASS: TestCheckoutCLIKeepsUnrelatedEditsAndNamesConflicts (0.94s)
+=== RUN   TestFilesystemCLI
+--- PASS: TestFilesystemCLI (1.17s)
+=== RUN   TestRevisionInspectionCLI
+--- PASS: TestRevisionInspectionCLI (1.39s)
+=== RUN   TestStagingIdentityCLI
+=== RUN   TestStagingIdentityCLI/ExactRevisionsAndGitParity
+=== RUN   TestStagingIdentityCLI/ConfigurationPrecedenceAndProvenance
+--- PASS: TestStagingIdentityCLI (2.03s)
+    --- PASS: TestStagingIdentityCLI/ExactRevisionsAndGitParity (0.86s)
+    --- PASS: TestStagingIdentityCLI/ConfigurationPrecedenceAndProvenance (0.29s)
+=== RUN   TestStatusScenariosFromLegacyPR5
+=== RUN   TestStatusScenariosFromLegacyPR5/added,_modified,_deleted_and_same-size_binary_edits
+=== RUN   TestStatusScenariosFromLegacyPR5/status_follows_the_checked-out_branch
+=== RUN   TestStatusScenariosFromLegacyPR5/no_metadata_is_created_or_repaired,_and_damage_is_an_error
+=== RUN   TestStatusScenariosFromLegacyPR5/ignore_rules_never_hide_tracked_files_and_agree_with_commit
+=== RUN   TestStatusScenariosFromLegacyPR5/a_failed_object_write_does_not_move_HEAD
+--- PASS: TestStatusScenariosFromLegacyPR5 (1.82s)
+    --- PASS: TestStatusScenariosFromLegacyPR5/added,_modified,_deleted_and_same-size_binary_edits (0.18s)
+    --- PASS: TestStatusScenariosFromLegacyPR5/status_follows_the_checked-out_branch (0.37s)
+    --- PASS: TestStatusScenariosFromLegacyPR5/no_metadata_is_created_or_repaired,_and_damage_is_an_error (0.13s)
+    --- PASS: TestStatusScenariosFromLegacyPR5/ignore_rules_never_hide_tracked_files_and_agree_with_commit (0.17s)
+    --- PASS: TestStatusScenariosFromLegacyPR5/a_failed_object_write_does_not_move_HEAD (0.14s)
+PASS
+ok  	github.com/suttonwilliamd/pebble/cmd/pebble	8.583s

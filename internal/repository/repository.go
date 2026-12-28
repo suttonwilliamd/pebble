@@ -166,10 +166,8 @@ func (r *Repository) Verify() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	for _, id := range ids {
-		if err := r.store.Verify(ctx, id); err != nil {
-			return 0, err
-		}
+	if err := r.store.VerifyInventory(ctx, ids); err != nil {
+		return 0, err
 	}
 	if _, _, err := r.current(); err != nil {
 		return 0, err

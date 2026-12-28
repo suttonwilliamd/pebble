@@ -19,6 +19,13 @@ func (r *Repository) index() (*storev2.IndexState, []storev2.TreeEntry, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	return r.indexAt(head, base)
+}
+
+// indexAt compares the staged intent to one already-verified symbolic HEAD
+// and commit. A caller holding the worktree guard may reuse that exact pin
+// within a coherent operation rather than walking the same immutable history.
+func (r *Repository) indexAt(head string, base storev2.ID) (*storev2.IndexState, []storev2.TreeEntry, error) {
 	state, err := r.store.ReadIndex(context.Background())
 	if err != nil {
 		return nil, nil, err
@@ -151,11 +158,15 @@ func (r *Repository) Status() (_ []Change, err error) {
 		return nil, err
 	}
 	defer func() { err = errors.Join(err, unlock()) }()
-	_, entries, err := r.index()
+	headName, base, err := r.current()
 	if err != nil {
 		return nil, err
 	}
-	head, err := r.TreeEntries()
+	_, entries, err := r.indexAt(headName, base)
+	if err != nil {
+		return nil, err
+	}
+	head, err := r.tree(base)
 	if err != nil {
 		return nil, err
 	}

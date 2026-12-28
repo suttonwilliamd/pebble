@@ -1,0 +1,849 @@
+=== RUN   TestFilesystemMutationRaces
+=== RUN   TestFilesystemMutationRaces/retain/leaf
+    filesystem_race_test.go:167: performed leaf substitution at retain; exact public namespace preserved
+=== RUN   TestFilesystemMutationRaces/retain/parent
+    filesystem_race_test.go:167: performed parent substitution at retain; exact public namespace preserved
+=== RUN   TestFilesystemMutationRaces/retain/link
+    filesystem_race_test.go:167: performed link substitution at retain; exact public namespace preserved
+=== RUN   TestFilesystemMutationRaces/retain/content
+    filesystem_race_test.go:167: performed content substitution at retain; exact public namespace preserved
+=== RUN   TestFilesystemMutationRaces/retain-anchored/leaf
+    filesystem_race_test.go:167: performed leaf substitution at retain-anchored; exact public namespace preserved
+=== RUN   TestFilesystemMutationRaces/retain-anchored/parent
+    filesystem_race_test.go:167: performed parent substitution at retain-anchored; exact public namespace preserved
+=== RUN   TestFilesystemMutationRaces/retain-anchored/link
+    filesystem_race_test.go:167: performed link substitution at retain-anchored; exact public namespace preserved
+=== RUN   TestFilesystemMutationRaces/retain-anchored/content
+    filesystem_race_test.go:167: performed content substitution at retain-anchored; exact public namespace preserved
+=== RUN   TestFilesystemMutationRaces/retain-rename/leaf
+    filesystem_race_test.go:167: performed leaf substitution at retain-rename; exact public namespace preserved
+=== RUN   TestFilesystemMutationRaces/retain-rename/parent
+    filesystem_race_test.go:167: performed parent substitution at retain-rename; exact public namespace preserved
+=== RUN   TestFilesystemMutationRaces/retain-rename/link
+    filesystem_race_test.go:167: performed link substitution at retain-rename; exact public namespace preserved
+=== RUN   TestFilesystemMutationRaces/retain-rename/content
+    filesystem_race_test.go:167: performed content substitution at retain-rename; exact public namespace preserved
+=== RUN   TestFilesystemMutationRaces/install/leaf
+    filesystem_race_test.go:167: performed leaf substitution at install; exact public namespace preserved
+=== RUN   TestFilesystemMutationRaces/install/parent
+    filesystem_race_test.go:167: performed parent substitution at install; exact public namespace preserved
+=== RUN   TestFilesystemMutationRaces/install/link
+    filesystem_race_test.go:167: performed link substitution at install; exact public namespace preserved
+=== RUN   TestFilesystemMutationRaces/install-anchored/leaf
+    filesystem_race_test.go:167: performed leaf substitution at install-anchored; exact public namespace preserved
+=== RUN   TestFilesystemMutationRaces/install-anchored/parent
+    filesystem_race_test.go:167: performed parent substitution at install-anchored; exact public namespace preserved
+=== RUN   TestFilesystemMutationRaces/install-anchored/link
+    filesystem_race_test.go:167: performed link substitution at install-anchored; exact public namespace preserved
+=== RUN   TestFilesystemMutationRaces/install-rename/leaf
+    filesystem_race_test.go:167: performed leaf substitution at install-rename; exact public namespace preserved
+=== RUN   TestFilesystemMutationRaces/install-rename/parent
+    filesystem_race_test.go:167: performed parent substitution at install-rename; exact public namespace preserved
+=== RUN   TestFilesystemMutationRaces/install-rename/link
+    filesystem_race_test.go:167: performed link substitution at install-rename; exact public namespace preserved
+=== RUN   TestFilesystemMutationRaces/head/leaf
+    filesystem_race_test.go:167: performed leaf substitution at head; exact public namespace preserved
+=== RUN   TestFilesystemMutationRaces/head/parent
+    filesystem_race_test.go:167: performed parent substitution at head; exact public namespace preserved
+=== RUN   TestFilesystemMutationRaces/head/link
+    filesystem_race_test.go:167: performed link substitution at head; exact public namespace preserved
+=== RUN   TestFilesystemMutationRaces/head/content
+    filesystem_race_test.go:167: performed content substitution at head; exact public namespace preserved
+--- PASS: TestFilesystemMutationRaces (4.59s)
+    --- PASS: TestFilesystemMutationRaces/retain/leaf (0.14s)
+    --- PASS: TestFilesystemMutationRaces/retain/parent (0.14s)
+    --- PASS: TestFilesystemMutationRaces/retain/link (0.13s)
+    --- PASS: TestFilesystemMutationRaces/retain/content (0.12s)
+    --- PASS: TestFilesystemMutationRaces/retain-anchored/leaf (0.17s)
+    --- PASS: TestFilesystemMutationRaces/retain-anchored/parent (0.15s)
+    --- PASS: TestFilesystemMutationRaces/retain-anchored/link (0.23s)
+    --- PASS: TestFilesystemMutationRaces/retain-anchored/content (0.24s)
+    --- PASS: TestFilesystemMutationRaces/retain-rename/leaf (0.22s)
+    --- PASS: TestFilesystemMutationRaces/retain-rename/parent (0.46s)
+    --- PASS: TestFilesystemMutationRaces/retain-rename/link (0.17s)
+    --- PASS: TestFilesystemMutationRaces/retain-rename/content (0.17s)
+    --- PASS: TestFilesystemMutationRaces/install/leaf (0.21s)
+    --- PASS: TestFilesystemMutationRaces/install/parent (0.15s)
+    --- PASS: TestFilesystemMutationRaces/install/link (0.19s)
+    --- PASS: TestFilesystemMutationRaces/install-anchored/leaf (0.15s)
+    --- PASS: TestFilesystemMutationRaces/install-anchored/parent (0.13s)
+    --- PASS: TestFilesystemMutationRaces/install-anchored/link (0.16s)
+    --- PASS: TestFilesystemMutationRaces/install-rename/leaf (0.17s)
+    --- PASS: TestFilesystemMutationRaces/install-rename/parent (0.14s)
+    --- PASS: TestFilesystemMutationRaces/install-rename/link (0.15s)
+    --- PASS: TestFilesystemMutationRaces/head/leaf (0.28s)
+    --- PASS: TestFilesystemMutationRaces/head/parent (0.17s)
+    --- PASS: TestFilesystemMutationRaces/head/link (0.20s)
+    --- PASS: TestFilesystemMutationRaces/head/content (0.17s)
+=== RUN   TestFilesystemReadParentRace
+=== RUN   TestFilesystemReadParentRace/directory
+=== RUN   TestFilesystemReadParentRace/link
+--- PASS: TestFilesystemReadParentRace (0.19s)
+    --- PASS: TestFilesystemReadParentRace/directory (0.09s)
+    --- PASS: TestFilesystemReadParentRace/link (0.10s)
+=== RUN   TestFilesystemCommitIdentityRace
+--- PASS: TestFilesystemCommitIdentityRace (0.12s)
+=== RUN   TestAutomaticRecoveryEveryProcessPhase
+=== RUN   TestAutomaticRecoveryEveryProcessPhase/repair-plan
+=== RUN   TestAutomaticRecoveryEveryProcessPhase/repair-plan-published
+=== RUN   TestAutomaticRecoveryEveryProcessPhase/repair-restore
+=== RUN   TestAutomaticRecoveryEveryProcessPhase/repair-restore-anchored
+=== RUN   TestAutomaticRecoveryEveryProcessPhase/repair-restore-rename
+=== RUN   TestAutomaticRecoveryEveryProcessPhase/repair-restore-renamed
+=== RUN   TestAutomaticRecoveryEveryProcessPhase/repair-restore-barrier
+=== RUN   TestAutomaticRecoveryEveryProcessPhase/repair-restore-published
+=== RUN   TestAutomaticRecoveryEveryProcessPhase/repair-head
+=== RUN   TestAutomaticRecoveryEveryProcessPhase/repair-head-published
+=== RUN   TestAutomaticRecoveryEveryProcessPhase/repair-publish
+=== RUN   TestAutomaticRecoveryEveryProcessPhase/repair-bundle
+=== RUN   TestAutomaticRecoveryEveryProcessPhase/repair-bundle-anchored
+=== RUN   TestAutomaticRecoveryEveryProcessPhase/repair-bundle-rename
+=== RUN   TestAutomaticRecoveryEveryProcessPhase/repair-bundle-renamed
+=== RUN   TestAutomaticRecoveryEveryProcessPhase/repair-bundle-barrier
+=== RUN   TestAutomaticRecoveryEveryProcessPhase/repair-bundle-published
+=== RUN   TestAutomaticRecoveryEveryProcessPhase/repair-record-plan
+=== RUN   TestAutomaticRecoveryEveryProcessPhase/repair-record-plan-anchored
+=== RUN   TestAutomaticRecoveryEveryProcessPhase/repair-record-plan-rename
+=== RUN   TestAutomaticRecoveryEveryProcessPhase/repair-record-plan-renamed
+=== RUN   TestAutomaticRecoveryEveryProcessPhase/repair-record-plan-barrier
+=== RUN   TestAutomaticRecoveryEveryProcessPhase/repair-record-plan-published
+=== RUN   TestAutomaticRecoveryEveryProcessPhase/repair-record-location
+=== RUN   TestAutomaticRecoveryEveryProcessPhase/repair-record-location-anchored
+=== RUN   TestAutomaticRecoveryEveryProcessPhase/repair-record-location-rename
+=== RUN   TestAutomaticRecoveryEveryProcessPhase/repair-record-location-renamed
+=== RUN   TestAutomaticRecoveryEveryProcessPhase/repair-record-location-barrier
+=== RUN   TestAutomaticRecoveryEveryProcessPhase/repair-record-location-published
+--- PASS: TestAutomaticRecoveryEveryProcessPhase (3.69s)
+    --- PASS: TestAutomaticRecoveryEveryProcessPhase/repair-plan (0.17s)
+    --- PASS: TestAutomaticRecoveryEveryProcessPhase/repair-plan-published (0.15s)
+    --- PASS: TestAutomaticRecoveryEveryProcessPhase/repair-restore (0.10s)
+    --- PASS: TestAutomaticRecoveryEveryProcessPhase/repair-restore-anchored (0.11s)
+    --- PASS: TestAutomaticRecoveryEveryProcessPhase/repair-restore-rename (0.14s)
+    --- PASS: TestAutomaticRecoveryEveryProcessPhase/repair-restore-renamed (0.13s)
+    --- PASS: TestAutomaticRecoveryEveryProcessPhase/repair-restore-barrier (0.12s)
+    --- PASS: TestAutomaticRecoveryEveryProcessPhase/repair-restore-published (0.14s)
+    --- PASS: TestAutomaticRecoveryEveryProcessPhase/repair-head (0.21s)
+    --- PASS: TestAutomaticRecoveryEveryProcessPhase/repair-head-published (0.14s)
+    --- PASS: TestAutomaticRecoveryEveryProcessPhase/repair-publish (0.11s)
+    --- PASS: TestAutomaticRecoveryEveryProcessPhase/repair-bundle (0.10s)
+    --- PASS: TestAutomaticRecoveryEveryProcessPhase/repair-bundle-anchored (0.09s)
+    --- PASS: TestAutomaticRecoveryEveryProcessPhase/repair-bundle-rename (0.11s)
+    --- PASS: TestAutomaticRecoveryEveryProcessPhase/repair-bundle-renamed (0.09s)
+    --- PASS: TestAutomaticRecoveryEveryProcessPhase/repair-bundle-barrier (0.10s)
+    --- PASS: TestAutomaticRecoveryEveryProcessPhase/repair-bundle-published (0.12s)
+    --- PASS: TestAutomaticRecoveryEveryProcessPhase/repair-record-plan (0.11s)
+    --- PASS: TestAutomaticRecoveryEveryProcessPhase/repair-record-plan-anchored (0.10s)
+    --- PASS: TestAutomaticRecoveryEveryProcessPhase/repair-record-plan-rename (0.10s)
+    --- PASS: TestAutomaticRecoveryEveryProcessPhase/repair-record-plan-renamed (0.12s)
+    --- PASS: TestAutomaticRecoveryEveryProcessPhase/repair-record-plan-barrier (0.10s)
+    --- PASS: TestAutomaticRecoveryEveryProcessPhase/repair-record-plan-published (0.12s)
+    --- PASS: TestAutomaticRecoveryEveryProcessPhase/repair-record-location (0.21s)
+    --- PASS: TestAutomaticRecoveryEveryProcessPhase/repair-record-location-anchored (0.10s)
+    --- PASS: TestAutomaticRecoveryEveryProcessPhase/repair-record-location-rename (0.09s)
+    --- PASS: TestAutomaticRecoveryEveryProcessPhase/repair-record-location-renamed (0.26s)
+    --- PASS: TestAutomaticRecoveryEveryProcessPhase/repair-record-location-barrier (0.12s)
+    --- PASS: TestAutomaticRecoveryEveryProcessPhase/repair-record-location-published (0.11s)
+=== RUN   TestRevisionRestoreInterruptedRecovery
+=== RUN   TestRevisionRestoreInterruptedRecovery/stage-sync
+=== RUN   TestRevisionRestoreInterruptedRecovery/journal-published
+=== RUN   TestRevisionRestoreInterruptedRecovery/retain-published
+=== RUN   TestRevisionRestoreInterruptedRecovery/install-published
+=== RUN   TestRevisionRestoreInterruptedRecovery/head-published
+--- PASS: TestRevisionRestoreInterruptedRecovery (0.43s)
+    --- PASS: TestRevisionRestoreInterruptedRecovery/stage-sync (0.08s)
+    --- PASS: TestRevisionRestoreInterruptedRecovery/journal-published (0.09s)
+    --- PASS: TestRevisionRestoreInterruptedRecovery/retain-published (0.09s)
+    --- PASS: TestRevisionRestoreInterruptedRecovery/install-published (0.08s)
+    --- PASS: TestRevisionRestoreInterruptedRecovery/head-published (0.09s)
+=== RUN   TestUnsafeTreeCannotChangeWorkingFilesOrHead
+--- PASS: TestUnsafeTreeCannotChangeWorkingFilesOrHead (0.05s)
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/01-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/02-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/03-prepare-file
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/04-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/05-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/06-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/07-stage-sync
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/08-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/09-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/10-preimage-sync
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/11-prepare-file
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/12-stage-sync
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/13-prepare-file
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/14-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/15-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/16-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/17-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/18-preimage-sync
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/19-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/20-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/21-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/22-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/23-journal-publish
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/24-journal-published
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/25-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/26-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/27-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/28-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/29-retain
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/30-retain-anchored
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/31-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/32-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/33-retain-rename
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/34-retain-renamed
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/35-retain-barrier
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/36-retain-published
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/37-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/38-retain
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/39-retain-anchored
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/40-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/41-retain-rename
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/42-retain-renamed
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/43-retain-barrier
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/44-retain-published
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/45-repair-record-move
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/46-repair-record-move-anchored
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/47-repair-record-move-rename
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/48-repair-record-move-renamed
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/49-repair-record-move-barrier
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/50-repair-record-move-published
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/51-directory
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/52-directory-anchored
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/53-directory-rename
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/54-directory-renamed
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/55-directory-barrier
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/56-directory-published
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/57-repair-record-move
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/58-repair-record-move-anchored
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/59-repair-record-move-rename
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/60-repair-record-move-renamed
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/61-repair-record-move-barrier
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/62-repair-record-move-published
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/63-directory
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/64-directory-anchored
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/65-directory-rename
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/66-directory-renamed
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/67-directory-barrier
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/68-directory-published
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/69-repair-record-move
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/70-repair-record-move-anchored
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/71-repair-record-move-rename
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/72-repair-record-move-renamed
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/73-repair-record-move-barrier
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/74-repair-record-move-published
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/75-install
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/76-install-anchored
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/77-install-rename
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/78-install-renamed
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/79-install-barrier
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/80-install-published
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/81-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/82-repair-record-move
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/83-repair-record-move-anchored
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/84-repair-record-move-rename
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/85-repair-record-move-renamed
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/86-repair-record-move-barrier
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/87-repair-record-move-published
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/88-install
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/89-install-anchored
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/90-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/91-install-rename
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/92-install-renamed
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/93-install-barrier
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/94-install-published
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/95-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/96-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/97-namespace-sync
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/98-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/99-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/100-head
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/101-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/102-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/103-head-published
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/104-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/105-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/106-complete
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/107-complete-anchored
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/108-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/109-read-open
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/110-complete-rename
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/111-complete-renamed
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/112-complete-barrier
+=== RUN   TestCheckoutRecoveryEveryFaultBoundary/113-complete-published
+--- PASS: TestCheckoutRecoveryEveryFaultBoundary (9.37s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/01-read-open (0.02s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/02-read-open (0.02s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/03-prepare-file (0.02s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/04-read-open (0.02s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/05-read-open (0.02s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/06-read-open (0.02s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/07-stage-sync (0.02s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/08-read-open (0.02s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/09-read-open (0.02s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/10-preimage-sync (0.03s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/11-prepare-file (0.03s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/12-stage-sync (0.03s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/13-prepare-file (0.03s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/14-read-open (0.03s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/15-read-open (0.02s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/16-read-open (0.03s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/17-read-open (0.03s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/18-preimage-sync (0.04s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/19-read-open (0.03s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/20-read-open (0.03s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/21-read-open (0.03s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/22-read-open (0.03s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/23-journal-publish (0.04s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/24-journal-published (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/25-read-open (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/26-read-open (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/27-read-open (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/28-read-open (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/29-retain (0.15s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/30-retain-anchored (0.20s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/31-read-open (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/32-read-open (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/33-retain-rename (0.07s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/34-retain-renamed (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/35-retain-barrier (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/36-retain-published (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/37-read-open (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/38-retain (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/39-retain-anchored (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/40-read-open (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/41-retain-rename (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/42-retain-renamed (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/43-retain-barrier (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/44-retain-published (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/45-repair-record-move (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/46-repair-record-move-anchored (0.10s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/47-repair-record-move-rename (0.10s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/48-repair-record-move-renamed (0.12s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/49-repair-record-move-barrier (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/50-repair-record-move-published (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/51-directory (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/52-directory-anchored (0.19s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/53-directory-rename (0.11s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/54-directory-renamed (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/55-directory-barrier (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/56-directory-published (0.10s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/57-repair-record-move (0.10s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/58-repair-record-move-anchored (0.10s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/59-repair-record-move-rename (0.10s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/60-repair-record-move-renamed (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/61-repair-record-move-barrier (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/62-repair-record-move-published (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/63-directory (0.10s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/64-directory-anchored (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/65-directory-rename (0.07s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/66-directory-renamed (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/67-directory-barrier (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/68-directory-published (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/69-repair-record-move (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/70-repair-record-move-anchored (0.07s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/71-repair-record-move-rename (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/72-repair-record-move-renamed (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/73-repair-record-move-barrier (0.07s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/74-repair-record-move-published (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/75-install (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/76-install-anchored (0.16s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/77-install-rename (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/78-install-renamed (0.07s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/79-install-barrier (0.11s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/80-install-published (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/81-read-open (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/82-repair-record-move (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/83-repair-record-move-anchored (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/84-repair-record-move-rename (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/85-repair-record-move-renamed (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/86-repair-record-move-barrier (0.12s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/87-repair-record-move-published (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/88-install (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/89-install-anchored (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/90-read-open (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/91-install-rename (0.07s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/92-install-renamed (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/93-install-barrier (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/94-install-published (0.07s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/95-read-open (0.07s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/96-read-open (0.07s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/97-namespace-sync (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/98-read-open (0.15s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/99-read-open (0.27s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/100-head (0.11s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/101-read-open (0.13s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/102-read-open (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/103-head-published (0.10s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/104-read-open (0.10s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/105-read-open (0.10s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/106-complete (0.10s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/107-complete-anchored (0.11s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/108-read-open (0.10s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/109-read-open (0.12s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/110-complete-rename (0.12s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/111-complete-renamed (0.14s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/112-complete-barrier (0.10s)
+    --- PASS: TestCheckoutRecoveryEveryFaultBoundary/113-complete-published (0.10s)
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/01-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/02-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/03-prepare-file
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/04-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/05-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/06-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/07-stage-sync
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/08-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/09-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/10-preimage-sync
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/11-prepare-file
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/12-stage-sync
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/13-prepare-file
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/14-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/15-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/16-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/17-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/18-preimage-sync
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/19-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/20-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/21-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/22-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/23-journal-publish
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/24-journal-published
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/25-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/26-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/27-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/28-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/29-retain
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/30-retain-anchored
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/31-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/32-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/33-retain-rename
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/34-retain-renamed
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/35-retain-barrier
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/36-retain-published
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/37-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/38-retain
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/39-retain-anchored
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/40-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/41-retain-rename
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/42-retain-renamed
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/43-retain-barrier
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/44-retain-published
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/45-repair-record-move
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/46-repair-record-move-anchored
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/47-repair-record-move-rename
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/48-repair-record-move-renamed
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/49-repair-record-move-barrier
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/50-repair-record-move-published
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/51-directory
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/52-directory-anchored
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/53-directory-rename
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/54-directory-renamed
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/55-directory-barrier
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/56-directory-published
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/57-repair-record-move
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/58-repair-record-move-anchored
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/59-repair-record-move-rename
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/60-repair-record-move-renamed
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/61-repair-record-move-barrier
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/62-repair-record-move-published
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/63-directory
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/64-directory-anchored
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/65-directory-rename
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/66-directory-renamed
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/67-directory-barrier
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/68-directory-published
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/69-repair-record-move
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/70-repair-record-move-anchored
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/71-repair-record-move-rename
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/72-repair-record-move-renamed
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/73-repair-record-move-barrier
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/74-repair-record-move-published
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/75-install
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/76-install-anchored
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/77-install-rename
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/78-install-renamed
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/79-install-barrier
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/80-install-published
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/81-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/82-repair-record-move
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/83-repair-record-move-anchored
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/84-repair-record-move-rename
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/85-repair-record-move-renamed
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/86-repair-record-move-barrier
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/87-repair-record-move-published
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/88-install
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/89-install-anchored
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/90-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/91-install-rename
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/92-install-renamed
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/93-install-barrier
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/94-install-published
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/95-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/96-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/97-namespace-sync
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/98-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/99-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/100-head
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/101-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/102-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/103-head-published
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/104-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/105-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/106-complete
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/107-complete-anchored
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/108-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/109-read-open
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/110-complete-rename
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/111-complete-renamed
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/112-complete-barrier
+=== RUN   TestCheckoutRecoveryEveryProcessBoundary/113-complete-published
+--- PASS: TestCheckoutRecoveryEveryProcessBoundary (11.74s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/01-read-open (0.05s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/02-read-open (0.05s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/03-prepare-file (0.05s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/04-read-open (0.07s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/05-read-open (0.29s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/06-read-open (0.06s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/07-stage-sync (0.04s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/08-read-open (0.04s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/09-read-open (0.05s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/10-preimage-sync (0.05s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/11-prepare-file (0.06s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/12-stage-sync (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/13-prepare-file (0.04s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/14-read-open (0.04s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/15-read-open (0.06s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/16-read-open (0.06s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/17-read-open (0.05s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/18-preimage-sync (0.04s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/19-read-open (0.05s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/20-read-open (0.07s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/21-read-open (0.07s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/22-read-open (0.05s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/23-journal-publish (0.07s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/24-journal-published (0.15s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/25-read-open (0.13s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/26-read-open (0.11s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/27-read-open (0.12s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/28-read-open (0.22s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/29-retain (0.15s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/30-retain-anchored (0.23s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/31-read-open (0.23s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/32-read-open (0.17s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/33-retain-rename (0.19s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/34-retain-renamed (0.14s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/35-retain-barrier (0.15s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/36-retain-published (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/37-read-open (0.12s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/38-retain (0.13s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/39-retain-anchored (0.13s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/40-read-open (0.10s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/41-retain-rename (0.10s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/42-retain-renamed (0.12s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/43-retain-barrier (0.16s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/44-retain-published (0.07s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/45-repair-record-move (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/46-repair-record-move-anchored (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/47-repair-record-move-rename (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/48-repair-record-move-renamed (0.10s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/49-repair-record-move-barrier (0.11s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/50-repair-record-move-published (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/51-directory (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/52-directory-anchored (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/53-directory-rename (0.11s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/54-directory-renamed (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/55-directory-barrier (0.11s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/56-directory-published (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/57-repair-record-move (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/58-repair-record-move-anchored (0.13s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/59-repair-record-move-rename (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/60-repair-record-move-renamed (0.07s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/61-repair-record-move-barrier (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/62-repair-record-move-published (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/63-directory (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/64-directory-anchored (0.11s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/65-directory-rename (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/66-directory-renamed (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/67-directory-barrier (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/68-directory-published (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/69-repair-record-move (0.10s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/70-repair-record-move-anchored (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/71-repair-record-move-rename (0.11s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/72-repair-record-move-renamed (0.28s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/73-repair-record-move-barrier (0.11s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/74-repair-record-move-published (0.10s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/75-install (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/76-install-anchored (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/77-install-rename (0.10s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/78-install-renamed (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/79-install-barrier (0.11s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/80-install-published (0.11s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/81-read-open (0.10s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/82-repair-record-move (0.10s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/83-repair-record-move-anchored (0.14s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/84-repair-record-move-rename (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/85-repair-record-move-renamed (0.13s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/86-repair-record-move-barrier (0.11s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/87-repair-record-move-published (0.10s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/88-install (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/89-install-anchored (0.10s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/90-read-open (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/91-install-rename (0.22s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/92-install-renamed (0.12s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/93-install-barrier (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/94-install-published (0.10s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/95-read-open (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/96-read-open (0.12s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/97-namespace-sync (0.13s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/98-read-open (0.16s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/99-read-open (0.10s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/100-head (0.12s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/101-read-open (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/102-read-open (0.10s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/103-head-published (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/104-read-open (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/105-read-open (0.09s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/106-complete (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/107-complete-anchored (0.07s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/108-read-open (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/109-read-open (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/110-complete-rename (0.08s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/111-complete-renamed (0.15s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/112-complete-barrier (0.10s)
+    --- PASS: TestCheckoutRecoveryEveryProcessBoundary/113-complete-published (0.09s)
+=== RUN   TestRecoveryPreservesExternalEdits
+=== RUN   TestRecoveryPreservesExternalEdits/original
+=== RUN   TestRecoveryPreservesExternalEdits/installed
+=== RUN   TestRecoveryPreservesExternalEdits/gap
+=== RUN   TestRecoveryPreservesExternalEdits/untracked
+=== RUN   TestRecoveryPreservesExternalEdits/identical-replacement
+=== RUN   TestRecoveryPreservesExternalEdits/directory
+=== RUN   TestRecoveryPreservesExternalEdits/case-alias
+--- PASS: TestRecoveryPreservesExternalEdits (0.72s)
+    --- PASS: TestRecoveryPreservesExternalEdits/original (0.09s)
+    --- PASS: TestRecoveryPreservesExternalEdits/installed (0.12s)
+    --- PASS: TestRecoveryPreservesExternalEdits/gap (0.10s)
+    --- PASS: TestRecoveryPreservesExternalEdits/untracked (0.10s)
+    --- PASS: TestRecoveryPreservesExternalEdits/identical-replacement (0.11s)
+    --- PASS: TestRecoveryPreservesExternalEdits/directory (0.11s)
+    --- PASS: TestRecoveryPreservesExternalEdits/case-alias (0.08s)
+=== RUN   TestRestoreRecoveryRetainsDirtyOriginal
+=== RUN   TestRestoreRecoveryRetainsDirtyOriginal/journal-published
+=== RUN   TestRestoreRecoveryRetainsDirtyOriginal/retain-published
+=== RUN   TestRestoreRecoveryRetainsDirtyOriginal/install-published
+=== RUN   TestRestoreRecoveryRetainsDirtyOriginal/namespace-sync
+=== RUN   TestRestoreRecoveryRetainsDirtyOriginal/head-published
+--- PASS: TestRestoreRecoveryRetainsDirtyOriginal (0.42s)
+    --- PASS: TestRestoreRecoveryRetainsDirtyOriginal/journal-published (0.11s)
+    --- PASS: TestRestoreRecoveryRetainsDirtyOriginal/retain-published (0.07s)
+    --- PASS: TestRestoreRecoveryRetainsDirtyOriginal/install-published (0.09s)
+    --- PASS: TestRestoreRecoveryRetainsDirtyOriginal/namespace-sync (0.07s)
+    --- PASS: TestRestoreRecoveryRetainsDirtyOriginal/head-published (0.07s)
+=== RUN   TestRestoreRecoveryRejectsLaterEdit
+--- PASS: TestRestoreRecoveryRejectsLaterEdit (0.08s)
+=== RUN   TestRecoveryRejectsCorruptOrIncompleteJournal
+=== RUN   TestRecoveryRejectsCorruptOrIncompleteJournal/truncated
+=== RUN   TestRecoveryRejectsCorruptOrIncompleteJournal/checksum
+=== RUN   TestRecoveryRejectsCorruptOrIncompleteJournal/unsupported
+=== RUN   TestRecoveryRejectsCorruptOrIncompleteJournal/missing-intent
+=== RUN   TestRecoveryRejectsCorruptOrIncompleteJournal/missing-stage
+=== RUN   TestRecoveryRejectsCorruptOrIncompleteJournal/duplicate-path
+=== RUN   TestRecoveryRejectsCorruptOrIncompleteJournal/missing-directory
+=== RUN   TestRecoveryRejectsCorruptOrIncompleteJournal/symlink-intent
+--- PASS: TestRecoveryRejectsCorruptOrIncompleteJournal (0.64s)
+    --- PASS: TestRecoveryRejectsCorruptOrIncompleteJournal/truncated (0.07s)
+    --- PASS: TestRecoveryRejectsCorruptOrIncompleteJournal/checksum (0.06s)
+    --- PASS: TestRecoveryRejectsCorruptOrIncompleteJournal/unsupported (0.08s)
+    --- PASS: TestRecoveryRejectsCorruptOrIncompleteJournal/missing-intent (0.06s)
+    --- PASS: TestRecoveryRejectsCorruptOrIncompleteJournal/missing-stage (0.09s)
+    --- PASS: TestRecoveryRejectsCorruptOrIncompleteJournal/duplicate-path (0.08s)
+    --- PASS: TestRecoveryRejectsCorruptOrIncompleteJournal/missing-directory (0.08s)
+    --- PASS: TestRecoveryRejectsCorruptOrIncompleteJournal/symlink-intent (0.12s)
+=== RUN   TestRecoveryDoesNotOverwriteConcurrentHEAD
+--- PASS: TestRecoveryDoesNotOverwriteConcurrentHEAD (0.20s)
+=== RUN   TestRestoreRecoveryEveryBoundary
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/01-prepare-file
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/02-read-open
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/03-stage-sync
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/04-read-open
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/05-read-open
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/06-preimage-sync
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/07-read-open
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/08-read-open
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/09-journal-publish
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/10-journal-published
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/11-read-open
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/12-read-open
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/13-retain
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/14-retain-anchored
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/15-read-open
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/16-retain-rename
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/17-retain-renamed
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/18-retain-barrier
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/19-retain-published
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/20-repair-record-move
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/21-repair-record-move-anchored
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/22-repair-record-move-rename
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/23-repair-record-move-renamed
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/24-repair-record-move-barrier
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/25-repair-record-move-published
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/26-install
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/27-install-anchored
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/28-install-rename
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/29-install-renamed
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/30-install-barrier
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/31-install-published
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/32-read-open
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/33-namespace-sync
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/34-read-open
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/35-head
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/36-read-open
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/37-head-published
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/38-read-open
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/39-complete
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/40-complete-anchored
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/41-read-open
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/42-complete-rename
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/43-complete-renamed
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/44-complete-barrier
+=== RUN   TestRestoreRecoveryEveryBoundary/process-false/45-complete-published
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/01-prepare-file
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/02-read-open
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/03-stage-sync
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/04-read-open
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/05-read-open
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/06-preimage-sync
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/07-read-open
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/08-read-open
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/09-journal-publish
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/10-journal-published
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/11-read-open
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/12-read-open
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/13-retain
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/14-retain-anchored
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/15-read-open
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/16-retain-rename
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/17-retain-renamed
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/18-retain-barrier
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/19-retain-published
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/20-repair-record-move
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/21-repair-record-move-anchored
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/22-repair-record-move-rename
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/23-repair-record-move-renamed
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/24-repair-record-move-barrier
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/25-repair-record-move-published
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/26-install
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/27-install-anchored
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/28-install-rename
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/29-install-renamed
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/30-install-barrier
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/31-install-published
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/32-read-open
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/33-namespace-sync
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/34-read-open
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/35-head
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/36-read-open
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/37-head-published
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/38-read-open
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/39-complete
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/40-complete-anchored
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/41-read-open
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/42-complete-rename
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/43-complete-renamed
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/44-complete-barrier
+=== RUN   TestRestoreRecoveryEveryBoundary/process-true/45-complete-published
+--- PASS: TestRestoreRecoveryEveryBoundary (4.69s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/01-prepare-file (0.03s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/02-read-open (0.03s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/03-stage-sync (0.03s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/04-read-open (0.03s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/05-read-open (0.03s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/06-preimage-sync (0.03s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/07-read-open (0.03s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/08-read-open (0.03s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/09-journal-publish (0.03s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/10-journal-published (0.04s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/11-read-open (0.05s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/12-read-open (0.04s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/13-retain (0.05s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/14-retain-anchored (0.05s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/15-read-open (0.04s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/16-retain-rename (0.07s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/17-retain-renamed (0.05s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/18-retain-barrier (0.06s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/19-retain-published (0.06s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/20-repair-record-move (0.05s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/21-repair-record-move-anchored (0.05s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/22-repair-record-move-rename (0.05s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/23-repair-record-move-renamed (0.08s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/24-repair-record-move-barrier (0.06s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/25-repair-record-move-published (0.05s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/26-install (0.05s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/27-install-anchored (0.05s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/28-install-rename (0.06s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/29-install-renamed (0.05s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/30-install-barrier (0.04s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/31-install-published (0.04s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/32-read-open (0.05s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/33-namespace-sync (0.04s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/34-read-open (0.04s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/35-head (0.04s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/36-read-open (0.04s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/37-head-published (0.04s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/38-read-open (0.04s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/39-complete (0.04s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/40-complete-anchored (0.04s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/41-read-open (0.11s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/42-complete-rename (0.09s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/43-complete-renamed (0.04s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/44-complete-barrier (0.05s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-false/45-complete-published (0.05s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/01-prepare-file (0.03s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/02-read-open (0.03s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/03-stage-sync (0.03s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/04-read-open (0.04s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/05-read-open (0.04s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/06-preimage-sync (0.04s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/07-read-open (0.03s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/08-read-open (0.03s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/09-journal-publish (0.03s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/10-journal-published (0.05s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/11-read-open (0.06s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/12-read-open (0.06s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/13-retain (0.06s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/14-retain-anchored (0.05s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/15-read-open (0.06s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/16-retain-rename (0.06s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/17-retain-renamed (0.05s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/18-retain-barrier (0.05s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/19-retain-published (0.05s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/20-repair-record-move (0.05s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/21-repair-record-move-anchored (0.05s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/22-repair-record-move-rename (0.06s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/23-repair-record-move-renamed (0.05s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/24-repair-record-move-barrier (0.05s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/25-repair-record-move-published (0.07s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/26-install (0.06s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/27-install-anchored (0.07s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/28-install-rename (0.07s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/29-install-renamed (0.08s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/30-install-barrier (0.06s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/31-install-published (0.06s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/32-read-open (0.06s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/33-namespace-sync (0.06s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/34-read-open (0.06s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/35-head (0.05s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/36-read-open (0.12s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/37-head-published (0.06s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/38-read-open (0.06s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/39-complete (0.06s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/40-complete-anchored (0.06s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/41-read-open (0.05s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/42-complete-rename (0.05s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/43-complete-renamed (0.04s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/44-complete-barrier (0.05s)
+    --- PASS: TestRestoreRecoveryEveryBoundary/process-true/45-complete-published (0.05s)
+PASS
+ok  	github.com/suttonwilliamd/pebble/internal/repository	36.957s

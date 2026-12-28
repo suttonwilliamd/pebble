@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -573,3 +574,49 @@ func (s *Store) reaffirmPacked(ctx context.Context, id ID, buffer []byte, budget
 
 // Keep physical diagnostics distinct from canonical object addresses.
 func packError(err error) error { return storageError("packs", err) }
+
+// Internal marker; only the current graph verifier can issue it. Never use
+// this to avoid packed lookup when the requested loose object is absent.
+type emptyPackProofKey struct{}
+
+// Empty namespace can have no catalog (common) or an exact valid
+// empty catalog. Remember presence as well as canonical bytes to reject any
+// addition/removal/change at the graph boundary.
+type emptyPackNamespace struct {
+	present bool
+	catalog [44]byte
+}
+
+func (s *Store) readEmptyPackNamespace() (*emptyPackNamespace, error) {
+	snapshot := &emptyPackNamespace{}
+	b, err := readBoundedFile(s.packPath("catalog", ""), 44)
+	if errors.Is(err, os.ErrNotExist) {
+		return snapshot, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(b) != 44 || string(b[:8]) != catalogMagic || binary.BigEndian.Uint32(b[8:12]) != 0 || !validChecksum(b) {
+		return nil, invalid("empty pack catalog")
+	}
+	snapshot.present = true
+	copy(snapshot.catalog[:], b)
+	return snapshot, nil
+}
+func (s *Store) beginEmptyPackProof(ctx context.Context) (*emptyPackNamespace, error) {
+	names, err := s.packNames(ctx, true)
+	if err != nil || len(names) != 0 {
+		return nil, err
+	}
+	return s.readEmptyPackNamespace()
+}
+func (s *Store) finishEmptyPackProof(ctx context.Context, original *emptyPackNamespace) error {
+	current, err := s.beginEmptyPackProof(ctx)
+	if err != nil {
+		return err
+	}
+	if current == nil || *current != *original {
+		return fmt.Errorf("pack inventory changed during graph verification; retry: %w", ErrConflict)
+	}
+	return nil
+}

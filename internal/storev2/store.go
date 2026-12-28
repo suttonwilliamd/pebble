@@ -367,9 +367,13 @@ func (s *Store) load(ctx context.Context, id ID, wireOut, payloadOut io.Writer, 
 	}
 	defer func() { err = errors.Join(err, f.Close()) }()
 	// Validate packed copies too: a good loose representation must not mask a
-	// corrupt published pack or a misaddressed duplicate.
-	if _, _, err = s.packed(ctx, id, nil, nil, buffer, budget); err != nil {
-		return nil, corrupt(id, err)
+	// corrupt published pack or a misaddressed duplicate. During a single
+	// graph walk with an empty namespace proof, the namespace is re-scanned
+	// before success. Existing packs and standalone reads always use this check.
+	if ctx.Value(emptyPackProofKey{}) != s {
+		if _, _, err = s.packed(ctx, id, nil, nil, buffer, budget); err != nil {
+			return nil, corrupt(id, err)
+		}
 	}
 	n, err := inspect(ctx, id, f, wireOut, payloadOut, buffer, budget)
 	if err != nil {

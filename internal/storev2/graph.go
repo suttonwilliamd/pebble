@@ -1,6 +1,9 @@
 package storev2
 
-import "context"
+import (
+	"context"
+	"fmt"
+)
 
 // Local verification policy, not new wire limits. Fail closed rather than walk
 // an unbounded graph or retain unbounded metadata from an untrusted transfer.
@@ -21,6 +24,12 @@ type graph struct {
 	metadata   uint64
 	edges      int
 	readBudget uint64
+	// Optional deepest-path audit for command-local forest coverage; no cache
+	// survives the verification call.
+	depth map[ID]int
+	// This proof is only set after one graph-level zero-pack scan and
+	// recheck; if a later root observes a new pack, retry the full graph.
+	emptyPackProof *emptyPackNamespace
 }
 
 func (s *Store) graph(ctx context.Context, buffer []byte) *graph {
@@ -38,7 +47,47 @@ func (s *Store) Verify(ctx context.Context, root ID) error {
 	return s.graph(ctx, buffer[:]).verify(root)
 }
 
+// verify preserves fresh graph/content validation at every caller boundary.
+// Only the empty physical-pack namespace scan is shared *within* one walk.
+// Pack writers only add immutable complete packs, never delete them. If the
+// namespace changes while reading, report conflict rather than validate an
+// incomplete set of physical copies. Ref/index writers already hold the
+// writer guard and still reaffirm physical packs separately before publication.
 func (g *graph) verify(root ID) error {
+	original := g.ctx
+	if err := original.Err(); err != nil {
+		return err
+	}
+	snapshot, err := g.store.beginEmptyPackProof(original)
+	if err != nil {
+		return corrupt(root, err)
+	}
+	if snapshot == nil {
+		if g.emptyPackProof != nil {
+			return fmt.Errorf("pack inventory changed during graph verification; retry: %w", ErrConflict)
+		}
+		return g.verifyGraph(root)
+	}
+	// A graph begun with real packs cannot now have an empty namespace:
+	// existing pack writers never delete packs. Retry with a fresh graph.
+	if len(g.nodes) != 0 && g.emptyPackProof == nil {
+		return fmt.Errorf("pack inventory disappeared during graph verification; retry: %w", ErrConflict)
+	}
+	if g.emptyPackProof != nil && *g.emptyPackProof != *snapshot {
+		return fmt.Errorf("pack catalog changed during graph verification; retry: %w", ErrConflict)
+	}
+	g.ctx = context.WithValue(original, emptyPackProofKey{}, g.store)
+	defer func() { g.ctx = original }()
+	if err = g.verifyGraph(root); err != nil {
+		return err
+	}
+	if err = g.store.finishEmptyPackProof(original, snapshot); err != nil {
+		return corrupt(root, err)
+	}
+	g.emptyPackProof = snapshot
+	return nil
+}
+func (g *graph) verifyGraph(root ID) error {
 	type frame struct {
 		id   ID
 		next int
@@ -87,6 +136,15 @@ func (g *graph) verify(root ID) error {
 		}
 		if err := g.semantic(top.id, n); err != nil {
 			return err
+		}
+		if g.depth != nil {
+			depth := 1
+			for _, child := range n.edges {
+				if d := g.depth[child.id] + 1; d > depth {
+					depth = d
+				}
+			}
+			g.depth[top.id] = depth
 		}
 		g.state[top.id] = 2
 		stack = stack[:len(stack)-1]

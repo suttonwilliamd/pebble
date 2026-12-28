@@ -1,0 +1,210 @@
+--- a/internal/repository/index.go
++++ b/internal/repository/index.go
+@@ -19,6 +19,13 @@
+ 	if err != nil {
+ 		return nil, nil, err
+ 	}
++	return r.indexAt(head, base)
++}
++
++// indexAt compares the staged intent to one already-verified symbolic HEAD
++// and commit. A caller holding the worktree guard may reuse that exact pin
++// within a coherent operation rather than walking the same immutable history.
++func (r *Repository) indexAt(head string, base storev2.ID) (*storev2.IndexState, []storev2.TreeEntry, error) {
+ 	state, err := r.store.ReadIndex(context.Background())
+ 	if err != nil {
+ 		return nil, nil, err
+@@ -151,11 +158,15 @@
+ 		return nil, err
+ 	}
+ 	defer func() { err = errors.Join(err, unlock()) }()
+-	_, entries, err := r.index()
++	headName, base, err := r.current()
++	if err != nil {
++		return nil, err
++	}
++	_, entries, err := r.indexAt(headName, base)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	head, err := r.TreeEntries()
++	head, err := r.tree(base)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+--- a/internal/repository/repository.go
++++ b/internal/repository/repository.go
+@@ -166,10 +166,8 @@
+ 	if err != nil {
+ 		return 0, err
+ 	}
+-	for _, id := range ids {
+-		if err := r.store.Verify(ctx, id); err != nil {
+-			return 0, err
+-		}
++	if err := r.store.VerifyInventory(ctx, ids); err != nil {
++		return 0, err
+ 	}
+ 	if _, _, err := r.current(); err != nil {
+ 		return 0, err
+--- a/internal/storev2/graph.go
++++ b/internal/storev2/graph.go
+@@ -21,6 +21,9 @@
+ 	metadata   uint64
+ 	edges      int
+ 	readBudget uint64
++	// Optional deepest-path audit for command-local forest coverage; no cache
++	// survives the verification call.
++	depth map[ID]int
+ }
+ 
+ func (s *Store) graph(ctx context.Context, buffer []byte) *graph {
+@@ -88,6 +91,15 @@
+ 		if err := g.semantic(top.id, n); err != nil {
+ 			return err
+ 		}
++		if g.depth != nil {
++			depth := 1
++			for _, child := range n.edges {
++				if d := g.depth[child.id] + 1; d > depth {
++					depth = d
++				}
++			}
++			g.depth[top.id] = depth
++		}
+ 		g.state[top.id] = 2
+ 		stack = stack[:len(stack)-1]
+ 	}
+--- a/internal/storev2/inventory.go
++++ b/internal/storev2/inventory.go
+@@ -113,3 +113,51 @@
+ 	sort.Slice(ids, func(i, j int) bool { return idLess(ids[i], ids[j]) })
+ 	return ids, nil
+ }
++
++// VerifyInventory verifies every selected logical object's complete graph,
++// without repeatedly walking descendants of an already fully verified root.
++// It never skips Inventory's separate physical-copy validation; callers must
++// first Inventory. Each uncovered root uses the original per-root budgets and
++// semantics. Descendant coverage is only reused after checking the actual
++// longest DAG path in the validated graph is within MaxGraphDepth, avoiding
++// a cached-shorter-path loophole in the existing depth resource policy.
++// There is no persistent validated-state cache; next call starts from scratch.
++func (s *Store) VerifyInventory(ctx context.Context, ids []ID) error {
++	if err := s.guard(); err != nil {
++		return err
++	}
++	if len(ids) > MaxGraphObjects {
++		return ErrGraphLimit
++	}
++	buffer := buffers.Get().(*[32 << 10]byte)
++	defer buffers.Put(buffer)
++	selected := make(map[ID]bool, len(ids))
++	for _, id := range ids {
++		selected[id] = true
++	}
++	covered := make(map[ID]bool, len(selected))
++	// Inventory is kind/digest sorted: inspect high-level roots first.
++	// Unreferenced manifests/trees/chunks still become their own graph roots.
++	for i := len(ids) - 1; i >= 0; i-- {
++		if err := ctx.Err(); err != nil {
++			return err
++		}
++		id := ids[i]
++		if covered[id] {
++			continue
++		}
++		g := s.graph(ctx, buffer[:])
++		g.depth = make(map[ID]int)
++		if err := g.verify(id); err != nil {
++			return err
++		}
++		if g.depth[id] <= MaxGraphDepth {
++			for child := range g.nodes {
++				if selected[child] {
++					covered[child] = true
++				}
++			}
++		}
++	}
++	return nil
++}
+--- /dev/null
++++ b/internal/storev2/inventory_forest_test.go
+@@ -0,0 +1,76 @@
++package storev2
++
++import (
++	"context"
++	"os"
++	"testing"
++)
++
++func TestVerifyInventoryForestStillChecksUnreachableSemantics(t *testing.T) {
++	ctx := context.Background()
++	s := newStore(t)
++	byName, _ := corpus(t)
++	putGoldens(t, s, byName, "commit-merge", "manifest-new")
++	ids, err := s.Inventory(ctx)
++	if err != nil {
++		t.Fatal(err)
++	}
++	for _, id := range ids {
++		if err = s.Verify(ctx, id); err != nil {
++			t.Fatal(err)
++		}
++	}
++	if err = s.VerifyInventory(ctx, ids); err != nil {
++		t.Fatal(err)
++	}
++	// Valid typed address and valid manifest record, invalid raw checksum,
++	// deliberately not referenced by a branch or other object.
++	badPayload := append([]byte(nil), goldenBytes(t, byName["manifest-new"])[HeaderSize:]...)
++	badPayload[8] ^= 1
++	bad := putManifestObject(t, s, Manifest, badPayload)
++	ids, err = s.Inventory(ctx)
++	if err != nil {
++		t.Fatal("physical inventory unexpectedly caught semantic-only damage", err)
++	}
++	if err = s.Verify(ctx, bad); err == nil {
++		t.Fatal("original graph check accepted bad unreachable manifest")
++	}
++	if err = s.VerifyInventory(ctx, ids); err == nil {
++		t.Fatal("forest skipped unreachable corrupt manifest")
++	}
++	if err = os.Remove(s.objectPath(bad)); err != nil {
++		t.Fatal(err)
++	} // disposable test only
++	ids, err = s.Inventory(ctx)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = s.VerifyInventory(ctx, ids); err != nil {
++		t.Fatal(err)
++	}
++	// No persisted validation cache: damage a previously verified object.
++	old := goldenID(t, byName["chunk-a"])
++	if err = os.WriteFile(s.objectPath(old), []byte("corrupt"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	if err = s.VerifyInventory(ctx, ids); err == nil {
++		t.Fatal("forest reused stale validation on a new call")
++	}
++}
++
++func TestVerifyForestDepthAuditCountsCachedLongerPath(t *testing.T) {
++	// A completed descendant can have depth equal to the original per-root
++	// budget. A new parent's longest path must still be MaxGraphDepth+1, even
++	// when the descendant node was already visited and not pushed on stack.
++	var child, parent ID
++	child.Kind, parent.Kind = Commit, Commit
++	child.Digest[0] = 1
++	parent.Digest[0] = 2
++	g := &graph{ctx: context.Background(), nodes: map[ID]*node{child: {kind: Commit}, parent: {kind: Commit, edges: []edge{{id: child}}}}, state: map[ID]byte{child: 2}, depth: map[ID]int{child: MaxGraphDepth}}
++	if err := g.verify(parent); err != nil {
++		t.Fatal(err)
++	}
++	if g.depth[parent] != MaxGraphDepth+1 {
++		t.Fatal("cached descendant bypassed length audit", g.depth[parent])
++	}
++}

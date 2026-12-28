@@ -113,3 +113,51 @@ func (s *Store) Inventory(ctx context.Context) (_ []ID, err error) {
 	sort.Slice(ids, func(i, j int) bool { return idLess(ids[i], ids[j]) })
 	return ids, nil
 }
+
+// VerifyInventory verifies every selected logical object's complete graph,
+// without repeatedly walking descendants of an already fully verified root.
+// It never skips Inventory's separate physical-copy validation; callers must
+// first Inventory. Each uncovered root uses the original per-root budgets and
+// semantics. Descendant coverage is only reused after checking the actual
+// longest DAG path in the validated graph is within MaxGraphDepth, avoiding
+// a cached-shorter-path loophole in the existing depth resource policy.
+// There is no persistent validated-state cache; next call starts from scratch.
+func (s *Store) VerifyInventory(ctx context.Context, ids []ID) error {
+	if err := s.guard(); err != nil {
+		return err
+	}
+	if len(ids) > MaxGraphObjects {
+		return ErrGraphLimit
+	}
+	buffer := buffers.Get().(*[32 << 10]byte)
+	defer buffers.Put(buffer)
+	selected := make(map[ID]bool, len(ids))
+	for _, id := range ids {
+		selected[id] = true
+	}
+	covered := make(map[ID]bool, len(selected))
+	// Inventory is kind/digest sorted: inspect high-level roots first.
+	// Unreferenced manifests/trees/chunks still become their own graph roots.
+	for i := len(ids) - 1; i >= 0; i-- {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		id := ids[i]
+		if covered[id] {
+			continue
+		}
+		g := s.graph(ctx, buffer[:])
+		g.depth = make(map[ID]int)
+		if err := g.verify(id); err != nil {
+			return err
+		}
+		if g.depth[id] <= MaxGraphDepth {
+			for child := range g.nodes {
+				if selected[child] {
+					covered[child] = true
+				}
+			}
+		}
+	}
+	return nil
+}

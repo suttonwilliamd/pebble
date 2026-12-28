@@ -1,0 +1,447 @@
+--- a/internal/storev2/store.go
++++ b/internal/storev2/store.go
+@@ -396,6 +396,12 @@
+ 		if _, err = s.load(ctx, id, nil, nil, buffer[:], nil); err != nil {
+ 			return err
+ 		}
++		// Linux can reestablish the real durability barrier without replacing
++		// an already-valid immutable loose object. The source still has to
++		// provide one exact valid canonical envelope at this address.
++		if handled, reuseErr := s.reaffirmExistingPut(ctx, id, source, buffer[:]); handled || reuseErr != nil {
++			return reuseErr
++		}
+ 	} else if !errors.Is(err, os.ErrNotExist) {
+ 		return storageError("inspect existing object", err)
+ 	} else {
+@@ -514,7 +520,7 @@
+ // reaffirm is called under the writer lock for closure objects whose completed
+ // namespace barrier this handle has not observed. Cold/reopened repositories
+ // cannot infer durability from valid visible bytes after an uncertain operation.
+-func (s *Store) reaffirm(ctx context.Context, id ID, buffer []byte, budget *uint64) error {
++func (s *Store) reaffirmByReplacement(ctx context.Context, id ID, buffer []byte, budget *uint64) error {
+ 	source, err := regular(s.objectPath(id))
+ 	if err != nil {
+ 		if errors.Is(err, os.ErrNotExist) {
+--- /dev/null
++++ b/internal/storev2/reaffirm_linux.go
+@@ -0,0 +1,208 @@
++//go:build linux
++
++package storev2
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"io"
++	"os"
++	"path/filepath"
++
++	"golang.org/x/sys/unix"
++)
++
++// The fresh Linux durability barrier is applied to the same verified ordinary
++// immutable file descriptor and its anchored directory. Unlike replacing with
++// an identical staged copy, this does not dirty a new inode or rename an object.
++// Keep every content/hash/EOF/graph/pack check and every cancellation/fault
++// boundary. This is only qualified for Linux; all other platforms keep the
++// established replacement path. Cooperating writers still hold the store lock
++// here; unrelated external metadata mutation remains unsupported and the
++// identity checks below fail closed where observed.
++func (s *Store) reaffirm(ctx context.Context, id ID, buffer []byte, budget *uint64) error {
++	return s.reaffirmLoose(ctx, id, buffer, budget, true)
++}
++
++// Only called after the existing loose object and every published packed
++// duplicate have passed s.load under the writer guard. Inspect caller input
++// exactly, including EOF and capabilities, before attempting fresh barriers.
++func (s *Store) reaffirmExistingPut(ctx context.Context, id ID, source io.Reader, buffer []byte) (bool, error) {
++	n, err := inspect(ctx, id, source, nil, nil, buffer, nil)
++	if err != nil {
++		return true, corrupt(id, err)
++	}
++	if n.symlinks {
++		if err = s.requireFilesystem(); err != nil {
++			return true, err
++		}
++	}
++	if n.committer {
++		if err = s.requireStaging(); err != nil {
++			return true, err
++		}
++	}
++	return true, s.reaffirmLoose(ctx, id, buffer, nil, false)
++}
++
++func (s *Store) reaffirmLoose(ctx context.Context, id ID, buffer []byte, budget *uint64, allowPacked bool) (err error) {
++	path := s.objectPath(id)
++	dirPath := filepath.Dir(path)
++	leaf := filepath.Base(path)
++	dirInfo, e := os.Lstat(dirPath)
++	if e != nil || !dirInfo.IsDir() {
++		if e == nil {
++			e = fmt.Errorf("not an ordinary objects directory: %s", dirPath)
++		}
++		return storageError("open closure directory", e)
++	}
++	dirFD, e := unix.Open(dirPath, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
++	if e != nil {
++		return storageError("open closure directory", e)
++	}
++	dir := os.NewFile(uintptr(dirFD), dirPath)
++	defer func() {
++		if dir != nil {
++			err = errors.Join(err, dir.Close())
++		}
++	}()
++	openedDir, e := dir.Stat()
++	if e != nil || !os.SameFile(dirInfo, openedDir) {
++		if e == nil {
++			e = fmt.Errorf("objects directory changed while opening")
++		}
++		return storageError("open closure directory", e)
++	}
++	sourceFD, e := unix.Openat(dirFD, leaf, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
++	if e != nil {
++		if allowPacked && errors.Is(e, unix.ENOENT) {
++			currentDir, dErr := os.Lstat(dirPath)
++			if dErr != nil || !os.SameFile(openedDir, currentDir) {
++				if dErr == nil {
++					dErr = fmt.Errorf("objects directory changed")
++				}
++				return storageError("closure directory identity", dErr)
++			}
++			return s.reaffirmPacked(ctx, id, buffer, budget)
++		}
++		return corrupt(id, e)
++	}
++	source := os.NewFile(uintptr(sourceFD), path)
++	defer func() {
++		if source != nil {
++			err = errors.Join(err, source.Close())
++		}
++	}()
++	var original unix.Stat_t
++	if e = unix.Fstat(sourceFD, &original); e != nil {
++		return corrupt(id, e)
++	}
++	if original.Mode&unix.S_IFMT != unix.S_IFREG {
++		return corrupt(id, fmt.Errorf("closure object is not an ordinary file"))
++	}
++	sourceInfo, e := source.Stat()
++	if e != nil {
++		return corrupt(id, e)
++	}
++
++	// Check stable content/identity for the descriptor and namespace. Fstatat
++	// is relative to the directory fd, not a second pathname traversal.
++	same := func(a, b unix.Stat_t) bool {
++		return a.Dev == b.Dev && a.Ino == b.Ino && a.Mode == b.Mode && a.Size == b.Size &&
++			a.Mtim == b.Mtim && a.Ctim == b.Ctim
++	}
++	check := func() error {
++		var fd, name unix.Stat_t
++		if e := unix.Fstat(sourceFD, &fd); e != nil {
++			return e
++		}
++		if e := unix.Fstatat(dirFD, leaf, &name, unix.AT_SYMLINK_NOFOLLOW); e != nil {
++			return e
++		}
++		currentSource, e := os.Lstat(path)
++		if e != nil {
++			return e
++		}
++		currentDir, e := os.Lstat(dirPath)
++		if e != nil {
++			return e
++		}
++		if !same(original, fd) || !same(original, name) || !currentSource.Mode().IsRegular() ||
++			!os.SameFile(sourceInfo, currentSource) || !currentDir.IsDir() || !os.SameFile(openedDir, currentDir) {
++			return fmt.Errorf("closure object or directory changed during verification/barrier")
++		}
++		return nil
++	}
++	if e = check(); e != nil {
++		return corrupt(id, e)
++	}
++	if _, e = inspect(ctx, id, source, nil, nil, buffer, budget); e != nil {
++		return corrupt(id, e)
++	}
++	if e = ctx.Err(); e != nil {
++		return e
++	}
++	if e = s.inject("file-sync", path); e != nil {
++		return storageError("file sync", e)
++	}
++	if e = check(); e != nil {
++		return corrupt(id, e)
++	}
++	if e = source.Sync(); e != nil {
++		return storageError("file sync", e)
++	}
++	if e = check(); e != nil {
++		return corrupt(id, e)
++	}
++	// Preserve close fault hook before the namespace barrier. Keep descriptor
++	// open through directory sync for final anchored file/identity verification.
++	if e = s.inject("close", path); e != nil {
++		return storageError("close closure source", e)
++	}
++	if e = ctx.Err(); e != nil {
++		return e
++	}
++	if e = s.inject("before-publish", path); e != nil {
++		return storageError("before closure namespace barrier", e)
++	}
++	if e = ctx.Err(); e != nil {
++		return e
++	}
++	if e = check(); e != nil {
++		return corrupt(id, e)
++	}
++	if e = s.inject("namespace-sync", path); e != nil {
++		return storageError("closure namespace sync", errors.Join(ErrPublicationUncertain, e))
++	}
++	if e = dir.Sync(); e != nil {
++		return storageError("closure namespace sync", errors.Join(ErrPublicationUncertain, e))
++	}
++	if e = check(); e != nil {
++		return corrupt(id, e)
++	}
++	if e = s.inject("after-publish", path); e != nil {
++		return storageError("closure durability acknowledgement", errors.Join(ErrPublicationUncertain, e))
++	}
++	if e = ctx.Err(); e != nil {
++		return e
++	}
++	if e = check(); e != nil {
++		return corrupt(id, e)
++	}
++	if e = source.Close(); e != nil {
++		source = nil
++		return storageError("close closure source", e)
++	}
++	source = nil
++	if e = dir.Close(); e != nil {
++		dir = nil
++		return storageError("close closure directory", errors.Join(ErrPublicationUncertain, e))
++	}
++	dir = nil
++	if e = ctx.Err(); e != nil {
++		return e
++	}
++	s.rememberDurable(id)
++	return nil
++}
+--- /dev/null
++++ b/internal/storev2/reaffirm_linux_test.go
+@@ -0,0 +1,189 @@
++//go:build linux
++
++package storev2
++
++import (
++	"bytes"
++	"context"
++	"errors"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func coldClosure(t *testing.T) (*Store, ID) {
++	t.Helper()
++	byName, _ := corpus(t)
++	warm := newStore(t)
++	putGoldens(t, warm, byName, "commit-root")
++	root := goldenID(t, byName["commit-root"])
++	cold, err := Open(warm.root)
++	if err != nil {
++		t.Fatal(err)
++	}
++	return cold, root
++}
++func TestLinuxReaffirmEveryBarrierFailsClosed(t *testing.T) {
++	for _, point := range []string{"file-sync", "close", "before-publish", "namespace-sync", "after-publish"} {
++		t.Run(point, func(t *testing.T) {
++			s, id := coldClosure(t)
++			ctx := context.Background()
++			fault := errors.New("closure barrier denied")
++			s.fault = func(stage, path string) error {
++				if stage == point && filepath.Ext(path) == ".obj" {
++					return fault
++				}
++				return nil
++			}
++			err := s.UpdateRef(ctx, "heads/main", nil, id)
++			if !errors.Is(err, fault) {
++				t.Fatal("missing actual closure fault", err)
++			}
++			if (point == "namespace-sync" || point == "after-publish") && !errors.Is(err, ErrPublicationUncertain) {
++				t.Fatal("missing unknown durability outcome", err)
++			}
++			assertAbsent(t, s.refPath("heads/main"))
++			s.fault = nil
++			if err = s.UpdateRef(ctx, "heads/main", nil, id); err != nil {
++				t.Fatal("retry should reestablish barrier", err)
++			}
++			assertRef(t, s, "heads/main", id)
++		})
++	}
++}
++func TestLinuxReaffirmRetainsVerifiedInode(t *testing.T) {
++	s, id := coldClosure(t)
++	before, err := os.Lstat(s.objectPath(id))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = s.UpdateRef(context.Background(), "heads/main", nil, id); err != nil {
++		t.Fatal(err)
++	}
++	after, err := os.Lstat(s.objectPath(id))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !os.SameFile(before, after) {
++		t.Fatal("cold verification replaced immutable object inode")
++	}
++	assertRef(t, s, "heads/main", id)
++}
++func TestLinuxReaffirmDetectsSubstitutedLeaf(t *testing.T) {
++	for _, point := range []string{"file-sync", "before-publish", "namespace-sync", "after-publish"} {
++		t.Run(point, func(t *testing.T) {
++			s, id := coldClosure(t)
++			path := s.objectPath(id)
++			saved := filepath.Join(filepath.Dir(path), tempPrefix+"saved-object")
++			changed := false
++			s.fault = func(stage, actual string) error {
++				if stage != point || actual != path || changed {
++					return nil
++				}
++				changed = true
++				data, e := os.ReadFile(path)
++				if e != nil {
++					return e
++				}
++				if e = os.Rename(path, saved); e != nil {
++					return e
++				}
++				return os.WriteFile(path, data, 0600) // same valid bytes, different inode
++			}
++			if err := s.UpdateRef(context.Background(), "heads/main", nil, id); err == nil {
++				t.Fatal("acknowledged substituted inode")
++			}
++			if !changed {
++				t.Fatal("substitution hook was not reached")
++			}
++			assertAbsent(t, s.refPath("heads/main"))
++			if err := os.Remove(path); err != nil {
++				t.Fatal(err)
++			}
++			if err := os.Rename(saved, path); err != nil {
++				t.Fatal(err)
++			}
++			s.fault = nil
++			if err := s.UpdateRef(context.Background(), "heads/main", nil, id); err != nil {
++				t.Fatal("retry after restoring original", err)
++			}
++		})
++	}
++}
++func TestLinuxReaffirmDetectsChangedBytes(t *testing.T) {
++	s, id := coldClosure(t)
++	path := s.objectPath(id)
++	changed := false
++	s.fault = func(stage, actual string) error {
++		if stage != "before-publish" || actual != path || changed {
++			return nil
++		}
++		changed = true
++		f, e := os.OpenFile(path, os.O_WRONLY, 0600)
++		if e != nil {
++			return e
++		}
++		_, e = f.WriteAt([]byte{'X'}, 0)
++		return errors.Join(e, f.Close())
++	}
++	if err := s.UpdateRef(context.Background(), "heads/main", nil, id); err == nil {
++		t.Fatal("acknowledged changed bytes")
++	}
++	if !changed {
++		t.Fatal("mutation hook was not reached")
++	}
++	assertAbsent(t, s.refPath("heads/main"))
++	s.fault = nil
++	if err := s.UpdateRef(context.Background(), "heads/main", nil, id); err == nil {
++		t.Fatal("corrupt object was hidden on retry")
++	}
++}
++
++func TestLinuxIdenticalPutStillValidatesSourceAndBarriers(t *testing.T) {
++	s, id := coldClosure(t)
++	ctx := context.Background()
++	path := s.objectPath(id)
++	original, err := os.ReadFile(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	before, err := os.Lstat(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	for _, bad := range [][]byte{original[:len(original)-1], append(bytes.Clone(original), 0), append([]byte{'X'}, original[1:]...)} {
++		if err = s.Put(ctx, id, bytes.NewReader(bad)); err == nil {
++			t.Fatal("invalid incoming envelope accepted")
++		}
++	}
++	for _, point := range []string{"file-sync", "close", "before-publish", "namespace-sync", "after-publish"} {
++		fault := errors.New("duplicate durability failure")
++		s.fault = func(stage, actual string) error {
++			if stage == point && actual == path {
++				return fault
++			}
++			return nil
++		}
++		if err = s.Put(ctx, id, bytes.NewReader(original)); !errors.Is(err, fault) {
++			t.Fatal("duplicate skipped fresh barrier", point, err)
++		}
++		if (point == "namespace-sync" || point == "after-publish") && !errors.Is(err, ErrPublicationUncertain) {
++			t.Fatal("uncertain barrier not reported", point, err)
++		}
++		s.fault = nil
++		if err = s.Put(ctx, id, bytes.NewReader(original)); err != nil {
++			t.Fatal("duplicate retry failed", point, err)
++		}
++	}
++	after, err := os.Lstat(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	actual, err := os.ReadFile(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !os.SameFile(before, after) || !bytes.Equal(original, actual) {
++		t.Fatal("immutable object unexpectedly replaced")
++	}
++}
+--- /dev/null
++++ b/internal/storev2/reaffirm_other.go
+@@ -0,0 +1,17 @@
++//go:build !linux
++
++package storev2
++
++import (
++	"context"
++	"io"
++)
++
++// Only Linux has the separately qualified anchored descriptor barrier.
++func (s *Store) reaffirm(ctx context.Context, id ID, buffer []byte, budget *uint64) error {
++	return s.reaffirmByReplacement(ctx, id, buffer, budget)
++}
++
++func (s *Store) reaffirmExistingPut(ctx context.Context, id ID, source io.Reader, buffer []byte) (bool, error) {
++	return false, nil // preserve original source consumption and publication on other hosts
++}
