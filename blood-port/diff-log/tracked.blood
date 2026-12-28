@@ -1,0 +1,121 @@
+namespace pebble.difflog
+
+pub struct Live{pub path:str,pub mode:u8,pub size:u64,pub sum:[u8;32],pub stamp:std.sys.Stat}
+priv struct Name{pub name:str,pub mode:u16}
+priv const MAX_FILES:u64=10000
+priv const MAX_DEPTH:u64=128
+priv fn names(dir:std.os.DirFd)->Vec<Name> needs {std.os.Libc} fails {pv2.CodecError}{
+    let scan=dir.open_dir_at_nofollow(".") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-worktree-path"}}
+    defer std.os.DirFd.close_quiet(move scan)
+    let cursor=std.os.DirCursor.new()
+    let buffer=std.bytes.Bytes.new()
+    let out:Vec<Name>=[]
+    loop{
+        let next=cursor.next(scan,mut buffer,32768) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"io"}}
+        let .Some(entry)=next else{break}
+        pv2.require(out.len()<100000&&entry.name_off<=buffer.len()&&entry.name_len<=buffer.len()-entry.name_off,"directory-limit")?
+        let raw=buffer.view_of()[entry.name_off..entry.name_off+entry.name_len]
+        if std.bytes.cmp(raw,".")==.Equal||std.bytes.cmp(raw,"..")==.Equal{continue}
+        let name=std.text.from_utf8_slice(raw) catch {std.Malformed{..}=>fail pv2.CodecError{rule:"non-utf8-worktree-path"}}
+        let st=dir.fstatat_bytes(raw,256) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"worktree-changed"}}
+        out.push(Name{name:move name,mode:std.sys.stat_mode(st)})
+    }
+    out.sort_by{a,b=>std.bytes.cmp(a.name,b.name)}
+    out
+}
+priv fn check_alias(entries:Vec<Name>,leaf:str)->bool fails {pv2.CodecError}{
+    let found=false
+    for item in entries{
+        if item.name==leaf{found=true;continue}
+        pv2.require(!std.text.eq_fold(item.name,leaf),"path-alias")?
+    }
+    found
+}
+priv fn hash_leaf(dir:std.os.DirFd,leaf:str,path:str,before:std.sys.Stat)->Live needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let mode:u8=0
+    if (before.mode&61440)==40960{
+        let data:[u8;65536]=[0;65536]
+        let n=std.os.readlinkat(dir,leaf,mut data) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"link-read"}}
+        pv2.require(n>0&&n<65536&&std.bytes.find_byte(data[..n],0,n,0)==n&&std.bytes.find_byte(data[..n],0,n,92)==n,"link-target")?
+        if n>=2&&data[1]==58{pv2.require(!((data[0]>=65&&data[0]<=90)||(data[0]>=97&&data[0]<=122)),"link-target")?}
+        pv2.require(unchanged(before,stat_leaf(dir,leaf)?),"worktree-changed")?
+        return Live{path:path.clone(),mode:2,size:n,sum:std.crypto.sha256(data[..n]),stamp:before}
+    }
+    pv2.require((before.mode&61440)==32768,"unsupported-worktree-leaf")?
+    if (before.mode&73)!=0{mode=1}
+    let fd=dir.open_at_bytes(leaf,READ_SAFE,0) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"worktree-read"}}
+    defer std.os.close_quiet(move fd)
+    let opened=std.sys.stat_meta(fd.fstat() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"worktree-stat"}})
+    pv2.require(unchanged(before,opened),"worktree-changed")?
+    let h=std.crypto.Sha256.new()
+    let buf=std.bytes.Bytes.with_capacity(32768)
+    let size:u64=0
+    loop{
+        let n=std.sys.Fs.read_some_max(fd,mut buf,32768) catch {std.sys.IoError{..}=>fail pv2.CodecError{rule:"worktree-read"}}
+        if n==0{break}
+        pv2.require(size<=pv2.MAX_LENGTH-n,"worktree-size")?
+        size+=n;h.update(buf.view_of());buf.clear()
+    }
+    pv2.require(size==before.len&&unchanged(opened,stat_leaf(dir,leaf)?),"worktree-changed")?
+    Live{path:path.clone(),mode,size,sum:h.finish(),stamp:before}
+}
+priv fn tracked_live(root:std.os.DirFd,path:str)->Option<Live> needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    pv2.require(portable_path(path),"worktree-path")?
+    let current=root.open_dir_at_nofollow(".") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-worktree-path"}}
+    let parts=path.split("/")
+    for j in 0..parts.len(){
+        let leaf=parts[j]
+        let children=names(current) catch {pv2.CodecError{rule}=>{std.os.DirFd.close_quiet(move current);fail pv2.CodecError{rule:move rule}}}
+        let exact=check_alias(children,leaf) catch {pv2.CodecError{rule}=>{std.os.DirFd.close_quiet(move current);fail pv2.CodecError{rule:move rule}}}
+        let raw=current.fstatat(leaf,256) catch {std.os.Errno{code}=>{
+            std.os.DirFd.close_quiet(move current)
+            if code==2&&!exact{return .None}
+            fail pv2.CodecError{rule:"worktree-changed"}
+        }}
+        if !exact{std.os.DirFd.close_quiet(move current);fail pv2.CodecError{rule:"path-alias"}}
+        let st=std.sys.stat_meta(raw)
+        let dir=(st.mode&61440)==16384
+        if j+1==parts.len(){
+            if dir{std.os.DirFd.close_quiet(move current);return .None}
+            let live=try hash_leaf(current,leaf,path,st)
+            std.os.DirFd.close_quiet(move current)
+            return .Some(live?)
+        }
+        if !dir{std.os.DirFd.close_quiet(move current);return .None}
+        let next=current.open_dir_at_nofollow(leaf) catch {std.os.Errno{..}=>{std.os.DirFd.close_quiet(move current);fail pv2.CodecError{rule:"unsafe-worktree-path"}}}
+        std.os.DirFd.close_quiet(move current)
+        current=move next
+    }
+    std.os.DirFd.close_quiet(move current)
+    .None
+}
+priv const MAX_SHOW:u64=67108864
+// A fresh read proves the previously scanned tracked leaf still owns these
+// bytes/stat. Never materialize a directory or follow a link target.
+priv fn read_live(root_path:str,f:Live)->std.bytes.Bytes needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    pv2.require(f.size<=MAX_SHOW,"diff-file-limit")?
+    let root=open_root(root_path)?
+    defer std.os.DirFd.close_quiet(move root)
+    let dir=leaf_parent(root,f.path)?
+    defer std.os.DirFd.close_quiet(move dir)
+    let parts=f.path.split("/")
+    let leaf=parts[parts.len()-1]
+    exact_name(dir,leaf)?
+    let before=stat_leaf(dir,leaf)?
+    pv2.require(unchanged(f.stamp,before),"worktree-changed")?
+    let data=std.bytes.Bytes.new()
+    if f.mode>=2{
+        let buf:[u8;65536]=[0;65536]
+        let n=std.os.readlinkat(dir,leaf,mut buf) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"link-read"}}
+        pv2.require(n>0&&n<65536,"link-target")?
+        data.push_bytes(buf[..n])
+    }else{
+        let fd=dir.open_at_bytes(leaf,READ_SAFE,0) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"worktree-read"}}
+        defer std.os.close_quiet(move fd)
+        let opened=std.sys.stat_meta(fd.fstat() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"worktree-stat"}})
+        pv2.require(unchanged(before,opened)&&(opened.mode&61440)==32768,"worktree-changed")?
+        data=std.sys.Fs.read_regular_bounded_fd(fd,MAX_SHOW) catch {std.sys.IoError{..}=>fail pv2.CodecError{rule:"worktree-read"}}
+    }
+    pv2.require(unchanged(before,stat_leaf(dir,leaf)?)&&f.size==data.len()&&f.sum==std.crypto.sha256(data.view_of()),"worktree-changed")?
+    data
+}

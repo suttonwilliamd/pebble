@@ -1,0 +1,60 @@
+namespace pebble.difflog
+
+priv fn read_optional(dir:std.os.DirFd,name:str,max:u64)->Option<std.bytes.Bytes> needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+    let fd=dir.open_at_bytes(name,READ_SAFE,0) catch {std.os.Errno{code}=>{if code==2{return .None};fail pv2.CodecError{rule:"metadata-open"}}}
+    defer std.os.close_quiet(move fd)
+    let st=fd.fstat() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"metadata-stat"}}
+    pv2.require((std.sys.stat_mode(st)&61440)==32768 && std.sys.stat_size(st)>=0 && std.sys.stat_size(st).to_u64()<=max,"metadata-length-or-type")?
+    let data=std.sys.Fs.read_regular_bounded_fd(fd,max) catch {std.sys.IoError{..}=>fail pv2.CodecError{rule:"metadata-read"}}
+    let after=dir.fstatat(name,256) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"metadata-changed"}}
+    pv2.require(unchanged(std.sys.stat_meta(st),std.sys.stat_meta(after)),"metadata-changed")?
+    .Some(move data)
+}
+pub struct RawIndex {pub caps:pv2.StoreCaps,pub fingerprint:str,pub state:Option<pebble.staging.IndexState>}
+pub fn read_index(root:str)->RawIndex needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+    let repo=open_root(root)?
+    defer std.os.DirFd.close_quiet(move repo)
+    let meta=repo.open_dir_at_nofollow(".pebble") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-repository-path"}}
+    defer std.os.DirFd.close_quiet(move meta)
+    let .Some(marker)=read_optional(meta,"format",128)? else {fail pv2.CodecError{rule:"version"}}
+    let caps=pv2.marker_caps(marker.view_of())?
+    let data=read_optional(meta,"index",8192)?
+    let .Some(bytes)=data else {
+        pv2.require(!caps.staging,"missing-index")?
+        return RawIndex{caps,fingerprint:"missing",state:.None}
+    }
+    let state=pebble.staging.decode_index(bytes.view_of())?
+    pv2.require(caps.staging || state is .None,"unexpected-index")?
+    if state is .Some(s) {
+        let _=pv2.verify_loose_graph(root,s.tree)?
+        if s.base!=pebble.staging.zero(){let _=pv2.verify_loose_graph(root,s.base)?}
+        if s.next!=pebble.staging.zero(){
+            let c=pv2.read_loose(root,s.next)?.record
+            let parents_ok=if s.base==pebble.staging.zero(){c.edges.len()==1}else{c.edges.len()==2 && c.edges[1].id==s.base}
+            pv2.require(c.edges[0].id==s.tree && parents_ok,"prepared-commit")?
+            let _=pv2.verify_loose_graph(root,s.next)?
+        }
+    }
+    RawIndex{caps,fingerprint:std.enc.hex_32(std.crypto.sha256(bytes.view_of())),state:move state}
+}
+priv struct IndexSnapshot{head:str,current:pv2.ID,tree:pv2.ID,entries:Vec<pv2.Edge>,metadata:RawIndex}
+priv fn inspect_index(root:str)->IndexSnapshot needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let head=pv2.read_head(root)?
+    let current=if head.target is .Some(id){id}else{pebble.staging.zero()}
+    let metadata=read_index(root)?
+    let tree=pebble.staging.zero()
+    if metadata.state is .Some(s){
+        pv2.require(s.head==head.name&&(s.base==current||(s.next!=pebble.staging.zero()&&s.next==current)),"stale-index")?
+        tree=s.tree
+    }else if current!=pebble.staging.zero(){
+        let c=pv2.read_loose(root,current)?.record
+        pv2.require(c.kind==5&&c.edges.len()>0,"commit-type")?
+        tree=c.edges[0].id
+    }
+    let entries:Vec<pv2.Edge>=if tree==pebble.staging.zero(){[]}else{tree_entries(root,tree)?}
+    IndexSnapshot{head:move head.name,current,tree,entries:move entries,metadata:move metadata}
+}
+priv fn state_unchanged(root:str,before:IndexSnapshot) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let after=inspect_index(root)?
+    pv2.require(before.head==after.head&&before.current==after.current&&before.tree==after.tree&&before.metadata.fingerprint==after.metadata.fingerprint&&before.metadata.caps.staging==after.metadata.caps.staging&&before.metadata.caps.filesystem==after.metadata.caps.filesystem,"metadata-changed")?
+}

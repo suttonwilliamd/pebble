@@ -1,0 +1,202 @@
+namespace pebble.difflog
+
+@derive(Copy)
+pub struct FileInfo{pub size:u64,pub sum:[u8;32]}
+priv fn file_info(root:str,id:pv2.ID)->FileInfo needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let rec=pv2.read_loose(root,id)?.record
+    pv2.require(rec.kind==3,"manifest-type")?
+    FileInfo{size:rec.total,sum:rec.checksum}
+}
+priv fn tree_at(root:str,commit:pv2.ID)->Vec<pv2.Edge> needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    if commit==pebble.staging.zero(){return []}
+    let c=pv2.read_loose(root,commit)?.record
+    pv2.require(c.kind==5&&c.edges.len()>0,"commit-type")?
+    tree_entries(root,c.edges[0].id)?
+}
+priv fn tree_entries(root:str,id:pv2.ID)->Vec<pv2.Edge> needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let t=pv2.read_loose(root,id)?.record
+    pv2.require(t.kind==4,"tree-type")?
+    // Same portable case and prefix collision rules as Go repository tree.
+    let spellings=Map.new<str,str>()
+    let leaves=Set.new<str>()
+    for e in t.edges{
+        pv2.require(portable_path(e.path),"path")?
+        let prefix=""
+        for part in e.path.split("/"){
+            if !prefix.is_empty(){prefix.push("/")}
+            prefix.push(part)
+            let key=std.text.lower(prefix)
+            if spellings.get_view(key) is .Some(previous){pv2.require(previous==prefix,"path-alias")?}
+            else{spellings.insert(key,prefix.clone())}
+        }
+        pv2.require(leaves.insert(std.text.lower(e.path)),"path-alias")?
+    }
+    for e in t.edges{
+        let prefix=""
+        let parts=e.path.split("/")
+        for j in 0..parts.len()-1{
+            if j!=0{prefix.push("/")}
+            prefix.push(parts[j])
+            pv2.require(!leaves.contains(std.text.lower(prefix)),"path-collision")?
+        }
+    }
+    move t.edges
+}
+priv fn entry_map(entries:Vec<pv2.Edge>)->Map<str,u64>{
+    let m=Map.new<str,u64>()
+    for i in 0..entries.len(){m.insert(entries[i].path.clone(),i)}
+    m
+}
+priv fn selected(name:str,paths:Vec<str>)->bool{
+    if paths.is_empty(){return true}
+    for path in paths{if path=="."||name==path||name.starts_with("$path/"){return true}}
+    false
+}
+priv fn side_paths(before:Vec<pv2.Edge>,after:Vec<pv2.Edge>,paths:Vec<str>)->Vec<str> fails {pv2.CodecError}{
+    let names=Set.new<str>()
+    for e in before{names.insert(e.path.clone())}
+    for e in after{names.insert(e.path.clone())}
+    let out:Vec<str>=[]
+    for path in paths{
+        let found=for name in names.items_view(){if path=="."||name==path||name.starts_with("$path/"){break true}}else{false}
+        pv2.require(found,"path-not-present-in-diff")?
+    }
+    for name in names.items_view(){if selected(name,paths){out.push(name.clone())}}
+    out.sort()
+    out
+}
+priv fn immutable_patch(root:str,before:Vec<pv2.Edge>,after:Vec<pv2.Edge>,paths:Vec<str>,mut out:std.bytes.Bytes) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let old=entry_map(before);let next=entry_map(after)
+    for path in side_paths(before,after,paths)?{
+        let a:Option<pv2.Edge>=if old.get_cloned(path) is .Some(i){.Some(clone_edge(before[i]))}else{.None}
+        let b:Option<pv2.Edge>=if next.get_cloned(path) is .Some(i){.Some(clone_edge(after[i]))}else{.None}
+        let am=mode(a);let bm=mode(b)
+        if a is .Some(x)&&b is .Some(y)&&am==bm{
+            if x.id==y.id{continue}
+            let ai=file_info(root,x.id)?;let bi=file_info(root,y.id)?
+            if ai.size==bi.size&&ai.sum==bi.sum{continue}
+        }
+        let ad=if a is .Some(x){pebble.inspection.materialize(root,x.id)?}else{std.bytes.Bytes.new()}
+        let bd=if b is .Some(y){pebble.inspection.materialize(root,y.id)?}else{std.bytes.Bytes.new()}
+        emit_patch(mut out,path,am,bm,ad.view_of(),bd.view_of(),a is .Some(_),b is .Some(_))?
+    }
+}
+priv fn tracked_patch(root_path:str,before:Vec<pv2.Edge>,index:Vec<pv2.Edge>,paths:Vec<str>,mut out:std.bytes.Bytes) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let root=open_root(root_path)?
+    defer std.os.DirFd.close_quiet(move root)
+    let known=Map.new<str,u8>()
+    // Index mode hint wins over the selected revision's hint in Go.
+    for e in before{known.insert(e.path.clone(),e.mode)}
+    for e in index{known.insert(e.path.clone(),e.mode)}
+    let old=entry_map(before)
+    let live=Map.new<str,Live>()
+    let tracked:Vec<str>=[]
+    for name in known.keys_view(){if selected(name,paths){tracked.push(name.clone())}}
+    tracked.sort()
+    pv2.require(tracked.len()<=MAX_FILES,"diff-tracked-limit")?
+    for path in tracked{
+        if tracked_live(root,path)? is .Some(f){
+            let hint=known.get_cloned(path)
+            if f.mode==2 && hint==.Some(3u8){f.mode=3}
+            live.insert(path.clone(),move f)
+        }
+    }
+    // Match actual old revision and existing live targets, not every
+    // hypothetical index-tracked path (Go drops a missing new-only file).
+    let names=Set.new<str>()
+    for e in before{names.insert(e.path.clone())}
+    for name in live.keys_view(){names.insert(name.clone())}
+    for path in paths{
+        let found=for name in names.items_view(){if path=="."||name==path||name.starts_with("$path/"){break true}}else{false}
+        pv2.require(found,"path-not-present-in-diff")?
+    }
+    let ordered:Vec<str>=[]
+    for name in names.items_view(){if selected(name,paths){ordered.push(name.clone())}}
+    ordered.sort()
+    for path in ordered{
+        let a:Option<pv2.Edge>=if old.get_cloned(path) is .Some(i){.Some(clone_edge(before[i]))}else{.None}
+        let am=mode(a)
+        if live.get_view(path) is .Some(f){
+            let bm=mode_code(f.mode)
+            if a is .Some(e)&&am==bm{
+                let ai=file_info(root_path,e.id)?
+                if ai.size==f.size&&ai.sum==f.sum{continue}
+            }
+            let ad=if a is .Some(e){pebble.inspection.materialize(root_path,e.id)?}else{std.bytes.Bytes.new()}
+            let bd=read_live(root_path,f)?
+            emit_patch(mut out,path,am,bm,ad.view_of(),bd.view_of(),a is .Some(_),true)?
+        }else{
+            let .Some(e)=a else{fail pv2.CodecError{rule:"diff-empty-entry"}}
+            let ad=pebble.inspection.materialize(root_path,e.id)?
+            emit_patch(mut out,path,am,"absent",ad.view_of(),"",true,false)?
+        }
+    }
+    // No writer guard creation. Final selected-leaf witness catches changes
+    // in both modified and unchanged tracked inputs before delivering bytes.
+    for path in tracked{
+        let actual=tracked_live(root,path)?
+        if live.get_view(path) is .Some(f){
+            let .Some(now)=actual else{fail pv2.CodecError{rule:"worktree-changed"}}
+            pv2.require(unchanged(f.stamp,now.stamp)&&f.size==now.size&&f.sum==now.sum&&(f.mode==now.mode||(f.mode==3&&now.mode==2)),"worktree-changed")?
+        }else{pv2.require(actual is .None,"worktree-changed")?}
+    }
+    let named=open_root(root_path)?
+    defer std.os.DirFd.close_quiet(move named)
+    let a=root.borrow().fstat() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"repository-changed"}}
+    let b=named.borrow().fstat() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"repository-changed"}}
+    pv2.require(std.sys.stat_dev(a)==std.sys.stat_dev(b)&&std.sys.stat_ino(a)==std.sys.stat_ino(b),"repository-changed")?
+}
+pub fn diff(root:str,revisions:Vec<str>,staged:bool,paths:Vec<str>)->std.bytes.Bytes needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    pv2.require(revisions.len()<=2&&(!staged||revisions.len()<=1)&&paths.len()<=10000,"usage")?
+    for p in paths{pv2.require(p=="."||portable_path(p),"path")?}
+    let out=std.bytes.Bytes.new()
+    if revisions.len()==2{
+        // Explicit pair comparison never opens the working index.
+        let a=tree_at(root,pv2.resolve_revision(root,revisions[0])?)?
+        let b=tree_at(root,pv2.resolve_revision(root,revisions[1])?)?
+        immutable_patch(root,a,b,paths,mut out)?
+        return out
+    }
+    let state=inspect_index(root)?
+    let before:Vec<pv2.Edge>=if revisions.len()==1{tree_at(root,pv2.resolve_revision(root,revisions[0])?)?}else if staged{tree_at(root,state.current)?}else{
+        let v:Vec<pv2.Edge>=[]
+        for e in state.entries{v.push(clone_edge(e))}
+        v
+    }
+    if staged{immutable_patch(root,before,state.entries,paths,mut out)?}
+    else{tracked_patch(root,before,state.entries,paths,mut out)?}
+    state_unchanged(root,state)?
+    out
+}
+pub fn log(root:str,revision:Option<str>)->std.bytes.Bytes needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let entries=pv2.revision_history(root,revision)?
+    let out=std.bytes.Bytes.new()
+    if entries.is_empty(){out.push_str("No commits yet\n");return out}
+    for c in entries{print_commit(mut out,c.id,c.identity)?}
+    out
+}
+priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {pv2.CodecError,std.sys.IoError}{
+    if args.len()<2{std.sys.Stdio.eprintln("usage: pebble-diff-log diff <repo> [--staged] [rev [rev]] [-- path...] | log <repo> [rev]");return 2}
+    let root=args[1]
+    if args[0]=="log"{
+        pv2.require(args.len()<=3,"usage")?
+        let rev:Option<str>=if args.len()==3{.Some(args[2].clone())}else{.None}
+        let data=log(root,rev)?
+        std.sys.Stdio.write_out(data.view_of())?
+        return 0
+    }
+    if args[0]!="diff"{return 2}
+    let i:u64=2
+    let staged=false
+    if i<args.len()&&args[i]=="--staged"{staged=true;i+=1}
+    let revisions:Vec<str>=[]
+    let paths:Vec<str>=[]
+    while i<args.len()&&args[i]!="--"{revisions.push(args[i].clone());i+=1}
+    if i<args.len(){i+=1;pv2.require(i<args.len(),"usage")?;while i<args.len(){paths.push(args[i].clone());i+=1}}
+    let data=diff(root,revisions,staged,paths)?
+    std.sys.Stdio.write_out(data.view_of())?
+    0
+}
+pub fn main()->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.sys.Env} fails {std.sys.IoError}{
+    run(std.os.args()) catch {pv2.CodecError{rule}=>{std.sys.Stdio.eprintln(rule);1},_=>?}
+}

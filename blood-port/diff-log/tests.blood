@@ -1,0 +1,48 @@
+namespace pebble.difflog
+
+test "literal file and subtree selectors"{
+    assert selected("a/b",["a"])
+    assert selected("a",["a"])
+    assert !selected("alphabet",["a"])
+    assert selected("a/b",["."])
+    assert selected("a/b",[])
+}
+test "Go text patch no-newline and literal CRLF"{
+    let out=std.bytes.Bytes.new()
+    emit_patch(mut out,"f","regular","executable","a\r\nb","c\n",true,true)?
+    assert std.bytes.cmp(out.view_of(),"diff --pebble \"f\"\nold mode regular\nnew mode executable\n--- \"a/f\"\n+++ \"b/f\"\n@@ -1,2 +1,1 @@\n-a\r\n-b\n\\ No newline at end of file\n+c\n")==.Equal
+}
+test "Go human log date negative seconds and fractions"{
+    let i=pv2.empty_identity()
+    i.seconds_bits=18446744073709551615
+    i.nanos=123456789
+    i.offset="-0000"
+    assert commit_date(i)?=="Wed Dec 31 23:59:59.123456789 1969 -0000"
+    i.seconds_bits=1700000001
+    i.nanos=42
+    i.offset="+0530"
+    assert commit_date(i)?=="Wed Nov 15 03:43:21.000000042 2023 +0530"
+}
+priv fn binary_reference(a:[u8],b:[u8])->std.bytes.Bytes fails {pv2.CodecError}{
+    let out=std.bytes.Bytes.new()
+    binary_side(mut out,"old",a,true)?
+    binary_side(mut out,"new",b,true)?
+    let n=std.num.min(a.len(),b.len())
+    let p:u64=0
+    while p<n{
+        if a[p]==b[p]{p+=1;continue}
+        let start=p
+        while p<n&&a[p]!=b[p]{p+=1}
+        append(mut out,"region old offset=$start length=${p-start} new offset=$start length=${p-start}\n")?
+    }
+    if a.len()!=b.len(){append(mut out,"region old offset=$n length=${a.len()-n} new offset=$n length=${b.len()-n}\n")?}
+    out
+}
+test "maximal unequal binary runs match simple reference" (seed:u64,mut tape:std.Tape){
+    let a=std.bytes.Bytes.new();let b=std.bytes.Bytes.new()
+    for i in 0..tape.pick(100){a.push_byte(tape.pick(4).to_u8())}
+    for i in 0..tape.pick(100){b.push_byte(tape.pick(4).to_u8())}
+    let out=std.bytes.Bytes.new()
+    binary_patch(mut out,a.view_of(),b.view_of(),true,true)?
+    assert std.bytes.cmp(out.view_of(),binary_reference(a.view_of(),b.view_of())?.view_of())==.Equal
+}

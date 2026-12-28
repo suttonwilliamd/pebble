@@ -1,0 +1,67 @@
+namespace pebble.difflog
+
+priv const READ_SAFE:i32=657408
+priv fn open_root(path:str) -> std.os.DirFd from {} needs {std.os.Libc} fails {pv2.CodecError} {
+    pv2.require(std.os.target() is .Linux,"unsupported-platform")?
+    pv2.require(!path.is_empty() && std.bytes.find_byte(path,0,path.len(),0)==path.len(),"unsafe-worktree-path")?
+    let start=if path.starts_with("/") {"/"} else {"."}
+    let current=std.os.DirFd.open_dir_nofollow(start) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-worktree-path"}}
+    for part in path.split("/") {
+        if part.is_empty() || part=="." {continue}
+        let next=current.open_dir_at_nofollow(part) catch {std.os.Errno{..}=>{std.os.DirFd.close_quiet(move current); fail pv2.CodecError{rule:"unsafe-worktree-path"}}}
+        std.os.DirFd.close_quiet(move current)
+        current=move next
+    }
+    current
+}
+priv fn stat_leaf(dir:std.os.DirFd,leaf:str) -> std.sys.Stat needs {std.os.Libc} fails {pv2.CodecError} {
+    let st=dir.fstatat(leaf,256) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"missing-or-unsafe-leaf"}}
+    std.sys.stat_meta(st)
+}
+priv fn unchanged(a:std.sys.Stat,b:std.sys.Stat)->bool {
+    a.dev==b.dev && a.inode==b.inode && a.len==b.len && a.mode==b.mode && a.modified==b.modified && a.changed==b.changed
+}
+// Same portable filename restrictions as the Go worktree layer, beyond the
+// logical codec's broader archival path grammar.
+priv fn portable_path(path:str)->bool {
+    if !pv2.valid_path(path) {return false}
+    for part in path.split("/") {
+        if part.ends_with(".") || part.ends_with(" ") || part.contains("<") || part.contains(">") || part.contains("\"") || part.contains("|") || part.contains("?") || part.contains("*") {return false}
+        let base=std.text.upper(part.split(".")[0]).trim_end()
+        for reserved in ["CON","PRN","AUX","NUL","CLOCK$","CONIN$","CONOUT$"] {if base==reserved {return false}}
+        for prefix in ["COM","LPT"] {
+            if base.starts_with(prefix) {for d in ["1","2","3","4","5","6","7","8","9","¹","²","³"] {if base[3..]==d {return false}}}
+        }
+    }
+    true
+}
+priv fn exact_name(parent:std.os.DirFd,leaf:str) needs {std.os.Libc} fails {pv2.CodecError} {
+    let scan=parent.open_dir_at_nofollow(".") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-worktree-path"}}
+    defer std.os.DirFd.close_quiet(move scan)
+    let cursor=std.os.DirCursor.new()
+    let buffer=std.bytes.Bytes.new()
+    let found=false
+    let count:u64=0
+    loop {
+        let next=cursor.next(scan,mut buffer,32768) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"io"}}
+        let .Some(entry)=next else {break}
+        count+=1
+        pv2.require(count<=100000 && entry.name_off<=buffer.len() && entry.name_len<=buffer.len()-entry.name_off,"directory-limit")?
+        let name=buffer.view_of()[entry.name_off..entry.name_off+entry.name_len]
+        if std.bytes.cmp(name,leaf)==.Equal {found=true;continue}
+        let spelling=std.text.from_utf8_slice(name) catch {std.Malformed{..}=>continue}
+        pv2.require(!std.text.eq_fold(spelling,leaf),"path-alias")?
+    }
+    pv2.require(found,"missing-or-unsafe-leaf")?
+}
+priv fn leaf_parent(root:std.os.DirFd,path:str)->std.os.DirFd from {} needs {std.os.Libc} fails {pv2.CodecError} {
+    let current=root.open_dir_at_nofollow(".") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-worktree-path"}}
+    let parts=path.split("/")
+    for i in 0..parts.len()-1 {
+        exact_name(current,parts[i]) catch {pv2.CodecError{rule}=>{std.os.DirFd.close_quiet(move current);fail pv2.CodecError{rule:move rule}}}
+        let next=current.open_dir_at_nofollow(parts[i]) catch {std.os.Errno{..}=>{std.os.DirFd.close_quiet(move current); fail pv2.CodecError{rule:"unsafe-worktree-path"}}}
+        std.os.DirFd.close_quiet(move current)
+        current=move next
+    }
+    current
+}

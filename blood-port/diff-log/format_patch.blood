@@ -1,0 +1,127 @@
+namespace pebble.difflog
+
+priv const MAX_PATCH:u64=134217728
+priv fn append(mut out:std.bytes.Bytes,data:[u8]) fails {pv2.CodecError}{
+    pv2.require(data.len()<=MAX_PATCH-out.len(),"show-patch-limit")?
+    out.push_bytes(data)
+}
+priv fn mode(e:Option<pv2.Edge>)->str{
+    let .Some(x)=e else{return "absent"}
+    if x.mode==0{"regular"}else if x.mode==1{"executable"}else if x.mode==2{"symlink"}else{"directory-link"}
+}
+priv fn signed_seconds(bits:u64)->i64{
+    if bits<=9223372036854775807{bits.to_i64()}else{-1-(18446744073709551615u64-bits).to_i64()}
+}
+priv fn pad(n:u64,width:u64)->str {
+    let s="$n"
+    let result=""
+    for j in s.len()..width{result.push("0")}
+    result.push(s);result
+}
+priv fn commit_date(i:pv2.Identity)->str fails {pv2.CodecError}{
+    let sec=signed_seconds(i.seconds_bits)
+    let off=i.offset
+    pv2.require(off.len()==5,"timestamp")?
+    let hours=(off.byte(1)-48).to_i64()*10+(off.byte(2)-48).to_i64()
+    let minutes=(off.byte(3)-48).to_i64()*10+(off.byte(4)-48).to_i64()
+    let offset=(hours*3600+minutes*60)*(if off.byte(0)==45{-1i64}else{1i64})
+    pv2.require(sec>=-67768040609740800i64 && sec<=67768036191676799i64,"timestamp-range")?
+    let local=sec+offset
+    let days=local/86400
+    let rem=local%86400
+    if rem<0{days-=1;rem+=86400}
+    pv2.require(days>=std.time.CIVIL_MIN_DAY&&days<=std.time.CIVIL_MAX_DAY,"timestamp-range")?
+    let d=std.time.civil_from_days(days)
+    let date=std.time.format_date(d)
+    let day=date[date.len()-2..]
+    let day=if day.starts_with("0"){day[1..]}else{day}
+    let stamp="${std.time.weekday_short(std.time.weekday(d))} ${std.time.month_short(d.month)} $day ${pad((rem/3600).to_u64(),2)}:${pad(((rem%3600)/60).to_u64(),2)}:${pad((rem%60).to_u64(),2)}"
+    if i.nanos!=0{
+        let frac=pad(i.nanos.to_u64(),9)
+        let end=frac.len()
+        while end>0&&frac.byte(end-1)==48{end-=1}
+        stamp.push(".");stamp.push(frac[..end])
+    }
+    stamp.push(" ${d.year} $off")
+    stamp
+}
+priv fn clone_edge(e:pv2.Edge)->pv2.Edge{pv2.Edge{id:e.id,length:e.length,mode:e.mode,path:e.path.clone()}}
+priv fn line_count(b:[u8])->u64{
+    let n:u64=0
+    for c in b{if c==10{n+=1}}
+    if !b.is_empty()&&b[b.len()-1]!=10{n+=1}
+    n
+}
+priv fn is_text(b:[u8])->bool{
+    if std.bytes.find_byte(b,0,b.len(),0)<b.len(){return false}
+    std.bytes.is_valid_utf8(b)
+}
+priv fn quote_path(s:str)->str{
+    // Worktree grammar excludes quotes, backslash and ASCII controls.
+    // Preserve ordinary printable Unicode; escape common nonprinting format
+    // code points rather than render terminal side effects.
+    let out="\""
+    for c in s.chars(){
+        if c==34{out.push("\\\"")}
+        else if c==92{out.push("\\\\")}
+        else if std.text.is_term_hazard(c)||c==160||c==8232||c==8233{
+            out.push(if c<=65535{"\\u"}else{"\\U"})
+            out.push_hex_u64(c.to_u64(),if c<=65535{4u64}else{8u64})
+        }else{out.push_scalar(c)}
+    }
+    out.push("\"")
+    out
+}
+priv fn text_side(mut out:std.bytes.Bytes,data:[u8],prefix:u8) fails {pv2.CodecError}{
+    let pos:u64=0
+    while pos<data.len(){
+        let end=std.bytes.find_byte(data,pos,data.len(),10)
+        let stop=if end<data.len(){end+1}else{end}
+        pv2.require(out.len()<MAX_PATCH,"show-patch-limit")?
+        out.push_byte(prefix)
+        append(mut out,data[pos..stop])?
+        if stop==data.len()&&end==data.len(){append(mut out,"\n\\ No newline at end of file\n")?}
+        pos=stop
+    }
+}
+priv fn binary_side(mut out:std.bytes.Bytes,label:str,data:[u8],present:bool) fails {pv2.CodecError}{
+    if present{append(mut out,"$label binary size=${data.len()} sha256=${std.enc.hex_32(std.crypto.sha256(data))}\n")?}
+    else{append(mut out,"$label binary absent\n")?}
+}
+priv fn binary_patch(mut out:std.bytes.Bytes,a:[u8],b:[u8],aok:bool,bok:bool) fails {pv2.CodecError}{
+    binary_side(mut out,"old",a,aok)?
+    binary_side(mut out,"new",b,bok)?
+    let common=std.num.min(a.len(),b.len())
+    let active=false
+    let start:u64=0
+    for j in 0..common{
+        if a[j]!=b[j]{
+            if !active{active=true;start=j}
+        }else if active{
+            append(mut out,"region old offset=$start length=${j-start} new offset=$start length=${j-start}\n")?
+            active=false
+        }
+    }
+    if active{append(mut out,"region old offset=$start length=${common-start} new offset=$start length=${common-start}\n")?}
+    if a.len()!=b.len(){append(mut out,"region old offset=$common length=${a.len()-common} new offset=$common length=${b.len()-common}\n")?}
+}
+priv fn mode_code(m:u8)->str {
+    if m==0{"regular"}else if m==1{"executable"}else if m==2{"symlink"}else{"directory-link"}
+}
+priv fn emit_patch(mut out:std.bytes.Bytes,path:str,am:str,bm:str,ad:[u8],bd:[u8],aok:bool,bok:bool) fails {pv2.CodecError}{
+    append(mut out,"diff --pebble ${quote_path(path)}\nold mode $am\nnew mode $bm\n")?
+    if (aok&&!is_text(ad))||(bok&&!is_text(bd)){
+        binary_patch(mut out,ad,bd,aok,bok)?;return
+    }
+    let al=if aok{"a/$path"}else{"/dev/null"}
+    let bl=if bok{"b/$path"}else{"/dev/null"}
+    let ac=line_count(ad);let bc=line_count(bd)
+    let ast=if ac==0{0u64}else{1u64}
+    let bst=if bc==0{0u64}else{1u64}
+    append(mut out,"--- ${quote_path(al)}\n+++ ${quote_path(bl)}\n@@ -$ast,$ac +$bst,$bc @@\n")?
+    text_side(mut out,ad,45)?;text_side(mut out,bd,43)?
+}
+priv fn print_commit(mut out:std.bytes.Bytes,id:pv2.ID,identity:pv2.Identity) fails {pv2.CodecError}{
+    append(mut out,"commit ${pv2.id_text(id)?}\nAuthor: ${identity.author} <${identity.email}>\nDate:   ${commit_date(identity)?}\n\n    ${identity.message}\n\n")?
+    if !identity.committer.is_empty(){append(mut out,"Committer: ${identity.committer} <${identity.committer_email}>\n\n")?}
+}

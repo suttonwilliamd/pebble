@@ -1,0 +1,282 @@
+namespace pebble.singlerestore
+
+extern service Native {
+    fn rename_noreplace(from_fd:i32, from:std.ffi.CStr, to_fd:i32, to:std.ffi.CStr, flags:u32) -> i32 fails {std.os.Errno} = "renameat2"
+    fn raw_symlink(target:std.ffi.CStr,fd:i32,name:std.ffi.CStr)->i32 fails {std.os.Errno} = "symlinkat"
+}
+
+// Linux x86-64 (native, not WASM/Windows). The same O_ constants also hold
+// for aarch64 Linux but this prototype's integration tests run on x86-64.
+priv const READ_SAFE:i32 = 657408 // O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC
+priv const CREATE_NEW:i32 = 655553 // O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC
+priv const OPEN_GUARD:i32 = 657474 // O_RDWR|O_CREAT|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC
+priv const NOFOLLOW:i32 = 256 // AT_SYMLINK_NOFOLLOW
+priv const NOREPLACE:u32 = 1
+priv const MODE_FILE:u16 = 32768
+priv const MODE_MASK:u16 = 61440
+priv const TEMP_PREFIX:str = ".pebble-tmp-"
+
+pub struct PublishError {
+    pub stage:str,
+    pub reason:str,
+    pub uncertain:bool,
+    pub native_code:i32,
+}
+
+@derive(Copy)
+pub struct Outcome {
+    pub file_syncs:u64,
+    pub directory_syncs:u64,
+    pub reaffirmed:bool,
+}
+
+pub struct Fault {
+    pub fail_at:str,
+    pub pause_at:str,
+}
+
+pub fn no_fault() -> Fault { Fault{fail_at:"",pause_at:""} }
+
+priv fn error(stage:str,reason:str,uncertain:bool,code:i32) -> PublishError {
+    PublishError{stage:stage.clone(),reason:reason.clone(),uncertain,native_code:code}
+}
+
+priv fn require(ok:bool,stage:str,reason:str,uncertain:bool) fails {PublishError} {
+    if !ok {fail error(stage,reason,uncertain,0)}
+}
+
+priv fn ordinary(st:std.sys.CStat) -> bool { (std.sys.stat_mode(st)&MODE_MASK) == MODE_FILE }
+priv fn same_inode(a:std.sys.CStat,b:std.sys.CStat)->bool {
+    std.sys.stat_dev(a)==std.sys.stat_dev(b) && std.sys.stat_ino(a)==std.sys.stat_ino(b)
+}
+priv fn stable(a:std.sys.CStat,b:std.sys.CStat)->bool {
+    same_inode(a,b) && std.sys.stat_size(a)==std.sys.stat_size(b) &&
+        std.sys.stat_meta(a).modified.ns==std.sys.stat_meta(b).modified.ns &&
+        std.sys.stat_meta(a).changed.ns==std.sys.stat_meta(b).changed.ns
+}
+
+priv fn open_root(path:str) -> std.os.DirFd from {} needs {std.os.Libc} fails {PublishError} {
+    require(std.os.target() is .Linux,"open","unsupported-platform",false)?
+    require(!path.is_empty() && std.bytes.find_byte(path,0,path.len(),0)==path.len(),"open","unsafe-repository-path",false)?
+    let base = if path.starts_with("/") {"/"} else {"."}
+    let current=std.os.DirFd.open_dir_nofollow(base) catch {std.os.Errno{code}=>fail error("open","unsafe-repository-path",false,code)}
+    for part in path.split("/") {
+        if part.is_empty() || part == "." {continue}
+        let next=current.open_dir_at_nofollow(part) catch {
+            std.os.Errno{code}=>{
+                std.os.DirFd.close_quiet(move current)
+                fail error("open","unsafe-repository-path",false,code)
+            }
+        }
+        std.os.DirFd.close_quiet(move current)
+        current=move next
+    }
+    current
+}
+
+priv fn open_child(dir:std.os.DirFd,name:str) -> std.os.DirFd from {} needs {std.os.Libc} fails {PublishError} {
+    dir.open_dir_at_nofollow(name) catch {std.os.Errno{code}=>fail error("open","unsafe-repository-path",false,code)}
+}
+
+priv fn read_meta(dir:std.os.DirFd,name:str,max:u64) -> std.bytes.Bytes needs {std.os.Libc,std.sys.Fs} fails {PublishError} {
+    let fd=dir.open_at_bytes(name,READ_SAFE,0) catch {std.os.Errno{code}=>fail error("guard","metadata-open",false,code)}
+    defer std.os.close_quiet(move fd)
+    let st=fd.fstat() catch {std.os.Errno{code}=>fail error("guard","metadata-stat",false,code)}
+    require(ordinary(st),"guard","metadata-not-regular",false)?
+    let data=std.sys.Fs.read_regular_bounded_fd(fd,max) catch {std.sys.IoError{..}=>fail error("guard","metadata-read",false,0)}
+    let current=dir.fstatat_bytes(name,NOFOLLOW) catch {std.os.Errno{code}=>fail error("guard","metadata-changed",false,code)}
+    require(stable(st,current),"guard","metadata-changed",false)?
+    data
+}
+
+priv fn legacy_absent(meta:std.os.DirFd) needs {std.os.Libc} fails {PublishError} {
+    let _st=meta.fstatat_bytes("write.lock",NOFOLLOW) catch {
+        std.os.Errno{code}=>{
+            if code==2 {return}
+            fail error("guard","legacy-lock-stat",false,code)
+        }
+    }
+    fail error("guard","legacy-lock-present",false,0)
+}
+
+priv fn guard(meta:std.os.DirFd) -> pv2.StoreCaps needs {std.os.Libc,std.sys.Fs} fails {PublishError} {
+    legacy_absent(meta)?
+    let raw=read_meta(meta,"format",128)?
+    let caps=pv2.marker_caps(raw.view_of()) catch {pv2.CodecError{rule}=>fail error("guard",rule,false,0)}
+    let refs=open_child(meta,"refs")?
+    std.os.DirFd.close_quiet(move refs)
+    caps
+}
+
+priv fn acquire(meta:std.os.DirFd,guard_name:str) -> std.os.Fd from {} needs {std.os.Libc} fails {PublishError} {
+    legacy_absent(meta)?
+    let fd=meta.open_at_bytes(guard_name,OPEN_GUARD,384) catch {std.os.Errno{code}=>fail error("lock","writer-guard-open",false,code)}
+    let checked=try {
+        let own=fd.fstat() catch {std.os.Errno{code}=>fail error("lock","writer-guard-stat",false,code)}
+        require(ordinary(own),"lock","invalid-writer-guard",false)?
+        let named=meta.fstatat_bytes(guard_name,NOFOLLOW) catch {std.os.Errno{code}=>fail error("lock","writer-guard-stat",false,code)}
+        require(same_inode(own,named),"lock","writer-guard-replaced",false)?
+        let _=std.os.Libc.flock(fd.borrow().raw_fd(),6) catch {std.os.Errno{code}=>fail error("lock","guard-locked",false,code)}
+        let after=meta.fstatat_bytes(guard_name,NOFOLLOW) catch {std.os.Errno{code}=>fail error("lock","writer-guard-stat",false,code)}
+        require(same_inode(own,after),"lock","writer-guard-replaced",false)?
+        ()
+    }
+    checked? catch {PublishError{stage,reason,uncertain,native_code}=>{
+        std.os.close_quiet(move fd)
+        fail PublishError{stage,reason,uncertain,native_code}
+    }}
+    move fd
+}
+
+priv fn release(move fd:std.os.Fd) needs {std.os.Libc} fails {PublishError} {
+    let unlocked=try std.os.Libc.flock(fd.borrow().raw_fd(),8)
+    let closed=try std.os.close(move fd)
+    unlocked? catch {std.os.Errno{code}=>fail error("release","writer-unlock",true,code)}
+    closed? catch {std.os.Errno{code}=>fail error("release","writer-close",true,code)}
+}
+
+priv fn check_pins(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,lock:std.os.Fd,uncertain:bool) needs {std.os.Libc} fails {PublishError} {
+    let named_root=open_root(path) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+    defer std.os.DirFd.close_quiet(move named_root)
+    let root_st=root.borrow().fstat() catch {std.os.Errno{code}=>fail error("pins","root-stat",uncertain,code)}
+    let named_root_st=named_root.borrow().fstat() catch {std.os.Errno{code}=>fail error("pins","root-stat",uncertain,code)}
+    require(same_inode(root_st,named_root_st),"pins","root-replaced",uncertain)?
+    let meta_st=meta.borrow().fstat() catch {std.os.Errno{code}=>fail error("pins","meta-stat",uncertain,code)}
+    let named_meta=root.fstatat_bytes(".pebble",NOFOLLOW) catch {std.os.Errno{code}=>fail error("pins","meta-stat",uncertain,code)}
+    require(same_inode(meta_st,named_meta),"pins","metadata-replaced",uncertain)?
+    let objects_st=objects.borrow().fstat() catch {std.os.Errno{code}=>fail error("pins","objects-stat",uncertain,code)}
+    let named_objects=meta.fstatat_bytes("objects",NOFOLLOW) catch {std.os.Errno{code}=>fail error("pins","objects-stat",uncertain,code)}
+    require(same_inode(objects_st,named_objects),"pins","objects-replaced",uncertain)?
+    let lock_st=lock.fstat() catch {std.os.Errno{code}=>fail error("pins","lock-stat",uncertain,code)}
+    let named_lock=meta.fstatat_bytes("write.guard",NOFOLLOW) catch {std.os.Errno{code}=>fail error("pins","lock-stat",uncertain,code)}
+    require(same_inode(lock_st,named_lock),"pins","writer-guard-replaced",uncertain)?
+}
+
+priv fn hook(fault:Fault,stage:str,uncertain:bool) needs {std.sys.Stdio} fails {PublishError} {
+    if fault.pause_at==stage {
+        std.sys.Stdio.write_out("PAUSED $stage\n") catch {std.sys.IoError{..}=>fail error(stage,"fault-pause-output",uncertain,0)}
+        let bytes=std.bytes.Bytes.new()
+        let count=std.sys.Stdio.read_in_max(mut bytes,1) catch {std.sys.IoError{..}=>fail error(stage,"fault-pause-input",uncertain,0)}
+        require(count==1,stage,"fault-pause-eof",uncertain)?
+    }
+    if fault.fail_at==stage {fail error(stage,"injected-failure",uncertain,0)}
+}
+
+priv fn file_sync(fd:std.os.Fd,stage:str,uncertain:bool) needs {std.os.Libc} fails {PublishError} {
+    let _=std.os.Libc.fsync(fd.borrow().raw_fd()) catch {std.os.Errno{code}=>fail error(stage,"file-sync",uncertain,code)}
+}
+
+priv fn final_identity(dir:std.os.DirFd,name:str,identity:std.sys.CStat,size:u64,uncertain:bool) -> std.sys.CStat needs {std.os.Libc} fails {PublishError} {
+    let named=dir.fstatat_bytes(name,NOFOLLOW) catch {std.os.Errno{code}=>fail error("object-check","object-stat",uncertain,code)}
+    require(ordinary(named) && same_inode(identity,named) && std.sys.stat_size(named) == size.to_i64(),"object-check","object-replaced-or-resized",uncertain)?
+    named
+}
+
+priv fn dir_sync(dir:std.os.DirFd,uncertain:bool) needs {std.os.Libc} fails {PublishError} {
+    dir.sync() catch {std.os.Errno{code}=>fail error("namespace-sync","directory-sync",uncertain,code)}
+}
+
+priv fn cleanup_stage(objects:std.os.DirFd,temp:str,identity:std.sys.CStat) needs {std.os.Libc} fails {PublishError} {
+    let named=objects.fstatat_bytes(temp,NOFOLLOW) catch {
+        std.os.Errno{code}=>{
+            if code==2 {return}
+            fail error("cleanup","stage-stat",false,code)
+        }
+    }
+    require(same_inode(identity,named),"cleanup","stage-replaced",false)?
+    objects.unlink_at(temp,0) catch {std.os.Errno{code}=>fail error("cleanup","stage-unlink",false,code)}
+}
+
+priv struct Stage {
+    temp:str,
+    leaf:str,
+    stamp:std.sys.CStat,
+    size:u64,
+}
+priv fn stage(meta:std.os.DirFd,leaf:str,wire:[u8],label:str,fault:Fault)->Stage needs {std.os.Libc,std.sys.Random,std.sys.Stdio} fails {PublishError} {
+    let random=std.sys.Random.bytes(16) catch {std.os.Errno{code}=>fail error(label,"random",false,code)}
+    let temp="${TEMP_PREFIX}${std.enc.hex_str(random)}"
+    let fd=meta.open_at_bytes(temp,CREATE_NEW,384) catch {std.os.Errno{code}=>fail error(label,"exclusive-create",false,code)}
+    let own=fd.fstat() catch {std.os.Errno{code}=>{std.os.close_quiet(move fd);fail error(label,"stat",false,code)}}
+    let result=try {
+        if fault.fail_at=="$label-write" {
+            std.os.write_all(fd,wire[..wire.len()/2]) catch {std.os.Errno{code}=>fail error(label,"partial-write",false,code)}
+        }
+        hook(fault,"$label-write",false)?
+        std.os.write_all(fd,wire) catch {std.os.Errno{code}=>fail error(label,"write-all",false,code)}
+        let before=fd.fstat() catch {std.os.Errno{code}=>fail error(label,"stat",false,code)}
+        require(std.sys.stat_size(before)==wire.len().to_i64(),"stage","size",false)?
+        hook(fault,"$label-sync",false)?
+        file_sync(fd,label,false)?
+        let after=fd.fstat() catch {std.os.Errno{code}=>fail error(label,"stat",false,code)}
+        require(stable(before,after),label,"stage-changed",false)?
+        hook(fault,"$label-close",false)?
+        after
+    }
+    let closed=try std.os.close(move fd)
+    let final=try {
+        let stamp=result?
+        closed? catch {std.os.Errno{code}=>fail error(label,"close",false,code)}
+        Stage{temp:temp.clone(),leaf:leaf.clone(),stamp,size:wire.len()}
+    }
+    final? catch {PublishError{stage,reason,uncertain,native_code}=>{
+        cleanup_stage(meta,temp,own)?
+        fail PublishError{stage,reason,uncertain,native_code}
+    }}
+}
+
+priv fn assert_visible(meta:std.os.DirFd,s:Stage,stamp:std.sys.CStat) needs {std.os.Libc} fails {PublishError} {
+    let actual=final_identity(meta,s.leaf,s.stamp,s.size,true)?
+    require(stable(actual,stamp),"ack","published-changed",true)?
+}
+
+
+priv fn codec(rule:str)->PublishError {error("validate",rule,false,0)}
+priv fn refs_pin(meta:std.os.DirFd,refs:std.os.DirFd,uncertain:bool) needs {std.os.Libc} fails {PublishError} {
+    let a=refs.borrow().fstat() catch {std.os.Errno{code}=>fail error("pins","refs-stat",uncertain,code)}
+    let b=meta.fstatat_bytes("refs",NOFOLLOW) catch {std.os.Errno{code}=>fail error("pins","refs-stat",uncertain,code)}
+    require(same_inode(a,b),"pins","refs-replaced",uncertain)?
+}
+priv fn catalog(path:str)->Vec<pv2.RefEntry> needs {std.os.Libc,std.sys.Fs} fails {PublishError} {
+    pv2.list_refs(path) catch {pv2.CodecError{rule}=>fail codec(rule)}
+}
+priv fn find(entries:Vec<pv2.RefEntry>,name:str)->Option<pv2.ID> {
+    for entry in entries {if entry.name==name {return .Some(entry.id)}}
+    .None
+}
+priv fn equal_catalog(a:Vec<pv2.RefEntry>,b:Vec<pv2.RefEntry>)->bool {
+    if a.len()!=b.len(){return false}
+    for i in 0..a.len() {if a[i].name!=b[i].name || a[i].id!=b[i].id{return false}}
+    true
+}
+priv struct Old {
+    exists:bool,
+    bytes:std.bytes.Bytes,
+    stamp:Option<std.sys.CStat>,
+}
+priv fn old_value(dir:std.os.DirFd,leaf:str,max:u64)->Old needs {std.os.Libc,std.sys.Fs} fails {PublishError} {
+    let fd=dir.open_at_bytes(leaf,READ_SAFE,0) catch {std.os.Errno{code}=>{
+        if code==2{return Old{exists:false,bytes:std.bytes.Bytes.new(),stamp:.None}}
+        fail error("cas","metadata-open",false,code)
+    }}
+    let result=try {
+        let st=fd.fstat() catch {std.os.Errno{code}=>fail error("cas","metadata-stat",false,code)}
+        require(ordinary(st),"cas","metadata-not-regular",false)?
+        let data=std.sys.Fs.read_regular_bounded_fd(fd,max) catch {std.sys.IoError{..}=>fail error("cas","metadata-read",false,0)}
+        let named=dir.fstatat_bytes(leaf,NOFOLLOW) catch {std.os.Errno{code}=>fail error("cas","metadata-stat",false,code)}
+        require(stable(st,named),"cas","metadata-changed",false)?
+        Old{exists:true,bytes:move data,stamp:.Some(st)}
+    }
+    let closed=try std.os.close(move fd)
+    let out=result?
+    closed? catch {std.os.Errno{code}=>fail error("cas","metadata-close",false,code)}
+    out
+}
+priv fn same_old(a:Old,b:Old)->bool {
+    if a.exists!=b.exists{return false}
+    if !a.exists{return true}
+    let .Some(x)=a.stamp else {return false}
+    let .Some(y)=b.stamp else {return false}
+    stable(x,y)&&std.bytes.cmp(a.bytes.view_of(),b.bytes.view_of())==.Equal
+}
+

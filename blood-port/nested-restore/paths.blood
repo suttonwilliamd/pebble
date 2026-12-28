@@ -1,0 +1,37 @@
+namespace pebble.nestedrestore
+
+priv fn portable_path(path:str)->bool {
+    if !pv2.valid_path(path){return false}
+    for part in path.split("/") {
+        if part.ends_with(".") || part.ends_with(" ") || part.contains("<") || part.contains(">") || part.contains("\"") || part.contains("|") || part.contains("?") || part.contains("*"){return false}
+        let base=std.text.upper(part.split(".")[0]).trim_end()
+        for reserved in ["CON","PRN","AUX","NUL","CLOCK$","CONIN$","CONOUT$"] {if base==reserved{return false}}
+        for prefix in ["COM","LPT"]{if base.starts_with(prefix){for d in ["1","2","3","4","5","6","7","8","9","¹","²","³"]{if base[3..]==d{return false}}}}
+    }
+    true
+}
+priv fn check_entries(entries:Vec<pv2.Edge>) fails {pv2.CodecError} {
+    let spellings=Map.new<str,str>()
+    let leaves=Set.new<str>()
+    for e in entries {
+        pv2.require(portable_path(e.path),"path")?
+        let prefix=""
+        for part in e.path.split("/") {
+            if !prefix.is_empty(){prefix.push("/")}
+            prefix.push(part)
+            let key=std.text.lower(prefix)
+            if spellings.get_view(key) is .Some(previous) {pv2.require(previous==prefix,"path-alias")?}
+            else {spellings.insert(key,prefix.clone())}
+        }
+        pv2.require(leaves.insert(std.text.lower(e.path)),"path-alias")?
+    }
+    for entry in entries {
+        let prefix=""
+        let parts=entry.path.split("/")
+        for j in 0..parts.len()-1{
+            if j!=0{prefix.push("/")}
+            prefix.push(parts[j])
+            pv2.require(!leaves.contains(std.text.lower(prefix)),"path-collision")?
+        }
+    }
+}
