@@ -1,0 +1,156 @@
+namespace pebble.transport
+
+// Existing raw pack transport limits, not a new persistent repository format.
+pub const MAX_BATCH:u64=67108864
+pub const MAX_RECORDS:u64=4096
+priv const TMP_FLAGS:i32=4784130 // Linux O_TMPFILE|O_RDWR|O_CLOEXEC
+@derive(Copy)
+priv struct Slot {pub start:u64,pub size:u64}
+priv struct Sink {pub slots:Map<pv2.ID,Slot>,pub written:Set<pv2.ID>,pub total:u64}
+
+priv fn make_sink(objects:Vec<pebble.ingest.PlannedObject>)->Sink fails {pv2.CodecError} {
+    pv2.require(objects.len()>0 && objects.len()<=MAX_RECORDS,"batch-count")?
+    let sorted=objects.clone()
+    sorted.sort_by{a,b=>if a.id.kind<b.id.kind{.Less}else if a.id.kind>b.id.kind{.Greater}else{std.bytes.cmp(a.id.digest,b.id.digest)}}
+    let slots=Map.new<pv2.ID,Slot>()
+    let total:u64=12
+    for o in sorted{
+        pv2.require(pv2.native_kind(o.id.kind) && !slots.contains(o.id),"batch-address")?
+        let limit=if o.id.kind==1{pv2.MAX_CHUNK}else{pv2.MAX_META}
+        pv2.require(o.wire_bytes>=pv2.HEADER_SIZE && o.wire_bytes<=limit+pv2.HEADER_SIZE,"batch-envelope")?
+        pv2.require(total<=MAX_BATCH-41 && o.wire_bytes<=MAX_BATCH-total-41,"batch-size")?
+        slots.insert(o.id,Slot{start:total,size:o.wire_bytes})
+        total+=41+o.wire_bytes
+    }
+    Sink{slots:move slots,written:Set.new<pv2.ID>(),total}
+}
+priv fn pwrite_all(spool:std.os.Fd,data:[u8],offset:u64) needs {std.os.Libc} fails {pv2.CodecError} {
+    let sent:u64=0
+    while sent<data.len(){
+        let n=spool.pwrite(data[sent..],offset+sent) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"spool-write"}}
+        pv2.require(n>0 && n<=data.len()-sent,"spool-write")?
+        sent+=n
+    }
+}
+priv fn emit(spool:std.os.Fd,mut sink:Sink,rec:pv2.Record)->pv2.ID needs {std.os.Libc} fails {pv2.CodecError} {
+    let wire=pv2.encode(rec)?
+    let id=pv2.object_id(wire.view_of())?
+    let .Some(slot)=sink.slots.get_cloned(id) else {fail pv2.CodecError{rule:"selection-changed"}}
+    pv2.require(slot.size==wire.len(),"selection-changed")?
+    if sink.written.insert(id){
+        let h=std.bytes.Bytes.with_capacity(41)
+        h.push_byte(id.kind)
+        h.push_bytes(id.digest)
+        h.push_u64_be(slot.size)
+        pwrite_all(spool,h.view_of(),slot.start)?
+        pwrite_all(spool,wire.view_of(),slot.start+41)?
+    }
+    id
+}
+priv fn header(spool:std.os.Fd,sink:Sink) needs {std.os.Libc} fails {pv2.CodecError} {
+    let h=std.bytes.Bytes.with_capacity(12)
+    h.push_str("PBBATCH")
+    h.push_byte(0)
+    h.push_u32_be(sink.slots.len().to_u32())
+    pwrite_all(spool,h.view_of(),0)?
+}
+priv fn complete(spool:std.os.Fd,sink:Sink) needs {std.os.Libc} fails {pv2.CodecError} {
+    pv2.require(sink.written.len()==sink.slots.len(),"incomplete-batch")?
+    let st=spool.fstat() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"spool-stat"}}
+    pv2.require(std.sys.stat_size(st)>=0 && std.sys.stat_size(st).to_u64()==sink.total,"spool-length")?
+}
+// The private anonymous spool is read twice: pre-output checksum binds the
+// complete batch to its metadata sidecar, then bounded delivery. The caller
+// must discard partial outputs on any nonzero process exit or checksum error.
+priv fn hash_spool(spool:std.os.Fd,total:u64)->[u8;32] needs {std.os.Libc} fails {pv2.CodecError} {
+    let buf:[u8;32768]=[0;32768]
+    let sha=std.crypto.Sha256.new()
+    let pos:u64=0
+    while pos<total{
+        let want=std.num.min(total-pos,buf.len())
+        let n=spool.pread(mut buf[..want],pos) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"spool-read"}}
+        pv2.require(n>0 && n<=want,"spool-read")?
+        sha.update(buf[..n])
+        pos+=n
+    }
+    sha.finish()
+}
+priv fn output_spool(spool:std.os.Fd,total:u64) needs {std.os.Libc,std.sys.Stdio} fails {pv2.CodecError,std.sys.IoError} {
+    let buf:[u8;32768]=[0;32768]
+    let pos:u64=0
+    while pos<total{
+        let want=std.num.min(total-pos,buf.len())
+        let n=spool.pread(mut buf[..want],pos) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"spool-read"}}
+        pv2.require(n>0 && n<=want,"spool-read")?
+        std.sys.Stdio.write_out(buf[..n])?
+        pos+=n
+    }
+}
+priv fn id_text(id:pv2.ID)->str fails {pv2.CodecError}{if id==pebble.staging.zero(){"none"}else{pv2.id_text(id)?}}
+priv fn read_marker(root:str)->std.bytes.Bytes needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+    let dir=open_root(root)?
+    defer std.os.DirFd.close_quiet(move dir)
+    let meta=dir.open_dir_at_nofollow(".pebble") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-repository-path"}}
+    defer std.os.DirFd.close_quiet(move meta)
+    let fd=meta.open_at_bytes("format",READ_SAFE,0) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"version"}}
+    defer std.os.close_quiet(move fd)
+    let st=fd.fstat() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"version"}}
+    pv2.require((std.sys.stat_mode(st)&61440)==32768 && std.sys.stat_size(st)>=0 && std.sys.stat_size(st).to_u64()<=128,"version")?
+    let data=std.sys.Fs.read_regular_bounded_fd(fd,128) catch {std.sys.IoError{..}=>fail pv2.CodecError{rule:"version"}}
+    let after=meta.fstatat("format",256) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"metadata-changed"}}
+    pv2.require(unchanged(std.sys.stat_meta(st),std.sys.stat_meta(after)),"metadata-changed")?
+    let _=pv2.marker_caps(data.view_of())?
+    data
+}
+pub fn stream_stage(root:str,captures:Vec<str>,deletions:Vec<str>) needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {pv2.CodecError,std.sys.IoError} {
+    // Plan before creating a spool. This first pass retains only metadata and
+    // dedup IDs; recapture computes and proves the canonical envelopes again.
+    let marker=read_marker(root)?
+    let caps=pv2.marker_caps(marker.view_of())?
+    let plan=pebble.staging.plan_stage(root,captures,deletions)?
+    pv2.require(caps.staging!=plan.requires_staging,"metadata-changed")?
+    let sink=make_sink(plan.objects)?
+    let spool=std.os.open("/tmp",TMP_FLAGS,384) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"anonymous-spool-unavailable"}}
+    defer std.os.close_quiet(move spool)
+    header(spool,sink)?
+    recapture(root,captures,plan,spool,mut sink)?
+    complete(spool,sink)?
+    // Recheck the exact symbolic HEAD/current/index fingerprint after capture.
+    // No lock/lease is claimed; future guarded publisher must recheck all live
+    // worktree proofs and marker state, not trust this transport alone.
+    let after=pebble.staging.inspect(root)?
+    pv2.require(after.head==plan.state.head && after.current==plan.state.base && after.metadata.fingerprint==plan.prior_fingerprint && after.metadata.caps.staging==caps.staging && after.metadata.caps.filesystem==caps.filesystem,"metadata-changed")?
+    pv2.require(std.bytes.cmp(marker.view_of(),read_marker(root)?.view_of())==.Equal,"metadata-changed")?
+    for e in plan.entries{pv2.require(e.mode<2 || after.metadata.caps.filesystem,"filesystem-capability")?}
+    for path in deletions{pv2.require(missing_leaf(root,path)?,"deletion-changed")?}
+    let digest=hash_spool(spool,sink.total)?
+    let sidecar="PBSTAGE-PLAN 1\nhead\t${plan.state.head}\nbase\t${id_text(plan.state.base)?}\ntree\t${id_text(plan.state.tree)?}\nprior-index\t${plan.prior_fingerprint}\nrequires-staging\t${plan.requires_staging}\nfilesystem\t${after.metadata.caps.filesystem}\nmarker-wire\t${std.enc.hex_str(marker.view_of())}\nrecords\t${sink.slots.len()}\nbytes\t${sink.total}\nbatch-sha256\t${std.enc.hex_32(digest)}\nindex-wire\t${std.enc.hex_str(plan.wire.view_of())}\n"
+    let sorted_captures=captures.clone()
+    sorted_captures.sort()
+    let sorted_deletions=deletions.clone()
+    sorted_deletions.sort()
+    let capture_names=Set.new<str>()
+    for path in sorted_captures{capture_names.insert(path.clone())}
+    sidecar.push("captures\t${captures.len()}\ndeletions\t${deletions.len()}\n")
+    // Bind the caller's exact selection to content/mode proof; any future
+    // guarded publisher must recapture it, not infer selection from tree diff.
+    for e in plan.entries{
+        if capture_names.contains(e.path){sidecar.push("capture\t${e.path}\t${e.mode}\t${id_text(e.id)?}\n")}
+    }
+    for path in sorted_deletions{sidecar.push("delete\t${path}\n")}
+    output_spool(spool,sink.total)?
+    std.sys.Stdio.write_err_bytes(sidecar)?
+}
+pub fn main()->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.sys.Env} {
+    let args=std.os.args()
+    if args.len()<3 || args.len()%2==0{std.sys.Stdio.eprintln("usage: pebble-stage-transport <repo> [--file leaf | --delete vanished-tracked-leaf]... > batch.bin 2> plan.tsv");return 2}
+    let files:Vec<str>=[]
+    let deletes:Vec<str>=[]
+    let i:u64=1
+    while i<args.len(){
+        if args[i]=="--file"{files.push(args[i+1].clone())}else if args[i]=="--delete"{deletes.push(args[i+1].clone())}else{std.sys.Stdio.eprintln("invalid selection flag");return 2}
+        i+=2
+    }
+    stream_stage(args[0],files,deletes) catch {pv2.CodecError{rule}=>{std.sys.Stdio.eprintln(rule);return 1},std.sys.IoError{..}=>{std.sys.Stdio.eprintln("delivery-io");return 1}}
+    0
+}

@@ -1,0 +1,55 @@
+namespace pebble.transport
+
+priv fn obj(kind:u8,digest:u8,size:u64)->pebble.ingest.PlannedObject {
+    pebble.ingest.PlannedObject{id:pv2.ID{kind,digest:[digest;32]},wire_bytes:size}
+}
+test "batch sorted slots and deterministic offsets" {
+    let a=obj(4,8,99)
+    let b=obj(1,9,15)
+    let c=obj(1,1,17)
+    let objects:Vec<pebble.ingest.PlannedObject>=[a,b,c]
+    let sink=make_sink(objects)?
+    let .Some(sa)=sink.slots.get_cloned(a.id) else{assert false;return}
+    let .Some(sb)=sink.slots.get_cloned(b.id) else{assert false;return}
+    let .Some(sc)=sink.slots.get_cloned(c.id) else{assert false;return}
+    assert sc.start==12
+    assert sb.start==12+41+17
+    assert sa.start==12+41+17+41+15
+    assert sink.total==12+3*41+17+15+99
+    assert sink.written.len()==0
+}
+test "batch duplicate or invalid envelope refused"{
+    let a=obj(1,1,13)
+    let duplicate:Vec<pebble.ingest.PlannedObject>=[a,a]
+    let failed=false
+    let _=make_sink(duplicate) catch {pv2.CodecError{rule}=>{assert rule=="batch-address";failed=true;Sink{slots:Map.new<pv2.ID,Slot>(),written:Set.new<pv2.ID>(),total:0}}}
+    assert failed
+    let short:Vec<pebble.ingest.PlannedObject>=[obj(1,1,12)]
+    let _=make_sink(short) catch {pv2.CodecError{rule}=>{assert rule=="batch-envelope";return}}
+    assert false
+}
+test "batch aggregate and count bounds"{
+    let large:Vec<pebble.ingest.PlannedObject>=[]
+    for i in 0..9{large.push(obj(1,i.to_u8(),pv2.MAX_CHUNK+pv2.HEADER_SIZE))}
+    let failed=false
+    let _=make_sink(large) catch {pv2.CodecError{rule}=>{assert rule=="batch-size";failed=true;Sink{slots:Map.new<pv2.ID,Slot>(),written:Set.new<pv2.ID>(),total:0}}}
+    assert failed
+    let too_many:Vec<pebble.ingest.PlannedObject>=[]
+    for i in 0..4097{too_many.push(obj(1,1,13))}
+    let _=make_sink(too_many) catch {pv2.CodecError{rule}=>{assert rule=="batch-count";return}}
+    assert false
+}
+test "arbitrary shuffled slot layouts remain sorted" (seed:u64,mut tape:std.Tape){
+    let n=tape.pick(100)+1
+    let objects:Vec<pebble.ingest.PlannedObject>=[]
+    for i in 0..n{objects.push(obj(1,(n-i).to_u8(),13+tape.pick(100)))}
+    let sink=make_sink(objects)?
+    let offset:u64=12
+    for i in 0..n{
+        let o=objects[n-i-1]
+        let .Some(slot)=sink.slots.get_cloned(o.id) else{assert false;return}
+        assert slot.start==offset && slot.size==o.wire_bytes
+        offset+=41+o.wire_bytes
+    }
+    assert sink.total==offset
+}

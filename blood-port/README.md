@@ -18,6 +18,8 @@ Goal: make Pebble a genuinely better version-control system for source and large
 - [Selected-leaf ingestion planner](ingest/README.md): canonical ROCK chunk, file manifest and tree addresses; 21 Go-oracle scenarios, including 53 matching reachable objects across 9 leaves. No writes or staging yet.
 - [Read-only staging index planner](staging/README.md): 37 exact Go-oracle checks for selected capture/delete, neutral/prepared index and stale/malformed metadata. No publication.
 - [Durable bounded raw-pack append](pack-append/README.md): 35 disposable scenarios including dedup, exact pack/index/catalog, interrupted publication repair, concurrency and Go/Blood interoperability. Mixed loose or compressed stores not supported.
-- [Integrated workspace](WORKSPACE.md): 28 native test definitions, zero lint findings and all eight native release builds.
+- [Packed ref CAS](packed-ref-writer/README.md): 36 disposable exact Go wire, fault/race, raw-pack graph and durability scenarios.
+- [Canonical stage transport](stage-transport/README.md): 24 Go/Blood checks; exact canonical object bytes, pack append dedup, and prospective index parity. [Publication design](stage-transport/PUBLICATION_DESIGN.md) explicitly separates prepublication and durable index CAS.
+- [Integrated workspace](WORKSPACE.md): 33 native test definitions, zero lint findings and all ten native release builds.
 
-Next: canonical envelope transport plus durable staging, packed-ref CAS, prepared-index commit transactions, checkout and recovery. Preserve useful behavior and deliberate compatibility while improving designs that actually benefit developers. See tickets for gates. Do not use the partial CLI implementations on valuable or untrusted repositories.
+Next: durable staging publication, prepared-index commit transactions, checkout and recovery. Preserve useful behavior and deliberate compatibility while improving designs that actually benefit developers. See tickets for gates. Do not use the partial CLI implementations on valuable or untrusted repositories.

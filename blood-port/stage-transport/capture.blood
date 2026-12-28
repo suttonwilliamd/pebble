@@ -1,0 +1,211 @@
+namespace pebble.transport
+
+// Isolated recapture extension of frozen ingest: same bounded read and
+// canonical rules, different output sink. Reunify under a common sink API
+// after this experiment is integrated.
+priv const READ_SAFE:i32=657408
+priv fn flush_page(spool:std.os.Fd,mut sink:Sink,mut page:pv2.Record,mut manifest:pv2.Record) needs {std.os.Libc} fails {pv2.CodecError} {
+    if page.edges.is_empty() {return}
+    pv2.require(manifest.edges.len()<pv2.MAX_PAGES,"limit")?
+    let id=emit(spool,mut sink,page)?
+    manifest.edges.push(pv2.Edge{id,length:page.total,mode:0,path:""})
+    page=pv2.empty_record(2)
+}
+priv fn add_chunk(spool:std.os.Fd,mut sink:Sink,mut page:pv2.Record,mut manifest:pv2.Record,data:[u8]) needs {std.os.Libc} fails {pv2.CodecError} {
+    let chunk=pv2.empty_record(1)
+    chunk.chunk.push_bytes(data)
+    let id=emit(spool,mut sink,chunk)?
+    pv2.require(data.len()<=pv2.MAX_LENGTH-manifest.total,"length")?
+    page.edges.push(pv2.Edge{id,length:data.len(),mode:0,path:""})
+    page.total+=data.len()
+    manifest.total+=data.len()
+    if page.edges.len()==pv2.PAGE_ENTRIES {flush_page(spool,mut sink,mut page,mut manifest)?}
+}
+priv fn finish_file(spool:std.os.Fd,mut sink:Sink,mut page:pv2.Record,mut manifest:pv2.Record,sum:[u8;32]) -> pv2.ID needs {std.os.Libc} fails {pv2.CodecError} {
+    flush_page(spool,mut sink,mut page,mut manifest)?
+    manifest.checksum=sum
+    emit(spool,mut sink,manifest)?
+}
+priv fn open_root(path:str) -> std.os.DirFd from {} needs {std.os.Libc} fails {pv2.CodecError} {
+    pv2.require(std.os.target() is .Linux,"unsupported-platform")?
+    pv2.require(!path.is_empty() && std.bytes.find_byte(path,0,path.len(),0)==path.len(),"unsafe-worktree-path")?
+    let start=if path.starts_with("/") {"/"} else {"."}
+    let current=std.os.DirFd.open_dir_nofollow(start) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-worktree-path"}}
+    for part in path.split("/") {
+        if part.is_empty() || part=="." {continue}
+        let next=current.open_dir_at_nofollow(part) catch {std.os.Errno{..}=>{std.os.DirFd.close_quiet(move current); fail pv2.CodecError{rule:"unsafe-worktree-path"}}}
+        std.os.DirFd.close_quiet(move current)
+        current=move next
+    }
+    current
+}
+priv fn stat_leaf(dir:std.os.DirFd,leaf:str) -> std.sys.Stat needs {std.os.Libc} fails {pv2.CodecError} {
+    let st=dir.fstatat(leaf,256) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"missing-or-unsafe-leaf"}}
+    std.sys.stat_meta(st)
+}
+priv fn unchanged(a:std.sys.Stat,b:std.sys.Stat)->bool {
+    a.dev==b.dev && a.inode==b.inode && a.len==b.len && a.mode==b.mode && a.modified==b.modified && a.changed==b.changed
+}
+// Same portable filename restrictions as the Go worktree layer, beyond the
+// logical codec's broader archival path grammar.
+priv fn portable_path(path:str)->bool {
+    if !pv2.valid_path(path) {return false}
+    for part in path.split("/") {
+        if part.ends_with(".") || part.ends_with(" ") || part.contains("<") || part.contains(">") || part.contains("\"") || part.contains("|") || part.contains("?") || part.contains("*") {return false}
+        let base=std.text.upper(part.split(".")[0]).trim_end()
+        for reserved in ["CON","PRN","AUX","NUL","CLOCK$","CONIN$","CONOUT$"] {if base==reserved {return false}}
+        for prefix in ["COM","LPT"] {
+            if base.starts_with(prefix) {for d in ["1","2","3","4","5","6","7","8","9","¹","²","³"] {if base[3..]==d {return false}}}
+        }
+    }
+    true
+}
+priv fn exact_name(parent:std.os.DirFd,leaf:str) needs {std.os.Libc} fails {pv2.CodecError} {
+    let scan=parent.open_dir_at_nofollow(".") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-worktree-path"}}
+    defer std.os.DirFd.close_quiet(move scan)
+    let cursor=std.os.DirCursor.new()
+    let buffer=std.bytes.Bytes.new()
+    let found=false
+    let count:u64=0
+    loop {
+        let next=cursor.next(scan,mut buffer,32768) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"io"}}
+        let .Some(entry)=next else {break}
+        count+=1
+        pv2.require(count<=100000 && entry.name_off<=buffer.len() && entry.name_len<=buffer.len()-entry.name_off,"directory-limit")?
+        let name=buffer.view_of()[entry.name_off..entry.name_off+entry.name_len]
+        if std.bytes.cmp(name,leaf)==.Equal {found=true;continue}
+        let spelling=std.text.from_utf8_slice(name) catch {std.Malformed{..}=>continue}
+        pv2.require(!std.text.eq_fold(spelling,leaf),"path-alias")?
+    }
+    pv2.require(found,"missing-or-unsafe-leaf")?
+}
+priv fn leaf_parent(root:std.os.DirFd,path:str)->std.os.DirFd from {} needs {std.os.Libc} fails {pv2.CodecError} {
+    let current=root.open_dir_at_nofollow(".") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-worktree-path"}}
+    let parts=path.split("/")
+    for i in 0..parts.len()-1 {
+        exact_name(current,parts[i]) catch {pv2.CodecError{rule}=>{std.os.DirFd.close_quiet(move current);fail pv2.CodecError{rule:move rule}}}
+        let next=current.open_dir_at_nofollow(parts[i]) catch {std.os.Errno{..}=>{std.os.DirFd.close_quiet(move current); fail pv2.CodecError{rule:"unsafe-worktree-path"}}}
+        std.os.DirFd.close_quiet(move current)
+        current=move next
+    }
+    current
+}
+priv fn regular_manifest(dir:std.os.DirFd,leaf:str,before:std.sys.Stat,spool:std.os.Fd,mut sink:Sink) -> pv2.ID needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+    let fd=dir.open_at_bytes(leaf,READ_SAFE,0) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-worktree-leaf"}}
+    defer std.os.close_quiet(move fd)
+    let opened=std.sys.stat_meta(fd.fstat() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"io"}})
+    pv2.require(unchanged(before,opened),"changed-file")?
+    let manifest=pv2.empty_record(3)
+    let page=pv2.empty_record(2)
+    let hash=std.crypto.Sha256.new()
+    let p=pebble.ingest.defaults()
+    let power=pebble.ingest.prime_power(p.window)
+    let cap=p.max_size+1
+    let buffer=std.bytes.Bytes.with_capacity(cap)
+    let eof=false
+    loop {
+        while !eof && buffer.len()<cap {
+            let count=std.sys.Fs.read_some_max(fd,mut buffer,cap-buffer.len()) catch {std.sys.IoError{..}=>fail pv2.CodecError{rule:"io"}}
+            if count==0 {eof=true}
+        }
+        if buffer.is_empty(){break}
+        let end=pebble.ingest.boundary(buffer.view_of(),p,power)
+        hash.update(buffer.view_of()[..end])
+        add_chunk(spool,mut sink,mut page,mut manifest,buffer.view_of()[..end])?
+        buffer.consume(end)
+    }
+    let after=stat_leaf(dir,leaf)?
+    pv2.require(unchanged(opened,after) && manifest.total==opened.len,"changed-file")?
+    finish_file(spool,mut sink,mut page,mut manifest,hash.finish())?
+}
+priv fn link_manifest(dir:std.os.DirFd,leaf:str,before:std.sys.Stat,spool:std.os.Fd,mut sink:Sink) -> pv2.ID needs {std.os.Libc} fails {pv2.CodecError} {
+    let data:[u8;65536]=[0;65536]
+    let n=std.os.readlinkat(dir,leaf,mut data) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"io"}}
+    pv2.require(n>0 && n<65536,"link-target")?
+    pv2.require(std.bytes.find_byte(data[..n],0,n,0)==n && std.bytes.find_byte(data[..n],0,n,92)==n,"link-target")?
+    if n>=2 && data[1]==58 {pv2.require(!((data[0]>=65 && data[0]<=90)||(data[0]>=97 && data[0]<=122)),"link-target")?}
+    pv2.require(unchanged(before,stat_leaf(dir,leaf)?),"changed-file")?
+    let manifest=pv2.empty_record(3)
+    let page=pv2.empty_record(2)
+    let p=pebble.ingest.defaults()
+    let power=pebble.ingest.prime_power(p.window)
+    let start:u64=0
+    while start<n {
+        let limit=std.num.min(n,start+p.max_size+1)
+        let end=pebble.ingest.boundary(data[start..limit],p,power)
+        add_chunk(spool,mut sink,mut page,mut manifest,data[start..start+end])?
+        start+=end
+    }
+    finish_file(spool,mut sink,mut page,mut manifest,std.crypto.sha256(data[..n]))?
+}
+priv fn exact_or_absent(dir:std.os.DirFd,leaf:str)->bool needs {std.os.Libc} fails {pv2.CodecError} {
+    let scan=dir.open_dir_at_nofollow(".") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-worktree-path"}}
+    defer std.os.DirFd.close_quiet(move scan)
+    let cursor=std.os.DirCursor.new()
+    let buffer=std.bytes.Bytes.new()
+    let found=false
+    let n:u64=0
+    loop{
+        let next=cursor.next(scan,mut buffer,32768) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"io"}}
+        let .Some(e)=next else {break}
+        n+=1
+        pv2.require(n<=100000 && e.name_off<=buffer.len() && e.name_len<=buffer.len()-e.name_off,"directory-limit")?
+        let raw=buffer.view_of()[e.name_off..e.name_off+e.name_len]
+        if std.bytes.cmp(raw,leaf)==.Equal{found=true;continue}
+        let name=std.text.from_utf8_slice(raw) catch {std.Malformed{..}=>continue}
+        pv2.require(!std.text.eq_fold(name,leaf),"path-alias")?
+    }
+    found
+}
+priv fn missing_leaf(root:str,path:str)->bool needs {std.os.Libc} fails {pv2.CodecError} {
+    let dir=open_root(root)?
+    let parts=path.split("/")
+    for i in 0..parts.len(){
+        let leaf=parts[i]
+        let exact=exact_or_absent(dir,leaf) catch {pv2.CodecError{rule}=>{std.os.DirFd.close_quiet(move dir);fail pv2.CodecError{rule:move rule}}}
+        let st=dir.fstatat(leaf,256) catch {std.os.Errno{code}=>{std.os.DirFd.close_quiet(move dir);if code==2 && !exact{return true};fail pv2.CodecError{rule:"changed-or-unsafe-path"}}}
+        if !exact{std.os.DirFd.close_quiet(move dir);fail pv2.CodecError{rule:"path-alias"}}
+        let isdir=(std.sys.stat_mode(st)&61440)==16384
+        if i+1==parts.len(){std.os.DirFd.close_quiet(move dir);return isdir}
+        if !isdir{std.os.DirFd.close_quiet(move dir);return true}
+        let next=dir.open_dir_at_nofollow(leaf) catch {std.os.Errno{..}=>{std.os.DirFd.close_quiet(move dir);fail pv2.CodecError{rule:"changed-or-unsafe-path"}}}
+        std.os.DirFd.close_quiet(move dir)
+        dir=move next
+    }
+    std.os.DirFd.close_quiet(move dir)
+    false
+}
+@derive(Copy)
+priv struct ExpectedLeaf {pub id:pv2.ID,pub mode:u8}
+priv fn recapture(root_path:str,captures:Vec<str>,plan:pebble.staging.StagePlan,spool:std.os.Fd,mut sink:Sink) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+    let expected=Map.new<str,ExpectedLeaf>()
+    for e in plan.entries {expected.insert(e.path.clone(),ExpectedLeaf{id:e.id,mode:e.mode})}
+    let root=open_root(root_path)?
+    defer std.os.DirFd.close_quiet(move root)
+    let sorted=captures.clone()
+    sorted.sort()
+    for path in sorted {
+        pv2.require(portable_path(path),"path")?
+        let .Some(want)=expected.get_cloned(path) else {fail pv2.CodecError{rule:"selection-changed"}}
+        let dir=leaf_parent(root,path)?
+        defer std.os.DirFd.close_quiet(move dir)
+        let parts=path.split("/")
+        let leaf=parts[parts.len()-1]
+        exact_name(dir,leaf)?
+        let before=stat_leaf(dir,leaf)?
+        let mode:u8=0
+        let id=if (before.mode&61440)==40960 {
+            mode=2
+            link_manifest(dir,leaf,before,spool,mut sink)?
+        }else{
+            pv2.require((before.mode&61440)==32768,"unsupported-leaf")?
+            if (before.mode&73)!=0{mode=1}
+            regular_manifest(dir,leaf,before,spool,mut sink)?
+        }
+        pv2.require(id==want.id && mode==want.mode,"selection-changed")?
+    }
+    let tree=pv2.empty_record(4)
+    for e in plan.entries{tree.edges.push(pv2.Edge{id:e.id,length:e.length,mode:e.mode,path:e.path.clone()})}
+    let id=emit(spool,mut sink,tree)?
+    pv2.require(id==plan.state.tree,"tree-changed")?
+}
