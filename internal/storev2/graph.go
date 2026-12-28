@@ -2,7 +2,9 @@ package storev2
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
+	"io"
 )
 
 // Local verification policy, not new wire limits. Fail closed rather than walk
@@ -104,24 +106,23 @@ func (g *graph) verifyGraph(root ID) error {
 		}
 		n := g.nodes[top.id]
 		if n == nil {
-			if len(g.nodes) >= MaxGraphObjects || len(stack) > MaxGraphDepth {
-				return ErrGraphLimit
-			}
 			var err error
-			n, err = g.store.load(g.ctx, top.id, nil, nil, g.buffer, &g.readBudget)
+			n, err = g.loadNode(top.id, len(stack), nil)
 			if err != nil {
 				return err
 			}
-			weight := uint64(128 + len(n.edges)*48)
-			if n.kind != Chunk {
-				weight += n.size
+		}
+		// The manifest and its page/chunk children have strictly typed
+		// edges; this bounded sub-walk is only used inside the current
+		// empty-pack namespace proof. Existing packs keep the generic
+		// traversal and all of its physical duplicate checks.
+		if n.kind == Manifest && g.ctx.Value(emptyPackProofKey{}) == g.store && g.store != nil {
+			if err := g.verifyManifestOnce(top.id, n, len(stack)); err != nil {
+				return err
 			}
-			if weight > MaxGraphMetadata-g.metadata || len(n.edges) > MaxGraphEdges-g.edges {
-				return ErrGraphLimit
-			}
-			g.metadata += weight
-			g.edges += len(n.edges)
-			g.nodes[top.id], g.state[top.id] = n, 1
+			g.completeNode(top.id, n)
+			stack = stack[:len(stack)-1]
+			continue
 		}
 		if top.next < len(n.edges) {
 			child := n.edges[top.next].id
@@ -137,19 +138,131 @@ func (g *graph) verifyGraph(root ID) error {
 		if err := g.semantic(top.id, n); err != nil {
 			return err
 		}
-		if g.depth != nil {
-			depth := 1
-			for _, child := range n.edges {
-				if d := g.depth[child.id] + 1; d > depth {
-					depth = d
-				}
-			}
-			g.depth[top.id] = depth
-		}
-		g.state[top.id] = 2
+		g.completeNode(top.id, n)
 		stack = stack[:len(stack)-1]
 	}
 	return nil
+}
+
+// Load/account a single new logical object with the same per-graph resource
+// policy as the DFS. Any accepted object is also recorded for makeDurable.
+func (g *graph) loadNode(id ID, depth int, payload io.Writer) (*node, error) {
+	if len(g.nodes) >= MaxGraphObjects || depth > MaxGraphDepth {
+		return nil, ErrGraphLimit
+	}
+	n, err := g.store.load(g.ctx, id, nil, payload, g.buffer, &g.readBudget)
+	if err != nil {
+		return nil, err
+	}
+	weight := uint64(128 + len(n.edges)*48)
+	if n.kind != Chunk {
+		weight += n.size
+	}
+	if weight > MaxGraphMetadata-g.metadata || len(n.edges) > MaxGraphEdges-g.edges {
+		return nil, ErrGraphLimit
+	}
+	g.metadata += weight
+	g.edges += len(n.edges)
+	g.nodes[id], g.state[id] = n, 1
+	return n, nil
+}
+
+func (g *graph) completeNode(id ID, n *node) {
+	if g.depth != nil {
+		depth := 1
+		for _, child := range n.edges {
+			if d := g.depth[child.id] + 1; d > depth {
+				depth = d
+			}
+		}
+		g.depth[id] = depth
+	}
+	g.state[id] = 2
+}
+
+// verifyManifestOnce fuses the first DFS chunk read with the first occurrence
+// of its bytes in reconstruction. On every occurrence (including repeated
+// and previously seen chunks), load still verifies the full typed envelope,
+// EOF, typed digest, and supplies those same verified bytes to the ordered
+// whole-file digest. No payload bytes are stored or reused. Standalone page
+// and chunk roots use the normal DFS. Manifest pages are cached only as
+// previously verified metadata, exactly as copyManifest does. The original
+// DFS logical read allowance is charged even for a fused first read, so graph
+// and subsequent durability budgets cannot get larger. Namespace verification
+// still finishes outside this walk; no proof crosses a fresh graph boundary.
+func (g *graph) verifyManifestOnce(id ID, manifest *node, depth int) error {
+	h := sha256.New()
+	for i, e := range manifest.edges {
+		if err := g.ctx.Err(); err != nil {
+			return err
+		}
+		if g.state[e.id] == 1 {
+			return corrupt(id, invalid("cycle"))
+		}
+		page := g.nodes[e.id]
+		newPage := page == nil
+		if newPage {
+			var err error
+			page, err = g.loadNode(e.id, depth+1, nil)
+			if err != nil {
+				return err
+			}
+		}
+		if page.total != e.length {
+			return corrupt(id, invalid("length"))
+		}
+		if i != len(manifest.edges)-1 && len(page.edges) != manifestPageEntries {
+			return corrupt(id, invalid("partition"))
+		}
+		for _, chunk := range page.edges {
+			if err := g.ctx.Err(); err != nil {
+				return err
+			}
+			if g.state[chunk.id] == 1 {
+				return corrupt(e.id, invalid("cycle"))
+			}
+			prior := g.nodes[chunk.id]
+			var actual *node
+			var err error
+			if prior == nil {
+				// A valid page gives the exact canonical payload size. Charge
+				// the same second logical read before obtaining the fused read;
+				// the actual typed load also charges its header and length.
+				charge := chunk.length + HeaderSize
+				if charge > g.readBudget {
+					return ErrGraphLimit
+				}
+				g.readBudget -= charge
+				actual, err = g.loadNode(chunk.id, depth+2, h)
+				if err != nil {
+					return err
+				}
+				g.completeNode(chunk.id, actual)
+			} else {
+				// Never serve bytes from a previous verification, even when
+				// this same chunk occurs twice in one manifest.
+				actual, err = g.store.load(g.ctx, chunk.id, nil, h, g.buffer, &g.readBudget)
+				if err != nil {
+					return err
+				}
+				if prior.size != chunk.length {
+					return corrupt(e.id, invalid("length"))
+				}
+			}
+			if actual.size != chunk.length {
+				return corrupt(e.id, invalid("length"))
+			}
+		}
+		if newPage {
+			g.completeNode(e.id, page)
+		}
+	}
+	var sum [sha256.Size]byte
+	h.Sum(sum[:0])
+	if sum != manifest.checksum {
+		return corrupt(id, invalid("checksum"))
+	}
+	return g.ctx.Err()
 }
 
 func (g *graph) semantic(id ID, n *node) error {

@@ -1,0 +1,73 @@
+{
+  "method": "Five-history 16MiB binary + 64 source-like files. Identical completed repo copies, one warmup per implementation per operation, randomized interleaved order, CLI startup included. Every restore flips a byte and restores exact SHA256. All operations check asset SHA256, canonical metadata digest, and same stdout. Timed interval only CLI.",
+  "runs": 3,
+  "results": {
+    "combined": {
+      "status": {
+        "samples_s": [
+          0.214335472,
+          0.186889208,
+          0.184703174
+        ],
+        "median_s": 0.186889208,
+        "min_s": 0.184703174,
+        "max_s": 0.214335472
+      },
+      "fsck": {
+        "samples_s": [
+          0.915755363,
+          0.772089348,
+          0.78342171
+        ],
+        "median_s": 0.78342171,
+        "min_s": 0.772089348,
+        "max_s": 0.915755363
+      },
+      "restore": {
+        "samples_s": [
+          2.963358454,
+          3.360504248,
+          3.512141124
+        ],
+        "median_s": 3.360504248,
+        "min_s": 2.963358454,
+        "max_s": 3.512141124
+      }
+    },
+    "fused": {
+      "status": {
+        "samples_s": [
+          0.188760744,
+          0.172406942,
+          0.196379831
+        ],
+        "median_s": 0.188760744,
+        "min_s": 0.172406942,
+        "max_s": 0.196379831
+      },
+      "fsck": {
+        "samples_s": [
+          0.692921526,
+          0.691556695,
+          0.704219503
+        ],
+        "median_s": 0.692921526,
+        "min_s": 0.691556695,
+        "max_s": 0.704219503
+      },
+      "restore": {
+        "samples_s": [
+          2.841102732,
+          2.851421299,
+          2.963049328
+        ],
+        "median_s": 2.851421299,
+        "min_s": 2.841102732,
+        "max_s": 2.963049328
+      }
+    }
+  },
+  "metadata_verified": true,
+  "all_stdout_equal": true,
+  "restored_bytes_equal": true
+}
