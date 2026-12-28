@@ -23,8 +23,12 @@ Goal: make Pebble a genuinely better version-control system for source and large
 - [Guarded native staged-index writer](stage-writer/README.md): 54 disposable cases, exact Go-compatible bytes; Go status, fsck, commit and show verify its output, including fault and retry behavior. Requires staging enabled and complete raw packs.
 - [Native add workflow](add-workflow/README.md): 59 cases covering native init, marker enablement, canonical packing, exact durable intent, guarded stage publication, interruption and original Go reads.
 - [Deterministic commit intent](commit-intent/README.md) and [guarded commit writer](commit-writer/README.md): 18 and 41 disposable cases; exact Go commit bytes, two native staged commits, reverse recovery interoperability, preserved unstaged and untracked bytes. [Transaction design](commit-transaction/DESIGN.md).
-- [Integrated workspace](WORKSPACE.md): 18 packages, 39 native test definitions, zero lint findings and 14 native release roots.
+- [Read-only status and show](inspection/README.md): 51 exact Go-output cases, including native packed history, ignore rules, raw binary reads and commit display.
+- [Restore/checkout preview and external reconstruction](restore-preview/README.md): 36 cases, exact selected historical bytes, mode, raw literal links and namespace safety. Actual worktree mutation remains a separate transaction.
+- [Integrated workspace](WORKSPACE.md): 20 packages, 45 native test definitions, zero lint findings and 16 native release roots.
 
 The first bounded native init/add/commit prototype is operational. It is not yet a full command-compatible replacement for Go or Git.
 
-Next: fair bounded benchmarks, native status/show and checkout/restore/recovery, scalable ingestion, and remaining workflow parity. Preserve useful behavior and deliberate compatibility while improving designs that actually benefit developers. See tickets for gates. Do not use the partial CLI implementations on valuable or untrusted repositories.
+The first [bounded native benchmark](../experiments/blood-native-first/REPORT.md) verifies all nine histories and shows 7.78x initial and 3.27x repeat add+commit speedup relative to original Go on that workload. Git is faster on measured medians.
+
+Next: guarded worktree checkout/restore/recovery, scalable ingestion, measured native performance improvements, and remaining workflow parity. Preserve useful behavior and deliberate compatibility while improving designs that actually benefit developers. See tickets for gates. Do not use the partial CLI implementations on valuable or untrusted repositories.

@@ -4,7 +4,7 @@ Pin Blood 0.0.26 / Clang 19 on Linux. From this directory:
 
 ```sh
 blood check --all-errors
-blood test pv2 pebble_repo pebble_durability pebble_packwriter pebble_refwriter pebble_ingest pebble_stageplan pebble_packappend pebble_packedref pebble_stage_transport pebble_stagewriter pebble_addworkflow pebble_commitintent pebble_commitwriter --engine native
+blood test pv2 pebble_repo pebble_durability pebble_packwriter pebble_refwriter pebble_ingest pebble_stageplan pebble_packappend pebble_packedref pebble_stage_transport pebble_stagewriter pebble_addworkflow pebble_commitintent pebble_commitwriter pebble_inspection pebble_restorepreview --engine native
 blood lint
 (cd format-cli && blood build --release -o ../format/pv2-codec)
 (cd repo-foundation && blood build --release -o pebble-repo)
@@ -20,6 +20,8 @@ blood lint
 (cd add-workflow && blood build --release -o pebble-native-add)
 (cd commit-intent-cli && blood build --release pebble.commitintentcli.main -o ../commit-intent/pebble-commitintent)
 (cd commit-writer && blood build --release pebble.commitwriter.main -o pebble-commitwriter)
+(cd inspection && blood build --release -o pebble-inspect)
+(cd restore-preview && blood build --release pebble.restorepreview.main -o pebble-restorepreview)
 python3 format/check_goldens.py format/pv2-codec
 python3 repo-foundation/test_integration.py --blood repo-foundation/pebble-repo
 python3 durability/test_integration.py --blood durability/pebble-durability --init repo-foundation/pebble-repo
@@ -34,6 +36,8 @@ python3 durability/test_integration.py --blood durability/pebble-durability --in
 # python3 stage-writer/test_integration.py --go-pebble /path/to/pebble
 # python3 add-workflow/test_integration.py --go-pebble /path/to/pebble
 # See commit-intent/README.md and commit-writer/README.md for independent pinned Go oracle builds and test commands.
+# python3 inspection/test_integration.py --go-pebble /path/to/pebble
+# (cd restore-preview && python3 test_integration.py --blood ./pebble-restorepreview --go /path/to/pebble --pack ../pack-writer/pebble-packwriter)
 ```
 
-The common workspace separates the pv2, pack-append, stage-writer and commit-intent libraries from thin executable roots because Blood does not permit a dependency package to grant machine-wide Host or act as a binary root with needs. Paths to executable outputs remain unchanged. All 18 packages check, 39 native test definitions pass, zero lint findings, and 14 release roots have built successfully. Native init and selected-leaf add work from a fresh disposable repository, then staged commit works through native intent, raw pack publication and guarded commit with prepared/consumed recovery. Actual old Go status/fsck/log/show and commit interoperability passed. 59 add, 18 intent and 41 guarded commit transactions passed after integration and wrapper refactor; earlier qualified tests cover codec, loose/packed read, raw-pack append, stage publishing and refs. These bounded prototypes require explicit selected existing leaves/deletions and native Linux; raw complete packs only, one bounded batch and external durable intent. Native status/show/restore/checkout/import/export, large-scale multi-batch, independent power loss/non-Linux qualification remain outstanding. Do not use this pre-alpha on valuable or untrusted repositories.
+The common workspace separates the pv2, pack-append, stage-writer and commit-intent libraries from thin executable roots because Blood does not permit a dependency package to grant machine-wide Host or act as a binary root with needs. Paths to executable outputs remain unchanged. All 20 packages check, 45 native test definitions pass, zero lint findings, and 16 release roots have built successfully. Native init and selected-leaf add work from a fresh disposable repository, then staged commit works through native intent, raw pack publication and guarded commit with prepared/consumed recovery. Actual old Go status/fsck/log/show and commit interoperability passed. 59 add, 18 intent and 41 guarded commit transactions passed after integration and wrapper refactor; earlier qualified tests cover codec, loose/packed read, raw-pack append, stage publishing and refs. These bounded prototypes require explicit selected existing leaves/deletions and native Linux; raw complete packs only, one bounded batch and external durable intent. Native read-only status/show (51 cases) and conservative checkout/restore preview plus external reconstruction (36 cases) pass exact Go fixtures. Actual worktree restore/checkout transaction, import/export, scalable multi-batch and independent power-loss/non-Linux qualification remain outstanding. Do not use this pre-alpha on valuable or untrusted repositories.

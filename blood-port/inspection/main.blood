@@ -1,0 +1,361 @@
+namespace pebble.inspection
+
+@derive(Copy)
+pub struct FileInfo{pub size:u64,pub sum:[u8;32]}
+priv fn file_info(root:str,id:pv2.ID)->FileInfo needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let rec=pv2.read_loose(root,id)?.record
+    pv2.require(rec.kind==3,"manifest-type")?
+    FileInfo{size:rec.total,sum:rec.checksum}
+}
+priv fn tree_at(root:str,commit:pv2.ID)->Vec<pv2.Edge> needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    if commit==pebble.staging.zero(){return []}
+    let c=pv2.read_loose(root,commit)?.record
+    pv2.require(c.kind==5&&c.edges.len()>0,"commit-type")?
+    let t=pv2.read_loose(root,c.edges[0].id)?.record
+    pv2.require(t.kind==4,"tree-type")?
+    // Same portable case and prefix collision rules as Go repository tree.
+    let spellings=Map.new<str,str>()
+    let leaves=Set.new<str>()
+    for e in t.edges{
+        pv2.require(portable_path(e.path),"path")?
+        let prefix=""
+        for part in e.path.split("/"){
+            if !prefix.is_empty(){prefix.push("/")}
+            prefix.push(part)
+            let key=std.text.lower(prefix)
+            if spellings.get_view(key) is .Some(previous){pv2.require(previous==prefix,"path-alias")?}
+            else{spellings.insert(key,prefix.clone())}
+        }
+        pv2.require(leaves.insert(std.text.lower(e.path)),"path-alias")?
+    }
+    for e in t.edges{
+        let prefix=""
+        let parts=e.path.split("/")
+        for j in 0..parts.len()-1{
+            if j!=0{prefix.push("/")}
+            prefix.push(parts[j])
+            pv2.require(!leaves.contains(std.text.lower(prefix)),"path-collision")?
+        }
+    }
+    move t.edges
+}
+priv fn state_unchanged(root:str,previous:pebble.staging.Snapshot) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let after=pebble.staging.inspect(root)?
+    pv2.require(previous.head==after.head&&previous.current==after.current&&previous.tree==after.tree&&previous.metadata.fingerprint==after.metadata.fingerprint&&previous.metadata.caps.staging==after.metadata.caps.staging&&previous.metadata.caps.filesystem==after.metadata.caps.filesystem,"metadata-changed")?
+}
+priv fn entry_map(entries:Vec<pv2.Edge>)->Map<str,u64>{
+    let m=Map.new<str,u64>()
+    for i in 0..entries.len(){m.insert(entries[i].path.clone(),i)}
+    m
+}
+priv fn status_unlocked(root:str,filter:str)->str needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    pv2.require(filter==""||filter=="--staged"||filter=="--unstaged","usage")?
+    let state=pebble.staging.inspect(root)?
+    let head=tree_at(root,state.current)?
+    let staged=entry_map(state.entries)
+    let old=entry_map(head)
+    let codes=Map.new<str,str>()
+    for e in state.entries{
+        if old.get_cloned(e.path) is .Some(j){
+            if head[j].id!=e.id||head[j].mode!=e.mode{codes.insert(e.path.clone(),"M ")}
+        }else{codes.insert(e.path.clone(),"A ")}
+    }
+    for e in head{if !staged.contains(e.path){codes.insert(e.path.clone(),"D ")}}
+    let live=scan(root,state.entries)?
+    let info=Map.new<pv2.ID,FileInfo>()
+    for path in live.keys_view(){
+        let .Some(f)=live.get_view(path) else{fail pv2.CodecError{rule:"worktree-scan"}}
+        if staged.get_cloned(path) is .Some(j){
+            let e=state.entries[j]
+            let prior=if info.get_cloned(e.id) is .Some(x){x}else{
+                let x=file_info(root,e.id)?
+                info.insert(e.id,x);x
+            }
+            let mode=if f.mode>=2&&e.mode>=2{e.mode}else{f.mode}
+            if prior.size!=f.size||prior.sum!=f.sum||e.mode!=mode{
+                let x=if codes.get_cloned(path) is .Some(c){c[..1].clone()}else{" "}
+                codes.insert(path.clone(),"${x}M")
+            }
+        }else{
+            if codes.contains(path){let key=path.clone();key.push_byte(0);codes.insert(move key,"??")}
+            else{codes.insert(path.clone(),"??")}
+        }
+    }
+    for e in state.entries{
+        if !live.contains(e.path){
+            let x=if codes.get_cloned(e.path) is .Some(c){c[..1].clone()}else{" "}
+            codes.insert(e.path.clone(),"${x}D")
+        }
+    }
+    state_unchanged(root,state)?
+    let names:Vec<str>=[]
+    for n in codes.keys_view(){names.push(n.clone())}
+    names.sort()
+    let text="On branch ${state.head[6..]}\n"
+    if names.is_empty(){text.push("Working tree clean\n")}
+    for name in names{
+        let code=codes.get_view(name)
+        let .Some(c)=code else{fail pv2.CodecError{rule:"status-code"}}
+        if filter=="--staged"&&(c.byte(0)==32||c=="??"){continue}
+        if filter=="--unstaged"&&c.byte(1)==32{continue}
+        let path=if name.ends_with("\0"){name[..name.len()-1]}else{name}
+        text.push("$c $path\n")
+    }
+    text
+}
+// Read-only status: never create a guard. If the persistent compatible
+// worktree guard exists, hold its flock without writing it. An unborn
+// repository may not have this guard; detect any guard creation before
+// returning, in addition to metadata and per-file stability checks.
+priv fn same_repo_dirs(path:str,root:std.os.DirFd,meta:std.os.DirFd) needs {std.os.Libc} fails {pv2.CodecError}{
+    let named=open_root(path)?
+    defer std.os.DirFd.close_quiet(move named)
+    let a=root.borrow().fstat() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"repository-changed"}}
+    let b=named.borrow().fstat() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"repository-changed"}}
+    let c=meta.borrow().fstat() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"repository-changed"}}
+    let d=named.fstatat(".pebble",256) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"repository-changed"}}
+    pv2.require(std.sys.stat_dev(a)==std.sys.stat_dev(b)&&std.sys.stat_ino(a)==std.sys.stat_ino(b)&&std.sys.stat_dev(c)==std.sys.stat_dev(d)&&std.sys.stat_ino(c)==std.sys.stat_ino(d),"repository-changed")?
+}
+pub fn status_text(root:str,filter:str)->str needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let dir=open_root(root)?
+    defer std.os.DirFd.close_quiet(move dir)
+    let meta=dir.open_dir_at_nofollow(".pebble") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-repository-path"}}
+    defer std.os.DirFd.close_quiet(move meta)
+    let fd=meta.open_at_bytes("worktree.guard",READ_SAFE,0) catch {std.os.Errno{code}=>{
+        if code==2{
+            let result=status_unlocked(root,filter)?
+            same_repo_dirs(root,dir,meta)?
+            let _=meta.fstatat("worktree.guard",256) catch {std.os.Errno{code}=>{if code==2{return result};fail pv2.CodecError{rule:"worktree-guard-stat"}}}
+            fail pv2.CodecError{rule:"worktree-guard-changed"}
+        }
+        fail pv2.CodecError{rule:"worktree-guard-open"}
+    }}
+    defer std.os.close_quiet(move fd)
+    let held=fd.fstat() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"worktree-guard-stat"}}
+    pv2.require((std.sys.stat_mode(held)&61440)==32768,"unsafe-worktree-guard")?
+    let _=std.os.Libc.flock(fd.borrow().raw_fd(),6) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"worktree-locked"}}
+    let named=meta.fstatat("worktree.guard",256) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"worktree-guard-changed"}}
+    pv2.require(std.sys.stat_ino(held)==std.sys.stat_ino(named)&&std.sys.stat_dev(held)==std.sys.stat_dev(named),"worktree-guard-changed")?
+    let result=status_unlocked(root,filter)?
+    same_repo_dirs(root,dir,meta)?
+    let after=meta.fstatat("worktree.guard",256) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"worktree-guard-changed"}}
+    pv2.require(std.sys.stat_ino(held)==std.sys.stat_ino(after)&&std.sys.stat_dev(held)==std.sys.stat_dev(after),"worktree-guard-changed")?
+    result
+}
+priv const MAX_SHOW:u64=67108864
+priv const MAX_PATCH:u64=134217728
+// Reconstruct verified literal bytes through the shared physical reader.
+// Repeated logical chunks are cached per file up to the bounded output cap.
+// This first parity slice still reopens the pack proof for each unique
+// object; a shared read session is an explicit future speed optimization.
+pub fn materialize(root:str,id:pv2.ID)->std.bytes.Bytes needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let manifest=pv2.read_loose(root,id)?.record
+    pv2.require(manifest.kind==3&&manifest.total<=MAX_SHOW,"show-limit")?
+    let bytes=std.bytes.Bytes.with_capacity(manifest.total)
+    let cached=Map.new<pv2.ID,std.bytes.Bytes>()
+    let cache_bytes:u64=0
+    let digest=std.crypto.Sha256.new()
+    for j in 0..manifest.edges.len(){
+        let link=manifest.edges[j]
+        let page=pv2.read_loose(root,link.id)?.record
+        pv2.require(page.kind==2 && page.total==link.length && (j+1==manifest.edges.len()||page.edges.len()==pv2.PAGE_ENTRIES),"manifest-page")?
+        for e in page.edges{
+            if cached.get_view(e.id) is .Some(chunk){
+                pv2.require(chunk.len()==e.length&&chunk.len()<=manifest.total-bytes.len(),"manifest-length")?
+                bytes.push_bytes(chunk.view_of());digest.update(chunk.view_of())
+            }else{
+                let obj=pv2.read_loose(root,e.id)?.record
+                pv2.require(obj.kind==1&&obj.chunk.len()==e.length&&obj.chunk.len()<=manifest.total-bytes.len(),"manifest-length")?
+                bytes.push_bytes(obj.chunk.view_of());digest.update(obj.chunk.view_of())
+                if cache_bytes+obj.chunk.len()<=8388608{
+                    cache_bytes+=obj.chunk.len()
+                    cached.insert(e.id,move obj.chunk)
+                }
+            }
+        }
+    }
+    pv2.require(bytes.len()==manifest.total&&digest.finish()==manifest.checksum,"manifest-checksum")?
+    bytes
+}
+pub fn show_file(root:str,revision:str,path:str)->std.bytes.Bytes needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    pv2.require(portable_path(path),"path")?
+    let id=pv2.resolve_revision(root,revision)?
+    let tree=tree_at(root,id)?
+    for e in tree{
+        if e.path==path{return materialize(root,e.id)?}
+    }
+    fail pv2.CodecError{rule:"path-not-present"}
+}
+priv fn append(mut out:std.bytes.Bytes,data:[u8]) fails {pv2.CodecError}{
+    pv2.require(data.len()<=MAX_PATCH-out.len(),"show-patch-limit")?
+    out.push_bytes(data)
+}
+priv fn mode(e:Option<pv2.Edge>)->str{
+    let .Some(x)=e else{return "absent"}
+    if x.mode==0{"regular"}else if x.mode==1{"executable"}else if x.mode==2{"symlink"}else{"directory-link"}
+}
+priv fn signed_seconds(bits:u64)->i64{
+    if bits<=9223372036854775807{bits.to_i64()}else{-1-(18446744073709551615u64-bits).to_i64()}
+}
+priv fn pad(n:u64,width:u64)->str {
+    let s="$n"
+    let result=""
+    for j in s.len()..width{result.push("0")}
+    result.push(s);result
+}
+priv fn commit_date(i:pv2.Identity)->str fails {pv2.CodecError}{
+    let sec=signed_seconds(i.seconds_bits)
+    let off=i.offset
+    pv2.require(off.len()==5,"timestamp")?
+    let hours=(off.byte(1)-48).to_i64()*10+(off.byte(2)-48).to_i64()
+    let minutes=(off.byte(3)-48).to_i64()*10+(off.byte(4)-48).to_i64()
+    let offset=(hours*3600+minutes*60)*(if off.byte(0)==45{-1i64}else{1i64})
+    pv2.require(sec>=-67768040609740800i64 && sec<=67768036191676799i64,"timestamp-range")?
+    let local=sec+offset
+    let days=local/86400
+    let rem=local%86400
+    if rem<0{days-=1;rem+=86400}
+    pv2.require(days>=std.time.CIVIL_MIN_DAY&&days<=std.time.CIVIL_MAX_DAY,"timestamp-range")?
+    let d=std.time.civil_from_days(days)
+    let date=std.time.format_date(d)
+    let day=date[date.len()-2..]
+    let day=if day.starts_with("0"){day[1..]}else{day}
+    let stamp="${std.time.weekday_short(std.time.weekday(d))} ${std.time.month_short(d.month)} $day ${pad((rem/3600).to_u64(),2)}:${pad(((rem%3600)/60).to_u64(),2)}:${pad((rem%60).to_u64(),2)}"
+    if i.nanos!=0{
+        let frac=pad(i.nanos.to_u64(),9)
+        let end=frac.len()
+        while end>0&&frac.byte(end-1)==48{end-=1}
+        stamp.push(".");stamp.push(frac[..end])
+    }
+    stamp.push(" ${d.year} $off")
+    stamp
+}
+priv fn clone_edge(e:pv2.Edge)->pv2.Edge{pv2.Edge{id:e.id,length:e.length,mode:e.mode,path:e.path.clone()}}
+priv fn line_count(b:[u8])->u64{
+    let n:u64=0
+    for c in b{if c==10{n+=1}}
+    if !b.is_empty()&&b[b.len()-1]!=10{n+=1}
+    n
+}
+priv fn is_text(b:[u8])->bool{
+    if std.bytes.find_byte(b,0,b.len(),0)<b.len(){return false}
+    std.bytes.is_valid_utf8(b)
+}
+priv fn quote_path(s:str)->str{
+    // Worktree grammar excludes quotes, backslash and ASCII controls.
+    // Preserve ordinary printable Unicode; escape common nonprinting format
+    // code points rather than render terminal side effects.
+    let out="\""
+    for c in s.chars(){
+        if c==34{out.push("\\\"")}
+        else if c==92{out.push("\\\\")}
+        else if std.text.is_term_hazard(c)||c==160||c==8232||c==8233{
+            out.push(if c<=65535{"\\u"}else{"\\U"})
+            out.push_hex_u64(c.to_u64(),if c<=65535{4u64}else{8u64})
+        }else{out.push_scalar(c)}
+    }
+    out.push("\"")
+    out
+}
+priv fn text_side(mut out:std.bytes.Bytes,data:[u8],prefix:u8) fails {pv2.CodecError}{
+    let pos:u64=0
+    while pos<data.len(){
+        let end=std.bytes.find_byte(data,pos,data.len(),10)
+        let stop=if end<data.len(){end+1}else{end}
+        pv2.require(out.len()<MAX_PATCH,"show-patch-limit")?
+        out.push_byte(prefix)
+        append(mut out,data[pos..stop])?
+        if stop==data.len()&&end==data.len(){append(mut out,"\n\\ No newline at end of file\n")?}
+        pos=stop
+    }
+}
+priv fn binary_side(mut out:std.bytes.Bytes,label:str,data:[u8],present:bool) fails {pv2.CodecError}{
+    if present{append(mut out,"$label binary size=${data.len()} sha256=${std.enc.hex_32(std.crypto.sha256(data))}\n")?}
+    else{append(mut out,"$label binary absent\n")?}
+}
+priv fn binary_patch(mut out:std.bytes.Bytes,a:[u8],b:[u8],aok:bool,bok:bool) fails {pv2.CodecError}{
+    binary_side(mut out,"old",a,aok)?
+    binary_side(mut out,"new",b,bok)?
+    let common=std.num.min(a.len(),b.len())
+    let active=false
+    let start:u64=0
+    for j in 0..common{
+        if a[j]!=b[j]{
+            if !active{active=true;start=j}
+        }else if active{
+            append(mut out,"region old offset=$start length=${j-start} new offset=$start length=${j-start}\n")?
+            active=false
+        }
+    }
+    if active{append(mut out,"region old offset=$start length=${common-start} new offset=$start length=${common-start}\n")?}
+    if a.len()!=b.len(){append(mut out,"region old offset=$common length=${a.len()-common} new offset=$common length=${b.len()-common}\n")?}
+}
+priv fn diff_entry(root:str,path:str,a:Option<pv2.Edge>,b:Option<pv2.Edge>,mut out:std.bytes.Bytes) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let am=mode(a);let bm=mode(b)
+    if a is .Some(x)&&b is .Some(y){
+        if am==bm{
+            let ai=file_info(root,x.id)?;let bi=file_info(root,y.id)?
+            if ai.size==bi.size&&ai.sum==bi.sum{return}
+        }
+    }
+    let aok=a is .Some(_);let bok=b is .Some(_)
+    let ad=if a is .Some(x){materialize(root,x.id)?}else{std.bytes.Bytes.new()}
+    let bd=if b is .Some(y){materialize(root,y.id)?}else{std.bytes.Bytes.new()}
+    append(mut out,"diff --pebble ${quote_path(path)}\nold mode $am\nnew mode $bm\n")?
+    if (aok&&!is_text(ad.view_of()))||(bok&&!is_text(bd.view_of())){
+        binary_patch(mut out,ad.view_of(),bd.view_of(),aok,bok)?;return
+    }
+    let al=if aok{"a/$path"}else{"/dev/null"}
+    let bl=if bok{"b/$path"}else{"/dev/null"}
+    let ac=line_count(ad.view_of());let bc=line_count(bd.view_of())
+    let ast=if ac==0{0u64}else{1u64}
+    let bst=if bc==0{0u64}else{1u64}
+    append(mut out,"--- ${quote_path(al)}\n+++ ${quote_path(bl)}\n@@ -$ast,$ac +$bst,$bc @@\n")?
+    text_side(mut out,ad.view_of(),45)?
+    text_side(mut out,bd.view_of(),43)?
+}
+pub fn show_commit(root:str,revision:str)->std.bytes.Bytes needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let id=pv2.resolve_revision(root,revision)?
+    let c=pv2.read_loose(root,id)?.record
+    let out=std.bytes.Bytes.new()
+    append(mut out,"commit ${pv2.id_text(id)?}\nAuthor: ${c.identity.author} <${c.identity.email}>\nDate:   ${commit_date(c.identity)?}\n\n    ${c.identity.message}\n\n")?
+    if !c.identity.committer.is_empty(){append(mut out,"Committer: ${c.identity.committer} <${c.identity.committer_email}>\n\n")?}
+    let next=tree_at(root,id)?
+    let old=if c.edges.len()>1{tree_at(root,c.edges[1].id)?}else{[]}
+    let a=entry_map(old);let b=entry_map(next)
+    let names:Vec<str>=[]
+    for e in old{names.push(e.path.clone())}
+    for e in next{if !a.contains(e.path){names.push(e.path.clone())}}
+    names.sort()
+    for path in names{
+        let x:Option<pv2.Edge>=if a.get_cloned(path) is .Some(j){.Some(clone_edge(old[j]))}else{.None}
+        let y:Option<pv2.Edge>=if b.get_cloned(path) is .Some(j){.Some(clone_edge(next[j]))}else{.None}
+        diff_entry(root,path,x,y,mut out)?
+    }
+    out
+}
+priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {pv2.CodecError,std.sys.IoError}{
+    if args.len()<2{std.sys.Stdio.eprintln("usage: pebble-inspect status <repo> [--staged|--unstaged] | show <repo> [revision] [-- file]");return 2}
+    let root=args[1]
+    if args[0]=="status"&&args.len()<=3{
+        let filter=if args.len()==3{args[2]}else{""}
+        let text=status_text(root,filter)?
+        std.sys.Stdio.write_out(text)?
+        return 0
+    }
+    if args[0]!="show"{return 2}
+    let rev="HEAD"
+    let path:Option<str>=.None
+    let i:u64=2
+    if i<args.len()&&args[i]!="--"{rev=args[i].clone();i+=1}
+    if i<args.len(){
+        pv2.require(args[i]=="--"&&i+2==args.len(),"usage")?
+        path=.Some(args[i+1].clone())
+    }
+    let bytes=if path is .Some(p){show_file(root,rev,p)?}else{show_commit(root,rev)?}
+    std.sys.Stdio.write_out(bytes.view_of())?
+    0
+}
+pub fn main()->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.sys.Env} fails {std.sys.IoError}{
+    run(std.os.args()) catch {pv2.CodecError{rule}=>{std.sys.Stdio.eprintln(rule);1},_=>?}
+}

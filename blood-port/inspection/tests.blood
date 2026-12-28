@@ -1,0 +1,73 @@
+namespace pebble.inspection
+
+priv fn check_pattern(pattern:str,names:Vec<str>)->bool{
+    let parts:Vec<Segment>=[]
+    for p in pattern.split("/"){parts.push(component(p))}
+    match_parts(parts,names)
+}
+test "Go wildmatch character classes escaped literals and whole component globstar"{
+    assert check_pattern("a*b?c",["aaabxc"])
+    assert !check_pattern("a*b?c",["abc"])
+    assert check_pattern("ab[[:digit:]]",["ab7"])
+    assert !check_pattern("ab[[:digit:]]",["abx"])
+    assert check_pattern("a[!0-9]",["ax"])
+    assert !check_pattern("a[!0-9]",["a1"])
+    assert check_pattern("[z-a]",["z"])
+    assert !check_pattern("[z-a]",["a"])
+    assert check_pattern("a\\*b",["a*b"])
+    assert !check_pattern("[broken",["b"])
+    assert check_pattern("a/**/b",["a","b"])
+    assert check_pattern("a/**/b",["a","x","y","b"])
+    assert !check_pattern("a/**",["a"])
+    assert check_pattern("a/**",["a","x"])
+}
+test "ordered ignore rules root anchoring and nested precedence"{
+    let rules=parse_rules("﻿*.tmp\r\n!keep.tmp\r\n/anchored\ntrail\\ \n")?
+    let second=parse_rules("ignore\n!keep.tmp\n")?
+    let layers:Vec<Layer>=[]
+    layers.push(Layer{depth:0,rules:move rules})
+    assert ignored(layers,["a.tmp"],false)
+    assert !ignored(layers,["keep.tmp"],false)
+    assert ignored(layers,["anchored"],false)
+    assert !ignored(layers,["nested","anchored"],false)
+    assert ignored(layers,["trail "],false)
+    layers.push(Layer{depth:1,rules:move second})
+    assert ignored(layers,["nested","ignore"],false)
+    assert !ignored(layers,["nested","keep.tmp"],false)
+}
+priv fn reference(pattern:Vec<Segment>,names:Vec<str>,p:u64,n:u64)->bool{
+    if p==pattern.len(){return n==names.len()}
+    let seg=pattern[p]
+    if seg.globstar{
+        if p+1==pattern.len(){return n<names.len()}
+        for j in n..=names.len(){if reference(pattern,names,p+1,j){return true}}
+        return false
+    }
+    n<names.len()&&match_component(seg,names[n])&&reference(pattern,names,p+1,n+1)
+}
+test "iterative globstar DP agrees with literal recursion" (seed:u64,mut tape:std.Tape){
+    let pattern:Vec<Segment>=[]
+    let names:Vec<str>=[]
+    let options=["**","a","b*","?","[ab]","[!x]"]
+    let words=["a","b","bc","x","abc",""] 
+    for i in 0..tape.pick(8){pattern.push(component(options[tape.pick(6)]))}
+    for i in 0..tape.pick(8){names.push(words[tape.pick(6)].clone())}
+    assert match_parts(pattern,names)==reference(pattern,names,0,0)
+}
+test "Go textual patch preserves CRLF and missing newline marker"{
+    let out=std.bytes.Bytes.new()
+    text_side(mut out,"a\r\nb",45)?
+    text_side(mut out,"c\n",43)?
+    assert std.bytes.cmp(out.view_of(),"-a\r\n-b\n\\ No newline at end of file\n+c\n")==.Equal
+}
+test "Go commit timestamps retain fractional precision and offset spelling"{
+    let i=pv2.empty_identity()
+    i.seconds_bits=1700000000
+    i.nanos=123400000
+    i.offset="+0530"
+    assert commit_date(i)?=="Wed Nov 15 03:43:20.1234 2023 +0530"
+    i.seconds_bits=0
+    i.nanos=0
+    i.offset="-0000"
+    assert commit_date(i)?=="Thu Jan 1 00:00:00 1970 -0000"
+}

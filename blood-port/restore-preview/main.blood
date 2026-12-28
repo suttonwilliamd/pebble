@@ -1,0 +1,519 @@
+namespace pebble.restorepreview
+
+priv const READ_SAFE:i32=657408
+priv const CREATE_NEW:i32=655553
+priv const NOFOLLOW:i32=256
+priv const TYPE_MASK:u16=61440
+priv const REGULAR:u16=32768
+priv const DIRECTORY:u16=16384
+priv const SYMLINK:u16=40960
+priv const MAX_BYTES:u64=67108864
+priv const MAX_ENTRIES:u64=10000
+extern service Native{
+    fn rename_noreplace(from_fd:i32,from:std.ffi.CStr,to_fd:i32,to:std.ffi.CStr,flags:u32)->i32 fails {std.os.Errno}="renameat2"
+    fn raw_symlink(target:std.ffi.CStr,fd:i32,name:std.ffi.CStr)->i32 fails {std.os.Errno}="symlinkat"
+}
+priv fn error(rule:str)->pv2.CodecError{pv2.CodecError{rule:rule.clone()}}
+priv fn inode(a:std.sys.CStat,b:std.sys.CStat)->bool{
+    std.sys.stat_dev(a)==std.sys.stat_dev(b)&&std.sys.stat_ino(a)==std.sys.stat_ino(b)
+}
+priv fn stable(a:std.sys.CStat,b:std.sys.CStat)->bool{
+    inode(a,b)&&std.sys.stat_size(a)==std.sys.stat_size(b)&&std.sys.stat_meta(a).modified.ns==std.sys.stat_meta(b).modified.ns&&std.sys.stat_meta(a).changed.ns==std.sys.stat_meta(b).changed.ns
+}
+priv fn open_child(dir:std.os.DirFd,name:str)->std.os.DirFd from {} needs {std.os.Libc} fails {pv2.CodecError}{
+    dir.open_dir_at_nofollow(name) catch {std.os.Errno{..}=>fail error("unsafe-directory")}
+}
+priv fn open_root(path:str)->std.os.DirFd from {} needs {std.os.Libc} fails {pv2.CodecError}{
+    pv2.require(std.os.target() is .Linux&&!path.is_empty()&&std.bytes.find_byte(path,0,path.len(),0)==path.len(),"unsafe-root")?
+    let base=if path.starts_with("/") {"/"}else{"."}
+    let current=std.os.DirFd.open_dir_nofollow(base) catch {std.os.Errno{..}=>fail error("unsafe-root")}
+    for part in path.split("/"){
+        if part==""||part=="."{continue}
+        if part==".."{std.os.DirFd.close_quiet(move current);fail error("unsafe-root")}
+        let next=open_child(current,part) catch {pv2.CodecError{rule}=>{std.os.DirFd.close_quiet(move current);fail error(rule)}}
+        std.os.DirFd.close_quiet(move current);current=move next
+    }
+    current
+}
+priv fn stat_dir(d:std.os.DirFd)->std.sys.CStat needs {std.os.Libc} fails {pv2.CodecError}{
+    d.borrow().fstat() catch {std.os.Errno{..}=>fail error("directory-stat")}
+}
+priv fn root_pin(path:str,dir:std.os.DirFd) needs {std.os.Libc} fails {pv2.CodecError}{
+    let named=open_root(path)?
+    defer std.os.DirFd.close_quiet(move named)
+    pv2.require(inode(stat_dir(dir)?,stat_dir(named)?),"root-replaced")?
+}
+priv fn absent(dir:std.os.DirFd,name:str)->bool needs {std.os.Libc} fails {pv2.CodecError}{
+    let _=dir.fstatat_bytes(name,NOFOLLOW) catch {std.os.Errno{code}=>{if code==2{return true};fail error("path-stat")}}
+    false
+}
+// Walk anchored ancestors, never dereference a symlink. Reject output under
+// source, output ancestor of source, or output inside another marker-bearing
+// repository. The prototype is only for external synthetic empty roots.
+priv fn ancestor(dir:std.os.DirFd,needle:std.sys.CStat,check_repo:bool)->bool needs {std.os.Libc} fails {pv2.CodecError}{
+    let at=open_child(dir,".")?
+    for _ in 0..256{
+        let here=stat_dir(at) catch {pv2.CodecError{rule}=>{std.os.DirFd.close_quiet(move at);fail error(rule)}}
+        if inode(here,needle){std.os.DirFd.close_quiet(move at);return true}
+        if check_repo{
+            let clean=try {let git=absent(at,".git")?;let pebble=absent(at,".pebble")?;[git,pebble]}
+            let markers=clean? catch {pv2.CodecError{rule}=>{std.os.DirFd.close_quiet(move at);fail error(rule)}}
+            if !markers[0]||!markers[1]{
+                std.os.DirFd.close_quiet(move at)
+                fail error("output-inside-repository dev=${std.sys.stat_dev(here)} ino=${std.sys.stat_ino(here)} git=${!markers[0]} pebble=${!markers[1]}")
+            }
+        }
+        let parent=open_child(at,"..") catch {pv2.CodecError{rule}=>{std.os.DirFd.close_quiet(move at);fail error(rule)}}
+        let parent_stat=stat_dir(parent) catch {pv2.CodecError{rule}=>{std.os.DirFd.close_quiet(move parent);std.os.DirFd.close_quiet(move at);fail error(rule)}}
+        std.os.DirFd.close_quiet(move at)
+        if inode(here,parent_stat){std.os.DirFd.close_quiet(move parent);return false}
+        at=move parent
+    }
+    std.os.DirFd.close_quiet(move at)
+    fail error("ancestor-depth")
+}
+priv fn empty(dir:std.os.DirFd) needs {std.os.Libc} fails {pv2.CodecError}{
+    let scan=open_child(dir,".")?
+    defer std.os.DirFd.close_quiet(move scan)
+    let cur=std.os.DirCursor.new()
+    let buf=std.bytes.Bytes.new()
+    loop{
+        let n=cur.next(scan,mut buf,32768) catch {std.os.Errno{..}=>fail error("directory-list")}
+        let .Some(e)=n else{break}
+        pv2.require(e.name_off<=buf.len()&&e.name_len<=buf.len()-e.name_off,"dirent")?
+        let raw=buf.view_of()[e.name_off..e.name_off+e.name_len]
+        pv2.require(std.bytes.cmp(raw,".")==.Equal||std.bytes.cmp(raw,"..")==.Equal,"output-not-empty")?
+    }
+}
+priv fn exact_name(dir:std.os.DirFd,name:str)->bool needs {std.os.Libc} fails {pv2.CodecError}{
+    let scan=open_child(dir,".")?
+    defer std.os.DirFd.close_quiet(move scan)
+    let cur=std.os.DirCursor.new()
+    let buf=std.bytes.Bytes.new()
+    let found=false
+    let count:u64=0
+    loop {
+        let n=cur.next(scan,mut buf,32768) catch {std.os.Errno{..}=>fail error("directory-list")}
+        let .Some(e)=n else{break}
+        count+=1
+        pv2.require(count<=100000&&e.name_off<=buf.len()&&e.name_len<=buf.len()-e.name_off,"dirent-limit")?
+        let raw=buf.view_of()[e.name_off..e.name_off+e.name_len]
+        if std.bytes.cmp(raw,name)==.Equal{found=true;continue}
+        let other=std.text.from_utf8_slice(raw) catch {std.Malformed=>continue}
+        pv2.require(!std.text.eq_fold(other,name),"path-alias")?
+    }
+    found
+}
+priv fn split_path(path:str)->Vec<str> fails {pv2.CodecError}{
+    pv2.require(portable_path(path),"unsafe-path")?
+    path.split("/")
+}
+priv fn selected(path:str,selection:str)->bool{
+    selection=="."||path==selection||path.starts_with("$selection/")
+}
+priv fn entries(root:str,commit:pv2.ID)->Vec<pv2.Edge> needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    if commit==pebble.staging.zero(){return []}
+    pv2.require(commit.kind==5,"commit-kind")?
+    let _=pv2.verify_loose_graph(root,commit)?
+    let c=pv2.read_loose(root,commit)?.record
+    pv2.require(c.kind==5&&c.edges.len()>0,"commit-kind")?
+    let tree=pv2.read_loose(root,c.edges[0].id)?.record
+    pv2.require(tree.kind==4,"tree-kind")?
+    check_entries(tree.edges)?
+    tree.edges.clone()
+}
+priv fn edge_map(entries:Vec<pv2.Edge>,selection:str)->Map<str,pv2.Edge>{
+    let m=Map.new<str,pv2.Edge>()
+    for e in entries{if selected(e.path,selection){m.insert(e.path.clone(),e.clone())}}
+    m
+}
+priv fn same_edge(a:pv2.Edge,b:pv2.Edge)->bool{a.path==b.path&&a.mode==b.mode&&a.id==b.id}
+priv fn equal_maps(a:Map<str,pv2.Edge>,b:Map<str,pv2.Edge>)->bool{
+    if a.len()!=b.len(){return false}
+    for item in a.values_view(){
+        let .Some(e)=b.get_view(item.path) else{return false}
+        if !same_edge(item,e){return false}
+    }
+    true
+}
+@derive(Copy)
+pub struct ImageInfo {pub size:u64,pub digest:[u8;32],pub mode:u8}
+priv fn image_info(root:str,e:pv2.Edge)->ImageInfo needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let rec=pv2.read_loose(root,e.id)?.record
+    pv2.require(rec.kind==3&&rec.total<=MAX_BYTES,"image-limit")?
+    ImageInfo{size:rec.total,digest:rec.checksum,mode:e.mode}
+}
+pub enum Observed {Absent,Blocked{reason:str},File{info:ImageInfo}}
+priv fn read_regular(dir:std.os.DirFd,leaf:str,st:std.sys.CStat)->ImageInfo needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let fd=dir.open_at_bytes(leaf,READ_SAFE,0) catch {std.os.Errno{..}=>fail error("working-open")}
+    let result=try{
+        let actual=fd.fstat() catch {std.os.Errno{..}=>fail error("working-stat")}
+        pv2.require(stable(actual,st)&&(std.sys.stat_mode(actual)&TYPE_MASK)==REGULAR,"working-changed")?
+        pv2.require(std.sys.stat_size(st)>=0&&std.sys.stat_size(st).to_u64()<=MAX_BYTES,"working-limit")?
+        let data=std.sys.Fs.read_regular_bounded_fd(fd,MAX_BYTES) catch {std.sys.IoError{..}=>fail error("working-read")}
+        let after=dir.fstatat_bytes(leaf,NOFOLLOW) catch {std.os.Errno{..}=>fail error("working-stat")}
+        pv2.require(stable(st,after),"working-changed")?
+        ImageInfo{size:data.len(),digest:std.crypto.sha256(data.view_of()),mode:if (std.sys.stat_mode(st)&73)!=0{1}else{0}}
+    }
+    let closed=try std.os.close(move fd)
+    let out=result?
+    closed? catch {std.os.Errno{..}=>fail error("working-close")}
+    out
+}
+priv fn link_bytes(dir:std.os.DirFd,leaf:str,st:std.sys.CStat)->std.bytes.Bytes needs {std.os.Libc} fails {pv2.CodecError}{
+    let data=std.bytes.Bytes.zeroed(65536)
+    let n=std.os.readlinkat(dir,leaf,mut data.slice_mut(0,data.len())) catch {std.os.Errno{..}=>fail error("working-link-read")}
+    pv2.require(n>0&&n<65536,"working-link-limit")?
+    data.truncate(n)
+    let after=dir.fstatat_bytes(leaf,NOFOLLOW) catch {std.os.Errno{..}=>fail error("working-stat")}
+    pv2.require(stable(st,after),"working-changed")?
+    data
+}
+priv fn observe(root:std.os.DirFd,path:str)->Observed needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let parts=split_path(path)?
+    let at=open_child(root,".")?
+    let result=try{
+        for i in 0..parts.len(){
+            let name=parts[i]
+            let exact=exact_name(at,name) catch {pv2.CodecError{rule}=>{if rule=="path-alias"{break Observed.Blocked{reason:"filesystem-alias"}};fail error(rule)}}
+            if !exact {
+                pv2.require(absent(at,name)?,"filesystem-alias")?
+                break Observed.Absent
+            }
+            let st=at.fstatat_bytes(name,NOFOLLOW) catch {std.os.Errno{..}=>fail error("working-stat")}
+            let mode=std.sys.stat_mode(st)&TYPE_MASK
+            if i+1<parts.len(){
+                if mode!=DIRECTORY{break Observed.Blocked{reason:"ancestor-not-directory"}}
+                let next=open_child(at,name)?
+                let verified=try {let actual=stat_dir(next)?;pv2.require(inode(actual,st),"working-changed")?}
+                verified? catch {pv2.CodecError{rule}=>{std.os.DirFd.close_quiet(move next);fail error(rule)}}
+                std.os.DirFd.close_quiet(move at);at=move next
+            }else{
+                if mode==REGULAR{break Observed.File{info:read_regular(at,name,st)?}}
+                if mode==SYMLINK{
+                    let data=link_bytes(at,name,st)?
+                    break Observed.File{info:ImageInfo{size:data.len(),digest:std.crypto.sha256(data.view_of()),mode:2}}
+                }
+                break Observed.Blocked{reason:if mode==DIRECTORY{"directory-in-way"}else{"special-file-in-way"}}
+            }
+        } else { Observed.Blocked{reason:"invalid-path"} }
+    }
+    std.os.DirFd.close_quiet(move at)
+    result?
+}
+priv fn mode_matches(a:u8,b:u8)->bool{
+    a==b || (a>=2&&b>=2) // POSIX literal symlink has no separate directory flag
+}
+priv fn matches(a:ImageInfo,b:ImageInfo)->bool{
+    a.size==b.size&&a.digest==b.digest&&mode_matches(a.mode,b.mode)
+}
+pub struct Change{
+    pub path:str,
+    pub action:str,
+    pub reason:str,
+    pub working:Observed,
+    pub target:Option<ImageInfo>,
+}
+pub struct Preview{
+    pub operation:str,
+    pub head:str,
+    pub current:pv2.ID,
+    pub source:pv2.ID,
+    pub selection:str,
+    pub index_fingerprint:str,
+    pub fingerprint:str,
+    pub changes:Vec<Change>,
+}
+priv fn id_or_zero(id:pv2.ID)->str fails {pv2.CodecError}{
+    if id==pebble.staging.zero(){"-"}else{pv2.id_text(id)?}
+}
+priv fn change(root_path:str,root:std.os.DirFd,operation:str,path:str,old:Option<pv2.Edge>,target:Option<pv2.Edge>)->Change needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let working=observe(root,path)?
+    let wanted:Option<ImageInfo>=if target is .Some(e){.Some(image_info(root_path,e)?)}else{.None}
+    let tracked=old is .Some(_)
+    let action=""
+    let reason=""
+    match working{
+        .Blocked{reason:r}=>{action="blocked";reason=r.clone()},
+        .Absent=>{
+            if wanted is .None{action="unchanged"}
+            else if operation=="checkout"&&tracked{action="blocked";reason="tracked-file-deleted"}
+            else{action="create"}
+        },
+        .File{info}=>{
+            if operation=="checkout" && tracked{
+                let .Some(previous)=old else{fail error("tracked")}
+                let previous_info=image_info(root_path,previous)?
+                if !matches(info,previous_info){action="blocked";reason="tracked-file-edited"}
+                else {action=if wanted is .Some(_){"replace"}else{"delete"}}
+            }else if wanted is .Some(v){
+                if matches(info,v){action="unchanged"}
+                else if tracked{action="replace"}
+                else{action="blocked";reason="untracked-file-in-way"}
+            }else{action="delete"}
+        },
+    }
+    Change{path:path.clone(),action:move action,reason:move reason,working:move working,target:wanted}
+}
+priv fn work_text(w:Observed)->str{
+    match w{
+        .Absent=>"absent",
+        .Blocked{reason}=>"blocked:$reason",
+        .File{info}=>"${info.size}:${std.enc.hex_32(info.digest)}:${info.mode}",
+    }
+}
+priv fn info_text(x:Option<ImageInfo>)->str{
+    if x is .Some(info){"${info.size}:${std.enc.hex_32(info.digest)}:${info.mode}"}else{"-"}
+}
+pub struct PreviewRequest{pub root:str,pub operation:str,pub revision:str,pub selection:str}
+pub fn preview(request:PreviewRequest)->Preview needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let root_path=request.root
+    let operation=request.operation
+    let revision=request.revision
+    let selection=request.selection
+    pv2.require(operation=="checkout"||operation=="restore","operation")?
+    pv2.require(selection=="."||portable_path(selection),"unsafe-selection")?
+    let root=open_root(root_path)?
+    defer std.os.DirFd.close_quiet(move root)
+    let snapshot=pebble.staging.inspect(root_path)?
+    let before=entries(root_path,snapshot.current)?
+    let source=if operation=="checkout"{
+        pv2.require(selection=="."&&pv2.valid_ref("heads/$revision"),"invalid-branch")?
+        pv2.get_ref(root_path,"heads/$revision")?
+    }else{pv2.resolve_revision(root_path,revision)?}
+    let next=entries(root_path,source)?
+    let old=edge_map(before,selection)
+    let wanted=edge_map(next,selection)
+    if operation=="checkout"{
+        // A staged tree equal to current HEAD is not a substantive staged
+        // change. Never clear it in a preview. Active differing stage blocks.
+        pv2.require(equal_maps(edge_map(snapshot.entries,"."),edge_map(before,".")),"staged-changes")?
+    }else{
+        if snapshot.state=="staged"||snapshot.state=="prepared"{
+            for e in snapshot.entries{if selected(e.path,selection){old.insert(e.path.clone(),e.clone())}}
+        }
+        pv2.require(!old.is_empty()||!wanted.is_empty(),"path-absent")?
+    }
+    let names=Set.new<str>()
+    for name in old.keys_view(){names.insert(name.clone())}
+    for name in wanted.keys_view(){names.insert(name.clone())}
+    let sorted:Vec<str>=[]
+    for name in names.items_view(){sorted.push(name.clone())}
+    sorted.sort_by {a,b=>std.bytes.cmp(a,b)}
+    let changes:Vec<Change>=[]
+    let hash=std.crypto.Sha256.new()
+    hash.update("$operation ${snapshot.head} ${id_or_zero(snapshot.current)?} ${pv2.id_text(source)?} $selection ${snapshot.metadata.fingerprint}\n")
+    for path in sorted{
+        let previous:Option<pv2.Edge>=if old.get_view(path) is .Some(e){.Some(pv2.Edge{id:e.id,length:e.length,mode:e.mode,path:e.path.clone()})}else{.None}
+        let target:Option<pv2.Edge>=if wanted.get_view(path) is .Some(e){.Some(pv2.Edge{id:e.id,length:e.length,mode:e.mode,path:e.path.clone()})}else{.None}
+        if operation=="checkout"{
+            if previous is .Some(a){
+                if target is .Some(b){if same_edge(a,b){continue}}
+            }
+        }
+        let c=change(root_path,root,operation,path,previous,target)?
+        hash.update("${path}\t${c.action}\t${work_text(c.working)}\t${info_text(c.target)}\t${c.reason}\n")
+        changes.push(move c)
+    }
+    root_pin(root_path,root)?
+    let final=pebble.staging.inspect(root_path)?
+    pv2.require(snapshot.head==final.head&&snapshot.current==final.current&&snapshot.metadata.fingerprint==final.metadata.fingerprint,"plan-source-changed")?
+    // Revision is resolved only once, frozen immutable source ID. Concurrent
+    // branch updates after preview don't change that ID; writer must re-pin.
+    Preview{operation:operation.clone(),head:snapshot.head.clone(),current:snapshot.current,source,selection:selection.clone(),index_fingerprint:snapshot.metadata.fingerprint.clone(),fingerprint:std.enc.hex_32(hash.finish()),changes:move changes}
+}
+
+priv struct Image{path:str,mode:u8,data:std.bytes.Bytes}
+priv fn reconstruct_one(root:str,e:pv2.Edge,mut budget:u64)->Image needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let m=pv2.read_loose(root,e.id)?.record
+    pv2.require(m.kind==3&&m.total<=budget,"image-limit")?
+    let data=std.bytes.Bytes.with_capacity(m.total)
+    let digest=std.crypto.Sha256.new()
+    for p in m.edges{
+        let page=pv2.read_loose(root,p.id)?.record
+        pv2.require(page.kind==2&&page.total==p.length,"manifest-page-length")?
+        let n:u64=0
+        for c in page.edges{
+            let chunk=pv2.read_loose(root,c.id)?.record
+            pv2.require(chunk.kind==1&&chunk.chunk.len()==c.length&&c.length<=m.total-data.len(),"chunk-length")?
+            data.push_bytes(chunk.chunk.view_of());digest.update(chunk.chunk.view_of())
+            n+=c.length
+        }
+        pv2.require(n==p.length,"manifest-page-length")?
+    }
+    pv2.require(data.len()==m.total&&digest.finish()==m.checksum,"manifest-content")?
+    if e.mode>=2{
+        pv2.require(data.len()>0&&data.len()<=65535&&std.bytes.find_byte(data.view_of(),0,data.len(),0)==data.len(),"link-target")?
+    }
+    budget-=data.len()
+    Image{path:e.path.clone(),mode:e.mode,data:move data}
+}
+priv fn parent_dir(output:std.os.DirFd,path:str,mut dirs:Map<str,std.sys.CStat>)->std.os.DirFd from {} needs {std.os.Libc} fails {pv2.CodecError}{
+    let parts=split_path(path)?
+    let at=open_child(output,".")?
+    let prefix=""
+    let result=try{
+        for i in 0..parts.len()-1{
+            let leaf=parts[i]
+            if !prefix.is_empty(){prefix.push("/")}
+            prefix.push(leaf)
+            if dirs.get_view(prefix) is .Some(old){
+                pv2.require(exact_name(at,leaf)?,"output-directory-changed")?
+                let now=at.fstatat_bytes(leaf,NOFOLLOW) catch {std.os.Errno{..}=>fail error("output-directory-stat")}
+                pv2.require((std.sys.stat_mode(now)&TYPE_MASK)==DIRECTORY&&inode(old,now),"output-directory-changed")?
+            }else{
+                pv2.require(!exact_name(at,leaf)?&&absent(at,leaf)?,"output-conflict")?
+                at.mkdir_at_bytes(leaf,448) catch {std.os.Errno{..}=>fail error("output-mkdir")}
+                let st=at.fstatat_bytes(leaf,NOFOLLOW) catch {std.os.Errno{..}=>fail error("output-directory-stat")}
+                pv2.require((std.sys.stat_mode(st)&TYPE_MASK)==DIRECTORY,"output-directory-changed")?
+                dirs.insert(prefix.clone(),st)
+                at.sync() catch {std.os.Errno{..}=>fail error("output-directory-sync")}
+            }
+            let next=open_child(at,leaf)?
+            let checked=try{
+                let .Some(stamp)=dirs.get_view(prefix) else{fail error("output-directory-pin")}
+                pv2.require(inode(stamp,stat_dir(next)?),"output-directory-changed")?
+            }
+            checked? catch {pv2.CodecError{rule}=>{std.os.DirFd.close_quiet(move next);fail error(rule)}}
+            std.os.DirFd.close_quiet(move at);at=move next
+        }
+    }
+    result? catch {pv2.CodecError{rule}=>{std.os.DirFd.close_quiet(move at);fail error(rule)}}
+    move at
+}
+priv fn remove_own(dir:std.os.DirFd,temp:str,st:std.sys.CStat) needs {std.os.Libc} fails {pv2.CodecError}{
+    let named=dir.fstatat_bytes(temp,NOFOLLOW) catch {std.os.Errno{code}=>{if code==2{return};fail error("output-temp-stat")}}
+    pv2.require(inode(named,st),"output-temp-replaced")?
+    dir.unlink_at(temp,0) catch {std.os.Errno{..}=>fail error("output-temp-cleanup")}
+}
+priv fn stage_regular(dir:std.os.DirFd,temp:str,img:Image)->std.sys.CStat needs {std.os.Libc} fails {pv2.CodecError}{
+    let fd=dir.open_at_bytes(temp,CREATE_NEW,384) catch {std.os.Errno{..}=>fail error("output-exclusive-create")}
+    let own=fd.fstat() catch {std.os.Errno{..}=>{std.os.close_quiet(move fd);fail error("output-stat")}}
+    let result=try{
+        std.os.write_all(fd,img.data.view_of()) catch {std.os.Errno{..}=>fail error("output-write")}
+        std.os.fchmod(fd.borrow().raw_fd(),if img.mode==1{493}else{420}) catch {std.os.Errno{..}=>fail error("output-mode")}
+        let _=std.os.Libc.fsync(fd.borrow().raw_fd()) catch {std.os.Errno{..}=>fail error("output-file-sync")}
+        let st=fd.fstat() catch {std.os.Errno{..}=>fail error("output-stat")}
+        pv2.require(inode(own,st)&&std.sys.stat_size(st)==img.data.len().to_i64(),"output-size")?
+        st
+    }
+    let closed=try std.os.close(move fd)
+    let finished=try{
+        let stamp=result?
+        closed? catch {std.os.Errno{..}=>fail error("output-close")}
+        stamp
+    }
+    finished? catch {pv2.CodecError{rule}=>{remove_own(dir,temp,own)?;fail error(rule)}}
+}
+priv fn stage_link(dir:std.os.DirFd,temp:str,img:Image)->std.sys.CStat needs {std.os.Libc,Native} fails {pv2.CodecError}{
+    provide {std.mem.Arena}{
+        let target=std.ffi.CStr.from_bytes(img.data.view_of()) catch {std.Malformed=>fail error("invalid-link-target")}
+        let name=std.ffi.CStr.from_str(temp) catch {std.Malformed=>fail error("unsafe-temp-name")}
+        let _=Native.raw_symlink(target,dir.raw_fd(),name) catch {std.os.Errno{..}=>fail error("output-symlink")}
+    }
+    let stamp=dir.fstatat_bytes(temp,NOFOLLOW) catch {std.os.Errno{..}=>fail error("output-link-stat")}
+    let checked=try{
+        pv2.require((std.sys.stat_mode(stamp)&TYPE_MASK)==SYMLINK,"output-link-type")?
+        let raw=link_bytes(dir,temp,stamp)?
+        pv2.require(std.bytes.cmp(raw.view_of(),img.data.view_of())==.Equal,"output-link-changed")?
+    }
+    checked? catch {pv2.CodecError{rule}=>{remove_own(dir,temp,stamp)?;fail error(rule)}}
+    stamp
+}
+priv fn install(dir:std.os.DirFd,leaf:str,img:Image) needs {std.os.Libc,std.sys.Fs,std.sys.Random,Native} fails {pv2.CodecError}{
+    pv2.require(!exact_name(dir,leaf)?&&absent(dir,leaf)?,"output-conflict")?
+    let random=std.sys.Random.bytes(16) catch {std.os.Errno{..}=>fail error("output-random")}
+    let temp=".pebble-export-${std.enc.hex_str(random)}"
+    let stamp=if img.mode>=2{stage_link(dir,temp,img)?}else{stage_regular(dir,temp,img)?}
+    let result=try{
+        let named=dir.fstatat_bytes(temp,NOFOLLOW) catch {std.os.Errno{..}=>fail error("output-stage-stat")}
+        pv2.require(stable(stamp,named),"output-stage-changed")?
+        pv2.require(!exact_name(dir,leaf)?&&absent(dir,leaf)?,"output-conflict")?
+        provide {std.mem.Arena}{
+            let from=std.ffi.CStr.from_str(temp) catch {std.Malformed=>fail error("output-name")}
+            let to=std.ffi.CStr.from_str(leaf) catch {std.Malformed=>fail error("output-name")}
+            let _=Native.rename_noreplace(dir.raw_fd(),from,dir.raw_fd(),to,1) catch {std.os.Errno{..}=>fail error("output-no-clobber")}
+        }
+        dir.sync() catch {std.os.Errno{..}=>fail error("output-directory-sync")}
+        let actual=dir.fstatat_bytes(leaf,NOFOLLOW) catch {std.os.Errno{..}=>fail error("output-stat")}
+        pv2.require(inode(stamp,actual),"output-replaced")?
+        if img.mode>=2{
+            let raw=link_bytes(dir,leaf,actual)?
+            pv2.require(std.bytes.cmp(raw.view_of(),img.data.view_of())==.Equal,"output-link-content")?
+        }else{
+            let info=read_regular(dir,leaf,actual)?
+            pv2.require(info.size==img.data.len()&&info.mode==img.mode&&info.digest==std.crypto.sha256(img.data.view_of()),"output-content")?
+        }
+    }
+    let cleaned=try remove_own(dir,temp,stamp)
+    result?
+    cleaned?
+}
+@derive(Copy)
+pub struct Reconstruction{pub source:pv2.ID,pub files:u64,pub bytes:u64}
+pub struct ReconstructionRequest{pub root:str,pub revision:str,pub selection:str,pub output:str}
+pub fn reconstruct(request:ReconstructionRequest)->Reconstruction needs {std.os.Libc,std.sys.Fs,std.sys.Random,Native} fails {pv2.CodecError}{
+    let root_path=request.root
+    let revision=request.revision
+    let selection=request.selection
+    let out_path=request.output
+    pv2.require(selection=="."||portable_path(selection),"unsafe-selection")?
+    let root=open_root(root_path)?
+    defer std.os.DirFd.close_quiet(move root)
+    let source=pv2.resolve_revision(root_path,revision)?
+    let selected_entries=entries(root_path,source)?
+    let images:Vec<Image>=[]
+    let budget=MAX_BYTES
+    for e in selected_entries{
+        if selected(e.path,selection){
+            pv2.require(images.len()<MAX_ENTRIES,"image-limit")?
+            images.push(reconstruct_one(root_path,e,mut budget)?)
+        }
+    }
+    pv2.require(!images.is_empty()||selection==".","path-absent")?
+    root_pin(root_path,root)?
+    let out=open_root(out_path)?
+    defer std.os.DirFd.close_quiet(move out)
+    pv2.require(!ancestor(out,stat_dir(root)?,true)?&&!ancestor(root,stat_dir(out)?,false)?,"output-overlap")?
+    empty(out)?
+    let dirs=Map.new<str,std.sys.CStat>()
+    for img in images{
+        root_pin(out_path,out)?
+        pv2.require(!ancestor(out,stat_dir(root)?,true)?,"output-overlap")?
+        let parts=split_path(img.path)?
+        let dir=parent_dir(out,img.path,mut dirs)?
+        let written=try install(dir,parts[parts.len()-1],img)
+        std.os.DirFd.close_quiet(move dir)
+        written?
+    }
+    root_pin(out_path,out)?
+    Reconstruction{source,files:images.len(),bytes:MAX_BYTES-budget}
+}
+priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {pv2.CodecError,std.sys.IoError}{
+    if args.len()==3&&args[0]=="checkout-plan" || args.len()==4&&args[0]=="restore-plan"{
+        let p=preview(PreviewRequest{root:args[1].clone(),operation:if args[0]=="checkout-plan"{"checkout"}else{"restore"},revision:args[2].clone(),selection:if args[0]=="checkout-plan"{"."}else{args[3].clone()}})?
+        std.sys.Stdio.write_out("source=${pv2.id_text(p.source)?}\nhead=${p.head}\ncurrent=${id_or_zero(p.current)?}\nselection=${p.selection}\nindex=${p.index_fingerprint}\nfingerprint=${p.fingerprint}\n")?
+        for c in p.changes{std.sys.Stdio.write_out("${c.action}\t${c.path}\t${work_text(c.working)}\t${info_text(c.target)}\t${c.reason}\n")?}
+        return 0
+    }
+    if args.len()==5&&args[0]=="reconstruct"{
+        let r=reconstruct(ReconstructionRequest{root:args[1].clone(),revision:args[2].clone(),selection:args[3].clone(),output:args[4].clone()})?
+        std.sys.Stdio.write_out("OK source=${pv2.id_text(r.source)?} files=${r.files} bytes=${r.bytes}\n")?
+        return 0
+    }
+    std.sys.Stdio.eprintln("Experimental read-only: checkout-plan <repo> <branch>; restore-plan <repo> <revision> <selection>; reconstruct <repo> <revision> <selection> <existing-empty-external-output>")
+    2
+}
+pub fn main()->u8{
+    provide {Native,std.os.Libc,std.sys.Host}{
+        run(std.os.args()) catch {pv2.CodecError{rule}=>{std.sys.Stdio.eprintln(rule);1},std.sys.IoError{..}=>{std.sys.Stdio.eprintln("io");1}}
+    }
+}
+test "portable path guards"{
+    assert portable_path("nested/file.bin")
+    assert !portable_path("../file")
+    assert !portable_path("AUX.txt")
+    assert !portable_path("x/.git/foo")
+    assert selected("foo/bar","foo")
+    assert !selected("foobar","foo")
+}
