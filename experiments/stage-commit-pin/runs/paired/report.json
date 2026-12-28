@@ -1,0 +1,85 @@
+{
+  "method": "Fresh copies of same completed five-history 16MiB synthetic repository; identical deterministic extra 4KiB asset edit and one line append; warmup each then randomized interleaved n copies. Status before add; timings only actual add/commit CLI startup and execution. After commit both new and prior revision asset/source hashes, status and fsck checked; all noncommit canonical IDs and records plus neutral HEAD/index/format match across each pair.",
+  "runs": 5,
+  "all_history_hashes_exact": true,
+  "all_noncommit_objects_equal": true,
+  "all_clean_status_fsck": true,
+  "summaries": {
+    "five-patch": {
+      "add_s": {
+        "samples_s": [
+          1.260592911,
+          1.230806233,
+          1.091743243,
+          1.101372208,
+          1.230970442
+        ],
+        "median_s": 1.230806233,
+        "min_s": 1.091743243,
+        "max_s": 1.260592911
+      },
+      "commit_s": {
+        "samples_s": [
+          0.916461697,
+          0.860165381,
+          0.880323851,
+          0.865866163,
+          0.83063379
+        ],
+        "median_s": 0.865866163,
+        "min_s": 0.83063379,
+        "max_s": 0.916461697
+      },
+      "combined_s": {
+        "samples_s": [
+          2.177054608,
+          2.090971614,
+          1.972067094,
+          1.9672383709999999,
+          2.061604232
+        ],
+        "median_s": 2.061604232,
+        "min_s": 1.9672383709999999,
+        "max_s": 2.177054608
+      }
+    },
+    "pin": {
+      "add_s": {
+        "samples_s": [
+          1.464047009,
+          0.989430124,
+          0.814966997,
+          1.059065842,
+          1.069056877
+        ],
+        "median_s": 1.059065842,
+        "min_s": 0.814966997,
+        "max_s": 1.464047009
+      },
+      "commit_s": {
+        "samples_s": [
+          0.86788017,
+          0.976397683,
+          0.665881563,
+          0.709038305,
+          0.72916668
+        ],
+        "median_s": 0.72916668,
+        "min_s": 0.665881563,
+        "max_s": 0.976397683
+      },
+      "combined_s": {
+        "samples_s": [
+          2.331927179,
+          1.965827807,
+          1.48084856,
+          1.768104147,
+          1.798223557
+        ],
+        "median_s": 1.798223557,
+        "min_s": 1.48084856,
+        "max_s": 2.331927179
+      }
+    }
+  }
+}
