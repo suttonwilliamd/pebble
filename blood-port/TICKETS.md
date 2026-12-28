@@ -14,7 +14,7 @@ Baseline commit `b27e8fbd38d37e4f79c57dc45133321165f36f6e`. Scope and final acce
 - **Gate:** original `TestV2GoldenContract` plus all supplied Blood-side valid/invalid vector assertions and exact output/ID round-trip; producer/consumer differential for random malformed inputs and special timestamp/path/UTF8 cases. The fixture contract's old marker tests do not substitute for current staging extension/capability tests. Do not report graph or store conformance merely from local parsing.
 
 ## PB-BLD-02 — Native platform durability and capabilities
-**Depends:** 00; parallel to 01.
+**Depends:** 00; parallel to 01. **Status:** Linux init/no-replace foundation verified; complete durability and OS capability gates still open. See [repo-foundation](repo-foundation/README.md).
 - Implement injected filesystem/lock/clock/crypto effects; POSIX anchored no-follow identity checks/exclusive namespace moves and same-dir atomic-file publication, directory fsync, process guards; Windows fixed local NTFS write-through backend and symlink/executable limits. Model terminal read errors, bounded buffers, context cancellation; unsupported or blocked native behavior fails closed. Never substitute ordinary rename for no-clobber guarantee.
 - **Gate:** isolated native files/dirs/links; refused substitution and special paths; process lock release on kill; repeatable fault matrix before/after each publication barrier. Barrier failure must not falsely acknowledge; no guard deletion. Only supported Linux writes initially; unsupported platforms explicitly reject mutation, platform-specific tests before enabling.
 
@@ -68,3 +68,19 @@ Baseline commit `b27e8fbd38d37e4f79c57dc45133321165f36f6e`. Scope and final acce
 - Full executable differential suite and Blood lint/tests across supported Linux/macOS/Windows with documented unsupported cases; Go and Git remain independently installable. Keep a feature/status matrix, tested vs untested, read/write guarantees, version pin and backups/migration instructions. Bench real CLI workflow including large binary revisions and compared Git/Git-LFS, equal algorithm and data, separate format/durability and native timing. Do not gate solely on being faster.
 - **Gate:** all shipped surfaces demonstrably reproduced or explicit signed-off intentional change/refusal; zero known data-loss/corruption regressions, old-reader/write gates proven, stress/fault/security review complete before recommend production. Git conversion and basic workflows tested by nonauthor. Bench raw results with medians/range and reproducibility.
 - **Follow-on proposals (not parity dependencies):** better user-facing help/restore diagnostics, optional read cache/index with corruption controls, format2 authenticated resumable clone/push/fetch, branch/merge conflict UX, hosting/account permissions, full Git compatibility expansion. Version/capability proposal before any incompatible object/metadata/stream change; separate migration and safety tests. No claim that plan alone implements these.
+
+
+## Issue tracker
+- [PB-BLD-00 — Oracle and repeatable compatibility harness](https://github.com/suttonwilliamd/pebble/issues/32)
+- [PB-BLD-01 — Canonical PB2 byte codec and typed IDs](https://github.com/suttonwilliamd/pebble/issues/33)
+- [PB-BLD-02 — Native platform durability and capabilities](https://github.com/suttonwilliamd/pebble/issues/34)
+- [PB-BLD-03 — Verified loose store and graph/ref/HEAD publication](https://github.com/suttonwilliamd/pebble/issues/35)
+- [PB-BLD-04 — ROCK streaming ingestion, manifests and physical packs](https://github.com/suttonwilliamd/pebble/issues/36)
+- [PB-BLD-05 — First usable vertical slice: read-only V2 CLI and browsing API](https://github.com/suttonwilliamd/pebble/issues/37)
+- [PB-BLD-06 — Local writable snapshot/staging/identity/ignore workflow](https://github.com/suttonwilliamd/pebble/issues/38)
+- [PB-BLD-07 — Scoped checkout/restore with durable recovery](https://github.com/suttonwilliamd/pebble/issues/39)
+- [PB-BLD-08 — Legacy v1 read, migrate, and fixture compatibility](https://github.com/suttonwilliamd/pebble/issues/40)
+- [PB-BLD-09 — Native Git interoperability](https://github.com/suttonwilliamd/pebble/issues/41)
+- [PB-BLD-10 — Local loopback browser, issues and restore preview](https://github.com/suttonwilliamd/pebble/issues/42)
+- [PB-BLD-11 — Legacy V1 remote and auxiliary modules](https://github.com/suttonwilliamd/pebble/issues/43)
+- [PB-BLD-12 — Release parity audit, benchmarks, adoption and improvement proposals](https://github.com/suttonwilliamd/pebble/issues/44)
