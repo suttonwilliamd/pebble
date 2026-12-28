@@ -1,3 +1,5 @@
+//go:build ignore
+
 // Independent synthetic loose format-2 repository generator. It does not
 // import the Blood codec; uses Go's binary and sha256 as a byte-level oracle.
 package main

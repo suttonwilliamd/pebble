@@ -1,0 +1,238 @@
+namespace pebble.commitworkflow
+priv const MAX_BUNDLE:u64=1060864
+priv const BUNDLE_LEAF:str="commit-intent.bin"
+@derive(Copy,Eq)
+pub struct Binding {pub root_dev:u64,pub root_ino:u64,pub meta_dev:u64,pub meta_ino:u64}
+priv fn binding(path:str)->Binding needs {std.os.Libc} fails {PublishError}{
+    let root=open_root(path)?
+    defer std.os.DirFd.close_quiet(move root)
+    let meta=open_child(root,".pebble")?
+    defer std.os.DirFd.close_quiet(move meta)
+    let a=root.borrow().fstat() catch {std.os.Errno{code}=>fail error("binding","root-stat",false,code)}
+    let b=meta.borrow().fstat() catch {std.os.Errno{code}=>fail error("binding","meta-stat",false,code)}
+    Binding{root_dev:std.sys.stat_dev(a),root_ino:std.sys.stat_ino(a),meta_dev:std.sys.stat_dev(b),meta_ino:std.sys.stat_ino(b)}
+}
+priv fn require_binding(path:str,want:Binding) needs {std.os.Libc} fails {PublishError}{
+    require(binding(path)?==want,"binding","repository-identity-changed",false)?
+}
+priv fn external_intent_dir(path:str,want:Binding)->std.os.DirFd from {} needs {std.os.Libc} fails {PublishError}{
+    let dir=open_root(path)?
+    let current=open_child(dir,".") catch {PublishError{stage,reason,uncertain,native_code}=>{std.os.DirFd.close_quiet(move dir);fail PublishError{stage,reason,uncertain,native_code}}}
+    let checked=try{
+        let depth:u64=0
+        loop{
+            let st=current.borrow().fstat() catch {std.os.Errno{code}=>fail error("intent","directory-stat",false,code)}
+            require(!(std.sys.stat_dev(st)==want.root_dev && std.sys.stat_ino(st)==want.root_ino) && !(std.sys.stat_dev(st)==want.meta_dev && std.sys.stat_ino(st)==want.meta_ino),"intent","intent-dir-inside-repository",false)?
+            require(depth<4096,"intent","directory-depth",false)?
+            depth+=1
+            let next=open_child(current,"..")?
+            let par=next.borrow().fstat() catch {std.os.Errno{code}=>{std.os.DirFd.close_quiet(move next);fail error("intent","directory-stat",false,code)}}
+            if same_inode(st,par){std.os.DirFd.close_quiet(move next);break}
+            std.os.DirFd.close_quiet(move current)
+            current=move next
+        }
+    }
+    std.os.DirFd.close_quiet(move current)
+    checked? catch {PublishError{stage,reason,uncertain,native_code}=>{std.os.DirFd.close_quiet(move dir);fail PublishError{stage,reason,uncertain,native_code}}}
+    move dir
+}
+priv fn check_intent_dir(path:str,dir:std.os.DirFd,want:Binding,uncertain:bool) needs {std.os.Libc} fails {PublishError}{
+    let named=external_intent_dir(path,want) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+    defer std.os.DirFd.close_quiet(move named)
+    let a=dir.borrow().fstat() catch {std.os.Errno{code}=>fail error("intent","directory-stat",uncertain,code)}
+    let b=named.borrow().fstat() catch {std.os.Errno{code}=>fail error("intent","directory-stat",uncertain,code)}
+    require(same_inode(a,b),"intent","intent-dir-replaced",uncertain)?
+}
+priv fn intent_absent(dir:std.os.DirFd) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    require(!old_value(dir,BUNDLE_LEAF,MAX_BUNDLE)?.exists,"intent","intent-already-exists-use-resume",false)?
+}
+priv fn save_bundle(path:str,dir:std.os.DirFd,bundle:CommitBundle,fault:Fault) needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.sys.Random,Native} fails {PublishError}{
+    intent_absent(dir)?
+    let wire=encode_commit_bundle(bundle)?
+    let stage=stage(dir,BUNDLE_LEAF,wire.view_of(),"bundle",fault)?
+    let result=try{
+        hook(fault,"bundle-before-publish",false)?
+        check_intent_dir(path,dir,bundle.binding,false)?
+        let old=old_value(dir,BUNDLE_LEAF,MAX_BUNDLE)?
+        require(!old.exists,"intent","intent-conflict",false)?
+        let stamp=write_metadata(dir,stage,old)?
+        hook(fault,"bundle-visible",true)?
+        dir_sync(dir,true)?
+        hook(fault,"bundle-durable",true)?
+        assert_visible(dir,stage,stamp)?
+        check_intent_dir(path,dir,bundle.binding,true)?
+    }
+    let cleanup=try cleanup_stage(dir,stage.temp,stage.stamp)
+    result?
+    cleanup? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+}
+priv fn read_bundle(path:str,dir:std.os.DirFd,want:Binding)->Old needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    check_intent_dir(path,dir,want,false)?
+    let old=old_value(dir,BUNDLE_LEAF,MAX_BUNDLE)?
+    require(old.exists,"intent","intent-missing",false)?
+    // Fresh durability reaffirmation before relying on a visible bundle
+    // following a previous interrupted creation.
+    let fd=dir.open_at_bytes(BUNDLE_LEAF,READ_SAFE,0) catch {std.os.Errno{code}=>fail error("intent","bundle-open",false,code)}
+    defer std.os.close_quiet(move fd)
+    let .Some(stamp)=old.stamp else{fail codec("bundle-stamp")}
+    let current=fd.fstat() catch {std.os.Errno{code}=>fail error("intent","bundle-stat",false,code)}
+    require(stable(stamp,current),"intent","bundle-changed",false)?
+    file_sync(fd,"bundle-retry",false)?
+    check_old_at(dir,BUNDLE_LEAF,old,false)?
+    dir_sync(dir,false)?
+    old
+}
+
+pub struct CommitBundle {pub binding:Binding,pub head:str,pub fingerprint:str,pub id:pv2.ID,pub wire:std.bytes.Bytes}
+priv fn bound_dirs(root:std.os.DirFd,meta:std.os.DirFd)->Binding needs {std.os.Libc} fails {PublishError}{
+    let a=root.borrow().fstat() catch {std.os.Errno{code}=>fail error("binding","root-stat",false,code)}
+    let b=meta.borrow().fstat() catch {std.os.Errno{code}=>fail error("binding","meta-stat",false,code)}
+    Binding{root_dev:std.sys.stat_dev(a),root_ino:std.sys.stat_ino(a),meta_dev:std.sys.stat_dev(b),meta_ino:std.sys.stat_ino(b)}
+}
+priv fn u64read(mut r:std.bytes.Reader)->u64 fails {PublishError}{
+    let .Some(x)=r.u64_be() else{fail codec("bundle-frame")}
+    x
+}
+pub fn encode_commit_bundle(b:CommitBundle)->std.bytes.Bytes fails {PublishError}{
+    require(b.head.len()<=4096&&b.head.starts_with("heads/")&&pv2.valid_ref(b.head)&&b.fingerprint.len()==64&&b.wire.len()<=1048600&&b.id.kind==5,"intent","bundle-fields",false)?
+    let id=pv2.object_id(b.wire.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    require(id==b.id,"intent","bundle-id",false)?
+    let raw=std.bytes.Bytes.new()
+    raw.push_str("PBCOMMIT");raw.push_u64_be(b.binding.root_dev);raw.push_u64_be(b.binding.root_ino);raw.push_u64_be(b.binding.meta_dev);raw.push_u64_be(b.binding.meta_ino)
+    raw.push_u64_be(b.head.len());raw.push_str(b.head);raw.push_str(b.fingerprint);raw.push_u64_be(b.wire.len());raw.push_bytes(b.wire.view_of());checked(mut raw)
+    raw
+}
+pub fn decode_commit_bundle(data:[u8])->CommitBundle fails {PublishError}{
+    require(data.len()>=152&&data.len()<=MAX_BUNDLE&&std.bytes.cmp(data[..8],"PBCOMMIT")==.Equal&&valid_checksum(data),"intent","bundle-envelope",false)?
+    let r=std.bytes.Reader.new(data[8..data.len()-32])
+    let bound=Binding{root_dev:u64read(mut r)?,root_ino:u64read(mut r)?,meta_dev:u64read(mut r)?,meta_ino:u64read(mut r)?}
+    let h=u64read(mut r)?
+    require(h<=4096,"intent","bundle-head",false)?
+    let .Some(name)=r.take(h) else{fail codec("bundle-head")}
+    let .Some(fp)=r.take(64) else{fail codec("bundle-fingerprint")}
+    let head=std.text.from_utf8_slice(name) catch {std.Malformed=>fail codec("bundle-head")}
+    let fingerprint=std.text.from_utf8_slice(fp) catch {std.Malformed=>fail codec("bundle-fingerprint")}
+    let n=u64read(mut r)?
+    require(n<=1048600&&r.remaining()==n,"intent","bundle-wire",false)?
+    let .Some(w)=r.take(n) else{fail codec("bundle-wire")}
+    let wire=std.bytes.Bytes.new();wire.push_bytes(w)
+    let id=pv2.object_id(wire.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let b=CommitBundle{binding:bound,head:move head,fingerprint:move fingerprint,id,wire:move wire}
+    let again=encode_commit_bundle(b)?
+    require(std.bytes.cmp(again.view_of(),data)==.Equal,"intent","bundle-canonical",false)?
+    move b
+}
+priv fn original_fingerprint(p:pebble.commitintent.CommitPlan)->str fails {PublishError}{
+    let staged=pebble.staging.encode_index(.Some(pebble.staging.IndexState{head:p.head.clone(),base:p.base,tree:p.tree,next:pebble.staging.zero()})) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    std.enc.hex_32(std.crypto.sha256(staged.view_of()))
+}
+priv fn current_plan(path:str,b:CommitBundle)->pebble.commitintent.CommitPlan needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let decoded=pv2.decode(b.wire.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let snap=pebble.staging.inspect(path) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let p=if snap.state=="consumed"{pebble.commitintent.resume(path) catch {pv2.CodecError{rule}=>fail codec(rule)}}else{pebble.commitintent.plan(path,decoded.identity) catch {pv2.CodecError{rule}=>fail codec(rule)}}
+    require(p.head==b.head&&p.id==b.id&&std.bytes.cmp(p.wire.view_of(),b.wire.view_of())==.Equal&&original_fingerprint(p)?==b.fingerprint,"intent","stale-index-or-commit-intent",false)?
+    if p.mode=="new"{require(p.fingerprint==b.fingerprint,"intent","stale-index",false)?}
+    move p
+}
+priv fn batch_for(b:CommitBundle)->std.bytes.Bytes{
+    let out=std.bytes.Bytes.new();out.push_str("PBBATCH");out.push_byte(0);out.push_u32_be(1);out.push_byte(b.id.kind);out.push_bytes(b.id.digest);out.push_u64_be(b.wire.len());out.push_bytes(b.wire.view_of());out
+}
+priv fn resume_exact(repo:str,dirpath:str,local:Fault,pack_fault:str,commit_fault:str)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.packappend.Native} fails {PublishError}{
+    let bound=binding(repo)?
+    let dir=external_intent_dir(dirpath,bound)?
+    defer std.os.DirFd.close_quiet(move dir)
+    let old=read_bundle(dirpath,dir,bound)?
+    let b=decode_commit_bundle(old.bytes.view_of())?
+    require(b.binding==bound,"intent","wrong-repository",false)?
+    let snap=pebble.staging.inspect(repo) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    if snap.state!="neutral"{
+        let plan=current_plan(repo,b)?
+        if plan.mode=="new"{
+            require_binding(repo,bound)?
+            check_intent_dir(dirpath,dir,bound,false)?
+            require(same_old(old,old_value(dir,BUNDLE_LEAF,MAX_BUNDLE)?),"intent","bundle-changed",false)?
+            hook(local,"before-pack",false)?
+            let batch=batch_for(b)
+            let f=pebble.packappend.Fault{fail_at:pack_fault.clone(),pause_at:""}
+            let _=pebble.packappend.append_pack(repo,batch.view_of(),f) catch {pebble.packappend.PublishError{stage,reason,uncertain,native_code}=>fail error("pack-$stage",reason,uncertain,native_code)}
+        }
+    }else{require(snap.head==b.head&&snap.current==b.id,"intent","stale-or-already-cleaned",false)?}
+    hook(local,"after-pack",true)?
+    require_binding(repo,bound)?
+    check_intent_dir(dirpath,dir,bound,true)?
+    require(same_old(old,old_value(dir,BUNDLE_LEAF,MAX_BUNDLE)?),"intent","bundle-changed",true)?
+    hook(local,"before-commit",true)?
+    commit(repo,Intent.Exact{bundle:move b},Fault{fail_at:commit_fault.clone(),pause_at:""})?
+}
+priv fn begin_exact(repo:str,dirpath:str,identity:pv2.Identity,local:Fault,pack_fault:str,commit_fault:str)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.packappend.Native} fails {PublishError}{
+    let bound=binding(repo)?
+    let dir=external_intent_dir(dirpath,bound)?
+    defer std.os.DirFd.close_quiet(move dir)
+    intent_absent(dir)?
+    let p=pebble.commitintent.plan(repo,identity) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    require(p.mode=="new","intent","existing-prepared-use-resume-prepared",false)?
+    require_binding(repo,bound)?
+    let b=CommitBundle{binding:bound,head:p.head.clone(),fingerprint:p.fingerprint.clone(),id:p.id,wire:move p.wire}
+    save_bundle(dirpath,dir,b,local)?
+    hook(local,"after-bundle",false)?
+    resume_exact(repo,dirpath,local,pack_fault,commit_fault)?
+}
+priv fn valid_writer(s:str)->bool{
+    s==""||s=="worktree-locked"||s=="writer-locked"||s=="old-file-sync"||s=="packs-barrier"||s=="commit-publish"||s=="commit-prepared"||s=="commit-published"||s=="release"||s=="prepare-write"||s=="prepare-sync"||s=="prepare-close"||s=="prepare-before"||s=="prepare-visible"||s=="prepare-durable"||s=="ref-write"||s=="ref-sync"||s=="ref-close"||s=="ref-before"||s=="ref-visible"||s=="ref-durable"||s=="cleanup-write"||s=="cleanup-sync"||s=="cleanup-close"||s=="cleanup-before"||s=="cleanup-visible"||s=="cleanup-durable"
+}
+priv fn valid_local(s:str)->bool{
+    s==""||s=="bundle-write"||s=="bundle-sync"||s=="bundle-close"||s=="bundle-before-publish"||s=="bundle-visible"||s=="bundle-durable"||s=="after-bundle"||s=="before-pack"||s=="after-pack"||s=="before-commit"
+}
+priv fn valid_pack(s:str)->bool{
+    s==""||s=="lock-acquired"||s=="old-file-sync"||s=="pack-write"||s=="pack-sync"||s=="pack-close"||s=="index-write"||s=="index-sync"||s=="index-close"||s=="catalog-write"||s=="catalog-sync"||s=="catalog-close"||s=="before-publish"||s=="pack-visible"||s=="pack-durable"||s=="indexes-visible"||s=="catalog-visible"||s=="metadata-durable"||s=="release"
+}
+priv fn parse_identity(args:Vec<str>)->pv2.Identity fails {PublishError}{
+    let seconds=std.num.parse_i64(args[7]) catch {_=>fail codec("timestamp-seconds")}
+    let nanos=std.num.parse_u32(args[8]) catch {_=>fail codec("timestamp-nanos")}
+    pv2.Identity{author:args[3].clone(),email:args[4].clone(),committer:args[5].clone(),committer_email:args[6].clone(),seconds_bits:seconds.to_u64(),nanos,offset:args[9].clone(),message:args[10].clone()}
+}
+priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.packappend.Native} fails {PublishError}{
+    if args.len()<2{std.sys.Stdio.eprintln("commit <repo> <external-intent-dir> <author> <email> <committer> <committer-email> <seconds> <nanos> <offset> <message> | resume <repo> <external-intent-dir> | resume-prepared <repo>");return 2}
+    let n=if args[0]=="commit"{11}else if args[0]=="resume"{3}else if args[0]=="resume-prepared"{2}else{return 2}
+    require(args.len()>=n,"args","commit-arguments",false)?
+    let local=no_fault();let pack="";let writer=""
+    for i in n..args.len(){
+        let a=args[i]
+        if a.starts_with("--fail="){local.fail_at=a[7..].clone()}
+        else if a.starts_with("--pause="){local.pause_at=a[8..].clone()}
+        else if a.starts_with("--pack-fail="){pack=a[12..].clone()}
+        else if a.starts_with("--commit-fail="){writer=a[14..].clone()}
+        else{fail codec("commit-arguments")}
+    }
+    require(valid_local(local.fail_at)&&valid_local(local.pause_at)&&valid_pack(pack)&&valid_writer(writer),"args","fault-stage",false)?
+    if args[0]=="resume-prepared"{require(local.fail_at==""&&local.pause_at==""&&pack=="","args","resume-prepared-fault",false)?}
+    let out=if args[0]=="commit"{begin_exact(args[1],args[2],parse_identity(args)?,local,pack,writer)?}
+    else if args[0]=="resume"{resume_exact(args[1],args[2],local,pack,writer)?}
+    else{commit(args[1],Intent.Resume,Fault{fail_at:writer,pause_at:local.pause_at})?}
+    let id=pv2.id_text(out.commit) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    std.sys.Stdio.write_out("OK mode=${out.mode} commit=$id file_syncs=${out.file_syncs} directory_syncs=${out.directory_syncs}\n") catch {std.sys.IoError{..}=>fail error("ack","stdout",true,0)}
+    0
+}
+pub fn main()->u8{
+    provide {Native,pebble.packappend.Native,std.os.Libc,std.sys.Host}{
+        run(std.os.args()) catch {PublishError{stage,reason,uncertain,native_code}=>{
+            std.sys.Stdio.eprintln("ERROR uncertain=$uncertain stage=$stage reason=$reason errno=$native_code")
+            if uncertain{3}else{1}
+        }}
+    }
+}
+
+test "canonical externally bound commit intent detects tampering"{
+    let tree=pv2.new_id(4,[0,0,0,0])?
+    let identity=pv2.Identity{author:"A",email:"a@example.invalid",committer:"B",committer_email:"b@example.invalid",seconds_bits:0,nanos:0,offset:"+0000",message:"message"}
+    let wire=pebble.commitintent.construct(tree,pebble.staging.zero(),identity)?
+    let id=pv2.object_id(wire.view_of())?
+    let b=CommitBundle{binding:Binding{root_dev:1,root_ino:2,meta_dev:3,meta_ino:4},head:"heads/main",fingerprint:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",id,wire:move wire}
+    let raw=encode_commit_bundle(b)?
+    let decoded=decode_commit_bundle(raw.view_of())?
+    assert decoded.binding==b.binding&&decoded.head==b.head&&decoded.id==id&&decoded.fingerprint==b.fingerprint
+    assert std.bytes.cmp(decoded.wire.view_of(),b.wire.view_of())==.Equal
+    let corrupt=std.bytes.Bytes.new();corrupt.push_bytes(raw.view_of()[..raw.len()-1]);corrupt.push_byte(raw.view_of()[raw.len()-1]^1)
+    let result=try{decode_commit_bundle(corrupt.view_of())?}
+    assert result is .Err(_)
+}

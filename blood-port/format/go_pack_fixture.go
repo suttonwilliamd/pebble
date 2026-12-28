@@ -1,3 +1,5 @@
+//go:build ignore
+
 // Synthetic test-only pack generator using Go's independent standard library.
 // Only pointed at temporary repositories by check_packs.py.
 package main

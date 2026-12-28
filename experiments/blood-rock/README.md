@@ -5,7 +5,7 @@ Standalone ports of the actual ROCK content-defined chunking core from Pebble co
 - `literal/`: literal Blood port.
 - `optimized/`: Blood version avoiding repeated scans of overlapping 64-byte zero-transition windows while preserving hash-before-lookahead behavior.
 - `go-oracle/`: CLI calling the original Go ROCK library.
-- `go-optimized.patch` and `boundary_optimization_test.go`: equivalent optimization and randomized test for a separate copy of Go. Not applied to Pebble itself.
+- `go-optimized.patch` and `testdata/boundary_optimization_test.go`: equivalent optimization and randomized test for a separate copy of Go. Not applied to Pebble itself.
 
 ## Results (December 28, 2026)
 
@@ -38,7 +38,7 @@ python3 "$E/compare.py" --go "$E/go-original" --blood "$E/blood-optimized" --out
 CONTROL="$(mktemp -d)"
 git worktree add --detach "$CONTROL" HEAD
 git -C "$CONTROL" apply "$E/go-optimized.patch"
-cp "$E/boundary_optimization_test.go" "$CONTROL/internal/rock/"
+cp "$E/testdata/boundary_optimization_test.go" "$CONTROL/internal/rock/"
 (cd "$CONTROL" && go test ./internal/rock && go build -trimpath -buildvcs=false -o "$E/go-optimized" ./experiments/blood-rock/go-oracle)
 python3 "$E/compare.py" --go "$E/go-original" --blood "$E/go-optimized" --go-label 'original Go ROCK' --blood-label 'optimized Go ROCK' --out "$E/comparison-go-control.json" --runs 7
 python3 "$E/compare.py" --go "$E/go-optimized" --blood "$E/blood-optimized" --go-label 'optimized Go ROCK' --blood-label 'optimized Blood ROCK' --out "$E/comparison-language-control.json" --runs 7

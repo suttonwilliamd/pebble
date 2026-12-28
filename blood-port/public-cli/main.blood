@@ -1,0 +1,54 @@
+namespace pebble.publiccli
+
+priv fn help()->u8 needs {std.sys.Stdio}{
+    std.sys.Stdio.eprintln("Pebble Blood experimental native bundle (Linux)\ninit | discover  (current directory)\nadd <repo> <external-intent-dir> [--file leaf | --delete missing-leaf]...\nresume-add <repo> <external-intent-dir>\ncommit <repo> <external-intent-dir> <author> <email> <committer> <committer-email> <seconds> <nanos> <offset> <message>\nresume-commit <repo> <external-intent-dir> | resume-prepared <repo>\nstatus <repo> [--staged|--unstaged] | show <repo> [rev] [-- file]\ndiff <repo> [--staged] [rev [rev]] [-- path...] | log <repo> [rev]\nhead | list-refs | history | resolve | get-ref | verify-graph <repo> [argument]\nref <repo> <name> <expected-id|-> <target-id>\nrestore <repo> <rev> <regular-leaf> | recover-root <repo> | recover-nested <repo>\nNo implicit add-all, checkout, merges, remotes, or production qualification.")
+    0
+}
+priv struct Route {binary:str,verb:str}
+priv fn route(args:Vec<str>)->Option<Route>{
+    if args.is_empty(){return .None}
+    let cmd=args[0]
+    let b=if cmd=="init"||cmd=="discover"{"pebble-repo"}
+    else if cmd=="add"||cmd=="resume-add"||cmd=="enable-staging"{"pebble-native-add"}
+    else if cmd=="commit"||cmd=="resume-commit"||cmd=="resume-prepared"{"pebble-native-commit"}
+    else if cmd=="status"||cmd=="show"{"pebble-inspect"}
+    else if cmd=="diff"||cmd=="log"{"pebble-diff-log"}
+    else if cmd=="head"||cmd=="list-refs"||cmd=="history"||cmd=="resolve"||cmd=="get-ref"||cmd=="verify-graph"{"pv2-codec"}
+    else if cmd=="ref"{"pebble-packedref"}
+    else if cmd=="restore"&&args.len()>=4{if args[3].contains("/"){"pebble-nestedrestore"}else{"pebble-singlerestore"}}
+    else if cmd=="recover-nested"{"pebble-nestedrestore"}
+    else if cmd=="recover-root"{"pebble-singlerestore"}
+    else{return .None}
+    let v=if cmd=="resume-add"||cmd=="resume-commit"{"resume"}else if cmd=="recover-root"||cmd=="recover-nested"{"recover"}else if cmd=="enable-staging"{"enable"}else{cmd.clone()}
+    .Some(Route{binary:b,verb:v})
+}
+priv fn dispatch(args:Vec<str>)->u8 needs {std.sys.Stdio,std.sys.Env,std.sys.Process,std.sys.ProcSys} fails {std.sys.IoError,std.os.Errno,std.NotFound,std.Malformed}{
+    if args.is_empty()||args[0]=="--help"||args[0]=="help"{return help()}
+    let .Some(r)=route(args) else{std.sys.Stdio.eprintln("Unsupported command in this experimental bundle: ${args[0]}");return 2}
+    let dir=std.path.parent(std.sys.Process.self_path()?)?
+    let path="$dir/${r.binary}"
+    let argv:Vec<str>=[path.clone(),r.verb.clone()]
+    for i in 1..args.len(){argv.push(args[i].clone())}
+    let env=std.sys.EnvMap.from_entries_in(.Exact,std.sys.Env.vars_bytes())?
+    std.sys.exec_replace(path,argv,env)?
+    // exec replacement never returns on success
+    127
+}
+pub fn main()->u8 needs {std.sys.Stdio,std.sys.Env,std.sys.Process,std.sys.ProcSys}{
+    for arg in std.os.args_bytes(){
+        if !std.bytes.is_valid_utf8(arg.view_of()){std.sys.Stdio.eprintln("Native bundle requires UTF-8 arguments");return 2}
+    }
+    dispatch(std.os.args()) catch {
+        std.sys.IoError{path,..}=>{std.sys.Stdio.eprintln("Bundle dispatch failed: $path");127},
+        std.os.Errno{code}=>{std.sys.Stdio.eprintln("Bundle helper missing or cannot execute (errno $code); install matching native bundle beside this executable");127},
+        std.NotFound=>{std.sys.Stdio.eprintln("Cannot locate native bundle");127},
+        std.Malformed=>{std.sys.Stdio.eprintln("Invalid native environment");127}
+    }
+}
+test "route native exact recovery and restore without shell"{
+    let .Some(r)=route(["resume-commit","repo","intent"]) else{assert false;return}
+    assert r.binary=="pebble-native-commit"&&r.verb=="resume"
+    let .Some(s)=route(["restore","repo","HEAD","nested/a"]) else{assert false;return}
+    assert s.binary=="pebble-nestedrestore"
+    assert route(["checkout","HEAD"]) is .None
+}

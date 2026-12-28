@@ -26,8 +26,10 @@ Goal: make Pebble a genuinely better version-control system for source and large
 - [Read-only status and show](inspection/README.md): 51 exact Go-output cases, including native packed history, ignore rules, raw binary reads and commit display.
 - [Restore/checkout preview and external reconstruction](restore-preview/README.md): 36 cases, exact selected historical bytes, mode, raw literal links and namespace safety. Actual worktree mutation remains a separate transaction.
 - [Native diff and log](diff-log/README.md): 78 exact Go-output cases, including tracked-only working changes, staged and revision diffs, ordered merge history, and pending recovery reads.
-- [Guarded root-leaf restore](single-restore/README.md) and [nested existing-parent regular-file restore](nested-restore/README.md): 43 and 49 disposable transactions; exact Go v4 journal recovery in both directions, anchored directory identities, later foreign file changes fail closed. Directory transitions and full checkout remain unsupported.
-- [Integrated workspace](WORKSPACE.md): 23 packages, 51 native test definitions, zero lint findings and 19 native release roots.
+- [Guarded root-leaf restore](single-restore/README.md) and [nested existing-parent regular-file restore](nested-restore/README.md): 43 and 49 disposable transactions; exact Go v4 journal recovery in both directions, anchored directory identities, later foreign file changes fail closed. Directory transitions and broad checkout remain unsupported.
+- [Guarded checkout](guarded-checkout/README.md): same-tree branch switching and one clean regular-file replacement; exact Go v5 journal recovery in both directions.
+- [Native commit workflow](commit-workflow/README.md) and [public CLI bundle](public-cli/README.md): exact-intent commit/resume, one public command dispatches to ten native executables; no Go or Python fallback. Checkout remains a separate helper.
+- [Integrated workspace](WORKSPACE.md): 26 packages, 54 native test definitions, zero lint findings and 22 native release roots.
 
 The first bounded native init/add/commit prototype is operational. It is not yet a full command-compatible replacement for Go or Git.
 

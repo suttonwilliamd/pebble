@@ -1,3 +1,5 @@
+//go:build ignore
+
 /* Tiny native launcher: unlike a Python child, the measured child inherits
  * negligible RSS before exec; Linux wait4 reports its peak resident set. */
 #define _GNU_SOURCE

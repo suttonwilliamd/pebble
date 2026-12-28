@@ -36,7 +36,7 @@ blood build --release pebble.nestedrestore.main -o pebble-nestedrestore
 # Activate Go 1.24.4 and use pinned source.
 mkdir -p .verify-workspace/go-helper
 cp -a /path/to/pinned/pebble-source/. .verify-workspace/go-helper/
-cp go_nested_helper_test.go .verify-workspace/go-helper/internal/repository/blood_nested_helper_test.go
+cp testdata/go_nested_helper_test.go .verify-workspace/go-helper/internal/repository/blood_nested_helper_test.go
 (cd .verify-workspace/go-helper && go test -c -o ../../go-nested-restore-helper ./internal/repository)
 python3 test_integration.py --blood ./pebble-nestedrestore \
   --go /path/to/pinned/go/pebble --helper ./go-nested-restore-helper

@@ -1,0 +1,112 @@
+# Pebble Blood public native command bundle (experimental, Linux)
+
+One user-facing Blood command, `pebble-blood`, routes to native Blood helper
+executables installed **alongside it**. This initial packaging is explicitly
+a multi-executable bundle, not yet a single independently deployable
+binary. The launcher replaces its process using native exec, not shell,
+Python, PATH lookup, text capture, or a Go fallback. Original binary
+stdout/stderr, arguments, child exit status and signals are preserved.
+UTF-8 CLI arguments required (invalid byte sequences explicitly rejected).
+Use a trusted installation directory; helper binaries must be built from
+this matching source tree. The extra launcher process image/exec startup
+cost is not included in previous direct-helper performance timings; no
+claim of equal bundle timings without measuring.
+
+## Build and package
+
+With Blood 0.0.26 and Clang compatible with the pinned workspace, build
+the existing native roots per their READMEs, plus commit-workflow and
+public-cli. A matching build needs these ten executables:
+
+```
+public-cli/pebble-blood
+repo-foundation/pebble-repo
+add-workflow/pebble-native-add
+commit-workflow/pebble-native-commit
+inspection/pebble-inspect
+diff-log/pebble-diff-log
+format/pv2-codec
+packed-ref-writer/pebble-packedref
+single-restore/pebble-singlerestore
+nested-restore/pebble-nestedrestore
+```
+
+```sh
+blood check pebble_public
+blood lint pebble_public
+blood test pebble_public --engine native
+(cd public-cli && blood build --release -o pebble-blood)
+(cd commit-workflow && blood build --release -o pebble-native-commit)
+sh public-cli/install-bundle.sh /some/new/trusted/bundle-directory
+```
+
+The install helper merely copies prebuilt executables, does not fetch
+software. It requires a new directory and never overwrites an existing
+bundle. Python is only used for the disposable qualification harness.
+
+## Command contract
+
+Explicit repository path for every command except init/discover, which
+use their current directory. Path selection is root-relative. Repository
+paths/selection are subject to all underlying safe bounded helpers'
+limitations. New commit metadata/time is deliberately explicit. Keep
+intent folders outside worktree, use a distinct existing directory per
+new add/commit and retain it for exact resume.
+
+```text
+pebble-blood init
+pebble-blood discover
+pebble-blood add <repo> <external-intent-dir> --file <leaf> [--file <leaf> | --delete <missing-tracked-leaf>]...
+pebble-blood resume-add <repo> <same-external-intent-dir>
+pebble-blood enable-staging <repo>
+pebble-blood commit <repo> <external-intent-dir> <author> <email> <committer> <committer-email> <signed-seconds> <nanos> <offset> <message>
+pebble-blood resume-commit <repo> <same-external-intent-dir>
+pebble-blood resume-prepared <repo>
+pebble-blood status <repo> [--staged|--unstaged]
+pebble-blood show <repo> [revision] [-- file]
+pebble-blood diff <repo> [--staged] [rev [rev]] [-- path...]
+pebble-blood log <repo> [revision]
+pebble-blood head <repo>
+pebble-blood list-refs <repo>
+pebble-blood history <repo> [revision]
+pebble-blood resolve <repo> <revision>
+pebble-blood get-ref <repo> <ref>
+pebble-blood verify-graph <repo> <typed-object-id>
+pebble-blood ref <repo> <name> <expected-id|-> <new-id>
+pebble-blood restore <repo> <revision> <regular-leaf>
+pebble-blood recover-root <repo>
+pebble-blood recover-nested <repo>
+```
+
+Restore routes a root leaf to the already-qualified single-leaf helper
+and a nested path to the existing-parent version. Both only support
+qualified single regular-file operations and refuse unsafe originals,
+unsupported links/transitions, whole trees, missing parents. Explicit
+recovery command must match journal operation; do not guess or run one
+then another on a live repository. No checkout, merge, remote, full fsck,
+branch switch, unqualified mutation, implicit add-all, or general Git
+replacement claim. Unsupported commands fail with explicit message and
+exit 2, missing installed helper exit 127. Native helper failure/status
+is retained (notably uncertainty exit 3). For an interrupted add/commit,
+use matching saved exact intent; never automatically recapture.
+
+## Qualification
+
+```sh
+python3 public-cli/test_integration.py --go /path/to/pinned/go/pebble \
+  --report public-cli/public-cli-results.json
+```
+
+Tests create a fresh temporary native bundle and disposable repositories.
+44/44 checks pass against pinned Go b27e8fbd38d37e4f79c57dc45133321165f36f6e:
+native init/add/commit stage A / working B, deterministic exact object ID,
+second commit and parents, Go fsck, exact status/show/diff/log including
+non-UTF8 binary file contents, ref and historical restore, no PATH shell
+redirection/injection, unsupported command and missing helper, fault and
+SIGKILL exact-intent recovery, stale intent, live competing add, malformed
+external intent and non-UTF8 argument rejection. Two native unit tests
+and zero lint for both new packages. No actual user's repository or
+upstream source modified. Next consolidate existing helpers into
+in-process library APIs plus one program root (without duplicate writer
+implementation or nested service grants), expand command parity and
+repeat crash/interop/performance qualification.
