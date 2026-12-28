@@ -1,0 +1,6 @@
+namespace pv2cli
+
+pub fn main() -> u8 needs {std.sys.Env,std.sys.Fs,std.sys.Stdio,std.os.Libc} fails {std.sys.IoError} {
+    let args = std.os.args()
+    pv2.run_cli(args) catch { pv2.CodecError {rule} => { std.sys.Stdio.eprintln(rule); 1 }, _ => ? }
+}

@@ -1,0 +1,38 @@
+namespace pv2
+
+test "physical pack framing and typed ordering" {
+    let id = parse_id("pv2:chunk:sha256:5e6017fb3f0cd4b9d16342bd284d2cd5864701c95ebdaae28199cfcfdbcb216e")?
+    let d=std.bytes.Bytes.new()
+    d.push_byte(id.kind)
+    d.push_bytes(id.digest)
+    d.push_byte(0)
+    d.push_u64_be(14)
+    d.push_u64_be(14)
+    let e=parse_pack_header(d.view_of(),62)?
+    assert e.id==id && e.codec==0 && e.raw_size==14 && e.stored_size==14 && e.offset==62
+    assert !id_less(id,id)
+    assert id_less(id,ID{kind:2,digest:id.digest})
+    let framing=std.bytes.Bytes.new()
+    framing.push_str("PBPACK")
+    framing.push_byte(0)
+    framing.push_byte(1)
+    assert pack_magic(framing.view_of(),"PBPACK")
+    assert !pack_magic(framing.view_of(),"PBINDX")
+    framing.push_bytes(std.crypto.sha256(framing.view_of()))
+    assert valid_checksum(framing.view_of())
+    framing.set(8,framing.byte(8)^1)
+    assert !valid_checksum(framing.view_of())
+}
+
+test "zlib bounded stream reports exact consumed bytes" (seed:u64,mut tape:std.Tape) {
+    let input=std.bytes.Bytes.new()
+    let n=tape.pick(256)
+    for i in 0..n {input.push_byte(tape.pick(256).to_u8())}
+    let framed=std.compress.deflate.deflate_zlib(input.view_of())
+    let expected=framed.len()
+    framed.push_byte(0xff)
+    let decoded:Vec<u8>=[]
+    let result=std.compress.deflate.inflate_zlib_consumed_into(framed,std.compress.deflate.Options{max_out:n,max_blocks:framed.len()*8,size_hint:n},mut decoded)?
+    assert result.written==n && result.consumed==expected
+    assert std.bytes.cmp(decoded,input.view_of())==.Equal
+}

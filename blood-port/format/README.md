@@ -16,10 +16,10 @@ Use Blood 0.0.26 and a supported native compiler toolchain (Clang 16+ on Linux).
 From this directory:
 
 ```sh
-blood check
-blood test
-blood lint
-blood build --release -o pv2-codec
+blood check pv2 pv2_cli
+blood test pv2
+blood lint pv2 pv2_cli
+(cd ../format-cli && blood build --release -o ../format/pv2-codec)
 python3 check_goldens.py ./pv2-codec --report golden-results.json
 blood test --engine native --seeds 64 -k 'chunk roundtrip'
 blood test --engine vm --fuzz 1000 -k 'chunk roundtrip'
@@ -85,7 +85,7 @@ reproducible evidence, not formal proof or a claim of secure production crypto.
 
 The later read-only loose graph milestone is documented in [GRAPH_README.md](GRAPH_README.md);
 its separate graph suite verifies previously deferred graph-only cases. Still deferred:
-pack handling, refs and CAS, physical writes, durable writer locks, worktree recovery,
+pack writes/repair (see the [read-only packed reader](PACK_README.md)), refs and CAS, physical writes, durable writer locks, worktree recovery,
 staging, legacy migration, Git metadata preservation, network negotiation
 and sync. These belong in separate dependent milestones and must pass the
 remaining official goldens before use with actual repositories.

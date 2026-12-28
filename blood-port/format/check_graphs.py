@@ -93,7 +93,7 @@ def main():
         record("fifo-object",run.returncode!=0 and not run.stdout,run);path.unlink()
         wire,id=make("chunk-a");meta=root/".pebble";(meta/"pack-catalog").write_bytes(b"bad")
         run=invoke(binary,"verify-graph",root,id)
-        record("packed-repo-fail-closed",run.returncode==1 and run.stderr.strip()==b"packed-store-unsupported",run)
+        record("packed-repo-fail-closed",run.returncode==1 and run.stderr.strip()==b"pack-catalog-checksum-version",run)
         wire,id=make("chunk-a",b"pebble-format 1\n");run=invoke(binary,"verify-graph",root,id)
         record("legacy-marker-refused",run.returncode==1 and run.stderr.strip()==b"version",run)
         wire,id=make("chunk-a");meta=root/".pebble";(meta/"objects").rename(temp/"outside-objects");(meta/"objects").symlink_to(temp/"outside-objects",target_is_directory=True)

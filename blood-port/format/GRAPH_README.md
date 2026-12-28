@@ -8,10 +8,10 @@ No actual user repository was used in tests.
 ## Reproduce
 
 ```sh
-blood check
-blood test
-blood lint
-blood build --release -o pv2-codec
+blood check pv2 pv2_cli
+blood test pv2
+blood lint pv2 pv2_cli
+(cd ../format-cli && blood build --release -o ../format/pv2-codec)
 go build -o go-fixture go_fixture.go
 python3 check_graphs.py ./pv2-codec --go-fixture ./go-fixture --report graph-results.json
 python3 check_goldens.py ./pv2-codec --report golden-results.json
@@ -60,10 +60,10 @@ success output. Do not redirect output onto an input object.
   partitions; actual reconstructed raw-file SHA-256; repeated pages/chunks
   counted in order; symbolic-link target is literal nonempty <=65,535 byte
   data without NUL, never traversed or materialized.
-- Go validates packed copies even when a loose object exists. Because the
-  Blood pack reader is not implemented, this milestone rejects any
-  `pack-*` metadata entry (catalog, index, pack, even malformed) rather than
-  ignoring or treating a pack as valid. It is not a full inventory/fsck;
+- The original loose-only slice rejected all pack namespace entries. The later
+  [packed reader](PACK_README.md) now verifies packed copies alongside loose
+  objects, maintaining fail-closed behavior on corrupt physical data. It is
+  not a full inventory/fsck;
   unreachable loose objects are not checked.
 
 ## Verified
@@ -84,18 +84,16 @@ is made that a real valid hash cycle was tested.
 
 ## Remaining limitations / next step
 
-No actual packed-object handling, refs/CAS, writes, repairs, indexing, graph
+No packed-object writes, refs/CAS, repairs, inventory, graph
 publication, inventory, worktree, crash recovery, or migration. Linux only:
 the explicit open flags are Linux-specific. The pinned directory handles
 and no-follow leaf opens prohibit symlink traversal, but this prototype is
 not a frozen transactional view of concurrently changing or maliciously
-renamed repositories. Metadata entry listing uses the Blood stdlib's complete
-directory list before checking its entry count; bound-before-allocation
-directory enumeration remains a hardening task for untrusted massive
-directories. The bundled Blood crypto is pre-alpha and unaudited. Do not
+renamed repositories. The later packed-reader raw directory cursor bounds enumeration during scanning
+and rejects malformed UTF-8 pack-prefix entries. The bundled Blood crypto is pre-alpha and unaudited. Do not
 replace the existing Go repository reader or operate on untrusted production
 repositories until filesystem/crypto, packed inventory, race/fault behavior,
 and cross-platform compatibility have independent validation.
 
-Next: shared platform/store foundation, exact packed reader, pinning and
+Next: shared platform/store foundation, pinning and
 bounded streaming reads, inventory and then guarded immutable writes.

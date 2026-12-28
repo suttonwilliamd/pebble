@@ -1,0 +1,281 @@
+namespace pv2
+
+// PB-BLD-04 read-only physical packs. These constants match pinned Go pack.go.
+pub const MAX_PACK_BYTES: u64 = 1073741824
+pub const MAX_PACK_OBJECTS: u64 = 100000
+pub const MAX_PACKS: u64 = 1024
+priv const RECORD_HEADER: u64 = 50
+priv const INDEX_ENTRY: u64 = 58
+priv const IO_BLOCK: u64 = 32768
+
+@derive(Copy)
+pub struct PackEntry {
+    pub id: ID,
+    pub codec: u8,
+    pub raw_size: u64,
+    pub stored_size: u64,
+    pub offset: u64,
+}
+
+pub struct PackInfo {
+    pub name: str,
+    pub entries: Vec<PackEntry>,
+    pub stamp: std.sys.Stat,
+}
+
+priv fn id_less(a: ID,b: ID) -> bool {
+    if a.kind != b.kind {return a.kind < b.kind}
+    std.bytes.cmp(a.digest,b.digest) == .Less
+}
+
+priv fn valid_pack_name(name: str) -> bool {
+    name.len() == 64 && std.enc.is_lower_hex(name)
+}
+
+priv fn pack_magic(data: [u8], stem: str) -> bool {
+    data.len() >= 8 && stem.len() == 6 && std.bytes.cmp(data[..6],stem) == .Equal && data[6] == 0 && data[7] == 1
+}
+
+priv fn valid_checksum(data: [u8]) -> bool {
+    if data.len() < 32 {return false}
+    let n = data.len()-32
+    std.bytes.cmp(std.crypto.sha256(data[..n]),data[n..]) == .Equal
+}
+
+priv fn regular_pack_stamp(fd: std.os.Fd) -> std.sys.Stat needs {std.os.Libc} fails {CodecError} {
+    let st = fd.fstat() catch {std.os.Errno{..}=>fail CodecError{rule:"io"}}
+    require((std.sys.stat_mode(st) & 61440) == 32768,"unsafe-object-path")?
+    require(std.sys.stat_size(st) >= 0,"physical-length")?
+    std.sys.stat_meta(st)
+}
+
+priv fn open_pack(meta: std.os.DirFd,name: str) -> std.os.Fd from {} needs {std.os.Libc} fails {CodecError} {
+    require(valid_pack_name(name),"pack-filename")?
+    let fd = meta.open_at_bytes("pack-${name}.pack",READ_SAFE,0) catch {
+        std.os.Errno{..}=>fail CodecError{rule:"unsafe-object-path"}
+    }
+    fd
+}
+
+priv fn pread_bytes(fd: std.os.Fd,offset: u64,n: u64) -> std.bytes.Bytes needs {std.sys.Fs} fails {CodecError} {
+    let buf = std.bytes.Bytes.with_capacity(n)
+    let got = std.sys.Fs.read_at(fd,offset,n,mut buf) catch {std.sys.IoError{..}=>fail CodecError{rule:"io"}}
+    require(got == n && buf.len() == n,"pack-truncated")?
+    buf
+}
+
+priv fn parse_pack_header(h: [u8], offset: u64) -> PackEntry fails {CodecError} {
+    require(h.len() == RECORD_HEADER,"pack-truncated")?
+    let r = std.bytes.Reader.new(h)
+    let id = read_link(mut r,0)?
+    let codec = read_u8(mut r)?
+    let raw_size = read_u64(mut r)?
+    let stored_size = read_u64(mut r)?
+    require(raw_size >= HEADER_SIZE,"pack-record-length")?
+    let _ = header(id.kind,raw_size-HEADER_SIZE)?
+    require(stored_size > 0 && stored_size <= raw_size+65536 && codec<=1 && (codec!=0 || stored_size==raw_size),"pack-record-bounds")?
+    PackEntry{id,codec,raw_size,stored_size,offset}
+}
+
+// Scan physical checksummed framing once, without allocating a whole pack.
+priv fn scan_pack(meta: std.os.DirFd,name: str) -> PackInfo needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    let fd = open_pack(meta,name)?
+    defer std.os.close_quiet(move fd)
+    let stamp = regular_pack_stamp(fd)?
+    require(stamp.len >= 44 && stamp.len <= MAX_PACK_BYTES,"pack-size")?
+    let body_size = stamp.len-32
+    let head = pread_bytes(fd,0,12)?
+    require(pack_magic(head.view_of(),"PBPACK"),"pack-version")?
+    let reader = std.bytes.Reader.new(head.view_of()[8..])
+    let count = read_u32(mut reader)?.to_u64()
+    require(count > 0 && count <= MAX_PACK_OBJECTS,"pack-count")?
+    require(count <= (body_size-12)/(RECORD_HEADER+1),"pack-truncated")?
+    let digest = std.crypto.Sha256.new()
+    digest.update(head.view_of())
+    let entries = Vec.with_capacity<PackEntry>(count)
+    let offset: u64 = 12
+    let scratch = std.bytes.Bytes.with_capacity(IO_BLOCK)
+    for i in 0..count {
+        require(offset <= body_size && RECORD_HEADER <= body_size-offset,"pack-truncated")?
+        let rh = pread_bytes(fd,offset,RECORD_HEADER)?
+        digest.update(rh.view_of())
+        let e = parse_pack_header(rh.view_of(),offset+RECORD_HEADER)?
+        require(e.offset <= body_size && e.stored_size <= body_size-e.offset,"pack-record-bounds")?
+        if i > 0 {require(id_less(entries[i-1].id,e.id),"pack-order")?}
+        let at=e.offset
+        let end=at+e.stored_size
+        while at < end {
+            scratch.clear()
+            let n=std.num.min(IO_BLOCK,end-at)
+            let got=std.sys.Fs.read_at(fd,at,n,mut scratch) catch {std.sys.IoError{..}=>fail CodecError{rule:"io"}}
+            require(got == n && scratch.len()==n,"pack-truncated")?
+            digest.update(scratch.view_of())
+            at+=n
+        }
+        offset=end
+        entries.push(e)
+    }
+    require(offset==body_size,"pack-trailing")?
+    let footer=pread_bytes(fd,offset,32)?
+    let sum=digest.finish()
+    require(std.bytes.cmp(footer.view_of(),sum)==.Equal && std.enc.hex_32(sum)==name,"pack-checksum")?
+    require(regular_pack_stamp(fd)?==stamp,"pack-changed")?
+    PackInfo{name:name.clone(),entries:move entries,stamp}
+}
+
+// Exact index cache comparison. A malformed or missing index is not an
+// invalid logical repository: pinned Go validates all records in memory.
+priv fn matches_index(pack: PackInfo,data: [u8]) -> bool fails {CodecError} {
+    if data.len()!=44+INDEX_ENTRY*pack.entries.len()+32 || !pack_magic(data,"PBINDX") || !valid_checksum(data) {return false}
+    let r=std.bytes.Reader.new(data[8..])
+    let count=read_u32(mut r)?.to_u64()
+    if count!=pack.entries.len() || std.enc.hex_32(read_digest(mut r)?)!=pack.name {return false}
+    for e in pack.entries {
+        let id=read_link(mut r,0)?
+        let codec=read_u8(mut r)?
+        let raw_size=read_u64(mut r)?
+        let stored_size=read_u64(mut r)?
+        let offset=read_u64(mut r)?
+        if id!=e.id || codec!=e.codec || raw_size!=e.raw_size || stored_size!=e.stored_size || offset!=e.offset {return false}
+    }
+    r.remaining()==32
+}
+
+priv fn read_packed_record(meta: std.os.DirFd,pack: PackInfo,e: PackEntry,mut budget: u64) -> LooseObject needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    require(e.raw_size<=budget,"graph-limit")?
+    let fd=open_pack(meta,pack.name)?
+    defer std.os.close_quiet(move fd)
+    require(regular_pack_stamp(fd)?==pack.stamp,"pack-changed")?
+    // Reconfirm the record header on the reopened physical file, in addition
+    // to the session's full checksum and the logical object SHA below.
+    require(e.offset>=RECORD_HEADER,"pack-record-bounds")?
+    let rh=pread_bytes(fd,e.offset-RECORD_HEADER,RECORD_HEADER)?
+    let actual=parse_pack_header(rh.view_of(),e.offset)?
+    require(actual.id==e.id && actual.codec==e.codec && actual.raw_size==e.raw_size && actual.stored_size==e.stored_size,"pack-changed")?
+    let stored=pread_bytes(fd,e.offset,e.stored_size)?
+    let wire=if e.codec==0 {move stored} else {
+        let output: Vec<u8>=[]
+        let options=std.compress.deflate.Options{max_out:e.raw_size,max_blocks:e.stored_size*8,size_hint:e.raw_size}
+        let result=std.compress.deflate.inflate_zlib_consumed_into(stored.view_of(),options,mut output) catch {
+            _=>fail CodecError{rule:"pack-zlib"}
+        }
+        require(result.written==e.raw_size && result.consumed==e.stored_size && output.len()==e.raw_size,"pack-compressed-trailing-or-length")?
+        std.bytes.Bytes.from_vec(move output)
+    }
+    require(wire.len()==e.raw_size,"pack-raw-length")?
+    require(regular_pack_stamp(fd)?==pack.stamp,"pack-changed")?
+    let rec=decode(wire.view_of())?
+    require(rec.kind==e.id.kind,"id-type")?
+    require(std.crypto.sha256(wire.view_of())==e.id.digest,"address")?
+    budget-=e.raw_size
+    LooseObject{record:move rec,wire:move wire}
+}
+
+priv fn read_pack(meta: std.os.DirFd,name: str) -> PackInfo needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    let pack=scan_pack(meta,name)?
+    let index=read_at(meta,"pack-${name}.idx",44+INDEX_ENTRY*MAX_PACK_OBJECTS+32,44+INDEX_ENTRY*MAX_PACK_OBJECTS+32,"missing") catch {
+        CodecError{rule}=>{
+            if rule=="missing" || rule=="physical-length" {std.bytes.Bytes.new()}
+            else {fail CodecError{rule:move rule}}
+        }
+    }
+    let good=matches_index(pack,index.view_of()) catch {CodecError{..}=>false}
+    if !good {
+        let budget=MAX_GRAPH_READ
+        // Recovery is strictly in memory. Every logical record must validate
+        // before an invalid/missing derived index may be ignored.
+        for e in pack.entries {let _=read_packed_record(meta,pack,e,mut budget)?}
+    }
+    pack
+}
+
+priv fn validate_catalog(meta: std.os.DirFd,names: Vec<str>) needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    let catalog=read_at(meta,"pack-catalog",12+32*MAX_PACKS+32,12+32*MAX_PACKS+32,"missing") catch {
+        CodecError{rule}=>{
+            if rule=="missing" {return}
+            fail CodecError{rule:move rule}
+        }
+    }
+    require(catalog.len()>=44 && pack_magic(catalog.view_of(),"PBCATL") && valid_checksum(catalog.view_of()),"pack-catalog-checksum-version")?
+    let r=std.bytes.Reader.new(catalog.view_of()[8..])
+    let count=read_u32(mut r)?.to_u64()
+    require(count<=MAX_PACKS && catalog.len()==12+32*count+32,"pack-catalog-length")?
+    let previous=""
+    for i in 0..count {
+        let name=std.enc.hex_32(read_digest(mut r)?)
+        require(std.bytes.cmp(previous,name)==.Less && names.contains(name),"pack-catalog-membership")?
+        previous=move name
+    }
+}
+
+// All physical packs verified once at the operation boundary. Subsequent
+// lookups reopen only a matching pack and verify the scanned identity/stamp.
+priv fn scan_packs(meta: std.os.DirFd) -> Vec<PackInfo> needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    // The text directory list silently omits undecodable filenames on Linux.
+    // Parse raw dirents in bounded 32KiB chunks and reject malformed entries
+    // inside the reserved ASCII pack namespace, even if they are non-UTF8.
+    let scan=open_child(meta,".")?
+    defer std.os.DirFd.close_quiet(move scan)
+    let cursor=std.os.DirCursor.new()
+    let buffer=std.bytes.Bytes.new()
+    let count:u64=0
+    let names: Vec<str>=[]
+    let indexes: Vec<str>=[]
+    loop {
+        let next=cursor.next(scan,mut buffer,IO_BLOCK) catch {std.os.Errno{..}=>fail CodecError{rule:"io"}}
+        let .Some(entry)=next else {break}
+        count+=1
+        require(count<2*MAX_PACKS+MAX_PACK_OBJECTS+2,"graph-limit")?
+        require(entry.name_off<=buffer.len() && entry.name_len<=buffer.len()-entry.name_off,"pack-dirent")?
+        let raw=buffer.view_of()[entry.name_off..entry.name_off+entry.name_len]
+        if raw.len()<5 || std.bytes.cmp(raw[..5],"pack-")!=.Equal {continue}
+        let filename=std.text.from_utf8_slice(raw) catch {std.Malformed{..}=>fail CodecError{rule:"pack-filename"}}
+        let st=meta.fstatat_bytes(raw,256) catch {std.os.Errno{..}=>fail CodecError{rule:"io"}}
+        require((std.sys.stat_mode(st)&61440)==32768,"pack-directory-entry")?
+        if filename=="pack-catalog" {continue}
+        require(filename.len()==73 || filename.len()==74,"pack-filename")?
+        let name=filename[5..69].clone()
+        require(valid_pack_name(name),"pack-filename")?
+        let ext=filename[69..]
+        if ext==".pack" {names.push(move name)}
+        else if ext==".idx" {indexes.push(move name)}
+        else {require(false,"pack-filename")?}
+    }
+    require(names.len()<=MAX_PACKS,"graph-limit")?
+    names.sort()
+    for index in indexes {require(names.contains(index),"pack-orphan-index")?}
+    validate_catalog(meta,names)?
+    let packs: Vec<PackInfo>=[]
+    let total:u64=0
+    for name in names {
+        let pack=read_pack(meta,name)?
+        require(pack.entries.len()<=MAX_PACK_OBJECTS-total,"graph-limit")?
+        total+=pack.entries.len()
+        packs.push(move pack)
+    }
+    packs
+}
+
+priv fn find_pack_entry(pack: PackInfo,id: ID) -> Option<PackEntry> {
+    let lo:u64=0
+    let hi=pack.entries.len()
+    while lo<hi {
+        let mid=lo+(hi-lo)/2
+        if id_less(pack.entries[mid].id,id) {lo=mid+1}
+        else {hi=mid}
+    }
+    if lo<pack.entries.len() && pack.entries[lo].id==id {.Some(pack.entries[lo])}
+    else {.None}
+}
+
+priv fn load_packed(meta: std.os.DirFd,packs: Vec<PackInfo>,id: ID,mut budget:u64) -> Option<LooseObject> needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    let found:Option<LooseObject>=.None
+    for pack in packs {
+        if find_pack_entry(pack,id) is .Some(e) {
+            let obj=read_packed_record(meta,pack,e,mut budget)?
+            // Do not let a valid first pack hide a corrupt duplicate later.
+            if found.is_none() {found=.Some(move obj)}
+        }
+    }
+    found
+}
