@@ -1,0 +1,82 @@
+=== RUN   TestFilesystemEmptyDirectoryTransitionAndRestore
+--- PASS: TestFilesystemEmptyDirectoryTransitionAndRestore (0.10s)
+=== RUN   TestFilesystemLinkRestoreRecoveryPreservesLaterEdit
+--- PASS: TestFilesystemLinkRestoreRecoveryPreservesLaterEdit (0.06s)
+=== RUN   TestReadOnlyOriginalCheckoutAndRestore
+=== RUN   TestReadOnlyOriginalCheckoutAndRestore/0444
+=== RUN   TestReadOnlyOriginalCheckoutAndRestore/0555-executable
+--- PASS: TestReadOnlyOriginalCheckoutAndRestore (0.27s)
+    --- PASS: TestReadOnlyOriginalCheckoutAndRestore/0444 (0.14s)
+    --- PASS: TestReadOnlyOriginalCheckoutAndRestore/0555-executable (0.13s)
+=== RUN   TestRestorePinStaleIndexRefused
+=== RUN   TestRestorePinStaleIndexRefused/false
+=== RUN   TestRestorePinStaleIndexRefused/true
+--- PASS: TestRestorePinStaleIndexRefused (0.20s)
+    --- PASS: TestRestorePinStaleIndexRefused/false (0.08s)
+    --- PASS: TestRestorePinStaleIndexRefused/true (0.12s)
+=== RUN   TestRestorePinRevalidatesSourceAtRename
+=== RUN   TestRestorePinRevalidatesSourceAtRename/implicit-head
+=== RUN   TestRestorePinRevalidatesSourceAtRename/explicit-head
+=== RUN   TestRestorePinRevalidatesSourceAtRename/explicit-typed
+=== RUN   TestRestorePinRevalidatesSourceAtRename/distinct-source
+--- PASS: TestRestorePinRevalidatesSourceAtRename (0.46s)
+    --- PASS: TestRestorePinRevalidatesSourceAtRename/implicit-head (0.12s)
+    --- PASS: TestRestorePinRevalidatesSourceAtRename/explicit-head (0.14s)
+    --- PASS: TestRestorePinRevalidatesSourceAtRename/explicit-typed (0.10s)
+    --- PASS: TestRestorePinRevalidatesSourceAtRename/distinct-source (0.10s)
+=== RUN   TestPreviewRestoreMatchesWhatRestoreChanges
+--- PASS: TestPreviewRestoreMatchesWhatRestoreChanges (0.19s)
+=== RUN   TestPreviewRestorePredictsRefusals
+--- PASS: TestPreviewRestorePredictsRefusals (0.07s)
+=== RUN   TestRevisionRestoreProcessHelper
+--- PASS: TestRevisionRestoreProcessHelper (0.00s)
+=== RUN   TestRevisionRestoreInterruptedRecovery
+=== RUN   TestRevisionRestoreInterruptedRecovery/stage-sync
+=== RUN   TestRevisionRestoreInterruptedRecovery/journal-published
+=== RUN   TestRevisionRestoreInterruptedRecovery/retain-published
+=== RUN   TestRevisionRestoreInterruptedRecovery/install-published
+=== RUN   TestRevisionRestoreInterruptedRecovery/head-published
+--- PASS: TestRevisionRestoreInterruptedRecovery (0.53s)
+    --- PASS: TestRevisionRestoreInterruptedRecovery/stage-sync (0.08s)
+    --- PASS: TestRevisionRestoreInterruptedRecovery/journal-published (0.10s)
+    --- PASS: TestRevisionRestoreInterruptedRecovery/retain-published (0.14s)
+    --- PASS: TestRevisionRestoreInterruptedRecovery/install-published (0.11s)
+    --- PASS: TestRevisionRestoreInterruptedRecovery/head-published (0.10s)
+=== RUN   TestRevisionRestoreReconcilesLaterEdit
+--- PASS: TestRevisionRestoreReconcilesLaterEdit (0.08s)
+=== RUN   TestRevisionRestoreStagedAdditionAndTransitions
+--- PASS: TestRevisionRestoreStagedAdditionAndTransitions (0.12s)
+=== RUN   TestRevisionRestoreAlreadyMissingDirectory
+=== RUN   TestRevisionRestoreAlreadyMissingDirectory/concurrent-false
+=== RUN   TestRevisionRestoreAlreadyMissingDirectory/concurrent-true
+--- PASS: TestRevisionRestoreAlreadyMissingDirectory (0.20s)
+    --- PASS: TestRevisionRestoreAlreadyMissingDirectory/concurrent-false (0.09s)
+    --- PASS: TestRevisionRestoreAlreadyMissingDirectory/concurrent-true (0.11s)
+=== RUN   TestRevisionRestoreStagedParentDeletion
+=== RUN   TestRevisionRestoreStagedParentDeletion/node/
+=== RUN   TestRevisionRestoreStagedParentDeletion/node/journal-published
+=== RUN   TestRevisionRestoreStagedParentDeletion/node/retain-published
+=== RUN   TestRevisionRestoreStagedParentDeletion/node/head-published
+=== RUN   TestRevisionRestoreStagedParentDeletion/node/later-file
+=== RUN   TestRevisionRestoreStagedParentDeletion/node/later-directory
+=== RUN   TestRevisionRestoreStagedParentDeletion/./
+=== RUN   TestRevisionRestoreStagedParentDeletion/./journal-published
+=== RUN   TestRevisionRestoreStagedParentDeletion/./retain-published
+=== RUN   TestRevisionRestoreStagedParentDeletion/./head-published
+=== RUN   TestRevisionRestoreStagedParentDeletion/./later-file
+=== RUN   TestRevisionRestoreStagedParentDeletion/./later-directory
+--- PASS: TestRevisionRestoreStagedParentDeletion (1.87s)
+    --- PASS: TestRevisionRestoreStagedParentDeletion/node/ (0.12s)
+    --- PASS: TestRevisionRestoreStagedParentDeletion/node/journal-published (0.11s)
+    --- PASS: TestRevisionRestoreStagedParentDeletion/node/retain-published (0.11s)
+    --- PASS: TestRevisionRestoreStagedParentDeletion/node/head-published (0.11s)
+    --- PASS: TestRevisionRestoreStagedParentDeletion/node/later-file (0.13s)
+    --- PASS: TestRevisionRestoreStagedParentDeletion/node/later-directory (0.15s)
+    --- PASS: TestRevisionRestoreStagedParentDeletion/./ (0.12s)
+    --- PASS: TestRevisionRestoreStagedParentDeletion/./journal-published (0.13s)
+    --- PASS: TestRevisionRestoreStagedParentDeletion/./retain-published (0.14s)
+    --- PASS: TestRevisionRestoreStagedParentDeletion/./head-published (0.32s)
+    --- PASS: TestRevisionRestoreStagedParentDeletion/./later-file (0.15s)
+    --- PASS: TestRevisionRestoreStagedParentDeletion/./later-directory (0.21s)
+PASS
+ok  	github.com/suttonwilliamd/pebble/internal/repository	4.171s

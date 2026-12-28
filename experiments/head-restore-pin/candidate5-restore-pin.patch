@@ -1,0 +1,209 @@
+--- a/internal/repository/checkout.go
++++ b/internal/repository/checkout.go
+@@ -108,13 +108,16 @@
+ 		return err
+ 	}
+ 	defer func() { err = errors.Join(err, unlock()) }()
+-	if _, _, err = r.index(); err != nil {
+-		return err
+-	}
++	// Pin the exact HEAD and validate the index against it under the
++	// worktree guard. Each later intent inspection still re-verifies
++	// the history and checks the pin before touching the working tree.
+ 	head, id, err := r.current()
+ 	if err != nil {
+ 		return err
+ 	}
++	if _, _, err = r.indexAt(head, id); err != nil {
++		return err
++	}
+ 	entries, err := r.tree(id)
+ 	if err != nil {
+ 		return err
+--- a/internal/repository/restore.go
++++ b/internal/repository/restore.go
+@@ -34,18 +34,32 @@
+ 		return err
+ 	}
+ 	defer func() { err = errors.Join(err, unlock()) }()
+-	state, _, err := r.index()
+-	if err != nil {
+-		return err
+-	}
+ 	head, id, err := r.current()
+ 	if err != nil {
+ 		return err
+ 	}
+-	source, err := r.ResolveRevision(ctx, revision)
++	// As with HEAD restore, index validation is tied to the exact verified
++	// HEAD pin, not a second independent current/ref read.
++	state, _, err := r.indexAt(head, id)
+ 	if err != nil {
+ 		return err
+ 	}
++	// Exact HEAD is already the verified source pin. Other revision
++	// spellings retain their normal full resolution and graph checks.
++	source := id
++	if revision == "HEAD" {
++		if err = ctx.Err(); err != nil {
++			return err
++		}
++		if source.Kind != storev2.Commit {
++			return fmt.Errorf("revision %q does not identify a commit", revision)
++		}
++	} else {
++		source, err = r.ResolveRevision(ctx, revision)
++		if err != nil {
++			return err
++		}
++	}
+ 	selection := restoreSelection{Source: source}
+ 	if state != nil {
+ 		tree := state.Tree
+--- a/internal/repository/transaction.go
++++ b/internal/repository/transaction.go
+@@ -399,7 +399,12 @@
+ 	return nil
+ }
+ func (r *Repository) inspectHistory(plan *worktreeIntent) error {
+-	if plan.RestoreSource != nil {
++	// A restore source equal to either nonzero branch pin is proved by
++	// that pin's freshly verified GetRef below. If the ref is absent,
++	// changed, or corrupt the check still fails. A distinct source needs
++	// its own fresh graph verification; no proof survives this call.
++	if plan.RestoreSource != nil && (*plan.RestoreSource == (storev2.ID{}) ||
++		*plan.RestoreSource != plan.BeforeID && *plan.RestoreSource != plan.AfterID) {
+ 		if err := r.store.Verify(context.Background(), *plan.RestoreSource); err != nil {
+ 			return err
+ 		}
+--- /dev/null
++++ b/internal/repository/restore_pin_test.go
+@@ -0,0 +1,128 @@
++package repository
++
++import (
++	"bytes"
++	"context"
++	"fmt"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++)
++
++func TestRestorePinStaleIndexRefused(t *testing.T) {
++	for _, explicit := range []bool{false, true} {
++		t.Run(fmt.Sprint(explicit), func(t *testing.T) {
++			r, _, _ := revisionFixture(t)
++			write(t, r.root, "file", []byte("staged"))
++			if err := r.Stage([]string{"file"}); err != nil {
++				t.Fatal(err)
++			}
++			write(t, r.root, "file", []byte("working precious"))
++			// External direct store writer changes the branch pin without
++			// touching the staged intent.
++			if err := r.store.UpdateHead(context.Background(), "heads/main", "heads/first"); err != nil {
++				t.Fatal(err)
++			}
++			before := metadataSnapshot(t, r.root)
++			var err error
++			if explicit {
++				err = r.RestoreFromContext(context.Background(), "HEAD", "file")
++			} else {
++				err = r.Restore("file")
++			}
++			if err == nil || !strings.Contains(err.Error(), "stale staging index") {
++				t.Fatalf("expected stale-index refusal: %v", err)
++			}
++			if got, err := os.ReadFile(filepath.Join(r.root, "file")); err != nil || string(got) != "working precious" {
++				t.Fatal("working bytes changed", err)
++			}
++			after := metadataSnapshot(t, r.root)
++			if len(after) != len(before) {
++				t.Fatal("metadata count changed")
++			}
++			for k, v := range before {
++				if after[k] != v {
++					t.Fatalf("metadata changed %s", k)
++				}
++			}
++		})
++	}
++}
++
++func TestRestorePinRevalidatesSourceAtRename(t *testing.T) {
++	for _, which := range []string{"implicit-head", "explicit-head", "explicit-typed", "distinct-source"} {
++		t.Run(which, func(t *testing.T) {
++			ctx := context.Background()
++			r, first, head := revisionFixture(t)
++			target := head
++			if which == "distinct-source" {
++				c, err := r.GetCommit(first)
++				if err != nil {
++					t.Fatal(err)
++				}
++				c.Parents = nil
++				c.Message = "independent source"
++				target, err = r.store.CreateCommit(ctx, c)
++				if err != nil {
++					t.Fatal(err)
++				}
++			}
++			// Inject corruption after a successful earlier history/journal
++			// check. Even a newly verified pin cannot authorize the move.
++			// For the distinct case HEAD does not reference this source.
++			p := filepath.Join(r.root, ".pebble", "objects", fmt.Sprintf("%02x-%x.obj", byte(target.Kind), target.Digest))
++			canonical, err := os.ReadFile(p)
++			if err != nil {
++				t.Fatal(err)
++			}
++			damaged := append([]byte(nil), canonical...)
++			damaged[len(damaged)-1] ^= 255
++			precious := []byte("retain this dirty original")
++			write(t, r.root, "file", precious)
++			fired := false
++			r.fault = func(stage, path string) error {
++				if stage == "retain-anchored" && !fired {
++					fired = true
++					return os.WriteFile(p, damaged, 0600)
++				}
++				return nil
++			}
++			if which == "implicit-head" {
++				err = r.Restore("file")
++			} else if which == "explicit-head" {
++				err = r.RestoreFromContext(ctx, "HEAD", "file")
++			} else {
++				err = r.RestoreFromContext(ctx, target.String(), "file")
++			}
++			if !fired || err == nil {
++				t.Fatalf("unchecked mutation at retain anchor: fired=%v err=%v", fired, err)
++			}
++			if got, e := os.ReadFile(filepath.Join(r.root, "file")); e != nil || !bytes.Equal(got, precious) {
++				t.Fatal("lost original", e)
++			}
++			if _, e := os.Stat(r.journalPath()); e != nil {
++				t.Fatal("journal not preserved", e)
++			}
++			// Repair only the test-induced corruption. Existing journal must
++			// still recover to its exact original source without moving HEAD.
++			r.fault = nil
++			if err = os.WriteFile(p, canonical, 0600); err != nil {
++				t.Fatal(err)
++			}
++			if err = r.Recover(ctx); err != nil {
++				t.Fatal(err)
++			}
++			want := "last\nold\nold"
++			if which == "distinct-source" {
++				want = "old\nold\nlast\n"
++			}
++			if got, e := os.ReadFile(filepath.Join(r.root, "file")); e != nil || string(got) != want {
++				t.Fatal("recovery target mismatch", e)
++			}
++			if id, e := r.CurrentID(); e != nil || id != head {
++				t.Fatal("history moved", e)
++			}
++		})
++	}
++}
