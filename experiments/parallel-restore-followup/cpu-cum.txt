@@ -1,0 +1,55 @@
+File: profiled
+Build ID: ab4d3cd3c273be1e16c420a89438a555c6c62f2a
+Type: cpu
+Time: 2026-12-28 17:48:45 CST
+Duration: 3.01s, Total samples = 2.79s (92.65%)
+Showing nodes accounting for 2.67s, 95.70% of 2.79s total
+Dropped 80 nodes (cum <= 0.01s)
+      flat  flat%   sum%        cum   cum%
+         0     0%     0%      2.74s 98.21%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).Restore (inline)
+         0     0%     0%      2.74s 98.21%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).RestoreContext
+         0     0%     0%      2.74s 98.21%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).restore
+         0     0%     0%      2.74s 98.21%  main.handleRestore
+         0     0%     0%      2.74s 98.21%  main.main
+         0     0%     0%      2.74s 98.21%  main.run
+         0     0%     0%      2.74s 98.21%  runtime.main
+         0     0%     0%      2.46s 88.17%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).prepareWorktree
+         0     0%     0%      2.46s 88.17%  io.CopyBuffer
+         0     0%     0%      2.46s 88.17%  io.copyBuffer
+         0     0%     0%      2.08s 74.55%  crypto/internal/fips140/sha256.(*Digest).Write
+         0     0%     0%      2.07s 74.19%  crypto/internal/fips140/sha256.block
+     2.07s 74.19% 74.19%      2.07s 74.19%  crypto/internal/fips140/sha256.blockSHANI
+         0     0% 74.19%      2.07s 74.19%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).inspectTransaction
+     0.01s  0.36% 74.55%      2.06s 73.84%  github.com/suttonwilliamd/pebble/internal/storev2.(*Store).load
+         0     0% 74.55%         2s 71.68%  github.com/suttonwilliamd/pebble/internal/storev2.(*graph).verify
+     0.01s  0.36% 74.91%         2s 71.68%  github.com/suttonwilliamd/pebble/internal/storev2.(*graph).verifyGraph
+         0     0% 74.91%      1.98s 70.97%  github.com/suttonwilliamd/pebble/internal/storev2.(*graph).verifyManifestOnce
+         0     0% 74.91%      1.92s 68.82%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).resumeWorktree
+         0     0% 74.91%      1.87s 67.03%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).GetRef (inline)
+         0     0% 74.91%      1.87s 67.03%  github.com/suttonwilliamd/pebble/internal/storev2.(*Store).GetRef
+         0     0% 74.91%      1.84s 65.95%  github.com/suttonwilliamd/pebble/internal/storev2.inspect
+         0     0% 74.91%      1.64s 58.78%  io.(*multiWriter).Write
+         0     0% 74.91%      1.59s 56.99%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).inspectHistory
+         0     0% 74.91%      0.86s 30.82%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).resumeWorktree.func2 (partial-inline)
+         0     0% 74.91%      0.64s 22.94%  github.com/suttonwilliamd/pebble/internal/repository.hashWorkingReader
+         0     0% 74.91%      0.59s 21.15%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).readFile (inline)
+         0     0% 74.91%      0.59s 21.15%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).readFileWithPresence
+         0     0% 74.91%      0.57s 20.43%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).transactionMove
+         0     0% 74.91%      0.57s 20.43%  github.com/suttonwilliamd/pebble/internal/repository.anchoredMove
+         0     0% 74.91%      0.54s 19.35%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).hashFile
+         0     0% 74.91%      0.54s 19.35%  github.com/suttonwilliamd/pebble/internal/repository.inspectImage
+         0     0% 74.91%      0.53s 19.00%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).hashFile.func1
+     0.52s 18.64% 93.55%      0.52s 18.64%  internal/runtime/syscall.Syscall6
+         0     0% 93.55%      0.52s 18.64%  syscall.RawSyscall6
+         0     0% 93.55%      0.51s 18.28%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).transactionMove.func2
+         0     0% 93.55%      0.48s 17.20%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).inspectJournalFile
+         0     0% 93.55%      0.48s 17.20%  syscall.Syscall
+         0     0% 93.55%      0.43s 15.41%  github.com/suttonwilliamd/pebble/internal/storev2.(*graph).loadNode
+         0     0% 93.55%      0.41s 14.70%  internal/poll.ignoringEINTRIO (inline)
+         0     0% 93.55%      0.30s 10.75%  internal/poll.(*FD).Read
+         0     0% 93.55%      0.30s 10.75%  os.(*File).Read
+         0     0% 93.55%      0.30s 10.75%  os.(*File).read (inline)
+         0     0% 93.55%      0.30s 10.75%  syscall.Read (inline)
+         0     0% 93.55%      0.30s 10.75%  syscall.read
+         0     0% 93.55%      0.28s 10.04%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).current
+         0     0% 93.55%      0.19s  6.81%  github.com/suttonwilliamd/pebble/internal/storev2.(*contextReader).Read

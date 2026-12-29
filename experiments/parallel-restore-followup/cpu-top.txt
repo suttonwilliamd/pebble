@@ -1,0 +1,116 @@
+File: profiled
+Build ID: ab4d3cd3c273be1e16c420a89438a555c6c62f2a
+Type: cpu
+Time: 2026-12-28 17:48:45 CST
+Duration: 3.01s, Total samples = 2.79s (92.65%)
+Showing nodes accounting for 2.67s, 95.70% of 2.79s total
+Dropped 80 nodes (cum <= 0.01s)
+      flat  flat%   sum%        cum   cum%
+     2.07s 74.19% 74.19%      2.07s 74.19%  crypto/internal/fips140/sha256.blockSHANI
+     0.52s 18.64% 92.83%      0.52s 18.64%  internal/runtime/syscall.Syscall6
+     0.02s  0.72% 93.55%      0.02s  0.72%  runtime.futex
+     0.02s  0.72% 94.27%      0.06s  2.15%  runtime.systemstack
+     0.01s  0.36% 94.62%      2.06s 73.84%  github.com/suttonwilliamd/pebble/internal/storev2.(*Store).load
+     0.01s  0.36% 94.98%         2s 71.68%  github.com/suttonwilliamd/pebble/internal/storev2.(*graph).verifyGraph
+     0.01s  0.36% 95.34%      0.02s  0.72%  internal/poll.(*FD).Fstat
+     0.01s  0.36% 95.70%      0.02s  0.72%  runtime.exitsyscall
+         0     0% 95.70%      2.08s 74.55%  crypto/internal/fips140/sha256.(*Digest).Write
+         0     0% 95.70%      2.07s 74.19%  crypto/internal/fips140/sha256.block
+         0     0% 95.70%      1.87s 67.03%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).GetRef (inline)
+         0     0% 95.70%      2.74s 98.21%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).Restore (inline)
+         0     0% 95.70%      2.74s 98.21%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).RestoreContext
+         0     0% 95.70%      0.09s  3.23%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).copyImage
+         0     0% 95.70%      0.06s  2.15%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).copyImage.func2
+         0     0% 95.70%      0.28s 10.04%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).current
+         0     0% 95.70%      0.54s 19.35%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).hashFile
+         0     0% 95.70%      0.53s 19.00%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).hashFile.func1
+         0     0% 95.70%      0.14s  5.02%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).index
+         0     0% 95.70%      1.59s 56.99%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).inspectHistory
+         0     0% 95.70%      0.48s 17.20%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).inspectJournalFile
+         0     0% 95.70%      0.13s  4.66%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).inspectLiveImage
+         0     0% 95.70%      2.07s 74.19%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).inspectTransaction
+         0     0% 95.70%      2.46s 88.17%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).prepareWorktree
+         0     0% 95.70%      0.59s 21.15%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).readFile (inline)
+         0     0% 95.70%      0.59s 21.15%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).readFileWithPresence
+         0     0% 95.70%      2.74s 98.21%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).restore
+         0     0% 95.70%      1.92s 68.82%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).resumeWorktree
+         0     0% 95.70%      0.86s 30.82%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).resumeWorktree.func2 (partial-inline)
+         0     0% 95.70%      0.07s  2.51%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).stageFileContext
+         0     0% 95.70%      0.57s 20.43%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).transactionMove
+         0     0% 95.70%      0.51s 18.28%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).transactionMove.func2
+         0     0% 95.70%      0.13s  4.66%  github.com/suttonwilliamd/pebble/internal/repository.(*Repository).updateIntentHead
+         0     0% 95.70%      0.57s 20.43%  github.com/suttonwilliamd/pebble/internal/repository.anchoredMove
+         0     0% 95.70%      0.64s 22.94%  github.com/suttonwilliamd/pebble/internal/repository.hashWorkingReader
+         0     0% 95.70%      0.54s 19.35%  github.com/suttonwilliamd/pebble/internal/repository.inspectImage
+         0     0% 95.70%      0.03s  1.08%  github.com/suttonwilliamd/pebble/internal/repository.inspectRecoveryImage
+         0     0% 95.70%      0.05s  1.79%  github.com/suttonwilliamd/pebble/internal/repository.verifyOpenedImage
+         0     0% 95.70%      0.07s  2.51%  github.com/suttonwilliamd/pebble/internal/storev2.(*Store).CopyFile
+         0     0% 95.70%      1.87s 67.03%  github.com/suttonwilliamd/pebble/internal/storev2.(*Store).GetRef
+         0     0% 95.70%      0.13s  4.66%  github.com/suttonwilliamd/pebble/internal/storev2.(*Store).ListRefs (inline)
+         0     0% 95.70%      0.13s  4.66%  github.com/suttonwilliamd/pebble/internal/storev2.(*Store).UpdateHead
+         0     0% 95.70%      0.07s  2.51%  github.com/suttonwilliamd/pebble/internal/storev2.(*Store).copyManifest
+         0     0% 95.70%      0.04s  1.43%  github.com/suttonwilliamd/pebble/internal/storev2.(*Store).load.func1
+         0     0% 95.70%      0.03s  1.08%  github.com/suttonwilliamd/pebble/internal/storev2.(*Store).objectPath
+         0     0% 95.70%      0.13s  4.66%  github.com/suttonwilliamd/pebble/internal/storev2.(*Store).verifiedRefs
+         0     0% 95.70%      0.19s  6.81%  github.com/suttonwilliamd/pebble/internal/storev2.(*contextReader).Read
+         0     0% 95.70%      0.43s 15.41%  github.com/suttonwilliamd/pebble/internal/storev2.(*graph).loadNode
+         0     0% 95.70%         2s 71.68%  github.com/suttonwilliamd/pebble/internal/storev2.(*graph).verify
+         0     0% 95.70%      1.98s 70.97%  github.com/suttonwilliamd/pebble/internal/storev2.(*graph).verifyManifestOnce
+         0     0% 95.70%      1.84s 65.95%  github.com/suttonwilliamd/pebble/internal/storev2.inspect
+         0     0% 95.70%      0.14s  5.02%  github.com/suttonwilliamd/pebble/internal/storev2.regular
+         0     0% 95.70%      0.03s  1.08%  internal/poll.(*FD).Close
+         0     0% 95.70%      0.30s 10.75%  internal/poll.(*FD).Read
+         0     0% 95.70%      0.10s  3.58%  internal/poll.(*FD).Write
+         0     0% 95.70%      0.03s  1.08%  internal/poll.(*FD).decref
+         0     0% 95.70%      0.03s  1.08%  internal/poll.(*FD).destroy
+         0     0% 95.70%      0.03s  1.08%  internal/poll.(*SysFile).destroy (inline)
+         0     0% 95.70%      0.02s  0.72%  internal/poll.ignoringEINTR (inline)
+         0     0% 95.70%      0.41s 14.70%  internal/poll.ignoringEINTRIO (inline)
+         0     0% 95.70%      0.18s  6.45%  io.(*LimitedReader).Read
+         0     0% 95.70%      1.64s 58.78%  io.(*multiWriter).Write
+         0     0% 95.70%      0.06s  2.15%  io.(*teeReader).Read
+         0     0% 95.70%      2.46s 88.17%  io.CopyBuffer
+         0     0% 95.70%      2.46s 88.17%  io.copyBuffer
+         0     0% 95.70%      2.74s 98.21%  main.handleRestore
+         0     0% 95.70%      2.74s 98.21%  main.main
+         0     0% 95.70%      2.74s 98.21%  main.run
+         0     0% 95.70%      0.04s  1.43%  os.(*File).Close (inline)
+         0     0% 95.70%      0.30s 10.75%  os.(*File).Read
+         0     0% 95.70%      0.03s  1.08%  os.(*File).Stat
+         0     0% 95.70%      0.10s  3.58%  os.(*File).Write
+         0     0% 95.70%      0.30s 10.75%  os.(*File).read (inline)
+         0     0% 95.70%      0.10s  3.58%  os.(*File).write (inline)
+         0     0% 95.70%      0.04s  1.43%  os.(*file).close
+         0     0% 95.70%      0.03s  1.08%  os.Lstat
+         0     0% 95.70%      0.08s  2.87%  os.Open (inline)
+         0     0% 95.70%      0.08s  2.87%  os.OpenFile
+         0     0% 95.70%      0.06s  2.15%  os.ignoringEINTR (inline)
+         0     0% 95.70%      0.03s  1.08%  os.lstatNolog
+         0     0% 95.70%      0.03s  1.08%  os.lstatNolog.func1 (inline)
+         0     0% 95.70%      0.05s  1.79%  os.newFile
+         0     0% 95.70%      0.03s  1.08%  os.open
+         0     0% 95.70%      0.08s  2.87%  os.openFileNolog
+         0     0% 95.70%      0.03s  1.08%  os.openFileNolog.func1 (inline)
+         0     0% 95.70%      0.02s  0.72%  path/filepath.Join (inline)
+         0     0% 95.70%      0.02s  0.72%  path/filepath.join
+         0     0% 95.70%      0.03s  1.08%  runtime.SetFinalizer
+         0     0% 95.70%      0.03s  1.08%  runtime.gcBgMarkWorker
+         0     0% 95.70%      0.02s  0.72%  runtime.gcMarkDone
+         0     0% 95.70%      0.02s  0.72%  runtime.gcMarkTermination
+         0     0% 95.70%      2.74s 98.21%  runtime.main
+         0     0% 95.70%      0.02s  0.72%  runtime.newstack
+         0     0% 95.70%      0.02s  0.72%  strings.Join
+         0     0% 95.70%      0.03s  1.08%  syscall.Close
+         0     0% 95.70%      0.03s  1.08%  syscall.Lstat (inline)
+         0     0% 95.70%      0.03s  1.08%  syscall.Open (inline)
+         0     0% 95.70%      0.52s 18.64%  syscall.RawSyscall6
+         0     0% 95.70%      0.30s 10.75%  syscall.Read (inline)
+         0     0% 95.70%      0.02s  0.72%  syscall.SetNonblock
+         0     0% 95.70%      0.48s 17.20%  syscall.Syscall
+         0     0% 95.70%      0.06s  2.15%  syscall.Syscall6
+         0     0% 95.70%      0.10s  3.58%  syscall.Write (inline)
+         0     0% 95.70%      0.02s  0.72%  syscall.fcntl
+         0     0% 95.70%      0.03s  1.08%  syscall.fstatat
+         0     0% 95.70%      0.03s  1.08%  syscall.openat
+         0     0% 95.70%      0.30s 10.75%  syscall.read
+         0     0% 95.70%      0.10s  3.58%  syscall.write

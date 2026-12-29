@@ -1,0 +1,25 @@
+--- a/cmd/pebble/main.go
++++ b/cmd/pebble/main.go
+@@ -7,6 +7,7 @@
+ 	"io"
+ 	"os"
+ 	"path/filepath"
++ "runtime/pprof"
+ 	"strings"
+ 
+ 	"github.com/suttonwilliamd/pebble/internal/repository"
+@@ -18,6 +19,14 @@
+ var errNoIgnoredPaths = errors.New("no ignored paths")
+ 
+ func main() {
++ if profile := os.Getenv("PEBBLE_CPU_PROFILE"); profile != "" {
++    f, err := os.Create(profile)
++    if err != nil { panic(err) }
++    if err = pprof.StartCPUProfile(f); err != nil { panic(err) }
++    defer f.Close()
++    defer pprof.StopCPUProfile()
++ }
++
+ 	cwd, err := os.Getwd()
+ 	if err == nil {
+ 		err = run(os.Args[1:], cwd, os.Stdout)

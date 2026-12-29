@@ -1,0 +1,39 @@
+{
+  "method": "Initial 16MiB asset and 64 source-like files plus four sparse edit commits. Existing disposable completed fixture copies, one warmup per implementation, randomized interleaved order, CLI startup included. Every restore flips a byte and restores exact SHA256. Go compares canonical metadata and stdout; Git verifies all-history commit IDs and clean status. Only CLI elapsed interval included. No evicted cache, Git defaults.",
+  "runs": 3,
+  "results": {
+    "current_five_patch": {
+      "samples_s": [
+        2.962233073,
+        3.093069045,
+        2.876561847
+      ],
+      "median_s": 2.962233073,
+      "min_s": 2.876561847,
+      "max_s": 3.093069045
+    },
+    "restore_candidate": {
+      "samples_s": [
+        3.099891508,
+        2.600134373,
+        2.594038357
+      ],
+      "median_s": 2.600134373,
+      "min_s": 2.594038357,
+      "max_s": 3.099891508
+    },
+    "git": {
+      "samples_s": [
+        0.035338074,
+        0.03223041,
+        0.033653735
+      ],
+      "median_s": 0.033653735,
+      "min_s": 0.03223041,
+      "max_s": 0.035338074
+    }
+  },
+  "asset_sha256": "dafa01f55442753f7790648453cf6b55741b0161af3b36401329b150e1050ef5",
+  "metadata_verified": true,
+  "restored_bytes_equal": true
+}

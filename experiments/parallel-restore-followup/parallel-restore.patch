@@ -1,0 +1,478 @@
+--- a/internal/storev2/graph.go
++++ b/internal/storev2/graph.go
+@@ -184,7 +184,8 @@
+ // of its bytes in reconstruction. On every occurrence (including repeated
+ // and previously seen chunks), load still verifies the full typed envelope,
+ // EOF, typed digest, and supplies those same verified bytes to the ordered
+-// whole-file digest. No payload bytes are stored or reused. Standalone page
++// whole-file digest. Large files use bounded parallel batches; no payload is
++// reused across occurrences. Standalone page
+ // and chunk roots use the normal DFS. Manifest pages are cached only as
+ // previously verified metadata, exactly as copyManifest does. The original
+ // DFS logical read allowance is charged even for a fused first read, so graph
+@@ -192,6 +193,12 @@
+ // still finishes outside this walk; no proof crosses a fresh graph boundary.
+ func (g *graph) verifyManifestOnce(id ID, manifest *node, depth int) error {
+ 	h := sha256.New()
++	var arena []byte
++	if manifest.total >= parallelManifestMin && g.ctx.Value(emptyPackProofKey{}) == g.store {
++		storage := parallelChunkArenas.Get().(*[parallelChunkBytes]byte)
++		defer parallelChunkArenas.Put(storage)
++		arena = storage[:]
++	}
+ 	for i, e := range manifest.edges {
+ 		if err := g.ctx.Err(); err != nil {
+ 			return err
+@@ -214,44 +221,8 @@
+ 		if i != len(manifest.edges)-1 && len(page.edges) != manifestPageEntries {
+ 			return corrupt(id, invalid("partition"))
+ 		}
+-		for _, chunk := range page.edges {
+-			if err := g.ctx.Err(); err != nil {
+-				return err
+-			}
+-			if g.state[chunk.id] == 1 {
+-				return corrupt(e.id, invalid("cycle"))
+-			}
+-			prior := g.nodes[chunk.id]
+-			var actual *node
+-			var err error
+-			if prior == nil {
+-				// A valid page gives the exact canonical payload size. Charge
+-				// the same second logical read before obtaining the fused read;
+-				// the actual typed load also charges its header and length.
+-				charge := chunk.length + HeaderSize
+-				if charge > g.readBudget {
+-					return ErrGraphLimit
+-				}
+-				g.readBudget -= charge
+-				actual, err = g.loadNode(chunk.id, depth+2, h)
+-				if err != nil {
+-					return err
+-				}
+-				g.completeNode(chunk.id, actual)
+-			} else {
+-				// Never serve bytes from a previous verification, even when
+-				// this same chunk occurs twice in one manifest.
+-				actual, err = g.store.load(g.ctx, chunk.id, nil, h, g.buffer, &g.readBudget)
+-				if err != nil {
+-					return err
+-				}
+-				if prior.size != chunk.length {
+-					return corrupt(e.id, invalid("length"))
+-				}
+-			}
+-			if actual.size != chunk.length {
+-				return corrupt(e.id, invalid("length"))
+-			}
++		if err := g.verifyManifestChunks(e.id, page.edges, depth+2, h, arena); err != nil {
++			return err
+ 		}
+ 		if newPage {
+ 			g.completeNode(e.id, page)
+--- /dev/null
++++ b/internal/storev2/graph_parallel.go
+@@ -0,0 +1,228 @@
++package storev2
++
++import (
++	"io"
++	"runtime"
++	"sync"
++)
++
++// Read and verify a few independent typed chunks in parallel. The original
++// ordered whole-file digest and graph accounting are still single-threaded.
++// One bounded arena per active large manifest, with at most four readers
++// and at most four standard 32KiB store buffers, is the only new payload
++// retention. There is no payload/verification cache across occurrences or
++// checkpoints, and no concurrent mutation of graph state.
++const (
++	parallelManifestMin  = 1 << 20
++	parallelChunkBytes   = 1 << 20
++	parallelChunkWorkers = 4
++)
++
++var parallelChunkArenas = sync.Pool{New: func() any { return new([parallelChunkBytes]byte) }}
++
++type boundedChunkWriter struct {
++	data []byte
++	n    int
++}
++
++func (w *boundedChunkWriter) Write(p []byte) (int, error) {
++	if len(p) > len(w.data)-w.n {
++		return 0, invalid("length")
++	}
++	n := copy(w.data[w.n:], p)
++	w.n += n
++	return n, nil
++}
++
++// A single serial occurrence is the prior fused behavior. It remains the
++// fallback for tiny manifests, large individual chunks, single-CPU execution,
++// resource boundaries, and all graphs without the existing empty-pack proof.
++func (g *graph) verifyManifestChunk(pageID ID, chunk edge, depth int, h io.Writer) error {
++	if err := g.ctx.Err(); err != nil {
++		return err
++	}
++	if g.state[chunk.id] == 1 {
++		return corrupt(pageID, invalid("cycle"))
++	}
++	prior := g.nodes[chunk.id]
++	var actual *node
++	var err error
++	if prior == nil {
++		charge := chunk.length + HeaderSize
++		if charge > g.readBudget {
++			return ErrGraphLimit
++		}
++		g.readBudget -= charge
++		actual, err = g.loadNode(chunk.id, depth, h)
++		if err != nil {
++			return err
++		}
++		g.completeNode(chunk.id, actual)
++	} else {
++		actual, err = g.store.load(g.ctx, chunk.id, nil, h, g.buffer, &g.readBudget)
++		if err != nil {
++			return err
++		}
++		if prior.size != chunk.length {
++			return corrupt(pageID, invalid("length"))
++		}
++	}
++	if actual.size != chunk.length {
++		return corrupt(pageID, invalid("length"))
++	}
++	return nil
++}
++
++// Choose a conservative bounded batch whose *expected* accounting fits the
++// original serial logical-read and graph limits. When near a limit, preserve
++// the existing serial path rather than speculatively do extra read work.
++// Duplicate chunks accrue a logical first-read charge only once.
++func (g *graph) parallelBatch(chunks []edge, depth, workers int) (count int, payloadBytes int) {
++	var used uint64
++	var bytes uint64
++	var newIDs [parallelChunkWorkers]ID
++	newCount := 0
++	for i, chunk := range chunks {
++		if i >= workers || chunk.id.Kind != Chunk || g.state[chunk.id] == 1 ||
++			chunk.length == 0 || chunk.length > parallelChunkBytes-bytes {
++			break
++		}
++		charge := chunk.length + HeaderSize
++		newNode := g.nodes[chunk.id] == nil
++		if newNode {
++			for _, existing := range newIDs[:newCount] {
++				if existing == chunk.id {
++					newNode = false
++					break
++				}
++			}
++		}
++		if newNode {
++			// At most four distinct new chunk nodes, each accounting 128 B.
++			if depth > MaxGraphDepth || len(g.nodes)+newCount >= MaxGraphObjects ||
++				uint64((newCount+1)*128) > MaxGraphMetadata-g.metadata {
++				break
++			}
++			charge *= 2
++		}
++		if charge > g.readBudget-used {
++			break
++		}
++		if newNode {
++			newIDs[newCount] = chunk.id
++			newCount++
++		}
++		used += charge
++		bytes += chunk.length
++		count++
++	}
++	return count, int(bytes)
++}
++
++type chunkRead struct {
++	actual *node
++	data   []byte
++	used   uint64
++	err    error
++}
++
++func (g *graph) verifyManifestBatch(pageID ID, chunks []edge, depth int, h io.Writer, arena []byte) error {
++	// Schedule no more than four reads, each with its own physical load and
++	// independent budget/scratch. Workers never mutate the graph or raw hash.
++	var results [parallelChunkWorkers]chunkRead
++	var wg sync.WaitGroup
++	ctx, s, available := g.ctx, g.store, g.readBudget
++	offset := 0
++	for i, chunk := range chunks {
++		n := int(chunk.length)
++		data := arena[offset : offset+n]
++		offset += n
++		wg.Add(1)
++		go func(i int, chunk edge, data []byte) {
++			defer wg.Done()
++			b := buffers.Get().(*[32 << 10]byte)
++			defer buffers.Put(b)
++			remaining := available
++			w := &boundedChunkWriter{data: data}
++			actual, err := s.load(ctx, chunk.id, nil, w, b[:], &remaining)
++			// Do not publish or consume provisional payload on any error.
++			if err == nil && (actual.kind != Chunk || actual.size != chunk.length || w.n != len(data)) {
++				err = corrupt(pageID, invalid("length"))
++			}
++			results[i] = chunkRead{actual: actual, data: data, used: available - remaining, err: err}
++		}(i, chunk, data)
++	}
++	wg.Wait()
++
++	// Commit/account and feed the raw SHA in exactly the original order.
++	// Every ordered occurrence was physically re-read and independently
++	// validated, even repeated IDs. A malformed/concurrent read can still fail
++	// here; no retry can convert a previously observed corruption into success.
++	for i, chunk := range chunks {
++		if err := ctx.Err(); err != nil {
++			return err
++		}
++		if result := results[i]; result.err != nil {
++			return result.err
++		}
++		if g.state[chunk.id] == 1 {
++			return corrupt(pageID, invalid("cycle"))
++		}
++		actual := results[i].actual
++		prior := g.nodes[chunk.id]
++		if prior == nil {
++			charge := chunk.length + HeaderSize
++			if charge > g.readBudget || len(g.nodes) >= MaxGraphObjects ||
++				depth > MaxGraphDepth || 128 > MaxGraphMetadata-g.metadata {
++				return ErrGraphLimit
++			}
++			g.readBudget -= charge
++		} else if prior.size != chunk.length {
++			return corrupt(pageID, invalid("length"))
++		}
++		if results[i].used > g.readBudget {
++			return ErrGraphLimit
++		}
++		g.readBudget -= results[i].used
++		if prior == nil {
++			// Chunk nodes have no edges or non-chunk payload metadata.
++			g.metadata += 128
++			g.nodes[chunk.id], g.state[chunk.id] = actual, 1
++			g.completeNode(chunk.id, actual)
++		}
++		if err := writeAll(h, results[i].data); err != nil {
++			return err
++		}
++	}
++	return nil
++}
++
++func (g *graph) verifyManifestChunks(pageID ID, chunks []edge, depth int, h io.Writer, arena []byte) error {
++	workers := runtime.GOMAXPROCS(0)
++	if workers > parallelChunkWorkers {
++		workers = parallelChunkWorkers
++	}
++	if arena == nil || workers < 2 {
++		for _, chunk := range chunks {
++			if err := g.verifyManifestChunk(pageID, chunk, depth, h); err != nil {
++				return err
++			}
++		}
++		return nil
++	}
++	for len(chunks) > 0 {
++		count, payloadBytes := g.parallelBatch(chunks, depth, workers)
++		if count < 2 {
++			if err := g.verifyManifestChunk(pageID, chunks[0], depth, h); err != nil {
++				return err
++			}
++			chunks = chunks[1:]
++			continue
++		}
++		if err := g.verifyManifestBatch(pageID, chunks[:count], depth, h, arena[:payloadBytes]); err != nil {
++			return err
++		}
++		chunks = chunks[count:]
++	}
++	return nil
++}
+--- /dev/null
++++ b/internal/storev2/graph_parallel_test.go
+@@ -0,0 +1,92 @@
++package storev2
++
++import (
++	"bytes"
++	"context"
++	"errors"
++	"os"
++	"reflect"
++	"runtime"
++	"testing"
++)
++
++func TestParallelLargeGraphAccounting(t *testing.T) {
++	oldCPU := runtime.GOMAXPROCS(4)
++	defer runtime.GOMAXPROCS(oldCPU)
++	ctx := context.Background()
++	s := newStore(t)
++	a, b := bytes.Repeat([]byte("a"), 64<<10), bytes.Repeat([]byte("b"), 64<<10)
++	ai, bi := putManifestObject(t, s, Chunk, a), putManifestObject(t, s, Chunk, b)
++	es := make([]edge, 24)
++	var content []byte
++	for i := range es {
++		if i%3 == 0 {
++			es[i] = edge{id: bi, length: uint64(len(b))}
++			content = append(content, b...)
++		} else {
++			es[i] = edge{id: ai, length: uint64(len(a))}
++			content = append(content, a...)
++		}
++	}
++	page := rawPageForTest(t, s, es)
++	m := rawManifestForTest(t, s, content, []edge{{id: page, length: uint64(len(content))}})
++	tree, err := s.CreateTree(ctx, []TreeEntry{{Path: "big", Manifest: m}})
++	if err != nil {
++		t.Fatal(err)
++	}
++	root, err := s.CreateCommit(ctx, CommitData{Tree: tree, Author: "test", Email: "test@example.invalid", Offset: "+0000", Message: "parallel"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	g := s.graph(ctx, make([]byte, 32<<10))
++	if count, _ := g.parallelBatch(es, 3, 4); count != 4 {
++		t.Fatalf("fixture not batching: %d", count)
++	}
++	for _, ids := range [][]ID{{root}, {ai, m, root}, {page, root}} {
++		old, new := s.graph(ctx, make([]byte, 32<<10)), s.graph(ctx, make([]byte, 32<<10))
++		old.depth = map[ID]int{}
++		new.depth = map[ID]int{}
++		for _, id := range ids {
++			if err := old.verifyGraph(id); err != nil {
++				t.Fatal(err)
++			}
++			if err := new.verify(id); err != nil {
++				t.Fatal(err)
++			}
++			if !reflect.DeepEqual(old.nodes, new.nodes) || !reflect.DeepEqual(old.state, new.state) || !reflect.DeepEqual(old.depth, new.depth) || old.metadata != new.metadata || old.edges != new.edges || old.readBudget != new.readBudget {
++				t.Fatal("graph accounting changed")
++			}
++		}
++	}
++	if e := g.verifyGraph(root); e != nil {
++		t.Fatal(e)
++	}
++	used := MaxGraphReadBytes - g.readBudget
++	for _, limit := range []uint64{used, used - 1} {
++		a, b := s.graph(ctx, make([]byte, 32<<10)), s.graph(ctx, make([]byte, 32<<10))
++		a.readBudget = limit
++		b.readBudget = limit
++		x, y := a.verifyGraph(root), b.verify(root)
++		if limit == used && (x != nil || y != nil) || limit < used && (!errors.Is(x, ErrGraphLimit) || !errors.Is(y, ErrGraphLimit)) {
++			t.Fatal("budget changed", x, y)
++		}
++	}
++	assertManifestBytes(t, s, m, content)
++	runtime.GOMAXPROCS(1)
++	if e := s.Verify(ctx, root); e != nil {
++		t.Fatal(e)
++	}
++	runtime.GOMAXPROCS(4)
++	p := s.objectPath(ai)
++	canonical, e := os.ReadFile(p)
++	if e != nil {
++		t.Fatal(e)
++	}
++	canonical[len(canonical)-1] ^= 1
++	if e = os.WriteFile(p, canonical, 0600); e != nil {
++		t.Fatal(e)
++	}
++	if e = s.Verify(ctx, root); e == nil {
++		t.Fatal("corruption accepted by a fresh proof")
++	}
++}
+--- /dev/null
++++ b/internal/repository/restore_parallel_test.go
+@@ -0,0 +1,77 @@
++package repository
++
++import (
++	"bytes"
++	"context"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++)
++
++func TestParallelRestoreRevalidatesLargeSourceAtRename(t *testing.T) {
++	ctx := context.Background()
++	r, _, _ := revisionFixture(t)
++	want := bytes.Repeat([]byte("a large source used in repeated typed chunks\n"), 40000)
++	write(t, r.root, "asset.bin", want)
++	head := committed(t, r, "large")
++	var p string
++	files, err := os.ReadDir(filepath.Join(r.root, ".pebble", "objects"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	for _, f := range files {
++		if strings.HasPrefix(f.Name(), "01-") {
++			i, err := f.Info()
++			if err != nil {
++				t.Fatal(err)
++			}
++			if i.Size() >= 64<<10 {
++				p = filepath.Join(r.root, ".pebble", "objects", f.Name())
++				break
++			}
++		}
++	}
++	if p == "" {
++		t.Fatal("no large chunk")
++	}
++	canonical, err := os.ReadFile(p)
++	if err != nil {
++		t.Fatal(err)
++	}
++	damaged := append([]byte(nil), canonical...)
++	damaged[len(damaged)-1] ^= 1
++	precious := append([]byte(nil), want...)
++	precious[123] ^= 1
++	write(t, r.root, "asset.bin", precious)
++	fired := false
++	r.fault = func(stage, path string) error {
++		if stage == "retain-anchored" && !fired {
++			fired = true
++			return os.WriteFile(p, damaged, 0600)
++		}
++		return nil
++	}
++	if err = r.Restore("asset.bin"); !fired || err == nil {
++		t.Fatalf("restore accepted late corruption: %v %v", fired, err)
++	}
++	if got, e := os.ReadFile(filepath.Join(r.root, "asset.bin")); e != nil || !bytes.Equal(precious, got) {
++		t.Fatal("lost dirty original", e)
++	}
++	if _, e := os.Stat(r.journalPath()); e != nil {
++		t.Fatal("journal not preserved", e)
++	}
++	r.fault = nil
++	if err = os.WriteFile(p, canonical, 0600); err != nil {
++		t.Fatal(err)
++	}
++	if err = r.Recover(ctx); err != nil {
++		t.Fatal(err)
++	}
++	if got, e := os.ReadFile(filepath.Join(r.root, "asset.bin")); e != nil || !bytes.Equal(want, got) {
++		t.Fatal("recovery mismatch", e)
++	}
++	if id, e := r.CurrentID(); e != nil || id != head {
++		t.Fatal("HEAD changed", e)
++	}
++}
