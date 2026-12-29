@@ -1,0 +1,180 @@
+namespace pebble.gitpackreader
+
+// Read-only bounded SHA-1 repository inventory. No checkout, import
+// publication, alternate object stores, linked worktrees, or network fetch.
+priv struct SourceDir {path:str,stamp:std.sys.Stat,names:Vec<str>}
+priv struct GitRepo {files:Vec<SourceFile>,dirs:Vec<SourceDir>,objects:Vec<GitObject>,by_hash:Map<str,u64>,physical:u64,logical:u64}
+priv fn repo_open_dir(path:str)->std.os.DirFd from {} needs {std.os.Libc} fails {pv2.CodecError}{
+    need(!path.is_empty()&&std.bytes.find_byte(path,0,path.len(),0)==path.len(),"git-source-dir")?
+    let d=std.os.DirFd.open_dir_nofollow(if path.starts_with("/") {"/"}else{"."}) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-source-dir"}}
+    for part in path.split("/"){
+        if part.is_empty()||part=="."{continue}
+        let next=d.open_dir_at_nofollow(part) catch {std.os.Errno{..}=>{std.os.DirFd.close_quiet(move d);fail pv2.CodecError{rule:"git-source-dir"}}}
+        std.os.DirFd.close_quiet(move d);d=move next
+    }
+    d
+}
+priv fn scan_dir(path:str)->SourceDir needs {std.os.Libc} fails {pv2.CodecError}{
+    let d=repo_open_dir(path)?;defer std.os.DirFd.close_quiet(move d)
+    let before=std.sys.stat_meta(d.borrow().fstat() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-dir-stat"}})
+    let cursor=std.os.DirCursor.new();let buf=std.bytes.Bytes.new();let names:Vec<str>=[]
+    loop{
+        let next=cursor.next(d,mut buf,32768) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-dir-read"}}
+        let .Some(e)=next else{break}
+        need(e.name_off<=buf.len()&&e.name_len<=buf.len()-e.name_off&&names.len()<COUNT_LIMIT+512,"git-dir-limit")?
+        let raw=buf.view_of()[e.name_off..e.name_off+e.name_len]
+        if std.bytes.cmp(raw,".")==.Equal||std.bytes.cmp(raw,"..")==.Equal{continue}
+        let s=std.text.from_utf8_slice(raw) catch {std.Malformed{..}=>fail pv2.CodecError{rule:"git-dir-name"}}
+        names.push(move s)
+    }
+    let after=std.sys.stat_meta(d.borrow().fstat() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-dir-stat"}})
+    need(before==after,"git-dir-changed")?;names.sort();SourceDir{path:path.clone(),stamp:before,names:move names}
+}
+priv fn dir_list(mut repo:GitRepo,path:str)->Vec<str> needs {std.os.Libc} fails {pv2.CodecError}{
+    need(repo.dirs.len()<COUNT_LIMIT,"git-dir-limit")?
+    let d=scan_dir(path)?;let names=d.names.clone();repo.dirs.push(move d);names
+}
+priv fn read_git(mut repo:GitRepo,path:str)->std.bytes.Bytes needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    need(repo.files.len()<COUNT_LIMIT*2,"git-source-count")?
+    let d=read_source(path)?;need(d.bytes.len()<=LIMIT-repo.physical,"git-physical-budget")?
+    repo.physical+=d.bytes.len();let data=d.bytes.clone();repo.files.push(move d);data
+}
+priv fn same_names(a:Vec<str>,b:Vec<str>)->bool{
+    if a.len()!=b.len(){return false};for i in 0..a.len(){if a[i]!=b[i]{return false}};true
+}
+priv fn verify_repo_source(repo:GitRepo) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    for f in repo.files{exact_source(f)?}
+    for d in repo.dirs{let now=scan_dir(d.path)?;need(now.stamp==d.stamp&&same_names(now.names,d.names),"git-directory-changed")?}
+}
+priv fn add_object(mut repo:GitRepo,move o:GitObject) fails {pv2.CodecError}{
+    let key=std.enc.hex_str(o.hash)
+    if repo.by_hash.get_cloned(key) is .Some(i){
+        need(repo.objects[i].kind==o.kind&&std.bytes.cmp(repo.objects[i].body.view_of(),o.body.view_of())==.Equal,"git-physical-copy-conflict")?;return
+    }
+    need(repo.objects.len()<COUNT_LIMIT&&o.body.len()<=LIMIT-repo.logical,"git-logical-budget")?
+    repo.logical+=o.body.len();repo.by_hash.insert(key,repo.objects.len());repo.objects.push(move o)
+}
+priv fn loose(data:[u8],expected:str)->GitObject fails {pv2.CodecError}{
+    let output:Vec<u8>=[]
+    let result=std.compress.deflate.inflate_zlib_consumed_into(data,std.compress.deflate.Options{max_out:OBJECT_LIMIT+64,max_blocks:data.len()*8,size_hint:0},mut output) catch {_=>fail pv2.CodecError{rule:"git-loose-zlib"}}
+    need(result.consumed==data.len()&&result.written==output.len(),"git-loose-trailing")?
+    let bytes=std.bytes.Bytes.from_vec(move output)
+    let pos=std.bytes.find_byte(bytes.view_of(),0,bytes.len(),0)
+    need(pos>0&&pos<=64&&pos<bytes.len(),"git-loose-header")?
+    let h=std.text.from_utf8_slice(bytes.view_of()[..pos]) catch {std.Malformed{..}=>fail pv2.CodecError{rule:"git-loose-header"}}
+    let fields=h.split(" ");need(fields.len()==2,"git-loose-header")?
+    let kind=if fields[0]=="commit"{1u8}else if fields[0]=="tree"{2u8}else if fields[0]=="blob"{3u8}else if fields[0]=="tag"{4u8}else{fail pv2.CodecError{rule:"git-loose-kind"}}
+    let n=std.num.parse_u64(fields[1]) catch {std.Malformed=>fail pv2.CodecError{rule:"git-loose-size"},std.Overflow=>fail pv2.CodecError{rule:"git-loose-size"}}
+    need("$n"==fields[1]&&n<=OBJECT_LIMIT&&n==bytes.len()-pos-1,"git-loose-size")?
+    let raw=bytes.view_of()[pos+1..];let hash=git_id(kind,raw)?
+    need(std.enc.hex_str(hash)==expected,"git-loose-address")?
+    let body=std.bytes.Bytes.new();body.push_bytes(raw);GitObject{hash,kind,body:move body}
+}
+priv fn hex(s:str,n:u64)->bool{s.len()==n&&std.enc.is_lower_hex(s)}
+priv fn valid_git_ref(name:str)->bool{
+    if !name.starts_with("refs/")||name.len()>4096||name.ends_with("/")||name.ends_with(".")||name.contains("..")||name.contains("@{"){return false}
+    for s in name.split("/"){
+        if s.is_empty()||s.starts_with(".")||s.ends_with(".lock"){return false}
+        for b in std.bytes.of_str(s){if b<=32||b==127||b==126||b==94||b==58||b==63||b==42||b==91||b==92{return false}}
+    }
+    true
+}
+priv fn walk_refs(mut repo:GitRepo,path:str,prefix:str,mut logical:Map<str,str>,depth:u64) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    need(depth<64,"git-ref-depth")?
+    let dir=repo_open_dir(path)?;defer std.os.DirFd.close_quiet(move dir)
+    for name in dir_list(mut repo,path)?{
+        let st=dir.fstatat_bytes(name,256) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-ref-stat"}}
+        let kind=std.sys.stat_mode(st)&61440;let rel="$prefix/$name";let actual="$path/$name"
+        if kind==16384{walk_refs(mut repo,actual,rel,mut logical,depth+1)?}
+        else{
+            need(kind==32768&&valid_git_ref(rel),"git-ref-path")?
+            let data=read_git(mut repo,actual)?
+            let text=std.text.from_utf8_slice(data.view_of()) catch {std.Malformed{..}=>fail pv2.CodecError{rule:"git-ref-text"}}
+            need(text.len()==41&&text.ends_with("\n")&&hex(text[..40],40),"git-symbolic-or-invalid-ref-unsupported")?
+            logical.insert(rel,text[..40].clone())
+        }
+    }
+}
+priv fn packed_refs(mut repo:GitRepo,path:str,mut logical:Map<str,str>,mut peeled:Set<str>) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let raw=read_git(mut repo,path)?
+    let text=std.text.from_utf8_slice(raw.view_of()) catch {std.Malformed{..}=>fail pv2.CodecError{rule:"git-packed-refs-text"}}
+    need(text.is_empty()||text.ends_with("\n"),"git-packed-refs-line")?
+    let prev=""
+    for line in text.split("\n"){
+        if line.is_empty()||line.starts_with("#"){continue}
+        if line.starts_with("^"){
+            need(prev.starts_with("refs/tags/")&&line.len()==41&&hex(line[1..],40),"git-packed-peeled")?
+            peeled.insert(line[1..].clone());prev="";continue
+        }
+        need(line.len()>41&&line.byte(40)==32&&hex(line[..40],40),"git-packed-ref")?
+        let name=line[41..].clone()
+        need(valid_git_ref(name)&&!logical.contains(name),"git-packed-ref-name")?
+        logical.insert(name.clone(),line[..40].clone());prev=move name
+    }
+}
+priv fn read_objects(mut repo:GitRepo,path:str) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    for name in dir_list(mut repo,path)?{
+        if name=="info"{
+            let info="$path/info";let names=dir_list(mut repo,info)?
+            need(!names.contains("alternates")&&!names.contains("http-alternates"),"git-alternate-object-store-unsupported")?
+        }else if name=="pack"{
+            let packdir="$path/pack";let names=dir_list(mut repo,packdir)?
+            for f in names{
+                need(f.starts_with("pack-")&&f.len()>=49&&hex(f[5..45],40),"git-pack-filename")?
+                let stem=f[..45].clone();let ext=f[45..]
+                if ext==".pack"{
+                    let index="$stem.idx";need(names.contains(index),"git-pack-index-missing")?
+                    let raw=read_git(mut repo,"$packdir/$f")?;let ix=read_git(mut repo,"$packdir/$index")?
+                    need(raw.len()>=20&&std.enc.hex_str(raw.view_of()[raw.len()-20..])==f[5..45],"git-pack-name-binding")?
+                    for o in load_pack(raw.view_of(),ix.view_of())?{add_object(mut repo,o.clone())?}
+                }else if ext==".idx"{need(names.contains("$stem.pack"),"git-pack-missing")?}
+                else{need(ext==".bitmap"||ext==".rev"||ext==".keep"||ext==".mtimes","git-pack-ancillary-unsupported")?}
+            }
+        }else{
+            need(hex(name,2),"git-object-fanout")?
+            let fan="$path/$name"
+            for leaf in dir_list(mut repo,fan)?{
+                need(hex(leaf,38),"git-loose-name")?
+                let data=read_git(mut repo,"$fan/$leaf")?
+                add_object(mut repo,loose(data.view_of(),"$name$leaf")?)?
+            }
+        }
+    }
+}
+priv fn put_text(mut out:std.bytes.Bytes,s:str){out.push_u32_be(s.len().to_u32());out.push_str(s)}
+priv fn verified_repository(path:str)->std.bytes.Bytes needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let repo=GitRepo{files:[],dirs:[],objects:[],by_hash:Map.new<str,u64>(),physical:0,logical:0}
+    let names=dir_list(mut repo,path)?
+    need(names.contains("HEAD")&&names.contains("objects")&&names.contains("refs")&&!names.contains("commondir")&&!names.contains("shallow"),"git-native-repository-shape")?
+    if names.contains("config"){
+        let conf=read_git(mut repo,"$path/config")?
+        let text=std.text.from_utf8_slice(conf.view_of()) catch {std.Malformed{..}=>fail pv2.CodecError{rule:"git-config-text"}}
+        let low=std.text.ascii_lower_str(text)
+        need(!(low.contains("objectformat")&&low.contains("sha256")),"git-sha256-repository-unsupported")?
+    }
+    let raw_head=read_git(mut repo,"$path/HEAD")?
+    let h=std.text.from_utf8_slice(raw_head.view_of()) catch {std.Malformed{..}=>fail pv2.CodecError{rule:"git-head"}}
+    need(h.starts_with("ref: refs/heads/")&&h.ends_with("\n"),"git-detached-head-unsupported")?
+    let head=h[5..h.len()-1].clone();need(valid_git_ref(head),"git-head")?
+    let refs=Map.new<str,str>();let peeled=Set.new<str>()
+    if names.contains("packed-refs"){packed_refs(mut repo,"$path/packed-refs",mut refs,mut peeled)?}
+    walk_refs(mut repo,"$path/refs","refs",mut refs,0)?
+    need(refs.contains(head),"git-unborn-head-unsupported")?
+    read_objects(mut repo,"$path/objects")?
+    need(repo.objects.len()>0,"git-empty-object-store")?
+    let keys:Vec<str>=[]
+    for k in refs.keys_view(){keys.push(k.clone())}
+    keys.sort()
+    for k in keys{
+        let .Some(h)=refs.get_cloned(k) else{fail pv2.CodecError{rule:"git-ref-missing"}}
+        let .Some(i)=repo.by_hash.get_cloned(h) else{fail pv2.CodecError{rule:"git-ref-target-missing"}}
+        if k.starts_with("refs/heads/"){need(repo.objects[i].kind==1,"git-branch-target-type")?}
+    }
+    for h in peeled.items_view(){need(repo.by_hash.contains(h),"git-peeled-target-missing")?}
+    verify_repo_source(repo)?
+    let out=std.bytes.Bytes.new();out.push_str("PBGITREPO\0");out.push_u32_be(1);put_text(mut out,head);out.push_u32_be(keys.len().to_u32())
+    for k in keys{put_text(mut out,k);let .Some(h)=refs.get_cloned(k) else{fail pv2.CodecError{rule:"git-ref-missing"}};put_text(mut out,h)}
+    repo.objects.sort_by{a,b=>std.bytes.cmp(a.hash,b.hash)};out.push_u32_be(repo.objects.len().to_u32())
+    for o in repo.objects{out.push_byte(o.kind);out.push_bytes(o.hash);out.push_u64_be(o.body.len());out.push_bytes(o.body.view_of())}
+    let digest=std.crypto.sha256(out.view_of());out.push_bytes(digest);out
+}

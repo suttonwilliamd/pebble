@@ -1,0 +1,253 @@
+namespace pebble.gitpackreader
+
+// Experimental read-only single SHA-1 pack + v2 index verifier. In-pack
+// OFS/REF delta chains, full index/trailer/CRC/address and bounds. External
+// delta bases explicitly unsupported. No repo/ref/write/import operation.
+priv const LIMIT:u64=67108864
+priv const OBJECT_LIMIT:u64=33554432
+priv const COUNT_LIMIT:u64=16384
+priv struct SourceFile {path:str,stamp:std.sys.Stat,bytes:std.bytes.Bytes}
+@derive(Copy)
+priv struct IndexEntry {hash:[u8;20],offset:u64,crc:u32}
+priv struct Packed {hash:[u8;20],kind:u8,base:Option<u64>,body:std.bytes.Bytes}
+priv struct Raw {kind:u8,body:std.bytes.Bytes}
+priv fn need(ok:bool,rule:str) fails {pv2.CodecError}{pv2.require(ok,rule)?}
+priv fn read_byte(mut r:std.bytes.Reader)->u8 fails {pv2.CodecError}{
+    let .Some(b)=r.u8() else{fail pv2.CodecError{rule:"git-pack-truncated"}};b
+}
+priv fn read_u32(mut r:std.bytes.Reader)->u32 fails {pv2.CodecError}{
+    let .Some(n)=r.u32_be() else{fail pv2.CodecError{rule:"git-index-truncated"}};n
+}
+priv fn read_u64(mut r:std.bytes.Reader)->u64 fails {pv2.CodecError}{
+    let .Some(n)=r.u64_be() else{fail pv2.CodecError{rule:"git-index-truncated"}};n
+}
+priv fn hash20(mut r:std.bytes.Reader)->[u8;20] fails {pv2.CodecError}{
+    let .Some(raw)=r.take(20) else{fail pv2.CodecError{rule:"git-index-truncated"}}
+    let a:[u8;20]=[0;20];for i in 0..20{a[i]=raw[i]};a
+}
+priv fn sha1(raw:[u8])->[u8;20]{
+    let h=std.crypto.Sha1.new();h.update(raw);h.finish()
+}
+priv fn kind_name(kind:u8)->str fails {pv2.CodecError}{
+    if kind==1{"commit"}else if kind==2{"tree"}else if kind==3{"blob"}else if kind==4{"tag"}else{fail pv2.CodecError{rule:"git-object-type"}}
+}
+priv fn git_id(kind:u8,raw:[u8])->[u8;20] fails {pv2.CodecError}{
+    let h=std.crypto.Sha1.new();let name=kind_name(kind)?;let n=raw.len();h.update("$name $n\0");h.update(raw);h.finish()
+}
+priv fn read_source(path:str)->SourceFile needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    need(!path.is_empty()&&std.bytes.find_byte(path,0,path.len(),0)==path.len(),"git-source-path")?
+    let parts=path.split("/");let dir=std.os.DirFd.open_dir_nofollow(if path.starts_with("/") {"/"}else{"."}) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-source-path"}}
+    for i in 0..parts.len()-1{
+        let c=parts[i];if c.is_empty()||c=="."{continue}
+        let d=dir.open_dir_at_nofollow(c) catch {std.os.Errno{..}=>{std.os.DirFd.close_quiet(move dir);fail pv2.CodecError{rule:"git-source-path"}}}
+        std.os.DirFd.close_quiet(move dir);dir=move d
+    }
+    defer std.os.DirFd.close_quiet(move dir)
+    let leaf=parts[parts.len()-1];need(!leaf.is_empty()&&leaf!="."&&leaf!="..","git-source-path")?
+    let fd=dir.open_at_bytes(leaf,657408,0) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-source-file"}}
+    defer std.os.close_quiet(move fd)
+    let st=std.sys.stat_meta(fd.fstat() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-source-stat"}})
+    need((st.mode&61440)==32768&&st.len<=LIMIT,"git-source-size")?
+    let raw=std.sys.Fs.read_regular_bounded_fd(fd,LIMIT) catch {std.sys.IoError{..}=>fail pv2.CodecError{rule:"git-source-read"}}
+    let after=std.sys.stat_meta(dir.fstatat_bytes(leaf,256) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-source-stat"}})
+    need(st==after&&st.len==raw.len(),"git-source-changed")?
+    SourceFile{path:path.clone(),stamp:st,bytes:move raw}
+}
+priv fn exact_source(s:SourceFile) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let after=read_source(s.path)?
+    need(after.stamp==s.stamp&&std.bytes.cmp(after.bytes.view_of(),s.bytes.view_of())==.Equal,"git-source-changed")?
+}
+priv fn index_entries(idx:[u8],pack:[u8])->Vec<IndexEntry> fails {pv2.CodecError}{
+    need(idx.len()>=1072&&pack.len()>=32,"git-index-size")?
+    let itail=idx.len()-20;let ptail=pack.len()-20
+    need(std.bytes.cmp(idx[itail..],sha1(idx[..itail]))==.Equal,"git-index-checksum")?
+    need(std.bytes.cmp(pack[ptail..],sha1(pack[..ptail]))==.Equal,"git-pack-checksum")?
+    need(std.bytes.cmp(idx[itail-20..itail],pack[ptail..])==.Equal,"git-index-pack-binding")?
+    let r=std.bytes.Reader.new(idx[..itail-20])
+    let .Some(magic)=r.take(4) else{fail pv2.CodecError{rule:"git-index-truncated"}}
+    need(magic[0]==255&&magic[1]==116&&magic[2]==79&&magic[3]==99&&read_u32(mut r)?==2,"git-index-version")?
+    let fan:Vec<u32>=[];let prev:u32=0
+    for _ in 0..256{let n=read_u32(mut r)?;need(n>=prev&&n.to_u64()<=COUNT_LIMIT,"git-index-fanout")?;prev=n;fan.push(n)}
+    let count=prev.to_u64();need(count>0,"git-index-empty")?
+    need(r.remaining()>=count*28&&(r.remaining()-count*28)%8==0,"git-index-length")?
+    let big=(r.remaining()-count*28)/8;need(big<=count,"git-index-offset-table")?
+    let ids:Vec<[u8;20]>=[];let counts:[u32;256]=[0;256]
+    for i in 0..count{
+        let h=hash20(mut r)?
+        if i>0{need(std.bytes.cmp(ids[i-1],h)==.Less,"git-index-id-order")?}
+        counts[h[0].to_u64()]+=1;ids.push(h)
+    }
+    let total:u32=0;for i in 0..256{total+=counts[i];need(total==fan[i],"git-index-fanout")?}
+    let crcs:Vec<u32>=[];for _ in 0..count{crcs.push(read_u32(mut r)?)}
+    let offsets:Vec<u32>=[];for _ in 0..count{offsets.push(read_u32(mut r)?)}
+    let large:Vec<u64>=[];for _ in 0..big{large.push(read_u64(mut r)?)}
+    need(r.is_empty(),"git-index-trailing")?
+    let used=Set.new<u64>();let occupied=Set.new<u64>();let out:Vec<IndexEntry>=[]
+    for i in 0..count{
+        let o=offsets[i]
+        let at=if (o&2147483648u32)!=0{
+            let index=(o&2147483647u32).to_u64();need(index<big&&used.insert(index),"git-index-large-offset")?;large[index]
+        }else{o.to_u64()}
+        need(at>=12&&at<ptail&&occupied.insert(at),"git-index-offset")?
+        out.push(IndexEntry{hash:ids[i],offset:at,crc:crcs[i]})
+    }
+    need(used.len()==big,"git-index-large-offset")?
+    out.sort_by{a,b=>if a.offset<b.offset{.Less}else if a.offset>b.offset{.Greater}else{.Equal}}
+    need(out[0].offset==12,"git-pack-first-offset")?
+    out
+}
+priv fn crc_table()->[u32;256]{
+    let t:[u32;256]=[0;256]
+    for i in 0..256{
+        let c=i.to_u32()
+        for _ in 0..8{c=if (c&1)!=0{(c>>1)^3988292384u32}else{c>>1}}
+        t[i]=c
+    }
+    t
+}
+priv fn crc32(data:[u8],table:[u32;256])->u32{
+    let c:u32=4294967295
+    for b in data{c=table[((c^b.to_u32())&255).to_u64()]^(c>>8)}
+    c^4294967295u32
+}
+priv fn pack_records(pack:[u8],entries:Vec<IndexEntry>)->Vec<Packed> fails {pv2.CodecError}{
+    let header=std.bytes.Reader.new(pack[..12]);let .Some(magic)=header.take(4) else{fail pv2.CodecError{rule:"git-pack-header"}}
+    let version=read_u32(mut header)?
+    need(std.bytes.cmp(magic,"PACK")==.Equal&&(version==2||version==3)&&read_u32(mut header)?.to_u64()==entries.len(),"git-pack-header")?
+    let ids=Map.new<str,u64>();let offsets=Map.new<u64,u64>()
+    for i in 0..entries.len(){ids.insert(std.enc.hex_str(entries[i].hash),i);offsets.insert(entries[i].offset,i)}
+    let records:Vec<Packed>=[];let table=crc_table();let budget=LIMIT
+    for i in 0..entries.len(){
+        let start=entries[i].offset;let end=if i+1<entries.len(){entries[i+1].offset}else{pack.len()-20}
+        need(start<end&&end<=pack.len()-20,"git-pack-record-bound")?
+        let record=pack[start..end];need(crc32(record,table)==entries[i].crc,"git-pack-crc")?
+        let r=std.bytes.Reader.new(record)
+        let b=read_byte(mut r)?;let kind=(b>>4)&7
+        let size=(b&15).to_u64();let shift:u64=4
+        while (b&128)!=0{
+            b=read_byte(mut r)?;need(shift<56,"git-pack-size")?
+            size|=(b&127).to_u64()<<shift;shift+=7
+        }
+        need(size<=OBJECT_LIMIT&&size<=budget,"git-pack-budget")?;budget-=size
+        let base:Option<u64>=if kind==6{
+            let x=read_byte(mut r)?;let back=(x&127).to_u64()
+            while (x&128)!=0{
+                x=read_byte(mut r)?;need(back<start&&back<536870912,"git-delta-offset")?
+                back=((back+1)<<7)|(x&127).to_u64()
+            }
+            need(back>0&&back<start,"git-delta-offset")?
+            let .Some(j)=offsets.get_cloned(start-back) else{fail pv2.CodecError{rule:"git-delta-offset"}}
+            need(j<i,"git-delta-order")?;.Some(j)
+        }else if kind==7{
+            let h=std.enc.hex_str(hash20(mut r)?)
+            let .Some(j)=ids.get_cloned(h) else{fail pv2.CodecError{rule:"git-external-delta-base-unsupported"}}
+            need(j!=i,"git-delta-cycle")?;.Some(j)
+        }else{let _=kind_name(kind)?;.None}
+        let compressed=record[r.pos()..]
+        let output:Vec<u8>=[]
+        let result=std.compress.deflate.inflate_zlib_consumed_into(compressed,std.compress.deflate.Options{max_out:size,max_blocks:compressed.len()*8,size_hint:size},mut output) catch {_=>fail pv2.CodecError{rule:"git-pack-zlib"}}
+        need(result.written==size&&output.len()==size&&result.consumed==compressed.len(),"git-pack-compressed-length")?
+        records.push(Packed{hash:entries[i].hash,kind,base,body:std.bytes.Bytes.from_vec(move output)})
+    }
+    records
+}
+priv fn delta_var(mut r:std.bytes.Reader)->u64 fails {pv2.CodecError}{
+    let out:u64=0;let shift:u64=0
+    loop{
+        let b=read_byte(mut r)?;need(shift<56,"git-delta-varint")?
+        out|=(b&127).to_u64()<<shift
+        if (b&128)==0{return out}
+        shift+=7
+    }
+    out
+}
+priv fn apply_delta(base:[u8],delta:[u8])->std.bytes.Bytes fails {pv2.CodecError}{
+    let r=std.bytes.Reader.new(delta)
+    need(delta_var(mut r)?==base.len(),"git-delta-base-size")?
+    let size=delta_var(mut r)?;need(size<=OBJECT_LIMIT,"git-delta-result-limit")?
+    let out=std.bytes.Bytes.with_capacity(size)
+    while !r.is_empty(){
+        let op=read_byte(mut r)?
+        if (op&128)!=0{
+            let offset:u64=0;let length:u64=0
+            for k in 0..4{if (op.to_u64()&(1u64<<k))!=0{offset|=read_byte(mut r)?.to_u64()<<(8*k)}}
+            for k in 0..3{if (op.to_u64()&(16u64<<k))!=0{length|=read_byte(mut r)?.to_u64()<<(8*k)}}
+            if length==0{length=65536}
+            need(offset<=base.len()&&length<=base.len()-offset&&out.len()<=size&&length<=size-out.len(),"git-delta-copy-bounds")?
+            out.push_bytes(base[offset..offset+length])
+        }else{
+            let n=op.to_u64();need(n>0&&out.len()<=size&&n<=size-out.len(),"git-delta-insert-bounds")?
+            let .Some(bytes)=r.take(n) else{fail pv2.CodecError{rule:"git-delta-insert-truncated"}}
+            out.push_bytes(bytes)
+        }
+    }
+    need(out.len()==size,"git-delta-result-size")?;out
+}
+// Resolve dependency chains in linear visitation order. Each delta is
+// decoded at most once; explicit chain bound rejects pathological history.
+priv fn resolve(records:Vec<Packed>)->Vec<Raw> fails {pv2.CodecError}{
+    let resolved:Vec<Option<Raw>>=[]
+    for _ in records{resolved.push(.None)}
+    let budget=LIMIT
+    for start in 0..records.len(){
+        if resolved[start].is_some(){continue}
+        let stack:Vec<u64>=[]
+        let seen=Set.new<u64>()
+        let current=start
+        loop{
+            if resolved[current].is_some(){break}
+            need(stack.len()<4096&&seen.insert(current),"git-delta-cycle-or-depth")?
+            stack.push(current)
+            if records[current].base is .Some(j){current=j}else{break}
+        }
+        while !stack.is_empty(){
+            let i=stack.pop() catch {std.NotFound=>fail pv2.CodecError{rule:"git-delta-stack"}}
+            let rec=records[i]
+            let value=if rec.base is .Some(j){
+                let .Some(base)=resolved[j] else{fail pv2.CodecError{rule:"git-delta-unresolved"}}
+                Raw{kind:base.kind,body:apply_delta(base.body.view_of(),rec.body.view_of())?}
+            }else{Raw{kind:rec.kind,body:rec.body.clone()}}
+            need(value.body.len()<=budget,"git-resolved-budget")?;budget-=value.body.len()
+            need(git_id(value.kind,value.body.view_of())?==rec.hash,"git-resolved-address")?
+            resolved[i]=.Some(move value)
+        }
+    }
+    let out:Vec<Raw>=[]
+    for x in resolved{let .Some(v)=x else{fail pv2.CodecError{rule:"git-delta-unresolved"}};out.push(v.clone())}
+    out
+}
+priv struct GitObject {hash:[u8;20],kind:u8,body:std.bytes.Bytes}
+priv fn load_pack(pack:[u8],index:[u8])->Vec<GitObject> fails {pv2.CodecError}{
+    let entries=index_entries(index,pack)?;let recs=pack_records(pack,entries)?;let objects=resolve(recs)?
+    let order:Vec<u64>=[];for i in 0..entries.len(){order.push(i)}
+    order.sort_by{a,b=>std.bytes.cmp(entries[a].hash,entries[b].hash)}
+    let out:Vec<GitObject>=[]
+    for i in order{out.push(GitObject{hash:entries[i].hash,kind:objects[i].kind,body:objects[i].body.clone()})}
+    out
+}
+priv fn verified_pack(pack:[u8],index:[u8])->std.bytes.Bytes fails {pv2.CodecError}{
+    let objects=load_pack(pack,index)?
+    let out=std.bytes.Bytes.new();out.push_str("PBGITPACK\0");out.push_u32_be(1);out.push_u32_be(objects.len().to_u32())
+    for o in objects{out.push_byte(o.kind);out.push_bytes(o.hash);out.push_u64_be(o.body.len());out.push_bytes(o.body.view_of())}
+    let digest=std.crypto.sha256(out.view_of());out.push_bytes(digest);out
+}
+priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.sys.Random,PublishNative} fails {pv2.CodecError,std.sys.IoError}{
+    if args.len()==4&&args[0]=="import-metadata"{return publish_import(args[1],args[2],args[3])?}
+    if args.len()==2&&args[0]=="plan-import"{let plan=plan_import(args[1])?;std.sys.Stdio.write_out(plan.view_of())?;return 0}
+    if args.len()==2&&args[0]=="repository"{let plan=verified_repository(args[1])?;std.sys.Stdio.write_out(plan.view_of())?;return 0}
+    need(args.len()==3&&args[0]=="verify","usage: pebble-git-pack-reader verify <pack-file> <index-file> | repository <git-metadata-directory> | plan-import <git-metadata-directory> | import-metadata <absolute-git-metadata-directory> <absolute-existing-parent> <new-leaf>")?
+    let pack=read_source(args[1])?;let idx=read_source(args[2])?
+    let plan=verified_pack(pack.bytes.view_of(),idx.bytes.view_of())?
+    exact_source(pack)?;exact_source(idx)?
+    std.sys.Stdio.write_out(plan.view_of())?;0
+}
+pub fn main()->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.sys.Env,std.sys.Random} fails {std.sys.IoError}{
+    provide {PublishNative}{run(std.os.args()) catch {pv2.CodecError{rule}=>{std.sys.Stdio.eprintln(rule);1},_=>?}}
+}
+test "Git pack index CRC32 known vector"{
+    assert crc32("123456789",crc_table())==3421780262
+}
+test "Git delta copy and literal"{
+    let d:[u8;8]=[5,6,144,3,3,120,121,122]
+    assert std.bytes.cmp(apply_delta("hello",d)?.view_of(),"helxyz")==.Equal
+}

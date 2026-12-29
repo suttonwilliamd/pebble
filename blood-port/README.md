@@ -58,3 +58,5 @@ Qualified [operation-local staging checkpoint proof](../experiments/blood-native
 These stand-alone helpers are not wired into the public CLI, its add/commit path, or any active policy.
 
 - [Native retention inventory preview](retention-inventory/README.md): verifies explicitly supplied sealed or compacted intent evidence against current roots and pinned closure, reports zero deletable under the advisory no-GC gate. No required capability activation, deletion or public routing.
+
+- [Native Git pack reader, strict import planner and metadata-only publication](git-pack-reader/README.md): bounded read-only source and exact new-repository migration; no working tree materialization or public launcher routing.

@@ -1,0 +1,223 @@
+namespace pebble.gitpackreader
+
+// Read-only strict import plan. No automatic semantic normalization of
+// annotated tags, signatures, distinct identity times, extra headers,
+// submodules or remote refs. Native Git publication is a separate operation.
+priv struct ImportRef {name:str,hash:str}
+priv struct ImportData {head:str,refs:Vec<ImportRef>,objects:Vec<GitObject>,lookup:Map<str,u64>}
+priv struct V2Object {id:pv2.ID,wire:std.bytes.Bytes}
+priv struct ImportPlan {
+    objects:Vec<V2Object>,lookup:Map<str,u64>,commits:Map<str,pv2.ID>,blobs:Map<str,pv2.ID>,
+    trees:Map<str,pv2.ID>,bytes:u64,filesystem:bool,visits:u64
+}
+priv struct GitSignature {name:str,email:str,seconds:u64,offset:str}
+priv struct GitCommit {tree:str,parents:Vec<str>,identity:pv2.Identity}
+priv struct GitEntry {mode:str,name:str,hash:str}
+priv fn take_text(mut r:std.bytes.Reader)->str fails {pv2.CodecError}{
+    let n=read_u32(mut r)?.to_u64();need(n<=4096,"git-import-string")?
+    let .Some(b)=r.take(n) else{fail pv2.CodecError{rule:"git-import-truncated"}}
+    std.text.from_utf8_slice(b) catch {std.Malformed{..}=>fail pv2.CodecError{rule:"git-import-string"}}
+}
+priv fn read_inventory(raw:[u8])->ImportData fails {pv2.CodecError}{
+    need(raw.len()>=46&&std.bytes.cmp(raw[..10],"PBGITREPO\0")==.Equal,"git-import-inventory")?
+    let end=raw.len()-32;need(std.bytes.cmp(raw[end..],std.crypto.sha256(raw[..end]))==.Equal,"git-import-checksum")?
+    let r=std.bytes.Reader.new(raw[10..end]);need(read_u32(mut r)?==1,"git-import-version")?
+    let head=take_text(mut r)?;need(head.starts_with("refs/heads/"),"git-import-head")?
+    let n=read_u32(mut r)?.to_u64();need(n>0&&n<=COUNT_LIMIT,"git-import-ref-count")?
+    let refs:Vec<ImportRef>=[];let seen=Set.new<str>()
+    for _ in 0..n{
+        let name=take_text(mut r)?;let h=take_text(mut r)?
+        need((name.starts_with("refs/heads/")||name.starts_with("refs/tags/"))&&pv2.valid_ref(name[5..])&&hex(h,40),"git-import-unsupported-ref")?
+        let fold=std.text.ascii_lower_str(name)
+        need(seen.insert(fold),"git-import-ref-alias")?;refs.push(ImportRef{name:name[5..].clone(),hash:move h})
+    }
+    for ref in refs{
+        let name=ref.name.clone();let parts=std.text.ascii_lower_str("refs/$name").split("/")
+        let prefix=""
+        for i in 0..parts.len()-1{if i>0{prefix.push("/")};prefix.push(parts[i]);need(!seen.contains(prefix),"git-import-ref-prefix")?}
+    }
+    let count=read_u32(mut r)?.to_u64();need(count>0&&count<=COUNT_LIMIT,"git-import-count")?
+    let objects:Vec<GitObject>=[];let lookup=Map.new<str,u64>()
+    for i in 0..count{
+        let kind=read_byte(mut r)?;let h=hash20(mut r)?;let len=read_u64(mut r)?
+        need(len<=OBJECT_LIMIT,"git-import-object-limit")?
+        let .Some(b)=r.take(len) else{fail pv2.CodecError{rule:"git-import-truncated"}}
+        need(git_id(kind,b)?==h,"git-import-address")?
+        let key=std.enc.hex_str(h);need(!lookup.contains(key),"git-import-duplicate")?
+        lookup.insert(key,i);let body=std.bytes.Bytes.new();body.push_bytes(b);objects.push(GitObject{hash:h,kind,body:move body})
+    }
+    need(r.is_empty(),"git-import-trailing")?
+    ImportData{head:head[5..].clone(),refs:move refs,objects:move objects,lookup:move lookup}
+}
+priv fn lookup_git(data:ImportData,h:str,kind:u8)->GitObject fails {pv2.CodecError}{
+    let .Some(i)=data.lookup.get_cloned(h) else{fail pv2.CodecError{rule:"git-import-object-missing"}}
+    need(data.objects[i].kind==kind,"git-import-object-type")?;data.objects[i].clone()
+}
+priv fn signature(s:str)->GitSignature from {} fails {pv2.CodecError}{
+    let fields=s.split(" <");need(fields.len()==2&&!fields[0].is_empty()&&fields[0]==fields[0].trim()&&!fields[0].contains("<")&&!fields[0].contains(">"),"git-import-signature")?
+    let suffix=fields[1].split("> ");need(suffix.len()==2&&!suffix[0].is_empty()&&suffix[0]==suffix[0].trim()&&!suffix[0].contains("<")&&!suffix[0].contains(">")&&!suffix[0].contains(" "),"git-import-signature")?
+    let times=suffix[1].split(" ");need(times.len()==2,"git-import-time")?
+    let n=std.num.parse_u64(times[0]) catch {std.Malformed=>fail pv2.CodecError{rule:"git-import-time"},std.Overflow=>fail pv2.CodecError{rule:"git-import-time"}}
+    need(n<=9223372036854775807&&"$n"==times[0]&&times[1].len()==5,"git-import-time")?
+    GitSignature{name:fields[0].clone(),email:suffix[0].clone(),seconds:n,offset:times[1].clone()}
+}
+priv fn parse_commit(raw:[u8])->GitCommit fails {pv2.CodecError}{
+    let text=std.text.from_utf8_slice(raw) catch {std.Malformed{..}=>fail pv2.CodecError{rule:"git-import-commit-utf8"}}
+    let lines=text.split("\n")
+    need(lines.len()>=4&&lines[0].starts_with("tree ")&&hex(lines[0][5..],40),"git-import-tree-header")?
+    let tree=lines[0][5..].clone()
+    let parents:Vec<str>=[]
+    let i:u64=1
+    let at:u64=lines[0].len()+1
+    while i<lines.len()&&lines[i].starts_with("parent "){
+        need(parents.len()<64&&hex(lines[i][7..],40),"git-import-parent")?
+        parents.push(lines[i][7..].clone());at+=lines[i].len()+1;i+=1
+    }
+    need(i+2<lines.len()&&lines[i].starts_with("author ")&&lines[i+1].starts_with("committer ")&&lines[i+2].is_empty(),"git-import-extra-header-unsupported")?
+    let a=signature(lines[i][7..].clone())?;let c=signature(lines[i+1][10..].clone())?
+    need(a.seconds==c.seconds&&a.offset==c.offset,"git-import-distinct-committer-time-unsupported")?
+    at+=lines[i].len()+1+lines[i+1].len()+1+1
+    need(at<=text.len(),"git-import-message")?
+    let identity=pv2.Identity{author:move a.name,email:move a.email,seconds_bits:a.seconds,nanos:0,offset:move a.offset,message:text[at..].clone(),committer:move c.name,committer_email:move c.email}
+    GitCommit{tree:move tree,parents:move parents,identity:move identity}
+}
+priv fn import_put(mut plan:ImportPlan,rec:pv2.Record)->pv2.ID fails {pv2.CodecError}{
+    let wire=pv2.encode(rec)?;let id=pv2.object_id(wire.view_of())?;let key=pv2.id_text(id)?
+    if plan.lookup.get_cloned(key) is .Some(i){need(std.bytes.cmp(plan.objects[i].wire.view_of(),wire.view_of())==.Equal,"git-import-v2-collision")?;return id}
+    need(plan.objects.len()<65536&&wire.len()<=LIMIT-plan.bytes,"git-import-v2-budget")?
+    plan.bytes+=wire.len();plan.lookup.insert(key,plan.objects.len());plan.objects.push(V2Object{id,wire:move wire});id
+}
+priv fn flush_page(mut plan:ImportPlan,mut page:pv2.Record,mut manifest:pv2.Record) fails {pv2.CodecError}{
+    if page.edges.is_empty(){return}
+    let id=import_put(mut plan,page)?
+    manifest.edges.push(pv2.Edge{id,length:page.total,mode:0,path:""});page=pv2.empty_record(2)
+}
+priv fn import_blob(data:ImportData,mut plan:ImportPlan,hash:str)->pv2.ID fails {pv2.CodecError}{
+    if plan.blobs.get_cloned(hash) is .Some(id){return id}
+    let blob=lookup_git(data,hash,3)?
+    let raw=blob.body.view_of();let manifest=pv2.empty_record(3);let page=pv2.empty_record(2)
+    let policy=pebble.ingest.defaults();let power=pebble.ingest.prime_power(policy.window)
+    let off:u64=0
+    while off<raw.len(){
+        let end=std.num.min(raw.len(),off+policy.max_size+1)
+        let n=pebble.ingest.boundary(raw[off..end],policy,power);need(n>0&&n<=end-off,"git-import-rock-boundary")?
+        let chunk=pv2.empty_record(1);chunk.chunk.push_bytes(raw[off..off+n]);let id=import_put(mut plan,chunk)?
+        page.edges.push(pv2.Edge{id,length:n,mode:0,path:""});page.total+=n;manifest.total+=n;off+=n
+        if page.edges.len()==pv2.PAGE_ENTRIES{flush_page(mut plan,mut page,mut manifest)?}
+    }
+    flush_page(mut plan,mut page,mut manifest)?;manifest.checksum=std.crypto.sha256(raw)
+    let id=import_put(mut plan,manifest)?;plan.blobs.insert(hash.clone(),id);id
+}
+priv fn portable(s:str)->bool{
+    if !pv2.valid_path(s){return false}
+    for part in s.split("/"){
+        if part.ends_with(".")||part.ends_with(" ")||part.contains("<")||part.contains(">")||part.contains("\"")||part.contains("|")||part.contains("?")||part.contains("*"){return false}
+        let base=std.text.upper(part.split(".")[0]).trim_end()
+        for reserved in ["CON","PRN","AUX","NUL","CLOCK$","CONIN$","CONOUT$"]{if base==reserved{return false}}
+        for prefix in ["COM","LPT"]{if base.starts_with(prefix){for n in ["1","2","3","4","5","6","7","8","9","¹","²","³"]{if base[3..]==n{return false}}}}
+        // Reject all invisible/nonportable Git metadata aliases.
+        let low=std.text.ascii_lower_str(part)
+        if low==".git"||low==".pebble"||part.contains("‍")||part.contains("‌")||part.contains("​")||part.contains("﻿"){return false}
+    }
+    true
+}
+priv fn tree_entries(raw:[u8])->Vec<GitEntry> fails {pv2.CodecError}{
+    let r=std.bytes.Reader.new(raw);let result:Vec<GitEntry>=[];let prev=""
+    while !r.is_empty(){
+        let at=r.pos();let space=std.bytes.find_byte(raw,at,raw.len(),32)
+        need(space>at&&space<raw.len()&&space-at<=6,"git-import-tree-mode")?
+        let mode=std.text.from_utf8_slice(raw[at..space]) catch {std.Malformed{..}=>fail pv2.CodecError{rule:"git-import-mode"}}
+        need(mode=="100644"||mode=="100755"||mode=="120000"||mode=="40000","git-import-unsupported-tree-mode")?
+        let end=std.bytes.find_byte(raw,space+1,raw.len(),0);need(end>space+1&&end<raw.len(),"git-import-tree-name")?
+        let name=std.text.from_utf8_slice(raw[space+1..end]) catch {std.Malformed{..}=>fail pv2.CodecError{rule:"git-import-tree-utf8"}}
+        need(portable(name)&&!name.contains("/"),"git-import-path")?
+        let sorted=if mode=="40000"{"$name/"}else{name.clone()}
+        need(std.bytes.cmp(prev,sorted)==.Less,"git-import-tree-order")?;prev=move sorted
+        let .Some(_)=r.take(end-at+1) else{fail pv2.CodecError{rule:"git-import-tree-truncated"}}
+        let hash=std.enc.hex_str(hash20(mut r)?)
+        need(result.len()<10000,"git-import-tree-limit")?;result.push(GitEntry{mode:move mode,name:move name,hash:move hash})
+    }
+    result
+}
+priv fn flatten(data:ImportData,mut plan:ImportPlan,hash:str,prefix:str,mut tree:pv2.Record,depth:u64) fails {pv2.CodecError}{
+    need(depth<64&&plan.visits<1000000,"git-import-tree-depth-or-work")?
+    let raw=lookup_git(data,hash,2)?
+    let entries=tree_entries(raw.body.view_of())?
+    need(prefix.is_empty()||!entries.is_empty(),"git-import-empty-directory-unsupported")?
+    for e in entries{
+        plan.visits+=1;need(plan.visits<=1000000,"git-import-tree-work")?
+        let name=e.name.clone();let path=if prefix.is_empty(){name}else{"$prefix/$name"}
+        need(portable(path)&&path.len()<=1024,"git-import-path")?
+        if e.mode=="40000"{flatten(data,mut plan,e.hash,path,mut tree,depth+1)?}
+        else{
+            need(tree.edges.len()<10000,"git-import-tree-limit")?
+            let mode=if e.mode=="100755"{1u8}else if e.mode=="120000"{2u8}else{0u8}
+            if mode==2{
+                let b=lookup_git(data,e.hash,3)?;let raw=b.body.view_of()
+                need(raw.len()>0&&raw.len()<65536&&std.bytes.find_byte(raw,0,raw.len(),0)==raw.len()&&std.bytes.find_byte(raw,0,raw.len(),92)==raw.len(),"git-import-link-target")?
+                if raw.len()>=2&&raw[1]==58{need(!((raw[0]>=65&&raw[0]<=90)||(raw[0]>=97&&raw[0]<=122)),"git-import-link-target")?}
+                plan.filesystem=true
+            }
+            let id=import_blob(data,mut plan,e.hash)?
+            tree.edges.push(pv2.Edge{id,length:0,mode,path:move path})
+        }
+    }
+}
+priv fn import_tree(data:ImportData,mut plan:ImportPlan,hash:str)->pv2.ID fails {pv2.CodecError}{
+    if plan.trees.get_cloned(hash) is .Some(id){return id}
+    let tree=pv2.empty_record(4);flatten(data,mut plan,hash,"",mut tree,0)?
+    // Empty intermediate Git trees cannot be represented in flat Pebble.
+    // Re-export parity later independently catches that shape; fail aliases now.
+    tree.edges.sort_by{a,b=>std.bytes.cmp(a.path,b.path)}
+    let names=Set.new<str>();let prefixes=Map.new<str,str>()
+    for e in tree.edges{
+        let fold=std.text.ascii_lower_str(e.path)
+        need(names.insert(fold),"git-import-path-alias")?
+        let parts=e.path.split("/");let prefix=""
+        for i in 0..parts.len()-1{
+            if i>0{prefix.push("/")};prefix.push(parts[i])
+            let key=std.text.ascii_lower_str(prefix)
+            if prefixes.get_cloned(key) is .Some(old){need(old==prefix,"git-import-path-alias")?}else{prefixes.insert(key,prefix.clone())}
+        }
+    }
+    for k in prefixes.keys_view(){need(!names.contains(k),"git-import-path-prefix")?}
+    let id=import_put(mut plan,tree)?;plan.trees.insert(hash.clone(),id);id
+}
+priv struct CommitFrame {hash:str,post:bool}
+priv fn import_commit(data:ImportData,mut plan:ImportPlan,root:str)->pv2.ID fails {pv2.CodecError}{
+    let stack:Vec<CommitFrame>=[CommitFrame{hash:root.clone(),post:false}];let active=Set.new<str>()
+    while !stack.is_empty(){
+        let frame=stack.pop() catch {std.NotFound=>fail pv2.CodecError{rule:"git-import-stack"}}
+        if plan.commits.contains(frame.hash){continue}
+        let raw=lookup_git(data,frame.hash,1)?
+        let commit=parse_commit(raw.body.view_of())?
+        if !frame.post{
+            need(plan.commits.len()+active.len()<4096&&active.insert(frame.hash.clone()),"git-import-commit-cycle-or-limit")?
+            stack.push(CommitFrame{hash:frame.hash.clone(),post:true})
+            for i in 0..commit.parents.len(){let p=commit.parents[commit.parents.len()-1-i].clone();if !plan.commits.contains(p){stack.push(CommitFrame{hash:move p,post:false})}}
+        }else{
+            let tree=import_tree(data,mut plan,commit.tree)?
+            let rec=pv2.empty_record(5);rec.edges.push(pv2.Edge{id:tree,length:0,mode:0,path:""})
+            for p in commit.parents{let .Some(id)=plan.commits.get_cloned(p) else{fail pv2.CodecError{rule:"git-import-parent-missing"}};rec.edges.push(pv2.Edge{id,length:0,mode:0,path:""})}
+            rec.identity=commit.identity.clone()
+            let id=import_put(mut plan,rec)?;plan.commits.insert(frame.hash.clone(),id);active.remove(frame.hash)
+        }
+    }
+    let .Some(id)=plan.commits.get_cloned(root) else{fail pv2.CodecError{rule:"git-import-commit-missing"}};id
+}
+priv fn plan_import(path:str)->std.bytes.Bytes needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let inv=verified_repository(path)?;let data=read_inventory(inv.view_of())?
+    let plan=ImportPlan{objects:[],lookup:Map.new<str,u64>(),commits:Map.new<str,pv2.ID>(),blobs:Map.new<str,pv2.ID>(),trees:Map.new<str,pv2.ID>(),bytes:0,filesystem:false,visits:0}
+    for r in data.refs{let _=import_commit(data,mut plan,r.hash)?}
+    let again=verified_repository(path)?;need(std.bytes.cmp(inv.view_of(),again.view_of())==.Equal,"git-import-source-changed")?
+    let out=std.bytes.Bytes.new();out.push_str("PBGITIMPORT\0");out.push_u32_be(1);out.push_byte(if plan.filesystem{1}else{0});put_text(mut out,data.head)
+    out.push_u32_be(data.refs.len().to_u32())
+    for r in data.refs{let .Some(id)=plan.commits.get_cloned(r.hash) else{fail pv2.CodecError{rule:"git-import-ref-target"}};put_text(mut out,r.name);put_text(mut out,pv2.id_text(id)?)}
+    let keys:Vec<str>=[];for k in plan.commits.keys_view(){keys.push(k.clone())};keys.sort()
+    out.push_u32_be(keys.len().to_u32())
+    for k in keys{let .Some(id)=plan.commits.get_cloned(k) else{fail pv2.CodecError{rule:"git-import-map"}};put_text(mut out,k);put_text(mut out,pv2.id_text(id)?)}
+    plan.objects.sort_by{a,b=>if a.id.kind<b.id.kind{.Less}else if a.id.kind>b.id.kind{.Greater}else{std.bytes.cmp(a.id.digest,b.id.digest)}}
+    out.push_u32_be(plan.objects.len().to_u32())
+    for o in plan.objects{out.push_byte(o.id.kind);out.push_bytes(o.id.digest);out.push_u64_be(o.wire.len());out.push_bytes(o.wire.view_of())}
+    let sum=std.crypto.sha256(out.view_of());out.push_bytes(sum);out
+}
