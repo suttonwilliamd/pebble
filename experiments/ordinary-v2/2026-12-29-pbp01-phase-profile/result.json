@@ -1,0 +1,1593 @@
+{
+  "verified": true,
+  "scope": "actual baseline ordinary v2 phase diagnostic only, source overlay not adopted; no latency/Git comparison, no optional allocation wrapper executed; raw wait4 inherited high-water caveat",
+  "small_capture_report_sha256": "1093d4c782be0e4ac0b166bcd18cd2374a1732fee9c5a7919879226ad6b299b9",
+  "profile_report_sha256": "c92c83503954f0156d3d3a6b178b53a1d5904bc3b938d3c8091d35ada365edd6",
+  "overlay_patch_sha256": "62324b9461a426fe456fcd57aaed970949560fb9999318b520b056c26e73d9ad",
+  "overlay_manifest_sha256": "c3d3acfb755ae3ebcc67c964c1752172622fb7502a05283899d93ed141416733",
+  "interposer_source_sha256": "eef70964e833b3e319acd9870205a88fd78da59a56aeecc00551d780b366afac",
+  "binary_sha256": {
+    "/workspace/shared/pebble-integrated-ux04-pcs01b/bundle/pebble-blood": "9b8bbf2f3c3f7dfefb4c805d96577cca0d3ee6b8646cbc56fb20a720a1018c29",
+    "/workspace/shared/pebble-integrated-ux04-pcs01b/bundle/pebble-native-add": "004616cc93b8ae2645a2d06145bf21b869f17894429666824850b3a37a0b610e",
+    "/workspace/shared/pebble-integrated-ux04-pcs01b/bundle/pebble-native-commit": "6f5b62858dec18c8121216bc7dd15f088f47e8b9dcdc2c1a1f2533c8372aad68",
+    "/workspace/shared/pebble-integrated-ux04-pcs01b/bundle/pv2-codec": "b11e68f24bf30676a71a261a73c4f3e5f8839230a8b061e78455829233aca625",
+    "/tmp/pebble-final-e2e/go-pebble": "8dad2c503dbc031c2a559fccf2ece840b376b8f8dba0570d23febf4b5c6ad899",
+    "/workspace/shared/pebble-integrated-commit-restore-next-e2e/timing/seed.bin": "7308d10c21d77e99446deae2aec2b7a174b7bb38587916c0a94051a2b8c12993",
+    "/workspace/shared/pebble-native-phase-profile/actual/bin/phase_profile.so": "d2594655f9c41485dd8fd64e5ba1a486e0f229603afe1e96ac33e91665375cd7",
+    "/workspace/shared/pebble-native-phase-profile/actual/bin/pebble-native-add": "e9c79df5085f97be801f9599694562ff568bd0c8acccdd052e351e0b15e0025a",
+    "/workspace/shared/pebble-native-phase-profile/actual/bin/pebble-native-commit": "e48603a89e2aeace297edfc014de9f2a5f1294a21586ef42b480e75d106ed25a"
+  },
+  "trials": [
+    {
+      "trial": 1,
+      "outputs": {
+        "stage_index_sha256": "eafe817e6b1498bf0c62efd6123d294a22e88facc3a09df4e3d13cf1aad6c5ee",
+        "stage_tree": "040fadb7cbc65f97aa8c2c35b80120d854e7a91a6a8066507dafa2df63de699523",
+        "batch_sha256": "44d28297ec6082979f74ee1bd522bcda26e0a676d9b354b7ac1b56ca1a33fc4d",
+        "batch_records": 4060,
+        "batch_bytes": 17166917,
+        "commit_id": "05fed491a8a837124c434242067adbaf032f1c883c878689c94385a11b8dbb4964",
+        "commit_wire_sha256": "fed491a8a837124c434242067adbaf032f1c883c878689c94385a11b8dbb4964",
+        "historical_file_hash_checks": 396,
+        "stage_historical_file_hash_checks": 330,
+        "staged_file_hash_checks": 66
+      },
+      "operations": {
+        "stage": {
+          "root_cpu_us": 3894640,
+          "phase_rows": 111,
+          "sync_wall_ns_diagnostic": 147209964,
+          "rank": [
+            {
+              "label": "format.graph",
+              "calls": 12,
+              "user_us": 1589314,
+              "system_us": 437347,
+              "cpu_fraction": 0.5203718443809954,
+              "read_bytes": 398957339
+            },
+            {
+              "label": "format.scan_packs",
+              "calls": 21,
+              "user_us": 375655,
+              "system_us": 52571,
+              "cpu_fraction": 0.10995265287677423,
+              "read_bytes": 373194552
+            },
+            {
+              "label": "transport.recapture",
+              "calls": 2,
+              "user_us": 173780,
+              "system_us": 97710,
+              "cpu_fraction": 0.06970862518743709,
+              "read_bytes": 33555566
+            },
+            {
+              "label": "staging.plan_with",
+              "calls": 3,
+              "user_us": 202297,
+              "system_us": 22864,
+              "cpu_fraction": 0.05781304562167492,
+              "read_bytes": 50333349
+            },
+            {
+              "label": "enable.raw_snapshot",
+              "calls": 1,
+              "user_us": 38141,
+              "system_us": 159595,
+              "cpu_fraction": 0.05077131647597724,
+              "read_bytes": 17754786
+            },
+            {
+              "label": "transport.output_spool",
+              "calls": 2,
+              "user_us": 23182,
+              "system_us": 134973,
+              "cpu_fraction": 0.040608374586611345,
+              "read_bytes": 34333834
+            },
+            {
+              "label": "pack.select",
+              "calls": 1,
+              "user_us": 47130,
+              "system_us": 78947,
+              "cpu_fraction": 0.03237192654520058,
+              "read_bytes": 0
+            },
+            {
+              "label": "enable.exact_physical",
+              "calls": 7,
+              "user_us": 23809,
+              "system_us": 33923,
+              "cpu_fraction": 0.01482344966415381,
+              "read_bytes": 124284328
+            },
+            {
+              "label": "stage.raw_snapshot",
+              "calls": 1,
+              "user_us": 33980,
+              "system_us": 9347,
+              "cpu_fraction": 0.01112477661606721,
+              "read_bytes": 17812127
+            },
+            {
+              "label": "pack.raw_snapshot",
+              "calls": 1,
+              "user_us": 41390,
+              "system_us": 395,
+              "cpu_fraction": 0.010728847852433087,
+              "read_bytes": 17754786
+            },
+            {
+              "label": "stage.exact_physical",
+              "calls": 9,
+              "user_us": 21276,
+              "system_us": 16576,
+              "cpu_fraction": 0.00971899841833905,
+              "read_bytes": 160310205
+            },
+            {
+              "label": "transport.hash_spool",
+              "calls": 2,
+              "user_us": 17537,
+              "system_us": 16380,
+              "cpu_fraction": 0.008708635457962738,
+              "read_bytes": 34333834
+            },
+            {
+              "label": "stage.batch_verify",
+              "calls": 1,
+              "user_us": 29471,
+              "system_us": 0,
+              "cpu_fraction": 0.007567066532465132,
+              "read_bytes": 0
+            },
+            {
+              "label": "add.resume",
+              "calls": 1,
+              "user_us": 6638,
+              "system_us": 16144,
+              "cpu_fraction": 0.00584957788139597,
+              "read_bytes": 51504420
+            },
+            {
+              "label": "enable.proof",
+              "calls": 1,
+              "user_us": 21994,
+              "system_us": 498,
+              "cpu_fraction": 0.0057751165704660766,
+              "read_bytes": 392
+            },
+            {
+              "label": "add.save_bundle",
+              "calls": 1,
+              "user_us": 15479,
+              "system_us": 6386,
+              "cpu_fraction": 0.0056141260809728245,
+              "read_bytes": 0
+            },
+            {
+              "label": "add.decode_bundle",
+              "calls": 1,
+              "user_us": 14411,
+              "system_us": 3421,
+              "cpu_fraction": 0.004578600332765031,
+              "read_bytes": 0
+            },
+            {
+              "label": "add.partition",
+              "calls": 1,
+              "user_us": 17799,
+              "system_us": 0,
+              "cpu_fraction": 0.004570127149107491,
+              "read_bytes": 0
+            },
+            {
+              "label": "add.parse_sidecar",
+              "calls": 1,
+              "user_us": 16105,
+              "system_us": 673,
+              "cpu_fraction": 0.004307971982006039,
+              "read_bytes": 0
+            },
+            {
+              "label": "add.capture_bundle",
+              "calls": 2,
+              "user_us": 11664,
+              "system_us": 2442,
+              "cpu_fraction": 0.0036219008688864697,
+              "read_bytes": 0
+            },
+            {
+              "label": "stage.repeat_capture",
+              "calls": 1,
+              "user_us": 10394,
+              "system_us": 3695,
+              "cpu_fraction": 0.003617535895487131,
+              "read_bytes": 16777783
+            },
+            {
+              "label": "staging.inspect_add",
+              "calls": 9,
+              "user_us": 7282,
+              "system_us": 4905,
+              "cpu_fraction": 0.0031291724010434853,
+              "read_bytes": 39006
+            },
+            {
+              "label": "add.policy",
+              "calls": 1,
+              "user_us": 8289,
+              "system_us": 3078,
+              "cpu_fraction": 0.0029186266253106836,
+              "read_bytes": 0
+            },
+            {
+              "label": "add.enable",
+              "calls": 1,
+              "user_us": 5555,
+              "system_us": 4292,
+              "cpu_fraction": 0.002528346650781587,
+              "read_bytes": 47
+            },
+            {
+              "label": "stage.expected_selection",
+              "calls": 1,
+              "user_us": 7304,
+              "system_us": 0,
+              "cpu_fraction": 0.0018753979828687632,
+              "read_bytes": 0
+            },
+            {
+              "label": "stage.pin_closure",
+              "calls": 1,
+              "user_us": 6891,
+              "system_us": 0,
+              "cpu_fraction": 0.0017693548055789496,
+              "read_bytes": 0
+            },
+            {
+              "label": "transport.stream",
+              "calls": 2,
+              "user_us": 2514,
+              "system_us": 1604,
+              "cpu_fraction": 0.0010573506152044862,
+              "read_bytes": 236
+            },
+            {
+              "label": "add.read_bundle",
+              "calls": 1,
+              "user_us": 0,
+              "system_us": 2311,
+              "cpu_fraction": 0.0005933796191689091,
+              "read_bytes": 17168140
+            },
+            {
+              "label": "stage.locked",
+              "calls": 1,
+              "user_us": 1772,
+              "system_us": 538,
+              "cpu_fraction": 0.0005931228560277715,
+              "read_bytes": 569
+            },
+            {
+              "label": "pack.append",
+              "calls": 1,
+              "user_us": 676,
+              "system_us": 1633,
+              "cpu_fraction": 0.000592866092886634,
+              "read_bytes": 118
+            },
+            {
+              "label": "pack.transaction",
+              "calls": 1,
+              "user_us": 1320,
+              "system_us": 646,
+              "cpu_fraction": 0.0005047963354764496,
+              "read_bytes": 0
+            },
+            {
+              "label": "add.candidate_matches",
+              "calls": 1,
+              "user_us": 1552,
+              "system_us": 5,
+              "cpu_fraction": 0.0003997802107511862,
+              "read_bytes": 0
+            },
+            {
+              "label": "enable.pins",
+              "calls": 2,
+              "user_us": 861,
+              "system_us": 564,
+              "cpu_fraction": 0.0003658874761210279,
+              "read_bytes": 572
+            },
+            {
+              "label": "pack.complete",
+              "calls": 1,
+              "user_us": 0,
+              "system_us": 1250,
+              "cpu_fraction": 0.0003209539264219543,
+              "read_bytes": 514
+            },
+            {
+              "label": "stage.all_pins",
+              "calls": 2,
+              "user_us": 547,
+              "system_us": 367,
+              "cpu_fraction": 0.00023468151099973296,
+              "read_bytes": 624
+            },
+            {
+              "label": "stage.collect_meta",
+              "calls": 1,
+              "user_us": 528,
+              "system_us": 186,
+              "cpu_fraction": 0.00018332888277222028,
+              "read_bytes": 249
+            },
+            {
+              "label": "stage.reaffirm_all",
+              "calls": 1,
+              "user_us": 455,
+              "system_us": 183,
+              "cpu_fraction": 0.00016381488404576547,
+              "read_bytes": 0
+            },
+            {
+              "label": "stage.verify_plan",
+              "calls": 1,
+              "user_us": 609,
+              "system_us": 0,
+              "cpu_fraction": 0.00015636875295277613,
+              "read_bytes": 0
+            },
+            {
+              "label": "enable.reaffirm_all",
+              "calls": 1,
+              "user_us": 325,
+              "system_us": 280,
+              "cpu_fraction": 0.00015534170038822588,
+              "read_bytes": 0
+            },
+            {
+              "label": "format.graph_api",
+              "calls": 1,
+              "user_us": 255,
+              "system_us": 72,
+              "cpu_fraction": 8.396154715198324e-05,
+              "read_bytes": 59
+            },
+            {
+              "label": "stage.publish",
+              "calls": 1,
+              "user_us": 17,
+              "system_us": 299,
+              "cpu_fraction": 8.113715259947004e-05,
+              "read_bytes": 59
+            },
+            {
+              "label": "staging.plan_add_from_inspection",
+              "calls": 2,
+              "user_us": 119,
+              "system_us": 22,
+              "cpu_fraction": 3.620360290039644e-05,
+              "read_bytes": 0
+            },
+            {
+              "label": "enable.reaffirm",
+              "calls": 1,
+              "user_us": 65,
+              "system_us": 55,
+              "cpu_fraction": 3.081157693650761e-05,
+              "read_bytes": 0
+            },
+            {
+              "label": "transport.plan",
+              "calls": 2,
+              "user_us": 25,
+              "system_us": 18,
+              "cpu_fraction": 1.1040815068915228e-05,
+              "read_bytes": 0
+            },
+            {
+              "label": "transport.after_inspect",
+              "calls": 2,
+              "user_us": 16,
+              "system_us": 5,
+              "cpu_fraction": 5.392025963888832e-06,
+              "read_bytes": 0
+            },
+            {
+              "label": "staging.plan_add",
+              "calls": 1,
+              "user_us": 11,
+              "system_us": 6,
+              "cpu_fraction": 4.364973399338578e-06,
+              "read_bytes": 0
+            }
+          ],
+          "graph_parent_cpu": {
+            "staging.inspect_add": {
+              "calls": 9,
+              "user_us": 1072500,
+              "system_us": 228334
+            },
+            "enable.proof": {
+              "calls": 1,
+              "user_us": 215608,
+              "system_us": 90729
+            },
+            "stage.collect_meta": {
+              "calls": 1,
+              "user_us": 248270,
+              "system_us": 82276
+            },
+            "format.graph_api": {
+              "calls": 1,
+              "user_us": 52936,
+              "system_us": 36008
+            }
+          },
+          "work_counts": {
+            "raw_snapshot": {
+              "packs": 34,
+              "physical": 12893,
+              "unique": 12893,
+              "raw_bytes": 52570101,
+              "typed_wire_hash_decode": 51923955,
+              "pack_checksum_bytes": 52569013,
+              "derived_index_checksum_bytes": 749290
+            },
+            "packscan": {
+              "packs": 237,
+              "physical": 90243,
+              "pack_checksum_bytes": 367926354
+            },
+            "graph": {
+              "nodes": 51497,
+              "edges": 98840,
+              "metadata": 15477295,
+              "virtual_raw": 1150159697,
+              "actual_loads": 96846,
+              "actual_raw_hash_decode": 394115039,
+              "manifest_calls": 880,
+              "manifest_digest_payload": 939972395,
+              "cache_hits": 182331,
+              "manifest_physical_loads": 45349
+            },
+            "select": {
+              "input_batch": 17166917,
+              "kept": 8,
+              "reused": 4052,
+              "kept_pack": 56769
+            }
+          },
+          "physical_io": {
+            "actual_total": {
+              "opens": 99331,
+              "read": 20270,
+              "pread": 382806,
+              "read_bytes": 1348117494,
+              "write": 7,
+              "pwrite": 16242,
+              "write_bytes": 51559953,
+              "fsync": 96,
+              "fdatasync": 0,
+              "close": 99331,
+              "renameat2": 5
+            },
+            "pack_read_bytes": 1100077108,
+            "prior_baseline_total": {
+              "opens": 99420,
+              "read": 20270,
+              "pread": 382806,
+              "read_bytes": 1348117494,
+              "write": 7,
+              "pwrite": 16242,
+              "write_bytes": 51559953,
+              "fsync": 96,
+              "fdatasync": 0,
+              "close": 99420,
+              "renameat2": 5
+            },
+            "prior_pack": {
+              "opens": 97354,
+              "read": 0,
+              "pread": 375371,
+              "read_bytes": 1100077108,
+              "write_bytes": 0,
+              "fsync": 34
+            }
+          },
+          "pack_opens": 97354,
+          "pack_pread_calls": 375371,
+          "index_opens": 490,
+          "index_pread_calls": 727,
+          "raw_wait4": {
+            "user_cpu_s": 2.779131,
+            "system_cpu_s": 1.126723,
+            "peak_rss_kib": 123372
+          }
+        },
+        "commit": {
+          "root_cpu_us": 2086361,
+          "phase_rows": 78,
+          "sync_wall_ns_diagnostic": 52454556,
+          "rank": [
+            {
+              "label": "format.graph",
+              "calls": 8,
+              "user_us": 1153708,
+              "system_us": 338258,
+              "cpu_fraction": 0.7151044330295668,
+              "read_bytes": 142032472
+            },
+            {
+              "label": "format.scan_packs",
+              "calls": 17,
+              "user_us": 270808,
+              "system_us": 58805,
+              "cpu_fraction": 0.15798464407645657,
+              "read_bytes": 302809344
+            },
+            {
+              "label": "commit.exact_physical",
+              "calls": 19,
+              "user_us": 100201,
+              "system_us": 46446,
+              "cpu_fraction": 0.07028841125768742,
+              "read_bytes": 338441300
+            },
+            {
+              "label": "pack.raw_snapshot",
+              "calls": 1,
+              "user_us": 27202,
+              "system_us": 12696,
+              "cpu_fraction": 0.019123248565324984,
+              "read_bytes": 17812127
+            },
+            {
+              "label": "commit.raw_snapshot",
+              "calls": 1,
+              "user_us": 31224,
+              "system_us": 3160,
+              "cpu_fraction": 0.016480369408745657,
+              "read_bytes": 17812582
+            },
+            {
+              "label": "commit.pin_closure",
+              "calls": 1,
+              "user_us": 19508,
+              "system_us": 0,
+              "cpu_fraction": 0.009350251466548694,
+              "read_bytes": 0
+            },
+            {
+              "label": "staging.inspect_commit",
+              "calls": 6,
+              "user_us": 7217,
+              "system_us": 684,
+              "cpu_fraction": 0.003786976462846075,
+              "read_bytes": 28704
+            },
+            {
+              "label": "commit.publish_local",
+              "calls": 3,
+              "user_us": 2940,
+              "system_us": 1434,
+              "cpu_fraction": 0.0020964732373735897,
+              "read_bytes": 456
+            },
+            {
+              "label": "commit.locked",
+              "calls": 1,
+              "user_us": 3127,
+              "system_us": 925,
+              "cpu_fraction": 0.0019421375303698642,
+              "read_bytes": 388
+            },
+            {
+              "label": "commit.all_pins",
+              "calls": 7,
+              "user_us": 1132,
+              "system_us": 672,
+              "cpu_fraction": 0.0008646634019711833,
+              "read_bytes": 3999
+            },
+            {
+              "label": "commit.reaffirm_all",
+              "calls": 1,
+              "user_us": 1223,
+              "system_us": 0,
+              "cpu_fraction": 0.0005861881045514175,
+              "read_bytes": 0
+            },
+            {
+              "label": "pack.transaction",
+              "calls": 1,
+              "user_us": 913,
+              "system_us": 204,
+              "cpu_fraction": 0.000535381940134042,
+              "read_bytes": 0
+            },
+            {
+              "label": "pack.append",
+              "calls": 1,
+              "user_us": 892,
+              "system_us": 189,
+              "cpu_fraction": 0.0005181270163696503,
+              "read_bytes": 118
+            },
+            {
+              "label": "commit.save_bundle",
+              "calls": 1,
+              "user_us": 679,
+              "system_us": 0,
+              "cpu_fraction": 0.00032544703433394316,
+              "read_bytes": 0
+            },
+            {
+              "label": "pack.complete",
+              "calls": 1,
+              "user_us": 445,
+              "system_us": 98,
+              "cpu_fraction": 0.0002602617667795746,
+              "read_bytes": 546
+            },
+            {
+              "label": "commit.current_plan",
+              "calls": 2,
+              "user_us": 408,
+              "system_us": 85,
+              "cpu_fraction": 0.00023629659488458613,
+              "read_bytes": 608
+            },
+            {
+              "label": "commit.resume",
+              "calls": 1,
+              "user_us": 455,
+              "system_us": 9,
+              "cpu_fraction": 0.00022239679518549281,
+              "read_bytes": 714
+            },
+            {
+              "label": "commit.begin",
+              "calls": 1,
+              "user_us": 181,
+              "system_us": 2,
+              "cpu_fraction": 8.771252913565774e-05,
+              "read_bytes": 304
+            },
+            {
+              "label": "commit.publish",
+              "calls": 1,
+              "user_us": 136,
+              "system_us": 38,
+              "cpu_fraction": 8.339879819455981e-05,
+              "read_bytes": 59
+            },
+            {
+              "label": "commit.collect",
+              "calls": 1,
+              "user_us": 127,
+              "system_us": 35,
+              "cpu_fraction": 7.764715693976259e-05,
+              "read_bytes": 329
+            },
+            {
+              "label": "commit.read_bundle",
+              "calls": 1,
+              "user_us": 67,
+              "system_us": 0,
+              "cpu_fraction": 3.211333033928453e-05,
+              "read_bytes": 357
+            },
+            {
+              "label": "commit.decode_bundle",
+              "calls": 1,
+              "user_us": 17,
+              "system_us": 0,
+              "cpu_fraction": 8.148158444296073e-06,
+              "read_bytes": 0
+            },
+            {
+              "label": "pack.select",
+              "calls": 1,
+              "user_us": 9,
+              "system_us": 2,
+              "cpu_fraction": 5.27233781689746e-06,
+              "read_bytes": 0
+            }
+          ],
+          "graph_parent_cpu": {
+            "staging.inspect_commit": {
+              "calls": 6,
+              "user_us": 875292,
+              "system_us": 290289
+            },
+            "commit.collect": {
+              "calls": 1,
+              "user_us": 117786,
+              "system_us": 25908
+            },
+            "commit.locked": {
+              "calls": 1,
+              "user_us": 160630,
+              "system_us": 22061
+            }
+          },
+          "work_counts": {
+            "packscan": {
+              "packs": 211,
+              "physical": 73158,
+              "pack_checksum_bytes": 298535892
+            },
+            "graph": {
+              "nodes": 34417,
+              "edges": 76466,
+              "metadata": 11278563,
+              "virtual_raw": 930023947,
+              "actual_loads": 34966,
+              "actual_raw_hash_decode": 140284172,
+              "manifest_calls": 606,
+              "manifest_digest_payload": 788833369,
+              "cache_hits": 190407,
+              "manifest_physical_loads": 549
+            },
+            "raw_snapshot": {
+              "packs": 25,
+              "physical": 8607,
+              "unique": 8607,
+              "raw_bytes": 35122715,
+              "typed_wire_hash_decode": 34691265,
+              "pack_checksum_bytes": 35121915,
+              "derived_index_checksum_bytes": 500306
+            },
+            "select": {
+              "input_batch": 248,
+              "kept": 1,
+              "reused": 0,
+              "kept_pack": 289
+            }
+          },
+          "physical_io": {
+            "actual_total": {
+              "opens": 37122,
+              "read": 0,
+              "pread": 218670,
+              "read_bytes": 818944407,
+              "write": 8,
+              "pwrite": 0,
+              "write_bytes": 1602,
+              "fsync": 73,
+              "fdatasync": 0,
+              "close": 37122,
+              "renameat2": 7
+            },
+            "pack_read_bytes": 809388104,
+            "prior_baseline_total": {
+              "opens": 37189,
+              "read": 0,
+              "pread": 218670,
+              "read_bytes": 818944407,
+              "write": 8,
+              "pwrite": 0,
+              "write_bytes": 1602,
+              "fsync": 73,
+              "fdatasync": 0,
+              "close": 37189,
+              "renameat2": 7
+            },
+            "prior_pack": {
+              "opens": 35483,
+              "read": 0,
+              "pread": 217442,
+              "read_bytes": 809388104,
+              "write_bytes": 0,
+              "fsync": 25
+            }
+          },
+          "pack_opens": 35483,
+          "pack_pread_calls": 217442,
+          "index_opens": 508,
+          "index_pread_calls": 719,
+          "raw_wait4": {
+            "user_cpu_s": 1.626876,
+            "system_cpu_s": 0.47222899999999995,
+            "peak_rss_kib": 86688
+          }
+        }
+      }
+    },
+    {
+      "trial": 2,
+      "outputs": {
+        "stage_index_sha256": "eafe817e6b1498bf0c62efd6123d294a22e88facc3a09df4e3d13cf1aad6c5ee",
+        "stage_tree": "040fadb7cbc65f97aa8c2c35b80120d854e7a91a6a8066507dafa2df63de699523",
+        "batch_sha256": "44d28297ec6082979f74ee1bd522bcda26e0a676d9b354b7ac1b56ca1a33fc4d",
+        "batch_records": 4060,
+        "batch_bytes": 17166917,
+        "commit_id": "05fed491a8a837124c434242067adbaf032f1c883c878689c94385a11b8dbb4964",
+        "commit_wire_sha256": "fed491a8a837124c434242067adbaf032f1c883c878689c94385a11b8dbb4964",
+        "historical_file_hash_checks": 396,
+        "stage_historical_file_hash_checks": 330,
+        "staged_file_hash_checks": 66
+      },
+      "operations": {
+        "stage": {
+          "root_cpu_us": 3906267,
+          "phase_rows": 111,
+          "sync_wall_ns_diagnostic": 56380947,
+          "rank": [
+            {
+              "label": "format.graph",
+              "calls": 12,
+              "user_us": 1642179,
+              "system_us": 469141,
+              "cpu_fraction": 0.5404955677632891,
+              "read_bytes": 398957339
+            },
+            {
+              "label": "format.scan_packs",
+              "calls": 21,
+              "user_us": 348156,
+              "system_us": 60235,
+              "cpu_fraction": 0.10454764100866633,
+              "read_bytes": 373194552
+            },
+            {
+              "label": "transport.recapture",
+              "calls": 2,
+              "user_us": 192120,
+              "system_us": 88471,
+              "cpu_fraction": 0.07183098339156029,
+              "read_bytes": 33555566
+            },
+            {
+              "label": "staging.plan_with",
+              "calls": 3,
+              "user_us": 209299,
+              "system_us": 19054,
+              "cpu_fraction": 0.058458113590289656,
+              "read_bytes": 50333349
+            },
+            {
+              "label": "transport.output_spool",
+              "calls": 2,
+              "user_us": 6145,
+              "system_us": 124145,
+              "cpu_fraction": 0.03335409484297924,
+              "read_bytes": 34333834
+            },
+            {
+              "label": "pack.select",
+              "calls": 1,
+              "user_us": 46157,
+              "system_us": 75672,
+              "cpu_fraction": 0.03118808826943985,
+              "read_bytes": 0
+            },
+            {
+              "label": "enable.proof",
+              "calls": 1,
+              "user_us": 98349,
+              "system_us": 410,
+              "cpu_fraction": 0.025282193971891836,
+              "read_bytes": 392
+            },
+            {
+              "label": "enable.raw_snapshot",
+              "calls": 1,
+              "user_us": 47580,
+              "system_us": 20285,
+              "cpu_fraction": 0.01737336439111817,
+              "read_bytes": 17754786
+            },
+            {
+              "label": "enable.exact_physical",
+              "calls": 7,
+              "user_us": 48000,
+              "system_us": 19724,
+              "cpu_fraction": 0.017337268548207278,
+              "read_bytes": 124284328
+            },
+            {
+              "label": "stage.raw_snapshot",
+              "calls": 1,
+              "user_us": 38988,
+              "system_us": 3252,
+              "cpu_fraction": 0.010813392940113924,
+              "read_bytes": 17812127
+            },
+            {
+              "label": "pack.raw_snapshot",
+              "calls": 1,
+              "user_us": 35130,
+              "system_us": 3369,
+              "cpu_fraction": 0.009855701107988777,
+              "read_bytes": 17754786
+            },
+            {
+              "label": "stage.batch_verify",
+              "calls": 1,
+              "user_us": 35753,
+              "system_us": 0,
+              "cpu_fraction": 0.009152728167327016,
+              "read_bytes": 0
+            },
+            {
+              "label": "transport.hash_spool",
+              "calls": 2,
+              "user_us": 23693,
+              "system_us": 11694,
+              "cpu_fraction": 0.009059032575090234,
+              "read_bytes": 34333834
+            },
+            {
+              "label": "add.save_bundle",
+              "calls": 1,
+              "user_us": 12001,
+              "system_us": 21610,
+              "cpu_fraction": 0.008604378553744534,
+              "read_bytes": 0
+            },
+            {
+              "label": "stage.exact_physical",
+              "calls": 9,
+              "user_us": 17811,
+              "system_us": 14889,
+              "cpu_fraction": 0.008371163568696148,
+              "read_bytes": 160310205
+            },
+            {
+              "label": "add.resume",
+              "calls": 1,
+              "user_us": 5193,
+              "system_us": 22227,
+              "cpu_fraction": 0.007019489451181908,
+              "read_bytes": 51504420
+            },
+            {
+              "label": "add.partition",
+              "calls": 1,
+              "user_us": 19544,
+              "system_us": 314,
+              "cpu_fraction": 0.0050836258760601875,
+              "read_bytes": 0
+            },
+            {
+              "label": "stage.repeat_capture",
+              "calls": 1,
+              "user_us": 13229,
+              "system_us": 1086,
+              "cpu_fraction": 0.0036646240515561274,
+              "read_bytes": 16777783
+            },
+            {
+              "label": "add.decode_bundle",
+              "calls": 1,
+              "user_us": 14199,
+              "system_us": 3,
+              "cpu_fraction": 0.003635696177450236,
+              "read_bytes": 0
+            },
+            {
+              "label": "add.parse_sidecar",
+              "calls": 1,
+              "user_us": 12671,
+              "system_us": 288,
+              "cpu_fraction": 0.003317489562285425,
+              "read_bytes": 0
+            },
+            {
+              "label": "add.policy",
+              "calls": 1,
+              "user_us": 11967,
+              "system_us": 753,
+              "cpu_fraction": 0.0032563058285570343,
+              "read_bytes": 0
+            },
+            {
+              "label": "add.capture_bundle",
+              "calls": 2,
+              "user_us": 7590,
+              "system_us": 2647,
+              "cpu_fraction": 0.002620660594885091,
+              "read_bytes": 0
+            },
+            {
+              "label": "staging.inspect_add",
+              "calls": 9,
+              "user_us": 6834,
+              "system_us": 2622,
+              "cpu_fraction": 0.002420725465002776,
+              "read_bytes": 39006
+            },
+            {
+              "label": "stage.pin_closure",
+              "calls": 1,
+              "user_us": 9184,
+              "system_us": 242,
+              "cpu_fraction": 0.002413045498425991,
+              "read_bytes": 0
+            },
+            {
+              "label": "stage.expected_selection",
+              "calls": 1,
+              "user_us": 8669,
+              "system_us": 0,
+              "cpu_fraction": 0.0022192543418051046,
+              "read_bytes": 0
+            },
+            {
+              "label": "pack.transaction",
+              "calls": 1,
+              "user_us": 2563,
+              "system_us": 5715,
+              "cpu_fraction": 0.0021191587774210007,
+              "read_bytes": 0
+            },
+            {
+              "label": "transport.stream",
+              "calls": 2,
+              "user_us": 2696,
+              "system_us": 3665,
+              "cpu_fraction": 0.00162840891316441,
+              "read_bytes": 236
+            },
+            {
+              "label": "pack.complete",
+              "calls": 1,
+              "user_us": 0,
+              "system_us": 3294,
+              "cpu_fraction": 0.0008432603301310432,
+              "read_bytes": 514
+            },
+            {
+              "label": "stage.locked",
+              "calls": 1,
+              "user_us": 2036,
+              "system_us": 771,
+              "cpu_fraction": 0.000718588872701226,
+              "read_bytes": 569
+            },
+            {
+              "label": "add.read_bundle",
+              "calls": 1,
+              "user_us": 1722,
+              "system_us": 657,
+              "cpu_fraction": 0.0006090213495390868,
+              "read_bytes": 17168140
+            },
+            {
+              "label": "pack.append",
+              "calls": 1,
+              "user_us": 1615,
+              "system_us": 401,
+              "cpu_fraction": 0.0005160937539599828,
+              "read_bytes": 118
+            },
+            {
+              "label": "enable.reaffirm",
+              "calls": 1,
+              "user_us": 2,
+              "system_us": 1915,
+              "cpu_fraction": 0.0004907498642565907,
+              "read_bytes": 0
+            },
+            {
+              "label": "add.candidate_matches",
+              "calls": 1,
+              "user_us": 1077,
+              "system_us": 377,
+              "cpu_fraction": 0.00037222238008820187,
+              "read_bytes": 0
+            },
+            {
+              "label": "add.enable",
+              "calls": 1,
+              "user_us": 1120,
+              "system_us": 233,
+              "cpu_fraction": 0.0003463664926130241,
+              "read_bytes": 47
+            },
+            {
+              "label": "enable.pins",
+              "calls": 2,
+              "user_us": 340,
+              "system_us": 554,
+              "cpu_fraction": 0.00022886300398820665,
+              "read_bytes": 572
+            },
+            {
+              "label": "stage.reaffirm_all",
+              "calls": 1,
+              "user_us": 583,
+              "system_us": 0,
+              "cpu_fraction": 0.00014924735047553073,
+              "read_bytes": 0
+            },
+            {
+              "label": "enable.reaffirm_all",
+              "calls": 1,
+              "user_us": 387,
+              "system_us": 146,
+              "cpu_fraction": 0.0001364474061808883,
+              "read_bytes": 0
+            },
+            {
+              "label": "stage.verify_plan",
+              "calls": 1,
+              "user_us": 358,
+              "system_us": 120,
+              "cpu_fraction": 0.00012236746745678163,
+              "read_bytes": 0
+            },
+            {
+              "label": "stage.publish",
+              "calls": 1,
+              "user_us": 260,
+              "system_us": 95,
+              "cpu_fraction": 9.087960449196126e-05,
+              "read_bytes": 59
+            },
+            {
+              "label": "stage.all_pins",
+              "calls": 2,
+              "user_us": 172,
+              "system_us": 154,
+              "cpu_fraction": 8.345563680106864e-05,
+              "read_bytes": 624
+            },
+            {
+              "label": "stage.collect_meta",
+              "calls": 1,
+              "user_us": 209,
+              "system_us": 33,
+              "cpu_fraction": 6.195173038606936e-05,
+              "read_bytes": 249
+            },
+            {
+              "label": "format.graph_api",
+              "calls": 1,
+              "user_us": 184,
+              "system_us": 22,
+              "cpu_fraction": 5.273577049392681e-05,
+              "read_bytes": 59
+            },
+            {
+              "label": "staging.plan_add_from_inspection",
+              "calls": 2,
+              "user_us": 128,
+              "system_us": 23,
+              "cpu_fraction": 3.8655831769820136e-05,
+              "read_bytes": 0
+            },
+            {
+              "label": "transport.plan",
+              "calls": 2,
+              "user_us": 23,
+              "system_us": 3,
+              "cpu_fraction": 6.655971033214064e-06,
+              "read_bytes": 0
+            },
+            {
+              "label": "staging.plan_add",
+              "calls": 1,
+              "user_us": 21,
+              "system_us": 0,
+              "cpu_fraction": 5.3759766037498205e-06,
+              "read_bytes": 0
+            },
+            {
+              "label": "transport.after_inspect",
+              "calls": 2,
+              "user_us": 16,
+              "system_us": 3,
+              "cpu_fraction": 4.863978831964123e-06,
+              "read_bytes": 0
+            }
+          ],
+          "graph_parent_cpu": {
+            "staging.inspect_add": {
+              "calls": 9,
+              "user_us": 1014378,
+              "system_us": 251001
+            },
+            "enable.proof": {
+              "calls": 1,
+              "user_us": 300677,
+              "system_us": 127226
+            },
+            "stage.collect_meta": {
+              "calls": 1,
+              "user_us": 249831,
+              "system_us": 76939
+            },
+            "format.graph_api": {
+              "calls": 1,
+              "user_us": 77293,
+              "system_us": 13975
+            }
+          },
+          "work_counts": {
+            "raw_snapshot": {
+              "packs": 34,
+              "physical": 12893,
+              "unique": 12893,
+              "raw_bytes": 52570101,
+              "typed_wire_hash_decode": 51923955,
+              "pack_checksum_bytes": 52569013,
+              "derived_index_checksum_bytes": 749290
+            },
+            "packscan": {
+              "packs": 237,
+              "physical": 90243,
+              "pack_checksum_bytes": 367926354
+            },
+            "graph": {
+              "nodes": 51497,
+              "edges": 98840,
+              "metadata": 15477295,
+              "virtual_raw": 1150159697,
+              "actual_loads": 96846,
+              "actual_raw_hash_decode": 394115039,
+              "manifest_calls": 880,
+              "manifest_digest_payload": 939972395,
+              "cache_hits": 182331,
+              "manifest_physical_loads": 45349
+            },
+            "select": {
+              "input_batch": 17166917,
+              "kept": 8,
+              "reused": 4052,
+              "kept_pack": 56769
+            }
+          },
+          "physical_io": {
+            "actual_total": {
+              "opens": 99331,
+              "read": 20270,
+              "pread": 382806,
+              "read_bytes": 1348117494,
+              "write": 7,
+              "pwrite": 16242,
+              "write_bytes": 51559953,
+              "fsync": 96,
+              "fdatasync": 0,
+              "close": 99331,
+              "renameat2": 5
+            },
+            "pack_read_bytes": 1100077108,
+            "prior_baseline_total": {
+              "opens": 99420,
+              "read": 20270,
+              "pread": 382806,
+              "read_bytes": 1348117494,
+              "write": 7,
+              "pwrite": 16242,
+              "write_bytes": 51559953,
+              "fsync": 96,
+              "fdatasync": 0,
+              "close": 99420,
+              "renameat2": 5
+            },
+            "prior_pack": {
+              "opens": 97354,
+              "read": 0,
+              "pread": 375371,
+              "read_bytes": 1100077108,
+              "write_bytes": 0,
+              "fsync": 34
+            }
+          },
+          "pack_opens": 97354,
+          "pack_pread_calls": 375371,
+          "index_opens": 490,
+          "index_pread_calls": 727,
+          "raw_wait4": {
+            "user_cpu_s": 2.928022,
+            "system_cpu_s": 0.9886849999999999,
+            "peak_rss_kib": 138120
+          }
+        },
+        "commit": {
+          "root_cpu_us": 2067843,
+          "phase_rows": 78,
+          "sync_wall_ns_diagnostic": 46700916,
+          "rank": [
+            {
+              "label": "format.graph",
+              "calls": 8,
+              "user_us": 1213381,
+              "system_us": 250638,
+              "cpu_fraction": 0.7079933051010159,
+              "read_bytes": 142032472
+            },
+            {
+              "label": "format.scan_packs",
+              "calls": 17,
+              "user_us": 269385,
+              "system_us": 77057,
+              "cpu_fraction": 0.1675378643349616,
+              "read_bytes": 302809344
+            },
+            {
+              "label": "commit.exact_physical",
+              "calls": 19,
+              "user_us": 68035,
+              "system_us": 42256,
+              "cpu_fraction": 0.05333625425141077,
+              "read_bytes": 338441300
+            },
+            {
+              "label": "pack.raw_snapshot",
+              "calls": 1,
+              "user_us": 32904,
+              "system_us": 27034,
+              "cpu_fraction": 0.028985759557181082,
+              "read_bytes": 17812127
+            },
+            {
+              "label": "commit.raw_snapshot",
+              "calls": 1,
+              "user_us": 47160,
+              "system_us": 2906,
+              "cpu_fraction": 0.02421170272598065,
+              "read_bytes": 17812582
+            },
+            {
+              "label": "commit.pin_closure",
+              "calls": 1,
+              "user_us": 10621,
+              "system_us": 642,
+              "cpu_fraction": 0.005446738461285504,
+              "read_bytes": 0
+            },
+            {
+              "label": "staging.inspect_commit",
+              "calls": 6,
+              "user_us": 3755,
+              "system_us": 2238,
+              "cpu_fraction": 0.0028981890791515605,
+              "read_bytes": 28704
+            },
+            {
+              "label": "commit.locked",
+              "calls": 1,
+              "user_us": 3309,
+              "system_us": 567,
+              "cpu_fraction": 0.0018744169649243198,
+              "read_bytes": 388
+            },
+            {
+              "label": "commit.publish_local",
+              "calls": 3,
+              "user_us": 2317,
+              "system_us": 494,
+              "cpu_fraction": 0.0013593875357074982,
+              "read_bytes": 456
+            },
+            {
+              "label": "commit.all_pins",
+              "calls": 7,
+              "user_us": 1830,
+              "system_us": 342,
+              "cpu_fraction": 0.0010503698781774051,
+              "read_bytes": 3999
+            },
+            {
+              "label": "pack.append",
+              "calls": 1,
+              "user_us": 2119,
+              "system_us": 7,
+              "cpu_fraction": 0.001028124475600904,
+              "read_bytes": 118
+            },
+            {
+              "label": "commit.save_bundle",
+              "calls": 1,
+              "user_us": 1539,
+              "system_us": 324,
+              "cpu_fraction": 0.0009009388043482991,
+              "read_bytes": 0
+            },
+            {
+              "label": "pack.complete",
+              "calls": 1,
+              "user_us": 1757,
+              "system_us": 0,
+              "cpu_fraction": 0.0008496776592807094,
+              "read_bytes": 546
+            },
+            {
+              "label": "pack.transaction",
+              "calls": 1,
+              "user_us": 1412,
+              "system_us": 287,
+              "cpu_fraction": 0.0008216291082059905,
+              "read_bytes": 0
+            },
+            {
+              "label": "commit.read_bundle",
+              "calls": 1,
+              "user_us": 1094,
+              "system_us": 0,
+              "cpu_fraction": 0.000529053704754181,
+              "read_bytes": 357
+            },
+            {
+              "label": "commit.resume",
+              "calls": 1,
+              "user_us": 160,
+              "system_us": 531,
+              "cpu_fraction": 0.000334164634355703,
+              "read_bytes": 714
+            },
+            {
+              "label": "commit.reaffirm_all",
+              "calls": 1,
+              "user_us": 383,
+              "system_us": 90,
+              "cpu_fraction": 0.00022874076997141465,
+              "read_bytes": 0
+            },
+            {
+              "label": "commit.current_plan",
+              "calls": 2,
+              "user_us": 372,
+              "system_us": 20,
+              "cpu_fraction": 0.00018956951760844512,
+              "read_bytes": 608
+            },
+            {
+              "label": "commit.collect",
+              "calls": 1,
+              "user_us": 217,
+              "system_us": 80,
+              "cpu_fraction": 0.00014362792533088826,
+              "read_bytes": 329
+            },
+            {
+              "label": "commit.begin",
+              "calls": 1,
+              "user_us": 105,
+              "system_us": 189,
+              "cpu_fraction": 0.00014217713820633386,
+              "read_bytes": 304
+            },
+            {
+              "label": "pack.select",
+              "calls": 1,
+              "user_us": 140,
+              "system_us": 29,
+              "cpu_fraction": 8.172767468323272e-05,
+              "read_bytes": 0
+            },
+            {
+              "label": "commit.publish",
+              "calls": 1,
+              "user_us": 30,
+              "system_us": 60,
+              "cpu_fraction": 4.352361373663281e-05,
+              "read_bytes": 59
+            },
+            {
+              "label": "commit.decode_bundle",
+              "calls": 1,
+              "user_us": 27,
+              "system_us": 0,
+              "cpu_fraction": 1.3057084120989843e-05,
+              "read_bytes": 0
+            }
+          ],
+          "graph_parent_cpu": {
+            "staging.inspect_commit": {
+              "calls": 6,
+              "user_us": 942149,
+              "system_us": 205656
+            },
+            "commit.collect": {
+              "calls": 1,
+              "user_us": 128512,
+              "system_us": 17166
+            },
+            "commit.locked": {
+              "calls": 1,
+              "user_us": 142720,
+              "system_us": 27816
+            }
+          },
+          "work_counts": {
+            "packscan": {
+              "packs": 211,
+              "physical": 73158,
+              "pack_checksum_bytes": 298535892
+            },
+            "graph": {
+              "nodes": 34417,
+              "edges": 76466,
+              "metadata": 11278563,
+              "virtual_raw": 930023947,
+              "actual_loads": 34966,
+              "actual_raw_hash_decode": 140284172,
+              "manifest_calls": 606,
+              "manifest_digest_payload": 788833369,
+              "cache_hits": 190407,
+              "manifest_physical_loads": 549
+            },
+            "raw_snapshot": {
+              "packs": 25,
+              "physical": 8607,
+              "unique": 8607,
+              "raw_bytes": 35122715,
+              "typed_wire_hash_decode": 34691265,
+              "pack_checksum_bytes": 35121915,
+              "derived_index_checksum_bytes": 500306
+            },
+            "select": {
+              "input_batch": 248,
+              "kept": 1,
+              "reused": 0,
+              "kept_pack": 289
+            }
+          },
+          "physical_io": {
+            "actual_total": {
+              "opens": 37122,
+              "read": 0,
+              "pread": 218670,
+              "read_bytes": 818944407,
+              "write": 8,
+              "pwrite": 0,
+              "write_bytes": 1602,
+              "fsync": 73,
+              "fdatasync": 0,
+              "close": 37122,
+              "renameat2": 7
+            },
+            "pack_read_bytes": 809388104,
+            "prior_baseline_total": {
+              "opens": 37189,
+              "read": 0,
+              "pread": 218670,
+              "read_bytes": 818944407,
+              "write": 8,
+              "pwrite": 0,
+              "write_bytes": 1602,
+              "fsync": 73,
+              "fdatasync": 0,
+              "close": 37189,
+              "renameat2": 7
+            },
+            "prior_pack": {
+              "opens": 35483,
+              "read": 0,
+              "pread": 217442,
+              "read_bytes": 809388104,
+              "write_bytes": 0,
+              "fsync": 25
+            }
+          },
+          "pack_opens": 35483,
+          "pack_pread_calls": 217442,
+          "index_opens": 508,
+          "index_pread_calls": 719,
+          "raw_wait4": {
+            "user_cpu_s": 1.662052,
+            "system_cpu_s": 0.41524,
+            "peak_rss_kib": 138120
+          }
+        }
+      }
+    }
+  ],
+  "work_repeated_exact": true,
+  "actual_discriminator": "format.graph dominant CPU; SHA manifest payload work dominates measured hash-byte volumes; no separate SHA CPU claim; pack.select minor",
+  "minimum_free_checkpoint_bytes": 456802304,
+  "nonpack_open_note": "Instrumentation process totals report 89 fewer ADD and 67 fewer commit successful opens/closes compared to prior uninstrumented-control diagnostic, physical pack/index opens/preads/read bytes exact and all raw I/O bytes, reads/preads, writes/sync/rename exact. No interpretation of nonpack difference.",
+  "archive_sha256": "a836c09216796f3636c97de16116953e0a6fa1b4eaacec1e754495767aac73fb",
+  "closure_sha256": "b28c3d0dd9648207550edb7fe972673a5628153e6d1315f62137a8b95a5a3241",
+  "summary_sha256": "82215f4192b9ff7dc131054db6a6e987f5ae23e0a8cedcd82d7425c1fcf71c7b"
+}

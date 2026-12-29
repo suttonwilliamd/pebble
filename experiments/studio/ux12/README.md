@@ -1,0 +1,3 @@
+# Pebble Studio UX12 — local launch and offline kit
+
+Actual-qualified private Linux x86-64 prototype on disposable native synthetic data only. [QUICKSTART.md](QUICKSTART.md) describes the single CLI entry point, exact helper bundle, check without listener, private loopback launch, and explicit offline package. [UX12.md](UX12.md) documents actual tests and scope. UX11 runtime sources unchanged, exact native helper pinned, no native build. Executable ZIP retained privately; no executable bundled in this repository source/evidence. No installation/download, Windows support, user repo or production deployment.

@@ -1,0 +1,5 @@
+"use strict";
+const assert=require("node:assert/strict"),{execFileSync}=require("node:child_process"),model=require("./web/plan.js");
+const o=JSON.parse(execFileSync("python3",["-B","-c","import json,native_resolution as n;h,e=n.facts();print(json.dumps({'header':h,'entries':e,'empty':n.artifact({}).decode(),'complete':n.artifact(n.COMPLETE).decode(),'choices':n.COMPLETE}))"],{cwd:__dirname,encoding:"utf8"}));
+(async()=>{const t=Object.fromEntries(["base","left","right"].map(k=>[k,o.header[k]]));const f=await model.collect(t,async(t,start,limit)=>({...o.header,strategy:"path-three-way-v1",base_policy:"verified-unique-maximal-common-ancestor",start,count:Math.min(limit,o.entries.length-start),next:null,entries:o.entries.slice(start,start+limit)}));
+assert.equal(await model.serialize(f,new Map()),o.empty);assert.equal(await model.serialize(f,new Map(Object.entries(o.choices))),o.complete);console.log("PASS independent Python/JavaScript canonical partial and complete bytes");})().catch(e=>{console.error(e);process.exitCode=1});

@@ -1,0 +1,395 @@
+--- a/.gitignore
++++ b/.gitignore
+@@ -8,3 +8,4 @@
+ /native-390.png
+ /__pycache__/
+ local-review-qualification/
++studio-kit-qualification/
+--- a/README.md
++++ b/README.md
+@@ -1,3 +1,3 @@
+-# Pebble Studio UX11 — explicit local read-only review
++# Pebble Studio UX12 — local launch and offline kit
+ 
+-Actual-qualified on disposable synthetic native data only. See [UX11.md](UX11.md) for startup constraints, private loopback capability URL, exact native read-only review workflow and reproduction. Existing fixture mode retained. Exact prior 12 native helper pins unchanged, no native changes/builds. No user repository, remote service, uploads, repository/working-tree mutation, merge, review approval or production deployment.
++Actual-qualified private Linux x86-64 prototype on disposable native synthetic data only. [QUICKSTART.md](QUICKSTART.md) describes the single CLI entry point, exact helper bundle, check without listener, private loopback launch, and explicit offline package. [UX12.md](UX12.md) documents actual tests and scope. UX11 runtime sources unchanged, exact native helper pinned, no native build. Executable ZIP retained privately; no executable bundled in this repository source/evidence. No installation/download, Windows support, user repo or production deployment.
+--- /dev/null
++++ b/QUICKSTART.md
+@@ -0,0 +1,33 @@
++# Pebble Studio: local review quickstart
++
++Linux x86-64 prototype, Python 3.12+ and a compatible Linux runtime for the exact qualified helper. No extra Python package, Node, server installation, downloads or Windows support in this kit. Use only a trusted, owner-local quiescent native Pebble repo and the exact canonical base/left/right commit IDs, not branches. The CLI verifies the unique common base and exact supported graph before opening any listener.
++
++From an extracted offline kit:
++
++```sh
++python3 studio.py --help
++python3 studio.py verify-bundle
++python3 studio.py example
++```
++
++If working from source rather than an offline kit, select the existing qualified native bundle with `--bundle /absolute/native-bundle`. The local review only needs the exact `pebble-reconcile-preview` helper (SHA-256 `84692ef74e6eeefc82c40c463f60e53b1a23529289fa2fbffd200e24f999ff8a`), not other helper/fixture files. This is a byte pin, not a signed distribution. Python 3.12 was the tested interpreter; other compatible Linux systems still need `check` to establish actual native runtime compatibility.
++
++Use `check` with your absolute canonical repository, exact three commit IDs and the explicit scope acknowledgement. It performs all native read-only startup checks and prints a concise result without listening on a port. Then use the same arguments with `review` to start the local app:
++
++```sh
++python3 studio.py check --repo "/absolute/project" --base "pv2:commit:sha256:<BASE64HEX>" --left "pv2:commit:sha256:<LEFT64HEX>" --right "pv2:commit:sha256:<RIGHT64HEX>" --accept-local-review
++python3 studio.py review --repo "/absolute/project" --base "pv2:commit:sha256:<BASE64HEX>" --left "pv2:commit:sha256:<LEFT64HEX>" --right "pv2:commit:sha256:<RIGHT64HEX>" --accept-local-review
++```
++
++Replace placeholders with exact 64 lowercase hex digits from your Pebble tools. Do not paste the placeholder literally. Review prints a private local browser URL. Open it yourself, keep terminal open, and Ctrl+C stops Studio. Do not share the URL or expose the service. The URL capability is held in browser memory and removed from the fragment; reopen the printed URL after a browser reload. Review only exposes one exact triple, no HEAD browsing/ref updates, remote service, authentication, checkout/merge/approve/publish. Review plans and notes are browser-local downloads. Binary/unsupported or >64 KiB candidate text uses whole-file note or exact local proof fallback. See UX11 source documentation for native and browser constraints (1,024 union paths, canonical portable names, no same-UID malicious writer protection).
++
++If `verify-bundle` fails, use the exact compatible existing binary; the kit never downloads or builds one. If `check` reports `native_refused`, check exact common ancestor and supported quiescent data, not by bypassing verification. For native timeout, narrow review; for `unsafe_fixture`, check absolute canonical path and ownership/mode; do not weaken permissions or use symlinks. If port in use, use default `--port 0` or another local port.
++
++To prepare a self-contained offline kit from trusted source plus your already qualified local bundle:
++
++```sh
++# Choose an existing owner-private (0700) directory outside repositories.
++python3 studio.py package --bundle /absolute/native-bundle --output /absolute/private-directory/pebble-studio-linux.zip
++```
++
++Only that explicitly selected new ZIP is written (no overwrite or automatic directory creation). The ZIP contains fixed runtime sources, quickstart, exactly one pinned Linux helper with executable mode and internal hash manifest, no repo, credentials, personal data, fixture or test artifacts. Extract with a trusted local unzip tool into your own directory; if your extractor strips executable mode, restore `chmod u+x pebble-studio/verified-bundle/pebble-reconcile-preview` and run `verify-bundle`. No automatic extraction or execution. `package` is local file creation, not distribution or publication. A failed creation may leave a private incomplete new file for manual inspection.
+--- /dev/null
++++ b/UX12.md
+@@ -0,0 +1,22 @@
++# UX12 — user-operable local Studio launcher and offline kit
++
++Actual-qualified isolated kit on exact `83414d1b62e44bd2da8ddaace04b3a40be60c0c5` / tree `30fdfb062ef9ce02c934b2189783e8a49a1df5e8`. Reuses exact 17 UX11 runtime sources and one qualified native helper, unchanged UI/server/adapter/native code. All previous helper pins preserved in source bundle; local launch requires only one exact existing Linux x86-64 ELF reconciliation reader (SHA-256 `84692ef74e6eeefc82c40c463f60e53b1a23529289fa2fbffd200e24f999ff8a`). No native build in UX12; exact previously qualified helper was executed only on disposable native synthetic data. Qualified runtime platform remains Linux x86-64 with actual Python 3.12 in prior UX11; now enforce Python 3.12+ and platform before native use. Actual dynamic runtime compatibility requires `check`. Windows/macOS future, not supported or tested.
++
++## Concrete workflow
++
++`python3 studio.py --help` lists `example`, `verify-bundle`, `check`, `review`, `package`. `example` prints templates and never accesses a repo. `verify-bundle` validates exact existing helper SHA and ELF class/architecture, source SHA and safe ownership/type, no native launch/repo read/listener. `check` requires exact canonical absolute repo and base/left/right typed commit IDs plus explicit trusted quiescent local scope, reuses strict UX11 full startup validation, emits concise exact triple/count and no-listener result or bounded error hint (no native stderr, private path or capability; no substitute tool/download). `review` uses the same preflight before starting the same UX11 loopback-only GET server. User opens the private capability URL printed once, no automatic browser/start install. Host/origin/session GET and no-upload/write boundaries unchanged. `--bundle` absolute directory containing exact existing native helper, default bundled directory. No fixture creation or copying required. No general repo/branch selector, mutable refs, workspace browse, auth, credentials, actual merge or approval.
++
++`package` is separate explicit user-invoked operation, not automatic installation or distribution. Loads fixed small runtime source allowlist and exact pinned helper bytes from already available local path, constructs deterministic ZIP_STORED archive capped 4 MiB, no external download/native execution/repo read. ZIP contains 17 qualified runtime files, `studio.py`, `QUICKSTART.md`, prior UX11 scope doc, one executable helper, its SHA file, internal path/size/mode/digest manifest (unsigned), all under `pebble-studio/`. No tests, fixture, user repo, auth, screenshots, runtime or additional executable. Archive payload and simple pins detect mismatch, not a signature or defense against malicious modification of launcher or imports. Trust distribution source. New explicit `.zip` path in canonical owner-private 0700 parent outside Pebble/Git/bare repos; no symlinks or preexisting target, no automatic mkdir. Only explicit empty inert owned `.git` markers allowed. Anchor parent descriptor nofollow, O_EXCL new output, fsync file and parent, never overwrite; crash/partial new file may remain for manual inspection. `unzip` usually preserves helper mode; quickstart describes explicit chmod if extractor strips executable bit. No repo write, no auto extraction/execution, no packaging path supplied by browser. The trusted owner-local quiescent same-user contract and 64KiB text/1,024 path bounds remain; no persistent writer lock, production auth, network sharing or adversarial filesystem sandbox.
++
++## Source checks
++
++57 Python groups = 9 new source-only mocked launcher/pkg tests + 48 prior; exact runtime pins, parser/help/example, strict fake ELF/pin, platform, source pin mismatch, deterministic in-memory ZIP hashes/modes/member set, new private destination collision/symlink/repo/permissions refusal using small disposable output, check not opening socket, no host or missing acknowledgement, verify-bundle no repo/native/HTTP reads. Prior JavaScript 17 native byte proof,48 notes,11 candidate,47 plan plus independent Python/JS canonical oracle, syntax checks all pass. These source tests alone are mock and tiny generated non-repo files; separate actual extracted-kit and old fixture browser suites passed.
++
++## Actual qualification reproduction (disposable synthetic graph only)
++
++- Copy only existing exact `pebble-reconcile-preview` helper from preserved UX10 bundle to new `verified-bundle` directory; run `python3 -B studio.py verify-bundle`, compare full SHA to manifest. No native compile; other UX10 bundle binaries not needed for this local kit. Source runtime pins remain immutable.
++- Run all source model tests. `CHROMIUM_PATH=/path/to/qualified/chromium python3 -B test_studio_kit_actual.py --execute-synthetic-only --browser`: actual byte-only bundle verify, deterministic explicitly new private archive/no overwrite, safe member extraction with exact modes/digests, extracted kit uses default helper (no external fixture or other binary copy), actual check with independently built 74-path/1-conflict native graph no listener, wrong base and mutable ref refusals, tampered helper and static source refused then restore disposable copies. Actual extracted kit review on desktop/mobile reuses verified loopback private cap and full exact plan/text/line note parity, no external requests or upload and source repo unchanged. Browser artifact and exact helper pin hashes only; no capability in report. Use existing UX11 qualified harness for direct security/ref/metadata/fixture parity as needed (prior unchanged runtime sources). No real/user repo, no production website or distribution without explicit approval.
++- Final report contains exact kit SHA/size, exact helper and runtime source manifest, all assertions and actual screenshot/artifact hashes if captured; include that delivery is a private Linux prototype, no Windows or production claim. Preserve full prior UX11 fixture tests and qualified binary provenance. Do not commit actual binary ZIP; optionally deliver private Library artifact only after parent approval and qualification.
++
++## Actual qualification results
++24 actual extracted-kit checks, actual 849,315-byte deterministic private Linux ZIP SHA `06d20f1fa983ca467d47552f27868422beb3f869cebd8f11d93dcf219b35b182`, 23 exact members and internal manifest SHA `8071f062c4e03529f946233dad91fc765969d79b39f6ca86bc86149ae0a8c989`; only executable is the pinned native Linux reader. Exact output collision/symlink/nonprivate/repo and bundle symlink refusal, wrong base/ref, tampered helper/source refused. Actual extracted default kit no external bundle or fixture copy; `check` 74-path/1-conflict native graph no listener and no mutation. Actual private loopback desktop1440/mobile390 exact plans/notes and independent Python line-byte digest, browser plan SHA ff19dc7665748d41236c475f4f1460eca0df90aafe7794bb88b02f5de07e9ce2 and notes63a46bc0e873de8a3596f9f8a63ad51e79a70032fe7a071c2ba7158378f6f250 both views identical. Prior old fixture mode 442 actual assertions and both browser widths green. 57 source Python groups, prior JS model suites. Exact prior twelve helper pins unchanged and zero native builds. Actual reports SHA 9eedc9962be9d8e378e8d69f0ffc5f8ec7435a85824a229f0d581ecded6f5038 and a3ebce9e4647eaf79b2ea14702a4c4449668bb0cd20859d0cf7fb61adf59f4ed. Test-only harness expanded refusal checks before first run; no product/native source correction. Unsupported platform is source-tested via mock, not actual Windows/macOS execution. Executable ZIP remains private outside this repository evidence. No user repository, automatic install/download, production or multi-user hosting claim.
+--- /dev/null
++++ b/studio.py
+@@ -0,0 +1,185 @@
++#!/usr/bin/env python3
++"""Pebble Studio: explicit local read-only Linux review launcher and offline kit.
++No installation, package downloads, user repository writes or remote service.
++"""
++import sys
++sys.dont_write_bytecode=True
++import argparse,hashlib,io,json,os,platform,stat,zipfile
++from pathlib import Path
++import adapter as a
++from local_review import LocalReview,check_directory
++from server import LocalServer
++
++HERE=Path(__file__).absolute().parent
++HELPER="pebble-reconcile-preview"
++HELPER_SHA="84692ef74e6eeefc82c40c463f60e53b1a23529289fa2fbffd200e24f999ff8a"
++STUDIO_RUNTIME_BASE="83414d1b62e44bd2da8ddaace04b3a40be60c0c5"
++MAX_KIT=4*1024*1024
++# Exact qualified UX11 runtime sources. This detects accidental mismatch; it
++# cannot authenticate a modified launcher or substitute for trusted distribution.
++SOURCE_PINS={
++    'adapter.py': '4cb489e46e67abdf344d7b397e0324705507b1f4689137ed78a12f16f1c92930',
++    'candidate_file.py': 'bf72571cf80a7cad0d0be429138c0fffbb4a75fa4a3dca46a4a73ff33cee2c31',
++    'candidate_oracle.py': '65bd262512a063561f6140162e174a880e85ec5b6f86447d411936010578eb34',
++    'conflict.py': '0f1c27c9748ba9fbeadd63e5aac9be6242927676286ba1c74b4b0048ce902bd4',
++    'fixture_data.py': 'bfe76f33d34758b0c00ce410eb3cc355a4d1b5c75b42029081d85fb507d74845',
++    'local_review.py': 'fbf4759695fa42f8f9b3aff5628ae1df0ba648cea58a0a78f05b21be2795f539',
++    'native_resolution.py': '612ea379481f04250cb41da33382a0e0fcd2cc817b70f0afe4792ed7a1674133',
++    'reconcile_fixture.py': 'eee744ef6d971b52d1e3aaa951c82ca230651e64c43d7b27802bcc7a74528170',
++    'review.py': '8bb400159f05f2d5232ca79cdbcbbcb2016262a7a548052e210efb9732255d6b',
++    'server.py': '99f89d0388914d0c78dc641af57c7fdfebd49ce3a091cab95aa17395ef940da6',
++    'structured.py': '0bd233bafed215935a12a9f3a1454741c6d3b92f3a83dc6dbdc05d64690f9e69',
++    'web/app.js': 'bc0635008682dbaffe1a2419a24576ae524604a871fc503d1e0071428b0b1e25',
++    'web/favicon.svg': '07dc46ce65b742608470c076ae68b413edc8a4796b3d7b7e1fcd5246972d8e88',
++    'web/index.html': '4b3ca580265351216f688ed9187d32fefb63a2e1afd053d7238f835d4e6127eb',
++    'web/notes.js': 'd2fa9a59db1fa69c01cc71495615a0c1ce37a76318b54d0acaebf8d11decaacd',
++    'web/plan.js': 'd672836fee2d4b765aa2ed0ae26532297865da141b7f24862439c25850244025',
++    'web/styles.css': '43352571103aae61221f066a45a0b0359eebc88d515c209eceeb27c7ee279478',
++}
++
++
++def supported_platform():
++    a.require(sys.platform=="linux" and platform.machine().lower() in ("x86_64","amd64") and sys.version_info>=(3,12),"unsupported_platform","This exact kit supports Linux x86-64 with Python 3.12+. Windows and macOS are not qualified.")
++
++def canonical_absolute(value,label):
++    p=Path(value)
++    a.require(isinstance(value,str) and p.is_absolute() and str(p)==value and value!="/","invalid_request",f"Use a canonical absolute {label} path.")
++    return p
++
++def source_bytes():
++    check_directory(HERE);check_directory(HERE/"web")
++    data={}
++    for name,digest in SOURCE_PINS.items():
++        raw,pin=a.read_pinned_file(HERE/name,256*1024,expected_sha=digest)
++        a.require(not pin[3]&0o022,"unsafe_fixture","Studio source is group- or other-writable.")
++        data[name]=raw
++    return data
++
++def verified_bundle(value):
++    supported_platform();bundle=canonical_absolute(value,"bundle directory");check_directory(bundle)
++    a.require(a.BUNDLE_EXPECTED.get(HELPER)==HELPER_SHA,"bundle_pin","Launcher and qualified native helper pins disagree.")
++    raw,pin=a.read_pinned_file(bundle/HELPER,4*a.STDOUT_LIMIT,True,HELPER_SHA)
++    # Known release is Linux x86-64 ELF; SHA binds the exact binary, not any
++    # other architecture/toolchain or arbitrary user-provided executable.
++    a.require(raw[:6]==b"\x7fELF\x02\x01" and raw[18:20]==b"\x3e\x00","bundle_pin","Expected exact qualified Linux x86-64 ELF helper.")
++    return bundle,raw
++
++
++def print_json(value):print(json.dumps(value,indent=2,sort_keys=True,ensure_ascii=True),flush=True)
++def bundle_report(bundle):
++    sources=source_bytes();_,raw=verified_bundle(bundle)
++    return {"status":"exact-kit-bytes-verified","platform":"linux-x86_64","helper":HELPER,"helper_sha256":hashlib.sha256(raw).hexdigest(),"helper_bytes":len(raw),"runtime_source_files":len(sources),"source_revision":a.SOURCE_REVISION,"studio_runtime_base":STUDIO_RUNTIME_BASE,"native_executed":False,"repository_read":False,"server_started":False,"scope":"Byte pins, not a signed distribution or runtime compatibility test."}
++
++def prepare_review(args):
++    source_bytes();bundle,_=verified_bundle(args.bundle)
++    a.require(args.accept_local_review,"invalid_request","Acknowledge the trusted quiescent owner-local read-only scope with --accept-local-review.")
++    return LocalReview(args.repo,args.base,args.left,args.right,bundle=bundle)
++
++def check_report(review):
++    m=review.metadata();h=review.header
++    return {"status":"read-only-preflight-passed","source_revision":m["source_revision"],"studio_runtime_base":STUDIO_RUNTIME_BASE,"helper_sha256":m["helper_sha256"],"triple":m["reconciliation_fixture"],"union_paths":h["total"],"unresolved_content":h["conflicts"],"unresolved_namespace":h["namespace_conflicts"],"native_executed":True,"server_started":False,"repository_written":False,"scope":"Actual native closure/common-base review. No persistent writer lock, no merge or independent unrelated store audit."}
++
++
++def reject_repo_ancestor(parent):
++    for p in (parent,*parent.parents):
++        meta=p/".pebble";git=p/".git"
++        a.require(not os.path.lexists(meta),"invalid_request","Choose an output directory outside Pebble repositories.")
++        if os.path.lexists(git):
++            # Cloud qualification roots may contain an inert empty owner-only
++            # directory named .git, never actual Git metadata. No links/files.
++            s=git.lstat()
++            a.require(stat.S_ISDIR(s.st_mode) and not git.is_symlink() and s.st_uid==os.getuid() and not s.st_mode&0o022 and not any(git.iterdir()),"invalid_request","Choose an output directory outside Git repositories.")
++        a.require(not all(os.path.lexists(p/x) for x in ("HEAD","objects","refs")),"invalid_request","Choose an output directory outside bare Git repositories.")
++
++
++def kit_zip(bundle):
++    data=source_bytes();_,raw=verified_bundle(bundle)
++    for name in ("studio.py","QUICKSTART.md","UX11.md"):
++        value,pin=a.read_pinned_file(HERE/name,256*1024)
++        a.require(not pin[3]&0o022,"unsafe_fixture","Launcher source is group- or other-writable.")
++        data[name]=value
++    data["verified-bundle/"+HELPER]=raw
++    data["local-helper.sha256"]=(HELPER_SHA+"  verified-bundle/"+HELPER+"\n").encode("ascii")
++    modes={name:(0o755 if name=="verified-bundle/"+HELPER else 0o644) for name in data}
++    data["KIT-MANIFEST.json"]=(json.dumps({"schema":"pebble-studio-linux-kit-v1","platform":"linux-x86_64","native_helper_sha256":HELPER_SHA,"source_revision":a.SOURCE_REVISION,"studio_runtime_base":STUDIO_RUNTIME_BASE,"signature":None,"files":[{"path":name,"bytes":len(value),"sha256":hashlib.sha256(value).hexdigest(),"mode":format(modes[name],"04o")} for name,value in sorted(data.items())]},sort_keys=True,indent=2)+"\n").encode("utf8")
++    modes["KIT-MANIFEST.json"]=0o644
++    stream=io.BytesIO()
++    with zipfile.ZipFile(stream,"w",compression=zipfile.ZIP_STORED) as z:
++        for name,value in sorted(data.items()):
++            i=zipfile.ZipInfo("pebble-studio/"+name,(1980,1,1,0,0,0));i.create_system=3;i.external_attr=(stat.S_IFREG|modes[name])<<16;i.compress_type=zipfile.ZIP_STORED;z.writestr(i,value)
++    result=stream.getvalue();a.require(len(result)<=MAX_KIT,"output_limit","Kit size exceeds 4 MiB safety cap.");return result
++
++
++def write_new_kit(output,raw):
++    p=canonical_absolute(output,"output file");a.require(p.suffix==".zip","invalid_request","Select a new .zip file.")
++    parent=p.parent;pin=check_directory(parent);a.require(pin[3]==0o700,"unsafe_fixture","Kit output parent must be owner-private (0700).")
++    try:reject_repo_ancestor(parent)
++    except OSError:raise a.AdapterError("unsafe_fixture","Could not verify output ancestors; choose a private supported directory.") from None
++    a.require(not os.path.lexists(p),"invalid_request","Output already exists; choose a new file.")
++    fd=None
++    # Open the already validated parent without symlinks, bind its descriptor,
++    # write only a new file. No overwrite or automatic directory creation.
++    try:
++        d=os.open(parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
++        try:
++            s=os.fstat(d);a.require((s.st_dev,s.st_ino,s.st_uid,stat.S_IMODE(s.st_mode))==pin and check_directory(parent)==pin,"unsafe_fixture","Kit output parent changed.")
++            reject_repo_ancestor(parent)
++            fd=os.open(p.name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=d)
++            with os.fdopen(fd,"wb") as out:
++                fd=None;out.write(raw);out.flush();os.fsync(out.fileno())
++            os.fsync(d)
++            a.require(check_directory(parent)==pin,"unsafe_fixture","Kit output parent changed after publication; inspect manually.")
++        finally:os.close(d)
++    except OSError:raise a.AdapterError("output_error","Could not create new private kit. An incomplete new output may remain; inspect it manually. No existing file overwritten.") from None
++    finally:
++        if fd is not None:os.close(fd)
++    return {"status":"offline-kit-created","bytes":len(raw),"sha256":hashlib.sha256(raw).hexdigest(),"native_helper_sha256":HELPER_SHA,"native_executed":False,"repository_read":False,"server_started":False,"scope":"New explicit ZIP only; no installation/download or repo write."}
++
++
++EXAMPLE='''Example (replace each placeholder with your exact local value):
++  python3 studio.py check --repo "/absolute/project" --base "pv2:commit:sha256:<BASE64HEX>" --left "pv2:commit:sha256:<LEFT64HEX>" --right "pv2:commit:sha256:<RIGHT64HEX>" --accept-local-review
++  python3 studio.py review --repo "/absolute/project" --base "pv2:commit:sha256:<BASE64HEX>" --left "pv2:commit:sha256:<LEFT64HEX>" --right "pv2:commit:sha256:<RIGHT64HEX>" --accept-local-review
++  Use --bundle /absolute/native-bundle only if the exact helper is not bundled next to studio.py.
++  Copy the private launch URL into your own browser. Keep the terminal open; Ctrl+C stops the server.
++  Select exact commit IDs from your native Pebble tooling, not branch names or guessed common bases.
++'''
++
++def parser():
++    p=argparse.ArgumentParser(description="Pebble Studio local review. Linux x86-64 / Python 3.12+, no network setup or repo writes.",epilog="Run 'example' for exact command templates. 'check' does not open a server. Review exposes only an explicit canonical revision triple.")
++    sub=p.add_subparsers(dest="command",required=True)
++    sub.add_parser("example",help="Print local command templates; no reads or execution.")
++    def add_bundle(q):q.add_argument("--bundle",default=str(HERE/"verified-bundle"),help="Absolute directory containing the one exact pinned reconciliation helper (default: bundled local directory).")
++    q=sub.add_parser("verify-bundle",help="Verify exact source/helper bytes only; does not run native code or read a repository.");add_bundle(q)
++    q=sub.add_parser("package",help="Create a self-contained offline Linux ZIP using existing pinned bytes, no downloads or installation.");add_bundle(q);q.add_argument("--output",required=True,help="New absolute .zip file inside a private directory outside repositories.")
++    for command,help_ in (("check","Verify exact native repo/triple without opening a listener."),("review","Start a private loopback-only review after the same preflight.")):
++        q=sub.add_parser(command,help=help_);add_bundle(q);q.add_argument("--repo",required=True);q.add_argument("--base",required=True);q.add_argument("--left",required=True);q.add_argument("--right",required=True);q.add_argument("--accept-local-review",action="store_true",required=True,help="Confirm trusted owner-local quiescent repository; no approval or merge.")
++        if command=="review":q.add_argument("--port",type=int,default=0,help="IPv4 loopback port (0 auto); not an external bind option.")
++    return p
++
++
++def main(argv=None):
++    args=parser().parse_args(argv)
++    try:
++        if args.command=="example":print(EXAMPLE,end="");return 0
++        supported_platform()
++        if args.command=="verify-bundle":print_json(bundle_report(args.bundle));return 0
++        if args.command=="package":print_json(write_new_kit(args.output,kit_zip(args.bundle)));return 0
++        if args.command=="review":a.require(0<=args.port<=65535,"invalid_request","Port must be between 0 and 65535.")
++        r=prepare_review(args);report=check_report(r)
++        if args.command=="check":print_json(report);return 0
++        # Exactly the UX11 loopback server/secret scheme. No remote host or repo change.
++        try:
++            with LocalServer(r,args.port) as server:
++                print(f"Local review preflight passed: {report['union_paths']} paths, {report['unresolved_content']+report['unresolved_namespace']} unresolved.\nOpen privately in your browser: http://127.0.0.1:{server.server_port}/#session={server.token}\nKeep terminal open; Ctrl+C stops Studio. Reopen this URL after a page reload. Do not share it.",flush=True)
++                server.serve_forever()
++        except OSError:raise a.AdapterError("listen_error","Loopback port unavailable; use --port 0 or choose another local port.") from None
++        return 0
++    except a.AdapterError as err:
++        # No native stderr, repo path, capability or content in diagnostic output.
++        print(f"{err.code}: {err.message}",file=sys.stderr)
++        hints={"bundle_pin":"Use verify-bundle and the exact qualified Linux helper; no substitute download.","unsafe_fixture":"Check canonical owner-local root, metadata, source and bundle modes; do not weaken filesystem protections.","native_refused":"Check exact commits and unique common base in a quiescent repository; unsupported or damaged graph is refused.","native_unavailable":"Check the pinned Linux x86-64 helper and compatible runtime; verify-bundle checks bytes only.","native_timeout":"This bounded review cannot finish within the native read deadline; narrow the scope, do not bypass verification.","output_limit":"Reduce review scope or select a shorter supported text proposal; use the local matching byte proof fallback."}
++        if err.code in hints:print(hints[err.code],file=sys.stderr)
++        return 1
++    except KeyboardInterrupt:return 0
++
++if __name__=="__main__":raise SystemExit(main())
+--- /dev/null
++++ b/test_studio_kit.py
+@@ -0,0 +1,63 @@
++"""Source-only launcher and package tests: no native invocation or server."""
++import argparse,contextlib,hashlib,io,json,os,stat,tempfile,unittest,zipfile
++from pathlib import Path
++from unittest.mock import patch,Mock
++import studio as s,adapter as a
++
++class StudioKitSource(unittest.TestCase):
++    def setUp(self):
++        self.tmp=tempfile.TemporaryDirectory(prefix="ux12-source-",dir=Path(__file__).parent);self.addCleanup(self.tmp.cleanup);self.parent=Path(self.tmp.name)
++        self.bundle=self.parent/"bundle";self.bundle.mkdir(mode=0o700)
++        self.elf=b"\x7fELF\x02\x01"+b"\0"*12+b"\x3e\x00"+b"synthetic never execute"
++    def test_exact_source_and_help(self):
++        self.assertEqual(len(s.source_bytes()),17);self.assertTrue(all(hashlib.sha256(v).hexdigest()==s.SOURCE_PINS[k] for k,v in s.source_bytes().items()))
++        with contextlib.redirect_stdout(io.StringIO()) as o,patch.object(s,'LocalReview') as review,patch.object(s,'LocalServer') as server:
++            self.assertEqual(s.main(['example']),0);self.assertIn('check --repo',o.getvalue());review.assert_not_called();server.assert_not_called()
++    def test_bundle_pin_and_platform(self):
++        pin=(1,2,3,0o755)
++        with patch.object(a,'read_pinned_file',return_value=(self.elf,pin)) as read:
++            self.assertEqual(s.verified_bundle(str(self.bundle)),(self.bundle,self.elf));read.assert_called_once_with(self.bundle/s.HELPER,4*a.STDOUT_LIMIT,True,s.HELPER_SHA)
++        with patch.object(a,'read_pinned_file',return_value=(b'not ELF',pin)),self.assertRaises(a.AdapterError):s.verified_bundle(str(self.bundle))
++        with patch.object(s.platform,'machine',return_value='aarch64'), self.assertRaises(a.AdapterError):s.supported_platform()
++        for p in ('relative',str(self.bundle)+'/', '/'):
++            with self.assertRaises(a.AdapterError):s.verified_bundle(p)
++        alias=self.parent/'alias';alias.symlink_to(self.bundle,target_is_directory=True)
++        with self.assertRaises(a.AdapterError):s.verified_bundle(str(alias))
++    def test_source_pin_mismatch(self):
++        with patch.object(a,'read_pinned_file',side_effect=a.AdapterError('bundle_pin','mismatch')),self.assertRaises(a.AdapterError):s.source_bytes()
++    def test_exact_zip_members_determinism(self):
++        with patch.object(s,'verified_bundle',return_value=(self.bundle,self.elf)):
++            one=s.kit_zip(str(self.bundle));two=s.kit_zip(str(self.bundle));self.assertEqual(one,two)
++        with zipfile.ZipFile(io.BytesIO(one)) as z:
++            prefix='pebble-studio/';names=z.namelist();self.assertEqual(len(names),len(set(names)));self.assertTrue(all(n.startswith(prefix) and '..' not in n.split('/') for n in names));manifest=json.loads(z.read(prefix+'KIT-MANIFEST.json'));self.assertIsNone(manifest['signature']);self.assertEqual(set(names),{prefix+m['path'] for m in manifest['files']}|{prefix+'KIT-MANIFEST.json'});self.assertEqual(z.read(prefix+'verified-bundle/'+s.HELPER),self.elf)
++            for m in manifest['files']:
++                name=prefix+m['path'];b=z.read(name);self.assertEqual(len(b),m['bytes']);self.assertEqual(hashlib.sha256(b).hexdigest(),m['sha256']);self.assertEqual(stat.S_IMODE(z.getinfo(name).external_attr>>16),int(m['mode'],8))
++            self.assertFalse(any('fixture-' in n or 'runtime/' in n or 'test_' in n or '.pebble' in n for n in names))
++    def test_private_new_output_and_no_overwrite(self):
++        p=self.parent/'new.zip';r=s.write_new_kit(str(p),b'synthetic kit');self.assertEqual(p.read_bytes(),b'synthetic kit');self.assertEqual(stat.S_IMODE(p.stat().st_mode),0o600);self.assertFalse(r['native_executed']);self.assertEqual(r['sha256'],hashlib.sha256(p.read_bytes()).hexdigest())
++        with self.assertRaises(a.AdapterError):s.write_new_kit(str(p),b'overwrite')
++        self.assertEqual(p.read_bytes(),b'synthetic kit');alias=self.parent/'alias.zip';alias.symlink_to(p)
++        with self.assertRaises(a.AdapterError):s.write_new_kit(str(alias),b'not allowed')
++        self.assertEqual(p.read_bytes(),b'synthetic kit')
++    def test_package_refuses_repository_and_unsafe_destinations(self):
++        repo=self.parent/'repo';repo.mkdir(mode=0o700);(repo/'.pebble').mkdir();sub=repo/'private';sub.mkdir(mode=0o700)
++        with self.assertRaises(a.AdapterError):s.write_new_kit(str(sub/'inside.zip'),b'x')
++        self.assertFalse((sub/'inside.zip').exists());git=self.parent/'git';git.mkdir(mode=0o700);(git/'.git').write_text('gitdir: elsewhere')
++        with self.assertRaises(a.AdapterError):s.write_new_kit(str(git/'inside.zip'),b'x')
++        pub=self.parent/'public';pub.mkdir(mode=0o755)
++        with self.assertRaises(a.AdapterError):s.write_new_kit(str(pub/'invalid.zip'),b'x')
++    def test_check_never_opens_socket_and_reports_counts(self):
++        ids={'base':'pv2:commit:sha256:'+'1'*64,'left':'pv2:commit:sha256:'+'2'*64,'right':'pv2:commit:sha256:'+'3'*64}
++        mock=Mock();mock.metadata.return_value={'source_revision':a.SOURCE_REVISION,'helper_sha256':s.HELPER_SHA,'reconciliation_fixture':ids};mock.header={'total':8,'conflicts':2,'namespace_conflicts':1}
++        args=['check','--repo','/example','--base',ids['base'],'--left',ids['left'],'--right',ids['right'],'--accept-local-review','--bundle',str(self.bundle)]
++        with patch.object(s,'verified_bundle',return_value=(self.bundle,self.elf)),patch.object(s,'LocalReview',return_value=mock) as review,patch.object(s,'LocalServer') as server,contextlib.redirect_stdout(io.StringIO()) as out:
++            self.assertEqual(s.main(args),0);d=json.loads(out.getvalue());self.assertEqual(d['triple'],ids);self.assertEqual(d['union_paths'],8);self.assertFalse(d['server_started']);self.assertFalse(d['repository_written']);review.assert_called_once_with('/example',ids['base'],ids['left'],ids['right'],bundle=self.bundle);server.assert_not_called()
++    def test_bad_arguments_refuse_before_repo_or_socket(self):
++        with patch.object(s,'LocalReview') as review,patch.object(s,'LocalServer') as server,contextlib.redirect_stderr(io.StringIO()):
++            for args in (['review','--repo','/example'],['check','--repo','/example','--base','x','--left','y','--right','z'],['review','--repo','/example','--base','x','--left','y','--right','z','--accept-local-review','--host','0.0.0.0']):
++                with self.assertRaises(SystemExit):s.main(args)
++            review.assert_not_called();server.assert_not_called()
++    def test_verify_bundle_is_byte_only(self):
++        with patch.object(s,'verified_bundle',return_value=(self.bundle,self.elf)),patch.object(s,'LocalReview') as review,patch.object(s,'LocalServer') as server,contextlib.redirect_stdout(io.StringIO()) as out:
++            self.assertEqual(s.main(['verify-bundle','--bundle',str(self.bundle)]),0);d=json.loads(out.getvalue());self.assertFalse(d['repository_read']);self.assertFalse(d['native_executed']);self.assertFalse(d['server_started']);review.assert_not_called();server.assert_not_called()
++if __name__=='__main__':unittest.main()
+--- /dev/null
++++ b/test_studio_kit_actual.py
+@@ -0,0 +1,62 @@
++"""Exclusive future qualification only: exact pinned helper, synthetic native graph,
++new explicit private ZIP, isolated extracted kit, actual local browser. No user repo.
++"""
++import argparse,hashlib,json,os,select,secrets,stat,subprocess,sys,zipfile
++from pathlib import Path
++import studio as s,native_resolution as nr,local_review as lr
++from test_local_review_actual import graph
++from qualify_actual import snap
++
++HERE=Path(__file__).resolve().parent
++
++def main(browser):
++    parent=HERE/'studio-kit-qualification'/('scratch-'+secrets.token_hex(8));parent.mkdir(mode=0o700,parents=True);checks=[]
++    def check(name,ok):assert ok,name;checks.append(name)
++    archive=parent/'studio-a.zip';second=parent/'studio-b.zip';script=HERE/'studio.py';bundle=HERE/'verified-bundle'
++    def invoke(script,*args,ok=True):
++        r=subprocess.run([sys.executable,'-B',str(script),*map(str,args)],cwd=script.parent,stdin=subprocess.DEVNULL,capture_output=True,timeout=120)
++        if ok:assert r.returncode==0 and not r.stderr, r.stderr.decode('utf8','replace')[:500];return json.loads(r.stdout)
++        assert r.returncode!=0 and b'#session=' not in r.stdout+r.stderr;return r
++    v=invoke(script,'verify-bundle','--bundle',bundle);check('actual exact helper bytes, no native run',v['helper_sha256']==s.HELPER_SHA and not v['native_executed'])
++    first=invoke(script,'package','--bundle',bundle,'--output',archive);repeated=invoke(script,'package','--bundle',bundle,'--output',second)
++    check('actual archive deterministic',first['sha256']==repeated['sha256']==hashlib.sha256(archive.read_bytes()).hexdigest() and archive.read_bytes()==second.read_bytes());check('actual kit no overwrite',invoke(script,'package','--bundle',bundle,'--output',archive,ok=False).returncode!=0 and hashlib.sha256(archive.read_bytes()).hexdigest()==first['sha256']);check('private ZIP mode',stat.S_IMODE(archive.stat().st_mode)==0o600)
++    alias=parent/'archive-alias.zip';alias.symlink_to(archive);check('actual symlink ZIP output refused without overwrite',invoke(script,'package','--bundle',bundle,'--output',alias,ok=False).returncode!=0 and hashlib.sha256(archive.read_bytes()).hexdigest()==first['sha256'])
++    bundle_alias=parent/'bundle-alias';bundle_alias.symlink_to(bundle,target_is_directory=True);check('actual symlink bundle root refused',invoke(script,'verify-bundle','--bundle',bundle_alias,ok=False).returncode!=0)
++    pub=parent/'writable-parent';pub.mkdir(mode=0o755);check('actual nonprivate output parent refused',invoke(script,'package','--bundle',bundle,'--output',pub/'no.zip',ok=False).returncode!=0 and not (pub/'no.zip').exists())
++    extracted=parent/'extracted';extracted.mkdir(mode=0o700);prefix='pebble-studio/'
++    with zipfile.ZipFile(archive) as z:
++        manifest=json.loads(z.read(prefix+'KIT-MANIFEST.json'));expected={prefix+m['path']:m for m in manifest['files']};check('fixed manifest member set',set(z.namelist())==set(expected)|{prefix+'KIT-MANIFEST.json'} and len(z.namelist())==len(set(z.namelist())) and manifest['signature'] is None)
++        for i in z.infolist():
++            name=i.filename;assert name.startswith(prefix) and not any(x in ('','.','..') for x in name.split('/'));data=z.read(i);mode=stat.S_IMODE(i.external_attr>>16);assert mode in (0o644,0o755) and stat.S_ISREG(i.external_attr>>16)
++            if name in expected:
++                m=expected[name];assert len(data)==m['bytes'] and hashlib.sha256(data).hexdigest()==m['sha256'] and mode==int(m['mode'],8)
++            p=extracted/name;p.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
++            with p.open('xb') as f:f.write(data)
++            p.chmod(mode)
++    kit=extracted/'pebble-studio';launch=kit/'studio.py';verified=invoke(launch,'verify-bundle');check('extracted kit default helper, no external paths',verified==v)
++    # Fresh, distinct owner-local native graph, actual raw native CLI. Never user repo.
++    root,triple,h,rows,expected=graph(parent);before=snap(root);check('actual repo output refused',invoke(script,'package','--bundle',bundle,'--output',root/'no.zip',ok=False).returncode!=0 and not (root/'no.zip').exists());argv=['--repo',str(root),'--base',triple[0],'--left',triple[1],'--right',triple[2],'--accept-local-review']
++    report=invoke(launch,'check',*argv);check('actual read-only preflight with exact IDs and 74 paths/one conflict',report['union_paths']==74 and report['unresolved_content']==1 and report['triple']==dict(zip(('base','left','right'),triple)) and not report['server_started'] and report['native_executed'] and not report['repository_written']);check('preflight source repo unchanged',before==snap(root))
++    bad=list(argv);bad[bad.index('--base')+1]=triple[1];check('incorrect base refuses before listening',invoke(launch,'review',*bad,ok=False).returncode!=0)
++    bad=list(argv);bad[bad.index('--left')+1]='HEAD';check('mutable ref refused',invoke(launch,'check',*bad,ok=False).returncode!=0)
++    helper=kit/'verified-bundle'/s.HELPER;original=helper.read_bytes();helper.write_bytes(original[:-1]+bytes([original[-1]^1]));check('tampered exact helper refused before native execution',invoke(launch,'verify-bundle',ok=False).returncode!=0);helper.write_bytes(original)
++    js=kit/'web/app.js';original=js.read_bytes();js.write_bytes(original+b'\n');check('tampered source pin refused',invoke(launch,'verify-bundle',ok=False).returncode!=0);js.write_bytes(original)
++    check('extracted kit bytes reverify',invoke(launch,'verify-bundle')==v)
++    if browser:
++        p=subprocess.Popen([sys.executable,'-B',str(launch),'review',*argv],cwd=kit,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
++        try:
++            ready,_,_=select.select([p.stdout],[],[],90);assert ready,'review startup timeout';line=p.stdout.readline();assert line.startswith('Local review preflight passed:');line=p.stdout.readline();assert line.startswith('Open privately in your browser: ');url=line.strip().split()[-1]
++            # No capability logging/persistence; pass ephemeral URL only to local harness.
++            out=parent/'browser-exports';out.mkdir(mode=0o700);env=dict(os.environ,UX11_BROWSER_OUTPUT=str(out));r=subprocess.run(['node',str(HERE/'test_local_review_browser.cjs'),url],env=env,cwd=HERE,capture_output=True,timeout=360);check('actual self-contained extracted kit desktop/mobile review',r.returncode==0)
++            raw,c,_=lr.plan_for(h,rows,'l','docs/guide.txt')
++            for width in (1440,390):
++                plan=(out/f'plan-{width}.json').read_bytes();notes=(out/f'notes-{width}.json').read_bytes();obj=json.loads(notes);digest=obj.pop('digest_sha256');check('actual exact extracted-kit plan '+str(width),plan==raw);check('actual exact line note '+str(width),digest==nr.digest(nr.canonical(obj)) and obj['plan_digest']==c['plan_digest'] and obj['candidate_tree']==c['candidate_tree'] and obj['notes'][0]['lines']['sha256']==hashlib.sha256(expected.splitlines(keepends=True)[0]).hexdigest())
++            check('deterministic desktop/mobile notes',(out/'notes-1440.json').read_bytes()==(out/'notes-390.json').read_bytes())
++        finally:
++            if p.poll() is None:p.terminate()
++            try:p.communicate(timeout=5)
++            except subprocess.TimeoutExpired:p.kill();p.communicate()
++    check('no source fixture mutation through launch/check/browser',snap(root)==before)
++    result={'qualified':True,'scope':'self-contained local extracted kit and disposable native graph only','checks':checks,'count':len(checks),'browser':browser,'kit_sha256':first['sha256'],'kit_bytes':first['bytes'],'helper_sha256':v['helper_sha256'],'preflight':report};(parent/'report.json').write_text(json.dumps(result,indent=2)+'\n');print(json.dumps(result))
++if __name__=='__main__':
++    p=argparse.ArgumentParser();p.add_argument('--execute-synthetic-only',required=True,action='store_true');p.add_argument('--browser',action='store_true');main(p.parse_args().browser)
