@@ -43,7 +43,10 @@ priv fn restore_one_root(root_path:str,caller_meta:std.os.DirFd,marker:[u8],head
     require(exact.name==name&&exact.id==entries[0].id&&exact.id.kind==5,"ref-catalog-mismatch")?
     let ns=stage_pack_namespace(meta)?
     let packs=scan_packs(meta)?
-    let graph=verify_roots(meta,objects,packs,[exact.id],caps)?
+    // Use the same bounded chunk cache and virtual budget accounting
+    // already qualified by stage/commit/ADD. This pack-only session has
+    // independent full pre/post framing and exact namespace/metadata pins.
+    let graph=verify_roots_chunk_mode(meta,objects,packs,[exact.id],caps,true)?
     tag_binding(entries[0],graph)?
     let tree_entries:Vec<Edge>=[]
     let target:Option<RestoreTarget>=.None

@@ -15,7 +15,7 @@ priv fn worktree_pin(meta:std.os.DirFd,lock:std.os.Fd,uncertain:bool) needs {std
 
 pub enum Intent {New{identity:pv2.Identity},Resume,Exact{bundle:CommitBundle}}
 priv struct Proof {marker:Old,head:Old,index:Old,branch:Old,leaf:str,refs:Vec<pv2.RefEntry>}
-priv fn collect(path:str,meta:std.os.DirFd,refs:std.os.DirFd,plan:pebble.commitintent.CommitPlan)->Proof needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+priv fn collect(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,caps:pv2.StoreCaps,plan:pebble.commitintent.CommitPlan)->Proof needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
     let marker=old_value(meta,"format",128)?
     let head=old_value(meta,"HEAD",4102)?
     let index=old_value(meta,"index",8192)?
@@ -31,7 +31,7 @@ priv fn collect(path:str,meta:std.os.DirFd,refs:std.os.DirFd,plan:pebble.commiti
     }else{pebble.staging.zero()}
     let expected=if plan.mode=="consumed"{plan.id}else{plan.base}
     require(decoded==expected,"cas","stale-base",false)?
-    let entries=catalog(path)?
+    let entries=pv2.list_refs_cached_for_commit_at(meta,objects,refs,caps) catch {pv2.CodecError{rule}=>fail codec(rule)}
     if expected==pebble.staging.zero(){
         require(name=="heads/main"&&entries.is_empty(),"cas","unborn-head",false)?
     }else{require(find(entries,name)==.Some(expected),"cas","ref-catalog-mismatch",false)?}
@@ -148,7 +148,14 @@ priv fn locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd
             current_plan(path,bundle,snap)?
         },
     }
-    let p=collect(path,meta,refs,plan)?
+    // The full raw physical snapshot was strictly decoded with both
+    // transaction guards held. Bind each independent current/prospective
+    // graph cache to freshly compared complete bytes, not metadata trust.
+    check_exact_physical(meta,objects,e,caps,false)?
+    let p=collect(meta,objects,refs,caps,plan)?
+    check_exact_physical(meta,objects,e,caps,false)?
+    pv2.require_ref_catalog_at(refs,p.refs) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    pin_meta(meta,refs,p,false)?
     // Require intent's exact object already published to the same pinned
     // raw snapshot; publication of immutable data is a separate step.
     let .Some(stored)=e.objects.get_view(plan.id) else{fail error("intent","commit-object-not-published",false,0)}
@@ -161,7 +168,8 @@ priv fn locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd
     // Preserve independent semantic verification for every other shape.
     let shared=prospective.len()==1&&prospective[0].name==plan.head&&prospective[0].id==plan.id&&plan.id.kind==5
     if shared{
-        pv2.verify_ref_entries_at(meta,objects,prospective,caps) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        check_exact_physical(meta,objects,e,caps,false)?
+        pv2.verify_ref_entries_cached_for_commit_at(meta,objects,prospective,caps) catch {pv2.CodecError{rule}=>fail codec(rule)}
     }else{
         let _=pv2.verify_loose_graph(path,plan.id) catch {pv2.CodecError{rule}=>fail codec(rule)}
     }
@@ -170,7 +178,7 @@ priv fn locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd
     for entry in p.refs{roots.push(entry.id)}
     pin_closure(e,roots)?
     check_exact_physical(meta,objects,e,caps,false)?
-    if !shared{pv2.verify_ref_entries_at(meta,objects,prospective,caps) catch {pv2.CodecError{rule}=>fail codec(rule)}}
+    if !shared{pv2.verify_ref_entries_cached_for_commit_at(meta,objects,prospective,caps) catch {pv2.CodecError{rule}=>fail codec(rule)}}
     check_exact_physical(meta,objects,e,caps,false)?
     // Reaffirm all physical pack/index/catalog, plus currently pinned local
     // metadata; visible previous bytes alone never establish durability.
