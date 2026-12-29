@@ -1,0 +1,255 @@
+{
+  "verified": true,
+  "source_commit": "5fc68cd188dd7e072f1abdf20147fd9cee6a459c",
+  "source_repository_tree": "12cf7f2f2b8e29b0e4d174c9b6ed0c34a05586da",
+  "raw_report_sha256": "278ce92f90e7e3047389ae72560e5a51918c8b34c397323ddd71cd3ab02d65a8",
+  "scope": "Matched actual Pebble Blood storage policy benchmark only, no Git comparison. RET02 same-build full retention vs BOTH explicit synchronous ADD and restore retirement, no default/GC/production change. 16 MiB five revisions, three randomized pairs per chunk policy, 12 actual workflows. Native and independent raw correctness gates passed. Separate prior campaign is cross-run context only.",
+  "conditions": {
+    "default": {
+      "source_tree": "ffd7863aabc5188a852122a400a1c441a562ff2f",
+      "source_files": 147,
+      "typed_records": 4295
+    },
+    "large": {
+      "source_tree": "844b46c95a64f4c994b86351fe68f8b6a7bc64c8",
+      "source_files": 147,
+      "typed_records": 437
+    }
+  },
+  "results": {
+    "default": {
+      "full": {
+        "phase_median_s": {
+          "init": 0.032774745995993726,
+          "add": 21.531188167005894,
+          "commit": 10.887001481998595,
+          "restore": 1.102773503997014,
+          "workflow_total_s": 33.880558756005485
+        },
+        "phase_samples_s": {
+          "init": [
+            0.03167760500218719,
+            0.06200345899560489,
+            0.032774745995993726
+          ],
+          "add": [
+            21.531188167005894,
+            21.663112167996587,
+            21.194178986988845
+          ],
+          "commit": [
+            10.887001481998595,
+            10.585777614003746,
+            11.874395898994408
+          ],
+          "restore": [
+            1.4306915019988082,
+            0.9536796299944399,
+            1.102773503997014
+          ],
+          "workflow_total_s": [
+            33.880558756005485,
+            33.26457287099038,
+            34.20412313597626
+          ]
+        },
+        "pre_restore_storage": {
+          "apparent_file_bytes": 103657728,
+          "allocated_file_bytes": 103804928,
+          "directory_allocated_bytes": 57344,
+          "allocated_total_bytes": 103862272,
+          "files": 39,
+          "directories": 14
+        },
+        "after_restore_storage": {
+          "apparent_file_bytes": 137214035,
+          "allocated_file_bytes": 137375744,
+          "directory_allocated_bytes": 61440,
+          "allocated_total_bytes": 137437184,
+          "files": 43,
+          "directories": 15
+        },
+        "dirty_image_copies": 2
+      },
+      "both": {
+        "phase_median_s": {
+          "init": 0.04218523901363369,
+          "add": 34.170501526023145,
+          "commit": 10.796549721009796,
+          "restore": 1.7727764599985676,
+          "workflow_total_s": 46.63952064803743
+        },
+        "phase_samples_s": {
+          "init": [
+            0.0426688559964532,
+            0.035643650000565685,
+            0.04218523901363369
+          ],
+          "add": [
+            34.593530478014145,
+            31.96366681600921,
+            34.170501526023145
+          ],
+          "commit": [
+            12.506709384018905,
+            10.233286250993842,
+            10.796549721009796
+          ],
+          "restore": [
+            2.2335384040052304,
+            1.7727764599985676,
+            1.6302841619908577
+          ],
+          "workflow_total_s": [
+            49.37644712203473,
+            44.005373177002184,
+            46.63952064803743
+          ]
+        },
+        "pre_restore_storage": {
+          "apparent_file_bytes": 18612976,
+          "allocated_file_bytes": 18767872,
+          "directory_allocated_bytes": 57344,
+          "allocated_total_bytes": 18825216,
+          "files": 49,
+          "directories": 14
+        },
+        "after_restore_storage": {
+          "apparent_file_bytes": 35392732,
+          "allocated_file_bytes": 35561472,
+          "directory_allocated_bytes": 61440,
+          "allocated_total_bytes": 35622912,
+          "files": 53,
+          "directories": 15
+        },
+        "dirty_image_copies": 1
+      },
+      "apparent_bytes_saved_after_restore": 101821303,
+      "apparent_percent_saved_after_restore": 74.2061867067753,
+      "median_paired_latency_ratio_both_over_full": {
+        "init": 1.2871263447408645,
+        "add": 1.6066707610230637,
+        "commit": 0.9667014199747028,
+        "restore": 1.5611600410604038,
+        "workflow_total_s": 1.363564283248106
+      }
+    },
+    "large": {
+      "full": {
+        "phase_median_s": {
+          "init": 0.05232895500375889,
+          "add": 16.00377109600231,
+          "commit": 7.499816728013684,
+          "restore": 0.8442365040100412,
+          "workflow_total_s": 24.564691198029323
+        },
+        "phase_samples_s": {
+          "init": [
+            0.05232895500375889,
+            0.09254874600446783,
+            0.02171297700260766
+          ],
+          "add": [
+            16.389624178016675,
+            16.00377109600231,
+            14.313587200987968
+          ],
+          "commit": [
+            8.178966127001331,
+            7.499816728013684,
+            7.488302707992261
+          ],
+          "restore": [
+            0.8011275019962341,
+            0.9685546280088602,
+            0.8442365040100412
+          ],
+          "workflow_total_s": [
+            25.422046762018,
+            24.564691198029323,
+            22.667839389992878
+          ]
+        },
+        "pre_restore_storage": {
+          "apparent_file_bytes": 101569119,
+          "allocated_file_bytes": 101699584,
+          "directory_allocated_bytes": 57344,
+          "allocated_total_bytes": 101756928,
+          "files": 37,
+          "directories": 14
+        },
+        "after_restore_storage": {
+          "apparent_file_bytes": 135125429,
+          "allocated_file_bytes": 135270400,
+          "directory_allocated_bytes": 61440,
+          "allocated_total_bytes": 135331840,
+          "files": 41,
+          "directories": 15
+        },
+        "dirty_image_copies": 2
+      },
+      "both": {
+        "phase_median_s": {
+          "init": 0.04543694099993445,
+          "add": 26.116813599001034,
+          "commit": 9.637342459041975,
+          "restore": 1.6425622570095584,
+          "workflow_total_s": 37.09840903902659
+        },
+        "phase_samples_s": {
+          "init": [
+            0.030161335991579108,
+            0.04543694099993445,
+            0.06769406099920161
+          ],
+          "add": [
+            26.116813599001034,
+            30.451071662988397,
+            25.65767459300696
+          ],
+          "commit": [
+            9.637342459041975,
+            9.691825312998844,
+            8.758834374981234
+          ],
+          "restore": [
+            1.3140916449920041,
+            2.3325907469989033,
+            1.6425622570095584
+          ],
+          "workflow_total_s": [
+            37.09840903902659,
+            42.52092466398608,
+            36.12676528599695
+          ]
+        },
+        "pre_restore_storage": {
+          "apparent_file_bytes": 17563927,
+          "allocated_file_bytes": 17715200,
+          "directory_allocated_bytes": 57344,
+          "allocated_total_bytes": 17772544,
+          "files": 47,
+          "directories": 14
+        },
+        "after_restore_storage": {
+          "apparent_file_bytes": 34343686,
+          "allocated_file_bytes": 34508800,
+          "directory_allocated_bytes": 61440,
+          "allocated_total_bytes": 34570240,
+          "files": 51,
+          "directories": 15
+        },
+        "dirty_image_copies": 1
+      },
+      "apparent_bytes_saved_after_restore": 100781743,
+      "apparent_percent_saved_after_restore": 74.58384683463244,
+      "median_paired_latency_ratio_both_over_full": {
+        "init": 0.5763794822467324,
+        "add": 1.792539789832418,
+        "commit": 1.178308151592178,
+        "restore": 1.9456186142242695,
+        "workflow_total_s": 1.5937454233924808
+      }
+    }
+  }
+}
