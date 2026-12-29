@@ -1,0 +1,99 @@
+{
+  "threshold": {
+    "pass": true,
+    "exact_index_and_all_typed_payloads": true,
+    "records": 291,
+    "pack_counts": [
+      291
+    ],
+    "cases": [
+      {
+        "path": "below",
+        "bytes": 1048575,
+        "policy": [
+          512,
+          8192,
+          48
+        ],
+        "chunks": 246,
+        "ordered_boundaries_and_raw_hash_exact": true
+      },
+      {
+        "path": "at",
+        "bytes": 1048576,
+        "policy": [
+          65536,
+          262144,
+          48
+        ],
+        "chunks": 13,
+        "ordered_boundaries_and_raw_hash_exact": true
+      },
+      {
+        "path": "above",
+        "bytes": 1048577,
+        "policy": [
+          65536,
+          262144,
+          48
+        ],
+        "chunks": 14,
+        "ordered_boundaries_and_raw_hash_exact": true
+      },
+      {
+        "path": "zeros",
+        "bytes": 1048593,
+        "policy": [
+          65536,
+          262144,
+          48
+        ],
+        "chunks": 5,
+        "ordered_boundaries_and_raw_hash_exact": true
+      },
+      {
+        "path": "small",
+        "bytes": 3,
+        "policy": [
+          512,
+          8192,
+          48
+        ],
+        "chunks": 1,
+        "ordered_boundaries_and_raw_hash_exact": true
+      },
+      {
+        "path": "empty",
+        "bytes": 0,
+        "policy": [
+          512,
+          8192,
+          48
+        ],
+        "chunks": 0,
+        "ordered_boundaries_and_raw_hash_exact": true
+      },
+      {
+        "path": "link",
+        "bytes": 2,
+        "policy": [
+          512,
+          8192,
+          48
+        ],
+        "literal_target_and_mode_exact": true
+      }
+    ]
+  },
+  "mixed_history": {
+    "pass": true,
+    "old_objects_preserved": 5,
+    "new_total": 11,
+    "old_physical_pack_bytes_preserved": true,
+    "cross_policy_interrupted_intents_refused_both_directions": true,
+    "same_policy_resume_both": true,
+    "old_go_history_reads": 2,
+    "old_go_fsck": true,
+    "native_restore_both": true
+  }
+}

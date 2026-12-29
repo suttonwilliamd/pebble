@@ -1,0 +1,108 @@
+namespace pebble.ingest
+
+// Exact Pebble ROCK FastCDC policy. The original uses a uint32 polynomial
+// rolling hash, with a 14-bit masked target and an average-size zero lookahead.
+pub const PRIME: u32 = 2083806171
+pub const MASK: u32 = 16383
+pub const TARGET: u32 = 4096
+
+@derive(Copy)
+pub struct Policy {
+    pub min_size: u64,
+    pub max_size: u64,
+    pub window: u64,
+}
+
+pub fn defaults() -> Policy {
+    Policy { min_size: 512, max_size: 8192, window: 48 }
+}
+
+// Opt-in experimental candidate build, exact match to separately qualified
+// Go large regular working-file policy. Size comes from the stable opened
+// ordinary file; link capture continues calling defaults(). V2 manifests
+// store the resulting ordered typed chunks and raw SHA, not a policy flag.
+pub fn working_policy(file_size:u64) -> Policy {
+    if file_size >= 1048576 {
+        return Policy {min_size:65536,max_size:262144,window:48}
+    }
+    defaults()
+}
+
+pub fn valid(p: Policy) -> bool {
+    p.window > 0 && p.window <= p.min_size && p.min_size <= p.max_size && p.max_size < 9223372036854775807
+}
+
+// Go uint32 arithmetic wraps modulo 2^32. Blood checks arithmetic unless
+// explicit wrapping semantics are requested here.
+@overflow(wrap)
+pub fn prime_power(window: u64) -> u32 {
+    let power: u32 = 1
+    for i in 0..window { power *= PRIME }
+    power
+}
+
+@overflow(wrap)
+pub fn compute_hash(data: [u8]) -> u32 {
+    let h: u32 = 0
+    for i in 0..data.len() { h = h * PRIME + data[i].to_u32() }
+    h
+}
+
+@overflow(wrap)
+pub fn update_hash(h: u32, new_byte: u8, old_byte: u8, power: u32) -> u32 {
+    h * PRIME + new_byte.to_u32() - power * old_byte.to_u32()
+}
+
+// This intentionally mirrors Pebble's order of checks: the hash examines
+// data[i] but returns i; the zero/nonzero heuristic instead returns j+1.
+// The caller supplies at most max_size+1 bytes (the extra byte matters).
+priv fn boundary_reference(data: [u8], p: Policy, power: u32) -> u64 {
+    if data.len() <= p.window { return data.len() }
+    let h = compute_hash(data[..p.window])
+    let avg = p.min_size + (p.max_size - p.min_size) / 2
+    let limit = std.num.min(data.len(), p.max_size)
+    let i = p.window
+    while i < limit {
+        h = update_hash(h, data[i], data[i - p.window], power)
+        if i >= p.min_size {
+            if (h & MASK) == TARGET { return i }
+            if i >= avg {
+                let j = i
+                while j - i < 64 && j < limit {
+                    if data[j] == 0 && j + 1 < data.len() && data[j + 1] != 0 { return j + 1 }
+                    j += 1
+                }
+            }
+        }
+        i += 1
+    }
+    limit
+}
+
+pub fn boundary(data: [u8], p: Policy, power: u32) -> u64 {
+    if data.len() <= p.window { return data.len() }
+    let h = compute_hash(data[..p.window])
+    let avg = p.min_size + (p.max_size - p.min_size) / 2
+    let limit = std.num.min(data.len(), p.max_size)
+    let i = p.window
+    let checked_through = avg
+    while i < limit {
+        h = update_hash(h, data[i], data[i - p.window], power)
+        if i >= p.min_size {
+            if (h & MASK) == TARGET { return i }
+            if i >= avg {
+                // With no prior hit, earlier j values cannot produce a hit.
+                // Keep the hash-before-lookahead ordering, but do not rescan.
+                let j = std.num.max(i, checked_through)
+                while j - i < 64 && j < limit {
+                    if data[j] == 0 && j + 1 < data.len() && data[j + 1] != 0 { return j + 1 }
+                    j += 1
+                }
+                checked_through = j
+            }
+        }
+        i += 1
+    }
+    limit
+}
+

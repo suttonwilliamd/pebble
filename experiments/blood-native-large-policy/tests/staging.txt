@@ -1,0 +1,38 @@
+PASS unborn neutral/missing index {'state': 'neutral', 'head': 'heads/main', 'current': 'none', 'tree': 'none', 'fingerprint': 'missing'}
+PASS first add exact wire, untracked omitted {'tree': 'pv2:tree:sha256:dba84b66e6cbc1515e8a4ea6f25955f859961ac4dd8e38585387aca6ae83b13f', 'entries': 2, 'objects': 7}
+PASS unborn staged state {'state': 'staged', 'head': 'heads/main', 'current': 'none', 'tree': 'pv2:tree:sha256:dba84b66e6cbc1515e8a4ea6f25955f859961ac4dd8e38585387aca6ae83b13f', 'fingerprint': 'e651c040f7aaea14d734eb8a0b51fb5682a8ba39f58c60ecfd665fe61bb3a003'}
+PASS select change/add, preserve unselected staged b {'tree': 'pv2:tree:sha256:7f0343ec9b044ed1e851c1e17fb7e6005e57b6ec26ea989aaeb6df123851cb66', 'entries': 3, 'objects': 7}
+PASS selected tracked deletion {'tree': 'pv2:tree:sha256:a2cd14c5a360decec54bc4d65bdce356cf5608a0073d02b1a6c42e6aaa35ead9', 'entries': 2, 'objects': 1}
+PASS untracked deletion denied deletion-not-missing-tracked-path
+PASS existing selected deletion denied deletion-not-missing-tracked-path
+PASS unsafe capture denied selection
+PASS duplicate operation denied selection
+PASS committed neutral uses HEAD tree {'state': 'neutral', 'head': 'heads/main', 'current': 'pv2:commit:sha256:b273c74c7bb540161fb839ec90bed55943b07fe14d27925892b8f423fb257e5c', 'tree': 'pv2:tree:sha256:a2cd14c5a360decec54bc4d65bdce356cf5608a0073d02b1a6c42e6aaa35ead9', 'fingerprint': '77fe11351643f35ed107289837d4142daf30310a620a1329d46f80faf13bed25'}
+PASS replace prior file ancestor with selected child {'tree': 'pv2:tree:sha256:66186d31c1d3c81c912a46cfcfb15ddde84728d9ffddcf6b669d42b1ce0e7ac6', 'entries': 2, 'objects': 4}
+PASS replace prior staged descendants with file {'tree': 'pv2:tree:sha256:29e2645344d7d2621795d91fe516a2daf1631608e1f6fd16b13be745e389e53b', 'entries': 2, 'objects': 4}
+PASS executable mode {'tree': 'pv2:tree:sha256:38cafd3a598b4b6f57f74ae00964fc6bb6c695dfe0841849ca02558b29f17254', 'entries': 3, 'objects': 4}
+PASS filesystem capability gate filesystem-capability
+PASS filesystem enabled link {'tree': 'pv2:tree:sha256:a5a7d5402d7d28245350534e55507dd7cabd29de69321bd6c4df7fb28189a2a5', 'entries': 4, 'objects': 4}
+PASS prepared commit consumed by exact HEAD {'state': 'consumed', 'head': 'heads/main', 'current': 'pv2:commit:sha256:a7646ca3297b00301445be9480e1dad4d234341da5d8204e75a9c8ca5e3d3b9b', 'tree': 'pv2:tree:sha256:a5a7d5402d7d28245350534e55507dd7cabd29de69321bd6c4df7fb28189a2a5', 'fingerprint': '8856c271727a8c3b481c187de825a2e49829f687fad7aaa940a96367fccd94ec'}
+PASS prepared commit pending at exact Base {'state': 'prepared', 'head': 'heads/main', 'current': 'pv2:commit:sha256:b273c74c7bb540161fb839ec90bed55943b07fe14d27925892b8f423fb257e5c', 'tree': 'pv2:tree:sha256:a5a7d5402d7d28245350534e55507dd7cabd29de69321bd6c4df7fb28189a2a5', 'fingerprint': '8856c271727a8c3b481c187de825a2e49829f687fad7aaa940a96367fccd94ec'}
+PASS pending prepared index replacement resets Next exactly like Go add 
+PASS consumed prepared index becomes neutral prior state then stages new bytes {'tree': 'pv2:tree:sha256:74c04af9c40901770612aaf6d8c105b4276dfe3ca04f60324f61587451d9901c', 'entries': 5, 'objects': 4}
+PASS stale HEAD name stale-index
+PASS stale base commit stale-index
+PASS invalid prepared commit parents/tree prepared-commit
+PASS missing staged tree missing
+PASS index branch namespace index-fields
+PASS nonzero zero-kind base index-fields
+PASS tree wrong kind index-fields
+PASS checksum corruption index-checksum
+PASS extra trailing byte index-checksum
+PASS noncanonical neutral index-envelope
+PASS oversized index metadata-length-or-type
+PASS missing index with staging capability missing-index
+PASS index symlink metadata-open
+PASS index FIFO metadata-length-or-type
+PASS unadvertised non-neutral index staging-capability
+PASS pending worktree recovery recovery-required
+PASS legacy worktree lock legacy-lock
+PASS restored valid staged index {'state': 'staged', 'head': 'heads/main', 'current': 'pv2:commit:sha256:a7646ca3297b00301445be9480e1dad4d234341da5d8204e75a9c8ca5e3d3b9b', 'tree': 'pv2:tree:sha256:74c04af9c40901770612aaf6d8c105b4276dfe3ca04f60324f61587451d9901c', 'fingerprint': '4436b521c493f8de07d0d7c38a9d4524864a5fdb1d1dfbd161b4e1eebfbc0089'}
+37/37 passed

@@ -1,0 +1,68 @@
+diff --git a/ingest/rock.blood b/ingest/rock.blood
+--- a/ingest/rock.blood
++++ b/ingest/rock.blood
+@@ -17,6 +17,17 @@
+     Policy { min_size: 512, max_size: 8192, window: 48 }
+ }
+ 
++// Opt-in experimental candidate build, exact match to separately qualified
++// Go large regular working-file policy. Size comes from the stable opened
++// ordinary file; link capture continues calling defaults(). V2 manifests
++// store the resulting ordered typed chunks and raw SHA, not a policy flag.
++pub fn working_policy(file_size:u64) -> Policy {
++    if file_size >= 1048576 {
++        return Policy {min_size:65536,max_size:262144,window:48}
++    }
++    defaults()
++}
++
+ pub fn valid(p: Policy) -> bool {
+     p.window > 0 && p.window <= p.min_size && p.min_size <= p.max_size && p.max_size < 9223372036854775807
+ }
+diff --git a/ingest/main.blood b/ingest/main.blood
+--- a/ingest/main.blood
++++ b/ingest/main.blood
+@@ -114,7 +114,8 @@
+     let manifest=pv2.empty_record(3)
+     let page=pv2.empty_record(2)
+     let hash=std.crypto.Sha256.new()
+-    let p=defaults()
++    let p=working_policy(opened.len)
++    pv2.require(valid(p)&&p.max_size<=pv2.MAX_CHUNK,"chunk-policy")?
+     let power=prime_power(p.window)
+     let cap=p.max_size+1
+     let buffer=std.bytes.Bytes.with_capacity(cap)
+diff --git a/ingest/tests.blood b/ingest/tests.blood
+--- a/ingest/tests.blood
++++ b/ingest/tests.blood
+@@ -65,3 +65,17 @@
+     }
+     assert start==n
+ }
++
++test "large regular policy threshold and bounds match Go experiment" {
++    for size in [0u64,1,1048575] {
++        let p=working_policy(size)
++        assert p.min_size==512 && p.max_size==8192 && p.window==48 && valid(p)
++    }
++    for size in [1048576u64,1048577,16777216,1099511627776] {
++        let p=working_policy(size)
++        assert p.min_size==65536 && p.max_size==262144 && p.window==48 && valid(p)
++        assert p.max_size<=pv2.MAX_CHUNK
++    }
++    let d=defaults()
++    assert d.min_size==512 && d.max_size==8192 && d.window==48
++}
+diff --git a/stage-transport/capture.blood b/stage-transport/capture.blood
+--- a/stage-transport/capture.blood
++++ b/stage-transport/capture.blood
+@@ -98,7 +98,8 @@
+     let manifest=pv2.empty_record(3)
+     let page=pv2.empty_record(2)
+     let hash=std.crypto.Sha256.new()
+-    let p=pebble.ingest.defaults()
++    let p=pebble.ingest.working_policy(opened.len)
++    pv2.require(pebble.ingest.valid(p)&&p.max_size<=pv2.MAX_CHUNK,"chunk-policy")?
+     let power=pebble.ingest.prime_power(p.window)
+     let cap=p.max_size+1
+     let buffer=std.bytes.Bytes.with_capacity(cap)
