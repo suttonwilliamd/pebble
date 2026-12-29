@@ -1,0 +1,145 @@
+namespace pebble.retentionreceipt
+
+priv const MAX_BUNDLE:u64=MAX_BATCH+MAX_PLAN+128
+priv const BUNDLE_LEAF:str="intent.bin"
+priv const RECEIPT_LEAF:str="completion.receipt"
+priv const MAX_PIN:u64=400000
+priv const MAX_RECEIPT:u64=MAX_PLAN+512
+@derive(Copy,Eq)
+pub struct Binding {pub root_dev:u64,pub root_ino:u64,pub meta_dev:u64,pub meta_ino:u64}
+pub struct Bundle {pub binding:Binding,pub batch:std.bytes.Bytes,pub sidecar:std.bytes.Bytes}
+priv fn binding(path:str)->Binding needs {std.os.Libc} fails {PublishError}{
+    let root=open_root(path)?
+    defer std.os.DirFd.close_quiet(move root)
+    let meta=open_child(root,".pebble")?
+    defer std.os.DirFd.close_quiet(move meta)
+    let a=root.borrow().fstat() catch {std.os.Errno{code}=>fail error("binding","root-stat",false,code)}
+    let b=meta.borrow().fstat() catch {std.os.Errno{code}=>fail error("binding","meta-stat",false,code)}
+    Binding{root_dev:std.sys.stat_dev(a),root_ino:std.sys.stat_ino(a),meta_dev:std.sys.stat_dev(b),meta_ino:std.sys.stat_ino(b)}
+}
+priv fn require_binding(path:str,want:Binding) needs {std.os.Libc} fails {PublishError}{
+    require(binding(path)?==want,"binding","repository-identity-changed",false)?
+}
+priv fn external_intent_dir(path:str,want:Binding)->std.os.DirFd from {} needs {std.os.Libc} fails {PublishError}{
+    let dir=open_root(path)?
+    let current=open_child(dir,".") catch {PublishError{stage,reason,uncertain,native_code}=>{std.os.DirFd.close_quiet(move dir);fail PublishError{stage,reason,uncertain,native_code}}}
+    let checked=try{
+        let depth:u64=0
+        loop{
+            let st=current.borrow().fstat() catch {std.os.Errno{code}=>fail error("intent","directory-stat",false,code)}
+            require(!(std.sys.stat_dev(st)==want.root_dev && std.sys.stat_ino(st)==want.root_ino) && !(std.sys.stat_dev(st)==want.meta_dev && std.sys.stat_ino(st)==want.meta_ino),"intent","intent-dir-inside-repository",false)?
+            require(depth<4096,"intent","directory-depth",false)?
+            depth+=1
+            let next=open_child(current,"..")?
+            let par=next.borrow().fstat() catch {std.os.Errno{code}=>{std.os.DirFd.close_quiet(move next);fail error("intent","directory-stat",false,code)}}
+            if same_inode(st,par){std.os.DirFd.close_quiet(move next);break}
+            std.os.DirFd.close_quiet(move current)
+            current=move next
+        }
+    }
+    std.os.DirFd.close_quiet(move current)
+    checked? catch {PublishError{stage,reason,uncertain,native_code}=>{std.os.DirFd.close_quiet(move dir);fail PublishError{stage,reason,uncertain,native_code}}}
+    move dir
+}
+priv fn check_intent_dir(path:str,dir:std.os.DirFd,want:Binding,uncertain:bool) needs {std.os.Libc} fails {PublishError}{
+    let named=external_intent_dir(path,want) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+    defer std.os.DirFd.close_quiet(move named)
+    let a=dir.borrow().fstat() catch {std.os.Errno{code}=>fail error("intent","directory-stat",uncertain,code)}
+    let b=named.borrow().fstat() catch {std.os.Errno{code}=>fail error("intent","directory-stat",uncertain,code)}
+    require(same_inode(a,b),"intent","intent-dir-replaced",uncertain)?
+}
+priv fn u64read(mut r:std.bytes.Reader)->u64 fails {PublishError}{
+    let .Some(x)=r.u64_be() else{fail codec("bundle-frame")}
+    x
+}
+pub fn decode_bundle(data:[u8])->Bundle fails {PublishError}{
+    require(data.len()>=88 && data.len()<=MAX_BUNDLE && std.bytes.cmp(data[..5],"PBADD")==.Equal && data[5]==0 && data[6]==0 && data[7]==1 && valid_checksum(data),"intent","bundle-envelope",false)?
+    let r=std.bytes.Reader.new(data[8..data.len()-32])
+    let id=Binding{root_dev:u64read(mut r)?,root_ino:u64read(mut r)?,meta_dev:u64read(mut r)?,meta_ino:u64read(mut r)?}
+    let a=u64read(mut r)?;let b=u64read(mut r)?
+    require(a<=MAX_PLAN && b<=MAX_BATCH && r.remaining()==a+b,"intent","bundle-length",false)?
+    let .Some(raw_sidecar)=r.take(a) else{fail codec("bundle-length")}
+    let .Some(raw_batch)=r.take(b) else{fail codec("bundle-length")}
+    let sidecar=std.bytes.Bytes.with_capacity(a);sidecar.push_bytes(raw_sidecar)
+    let batch=std.bytes.Bytes.with_capacity(b);batch.push_bytes(raw_batch)
+    Bundle{binding:id,batch:move batch,sidecar:move sidecar}
+}
+priv fn private_one(old:Old,uncertain:bool) fails {PublishError}{
+    let .Some(s)=old.stamp else{fail error("intent","missing",uncertain,0)}
+    require(ordinary(s)&&std.sys.stat_nlink(s)==1&&(std.sys.stat_mode(s)&63)==0,"intent","not-private-single-link",uncertain)?
+}
+priv fn source_pin(path:str,dir:std.os.DirFd,b:Binding,old:Old,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    require_binding(path,b) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+    require(same_old(old,old_value(dir,BUNDLE_LEAF,MAX_BUNDLE)?),"intent","bundle-changed",uncertain)?
+    private_one(old,uncertain)?
+}
+priv fn add_binding(mut out:std.bytes.Bytes,b:Binding){
+    out.push_u64_be(b.root_dev);out.push_u64_be(b.root_ino);out.push_u64_be(b.meta_dev);out.push_u64_be(b.meta_ino)
+}
+priv struct Evidence {pin:std.bytes.Bytes,receipt:std.bytes.Bytes,leaf:str}
+priv fn evidence(bundle:Bundle,original:[u8],i:StageIntent)->Evidence fails {PublishError}{
+    let batch=bundle.batch.view_of()
+    let r=std.bytes.Reader.new(batch[12..])
+    let recipe=std.bytes.Bytes.with_capacity(12+i.batch_count*41);recipe.push_bytes(batch[..12])
+    for j in 0..i.batch_count{
+        let .Some(h)=r.take(41) else{fail codec("recipe-header")}
+        let rr=std.bytes.Reader.new(h[33..])
+        let n=u64read(mut rr)?
+        let .Some(_)=r.take(n) else{fail codec("recipe-size")}
+        recipe.push_bytes(h)
+    }
+    require(r.is_empty(),"intent","recipe-trailing",false)?
+    let digest=std.crypto.sha256(original)
+    let p=std.bytes.Bytes.new();p.push_str("PBRETPIN");p.push_u32_be(1);add_binding(mut p,bundle.binding)
+    p.push_u64_be(original.len());p.push_bytes(digest);p.push_bytes(original[original.len()-32..])
+    p.push_bytes(std.crypto.sha256(bundle.sidecar.view_of()))
+    p.push_bytes(std.crypto.sha256(i.index.view_of()))
+    p.push_bytes(std.crypto.sha256(batch))
+    p.push_byte(i.state.tree.kind);p.push_bytes(i.state.tree.digest)
+    p.push_u64_be(recipe.len());p.push_bytes(recipe.view_of());checked(mut p)
+    let receipt=std.bytes.Bytes.new();receipt.push_str("PBRETRCP");receipt.push_u32_be(1);add_binding(mut receipt,bundle.binding)
+    receipt.push_u64_be(original.len());receipt.push_bytes(digest)
+    receipt.push_bytes(std.crypto.sha256(p.view_of()))
+    receipt.push_u64_be(bundle.sidecar.len());receipt.push_bytes(bundle.sidecar.view_of());checked(mut receipt)
+    require(p.len()<=MAX_PIN&&receipt.len()<=MAX_RECEIPT,"intent","receipt-size",false)?
+    Evidence{pin:move p,receipt:move receipt,leaf:"retention-pin-${std.enc.hex_32(digest)}"}
+}
+priv fn match_existing(old:Old,wire:[u8],uncertain:bool) fails {PublishError}{
+    if old.exists{
+        private_one(old,uncertain)?
+        require(std.bytes.cmp(old.bytes.view_of(),wire)==.Equal,"receipt","immutable-conflict",uncertain)?
+    }
+}
+
+// Other retention names are not parsed as leases in this prototype; pin
+// exact namespace/ordinary identity to refuse foreign publication races.
+priv struct PinName {leaf:str,stamp:std.sys.CStat}
+priv fn pin_namespace(meta:std.os.DirFd,except:str)->Vec<PinName> needs {std.os.Libc} fails {PublishError}{
+    let scan=open_child(meta,".")?
+    defer std.os.DirFd.close_quiet(move scan)
+    let cursor=std.os.DirCursor.new();let buffer=std.bytes.Bytes.new()
+    let out:Vec<PinName>=[]
+    let count:u64=0
+    loop{
+        let next=cursor.next(scan,mut buffer,32768) catch {std.os.Errno{code}=>fail error("pins","retention-list",false,code)}
+        let .Some(entry)=next else{break}
+        count+=1
+        require(count<=100000 && entry.name_off<=buffer.len()&&entry.name_len<=buffer.len()-entry.name_off,"pins","retention-namespace-limit",false)?
+        let raw=buffer.view_of()[entry.name_off..entry.name_off+entry.name_len]
+        if raw.len()<14||std.bytes.cmp(raw[..14],"retention-pin-")!=.Equal{continue}
+        let name=std.text.from_utf8_slice(raw) catch {std.Malformed=>fail codec("retention-filename")}
+        require(name.len()==78&&std.enc.is_lower_hex(name[14..]),"pins","retention-filename",false)?
+        if name==except{continue}
+        let st=meta.fstatat_bytes(raw,NOFOLLOW) catch {std.os.Errno{code}=>fail error("pins","retention-stat",false,code)}
+        require(ordinary(st)&&std.sys.stat_nlink(st)==1&&(std.sys.stat_mode(st)&63)==0&&std.sys.stat_size(st)>0&&std.sys.stat_size(st).to_u64()<=MAX_PIN,"pins","invalid-other-pin",false)?
+        out.push(PinName{leaf:move name,stamp:st})
+        require(out.len()<=4096,"pins","retention-count",false)?
+    }
+    out.sort_by{a,b=>std.bytes.cmp(a.leaf,b.leaf)}
+    out
+}
+priv fn check_retention(meta:std.os.DirFd,except:str,expected:Vec<PinName>,uncertain:bool) needs {std.os.Libc} fails {PublishError}{
+    let current=pin_namespace(meta,except) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+    require(current.len()==expected.len(),"pins","retention-namespace-changed",uncertain)?
+    for j in 0..expected.len(){require(current[j].leaf==expected[j].leaf&&stable(current[j].stamp,expected[j].stamp),"pins","retention-namespace-changed",uncertain)?}
+}

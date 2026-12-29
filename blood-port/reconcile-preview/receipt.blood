@@ -1,0 +1,132 @@
+namespace pebble.reconcile
+
+// MR-02a: immutable, externally stored local plan receipt. This is an
+// historical reconciliation observation, not a merge, GC root or authority
+// to change any source ref/worktree. The v2 object format remains untouched.
+priv const MAX_PLAN:u64=LIMIT+16384
+priv const PLAN_PREFIX:str="mrplan:sha256:"
+priv struct Selector {mode:u8,name:str,id:pv2.ID}
+priv struct Receipt {target:Selector,topic:Selector,evidence:str}
+priv fn valid_selector(s:Selector) fails {pv2.CodecError}{
+    pv2.require(s.id.kind==5&&s.mode<=2,"plan-selector")?
+    if s.mode==0{pv2.require(s.name.is_empty(),"plan-selector")?}
+    else{pv2.require(s.name.len()<=4096&&s.name.starts_with("heads/")&&pv2.valid_ref(s.name),"plan-selector")?}
+}
+priv fn select(root:str,rev:str)->Selector needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    if rev.starts_with("pv2:"){return Selector{mode:0,name:"",id:resolve(root,rev)?}}
+    if rev=="HEAD"{
+        let h=pv2.read_head(root)?
+        let .Some(id)=h.target else{fail pv2.CodecError{rule:"not-commit-revision"}}
+        return Selector{mode:2,name:move h.name,id}
+    }
+    let name=if rev.starts_with("heads/"){rev.clone()}else{"heads/$rev"}
+    let id=resolve(root,name)?
+    let s=Selector{mode:1,name:move name,id}
+    valid_selector(s)?
+    move s
+}
+priv fn current_selector(root:str,s:Selector)->bool needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    valid_selector(s)?
+    if s.mode==0{return true}
+    if s.mode==2{
+        let h=pv2.read_head(root)?
+        return h.name==s.name&&h.target==.Some(s.id)
+    }
+    pv2.get_ref(root,s.name)?==s.id
+}
+priv fn selector_state(root:str,r:Receipt)->str needs {std.os.Libc,std.sys.Fs}{
+    let target=current_selector(root,r.target) catch {pv2.CodecError{..}=>return "unavailable"}
+    let topic=current_selector(root,r.topic) catch {pv2.CodecError{..}=>return "unavailable"}
+    if target&&topic{"current"}else{"stale"}
+}
+priv fn exact_evidence(root:str,r:Receipt)->str needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let t=pv2.id_text(r.target.id)?;let s=pv2.id_text(r.topic.id)?
+    let evidence=preview(root,t,s)?
+    pv2.require(evidence.len()<=LIMIT,"plan-evidence-limit")?
+    let count:u64=0
+    for line in evidence.split("\n"){
+        if line.starts_with("base\t"){
+            let id=pv2.parse_id(line[5..])?
+            pv2.require(id.kind==5,"plan-base")?
+            count+=1
+        }
+    }
+    pv2.require(count==1,"plan-requires-unique-base")?
+    evidence
+}
+priv fn new_receipt(root:str,target:str,topic:str)->Receipt needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let r=Receipt{target:select(root,target)?,topic:select(root,topic)?,evidence:""}
+    r.evidence=exact_evidence(root,r)?
+    pv2.require(selector_state(root,r)=="current","plan-selectors-changed")?
+    r
+}
+priv fn verify_receipt(root:str,r:Receipt) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    pv2.require(r.evidence==exact_evidence(root,r)?,"plan-evidence-mismatch")?
+}
+priv fn put_selector(mut b:std.bytes.Bytes,s:Selector) fails {pv2.CodecError}{
+    valid_selector(s)?
+    b.push_byte(s.mode);b.push_u32_be(s.name.len().to_u32());b.push_str(s.name)
+    b.push_byte(s.id.kind);b.push_bytes(s.id.digest)
+}
+priv fn receipt_wire(r:Receipt)->std.bytes.Bytes fails {pv2.CodecError}{
+    pv2.require(!r.evidence.is_empty()&&r.evidence.len()<=LIMIT&&r.evidence.ends_with("\n"),"plan-evidence-limit")?
+    let b=std.bytes.Bytes.with_capacity(r.evidence.len()+16384)
+    b.push_str("PBMRPLAN");b.push_u32_be(1)
+    put_selector(mut b,r.target)?;put_selector(mut b,r.topic)?
+    b.push_u64_be(r.evidence.len());b.push_str(r.evidence)
+    let digest=std.crypto.sha256(b.view_of());b.push_bytes(digest)
+    b
+}
+priv fn take_selector(mut d:std.bytes.Reader)->Selector fails {pv2.CodecError}{
+    let .Some(mode)=d.u8() else{fail pv2.CodecError{rule:"plan-frame"}}
+    let .Some(n)=d.u32_be() else{fail pv2.CodecError{rule:"plan-frame"}}
+    pv2.require(n<=4096,"plan-selector")?
+    let .Some(name)=d.take(n.to_u64()) else{fail pv2.CodecError{rule:"plan-frame"}}
+    let text=std.text.from_utf8_slice(name) catch {std.Malformed{..}=>fail pv2.CodecError{rule:"plan-selector"}}
+    let .Some(raw)=d.take(33) else{fail pv2.CodecError{rule:"plan-frame"}}
+    let digest:[u8;32]=[0;32];for i in 0..32{digest[i]=raw[i+1]}
+    let s=Selector{mode,name:move text,id:pv2.ID{kind:raw[0],digest}}
+    valid_selector(s)?
+    move s
+}
+priv fn receipt_read(raw:[u8],expected:str)->Receipt fails {pv2.CodecError}{
+    pv2.require(raw.len()>=129&&raw.len()<=MAX_PLAN&&std.bytes.cmp(raw[..8],"PBMRPLAN")==.Equal,"plan-frame")?
+    let last=raw.len()-32
+    let digest=std.crypto.sha256(raw[..last])
+    pv2.require(std.bytes.cmp(raw[last..],digest)==.Equal&&expected=="$PLAN_PREFIX${std.enc.hex_32(digest)}","plan-digest")?
+    let d=std.bytes.Reader.new(raw[8..last])
+    let .Some(version)=d.u32_be() else{fail pv2.CodecError{rule:"plan-frame"}}
+    pv2.require(version==1,"plan-version")?
+    let target=take_selector(mut d)?;let topic=take_selector(mut d)?
+    let .Some(n)=d.u64_be() else{fail pv2.CodecError{rule:"plan-frame"}}
+    pv2.require(n<=LIMIT&&n==d.remaining(),"plan-evidence-limit")?
+    let .Some(e)=d.take(n) else{fail pv2.CodecError{rule:"plan-frame"}}
+    let evidence=std.text.from_utf8_slice(e) catch {std.Malformed{..}=>fail pv2.CodecError{rule:"plan-evidence"}}
+    let r=Receipt{target:move target,topic:move topic,evidence:move evidence}
+    let again=receipt_wire(r)?
+    pv2.require(std.bytes.cmp(again.view_of(),raw)==.Equal,"plan-noncanonical")?
+    move r
+}
+priv fn receipt_id(wire:[u8])->str{
+    "$PLAN_PREFIX${std.enc.hex_str(wire[wire.len()-32..])}"
+}
+priv fn leaf(id:str)->str fails {pv2.CodecError}{
+    pv2.require(id.starts_with(PLAN_PREFIX)&&id.len()==PLAN_PREFIX.len()+64&&std.enc.is_lower_hex(id[PLAN_PREFIX.len()..]),"plan-id")?
+    "plan-${id[PLAN_PREFIX.len()..]}.mrplan"
+}
+priv fn selector_text(s:Selector)->str{
+    if s.mode==0{"pinned-id"}else if s.mode==2{"HEAD:${s.name}"}else{s.name.clone()}
+}
+test "plan canonical digest and selector framing"{
+    let target=Selector{mode:1,name:"heads/main",id:pv2.ID{kind:5,digest:[1;32]}}
+    let topic=Selector{mode:0,name:"",id:pv2.ID{kind:5,digest:[2;32]}}
+    let r=Receipt{target:move target,topic:move topic,evidence:"base\ttest\n"}
+    let wire=receipt_wire(r)?
+    let id=receipt_id(wire.view_of())
+    let decoded=receipt_read(wire.view_of(),id)?
+    assert decoded.target.name=="heads/main"&&decoded.topic.mode==0&&decoded.evidence=="base\ttest\n"
+    assert std.bytes.cmp(receipt_wire(decoded)?.view_of(),wire.view_of())==.Equal
+    wire.set(30,wire.view_of()[30]^1)
+    let _=receipt_read(wire.view_of(),id) catch {pv2.CodecError{rule}=>{assert rule=="plan-digest";return}}
+    assert false
+}

@@ -84,3 +84,7 @@ Go uses JSON, handles existing valid portable Unicode paths subject to
 filesystem preflight, and additionally tests raw-equal/different physical
 chunk manifests, mode differences, graph corruption and collision groups.
 The proposed product path is documented separately in RECONCILIATION-PLANS.md.
+
+## MR-02a: explicitly requested external receipt (experimental)
+
+The standalone helper additionally accepts `create-plan`, `inspect-plan`, and `reaffirm-plan` for immutable external receipt files. The original preview remains read-only and unchanged. See [exact protocol and limitations](../../experiments/blood-mr02a/DESIGN.md) and [qualification evidence](../../experiments/blood-mr02a/REPORT.md). No resolution, merge application, candidate/family pointer, GC root or public CLI routing.

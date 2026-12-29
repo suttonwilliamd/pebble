@@ -1,0 +1,26 @@
+namespace pebble.retentionreceipt
+
+test "immutable seal evidence recipe exact deterministic and checksummed" {
+    let rec=pv2.empty_record(1)
+    rec.chunk.push_str("example")
+    let wire=pv2.encode(rec)?
+    let id=pv2.object_id(wire.view_of())?
+    let batch=std.bytes.Bytes.new();batch.push_str("PBBATCH");batch.push_byte(0);batch.push_u32_be(1);batch.push_byte(id.kind);batch.push_bytes(id.digest);batch.push_u64_be(wire.len());batch.push_bytes(wire.view_of())
+    let side=std.bytes.Bytes.new();side.push_str("example sidecar")
+    let b=Binding{root_dev:1,root_ino:2,meta_dev:3,meta_ino:4}
+    let bundle=Bundle{binding:b,batch:move batch,sidecar:move side}
+    let tree=pv2.ID{kind:4,digest:[9;32]}
+    let state=pebble.staging.IndexState{head:"heads/main",base:pebble.staging.zero(),tree,next:pebble.staging.zero()}
+    let idx=pebble.staging.encode_index(.Some(pebble.staging.IndexState{head:"heads/main",base:pebble.staging.zero(),tree,next:pebble.staging.zero()}))?
+    let i=StageIntent{state,index:move idx,marker:std.bytes.Bytes.new(),prior:"",captures:[],deletes:[],batch_hash:std.enc.hex_32(std.crypto.sha256(bundle.batch.view_of())),batch_bytes:bundle.batch.len(),batch_count:1}
+    let original=std.bytes.Bytes.new();original.push_str("mock PBADD body");checked(mut original)
+    let e=evidence(bundle,original.view_of(),i)?
+    let f=evidence(bundle,original.view_of(),i)?
+    assert e.leaf==f.leaf
+    assert valid_checksum(e.pin.view_of()) && valid_checksum(e.receipt.view_of())
+    assert std.bytes.cmp(e.pin.view_of(),f.pin.view_of())==.Equal
+    assert std.bytes.cmp(e.receipt.view_of(),f.receipt.view_of())==.Equal
+    assert e.pin.len()==338
+    assert std.bytes.cmp(e.pin.view_of()[253..306],bundle.batch.view_of()[..53])==.Equal
+    assert std.bytes.cmp(e.receipt.view_of()[84..116],std.crypto.sha256(e.pin.view_of()))==.Equal
+}

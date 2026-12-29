@@ -1,0 +1,163 @@
+namespace pv2
+
+// Parent-only read-only export for the bounded regression-hunt planner.
+// Object verification retains the full existing store limits, including
+// complete manifest closure, typed addresses, packs and physical duplicates.
+// The exported commit graph has narrower planner-specific resource limits.
+pub const HUNT_MAX_NODES:u64=4096
+pub const HUNT_MAX_EDGES:u64=32768
+pub struct HuntCommit {pub id:ID,pub parents:Vec<ID>}
+
+@derive(Copy)
+priv struct HuntFrame {pub index:u64,pub next:u64}
+
+priv fn validate_bounds(bad:ID,goods:Vec<ID>) fails {CodecError}{
+    require(bad.kind==5 && !goods.is_empty() && goods.len()<=HUNT_MAX_NODES,"hunt-bounds")?
+    let seen=Set.new<ID>()
+    for g in goods{
+        require(g.kind==5&&g!=bad&&seen.insert(g),"hunt-bounds")?
+    }
+}
+
+// Explicitly validate the parent-only projection independently of the full
+// object-graph verifier. This makes the planner schema's stricter uniqueness,
+// parent limit and complete bad-tip closure rules visible. Iterative color
+// DFS rejects cycles without recursive stack growth.
+priv fn validate_hunt_rows(rows:Vec<HuntCommit>,bad:ID,goods:Vec<ID>) fails {CodecError}{
+    validate_bounds(bad,goods)?
+    require(!rows.is_empty()&&rows.len()<=HUNT_MAX_NODES,"hunt-graph-limit")?
+    let index=Map.new<ID,u64>()
+    let states:Vec<u8>=[]
+    let edges:u64=0
+    for i in 0..rows.len(){
+        let row=rows[i]
+        require(row.id.kind==5&&!index.contains(row.id),"hunt-duplicate-node")?
+        require(row.parents.len()<=64&&row.parents.len()<=HUNT_MAX_EDGES-edges,"hunt-graph-limit")?
+        edges+=row.parents.len()
+        let seen=Set.new<ID>()
+        for p in row.parents{require(p.kind==5&&seen.insert(p),"hunt-invalid-parent")?}
+        index.insert(row.id,i)
+        states.push(0)
+    }
+    let .Some(root)=index.get_cloned(bad) else{fail CodecError{rule:"hunt-missing-tip"}}
+    let stack:Vec<HuntFrame>=[HuntFrame{index:root,next:0}]
+    let completed:u64=0
+    states[root]=1
+    while !stack.is_empty(){
+        let top=stack.len()-1
+        let frame=stack[top]
+        if frame.next>=rows[frame.index].parents.len(){
+            states[frame.index]=2
+            completed+=1
+            let _=stack.pop() catch {std.NotFound=>fail CodecError{rule:"hunt-stack"}}
+            continue
+        }
+        let parent=rows[frame.index].parents[frame.next]
+        stack[top].next+=1
+        let .Some(i)=index.get_cloned(parent) else{fail CodecError{rule:"hunt-missing-parent"}}
+        require(states[i]!=1,"hunt-cycle")?
+        if states[i]==0{states[i]=1;stack.push(HuntFrame{index:i,next:0})}
+    }
+    require(completed==rows.len(),"hunt-outside-tip")?
+    for g in goods{require(index.contains(g),"hunt-good-outside-tip")?}
+}
+
+// This entry point accepts exact typed commits, not HEAD, revision suffixes
+// or mutable ref names. Bounds are proven to be ancestry members, NOT to
+// satisfy a test predicate. No working tree/index/HEAD/refs are read.
+pub fn verified_hunt_graph(root_path:str,bad:ID,goods:Vec<ID>)->Vec<HuntCommit> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    validate_bounds(bad,goods)?
+    let root=open_root(root_path)?
+    defer std.os.DirFd.close_quiet(move root)
+    let meta=open_child(root,".pebble")?
+    defer std.os.DirFd.close_quiet(move meta)
+    let objects=open_child(meta,"objects")?
+    defer std.os.DirFd.close_quiet(move objects)
+    let caps=guard_meta(meta)?
+    let packs=scan_packs(meta)?
+    let verified=verify_roots(meta,objects,packs,[bad],caps)?
+    // Extract only the already verified ordered parent links; no re-reading
+    // commits or retaining their author/message metadata, no pack reopening
+    // for each parent. Existing graph reads still validate all referenced
+    // physical content; candidate selection itself does not materialize it.
+    let pending:Vec<ID>=[bad]
+    let seen=Set.new<ID>()
+    let rows:Vec<HuntCommit>=[]
+    let edges:u64=0
+    while !pending.is_empty(){
+        let id=pending.pop() catch {std.NotFound=>fail CodecError{rule:"hunt-stack"}}
+        if seen.contains(id){continue}
+        require(rows.len()<HUNT_MAX_NODES,"hunt-graph-limit")?
+        seen.insert(id)
+        let index=node_index(verified.index,id)?
+        let n=verified.nodes[index]
+        require(n.kind==5&&n.state==2&&n.edges.len()>0&&n.edges[0].id.kind==4,"hunt-commit-type")?
+        let parents:Vec<ID>=[]
+        require(n.edges.len()-1<=64&&n.edges.len()-1<=HUNT_MAX_EDGES-edges,"hunt-graph-limit")?
+        edges+=n.edges.len()-1
+        for i in 1..n.edges.len(){parents.push(n.edges[i].id);pending.push(n.edges[i].id)}
+        rows.push(HuntCommit{id,parents:move parents})
+    }
+    validate_hunt_rows(rows,bad,goods)?
+    // Like the existing operation-local materialization check, ensure named
+    // directories/capability markers still bind to the same store and the
+    // complete immutable pack namespace has not changed before success.
+    let named_root=open_root(root_path)?
+    defer std.os.DirFd.close_quiet(move named_root)
+    let named_meta=open_child(named_root,".pebble")?
+    defer std.os.DirFd.close_quiet(move named_meta)
+    let named_objects=open_child(named_meta,"objects")?
+    defer std.os.DirFd.close_quiet(move named_objects)
+    require(same_name_binding(root,named_root)?&&same_name_binding(meta,named_meta)?&&same_name_binding(objects,named_objects)?,"store-changed")?
+    let again_caps=guard_meta(named_meta)?
+    require(again_caps.filesystem==caps.filesystem&&again_caps.staging==caps.staging,"store-changed")?
+    let again=scan_packs(named_meta)?
+    require(again.len()==packs.len(),"pack-changed")?
+    for i in 0..packs.len(){
+        require(again[i].name==packs[i].name&&again[i].stamp==packs[i].stamp&&again[i].entries.len()==packs[i].entries.len(),"pack-changed")?
+    }
+    rows
+}
+
+priv fn hunt_test_id(n:u8)->ID{ID{kind:5,digest:[n;32]}}
+priv fn hunt_rejected(rows:Vec<HuntCommit>,bad:ID,goods:Vec<ID>,expected:str)->bool{
+    validate_hunt_rows(rows,bad,goods) catch {CodecError{rule}=>return rule==expected}
+    false
+}
+test "hunt parent projection accepts a complete ordered merge closure" {
+    let base=hunt_test_id(1);let a=hunt_test_id(2);let b=hunt_test_id(3);let tip=hunt_test_id(4)
+    let rows:Vec<HuntCommit>=[HuntCommit{id:tip,parents:[b,a]},HuntCommit{id:a,parents:[base]},HuntCommit{id:b,parents:[base]},HuntCommit{id:base,parents:[]}]
+    validate_hunt_rows(rows,tip,[base,a,b])?
+    assert rows[0].parents[0]==b&&rows[0].parents[1]==a
+}
+test "hunt parent projection refuses cycle, missing, duplicate and disconnected history" {
+    let a=hunt_test_id(1);let b=hunt_test_id(2);let c=hunt_test_id(3)
+    assert hunt_rejected([HuntCommit{id:a,parents:[b]},HuntCommit{id:b,parents:[a]}],a,[b],"hunt-cycle")
+    assert hunt_rejected([HuntCommit{id:a,parents:[b]}],a,[b],"hunt-missing-parent")
+    assert hunt_rejected([HuntCommit{id:a,parents:[b,b]},HuntCommit{id:b,parents:[]}],a,[b],"hunt-invalid-parent")
+    assert hunt_rejected([HuntCommit{id:a,parents:[b]},HuntCommit{id:b,parents:[]},HuntCommit{id:b,parents:[]}],a,[b],"hunt-duplicate-node")
+    assert hunt_rejected([HuntCommit{id:a,parents:[b]},HuntCommit{id:b,parents:[]},HuntCommit{id:c,parents:[]}],a,[b],"hunt-outside-tip")
+    assert hunt_rejected([HuntCommit{id:a,parents:[b]},HuntCommit{id:b,parents:[]}],a,[c],"hunt-good-outside-tip")
+}
+test "hunt graph refuses invalid or repeated endpoints" {
+    let a=hunt_test_id(1);let b=hunt_test_id(2);let chunk=ID{kind:1,digest:[1;32]}
+    assert hunt_rejected([HuntCommit{id:a,parents:[b]},HuntCommit{id:b,parents:[]}],a,[a],"hunt-bounds")
+    assert hunt_rejected([HuntCommit{id:a,parents:[b]},HuntCommit{id:b,parents:[]}],a,[b,b],"hunt-bounds")
+    assert hunt_rejected([HuntCommit{id:a,parents:[b]},HuntCommit{id:b,parents:[]}],a,[chunk],"hunt-bounds")
+}
+test "hunt projected node and parent-edge bounds fail closed" {
+    let a=hunt_test_id(1);let b=hunt_test_id(2)
+    let excessive:Vec<HuntCommit>=[]
+    for _ in 0..HUNT_MAX_NODES+1{excessive.push(HuntCommit{id:a,parents:[]})}
+    assert hunt_rejected(excessive,a,[b],"hunt-graph-limit")
+    let many:Vec<HuntCommit>=[]
+    for i in 0..HUNT_MAX_EDGES/64+1{
+        let bytes:[u8;32]=[0;32]
+        bytes[0]=(i/256).to_u8();bytes[1]=(i%256).to_u8()
+        let id=ID{kind:5,digest:bytes}
+        let parents:Vec<ID>=[]
+        for j in 1..65{parents.push(hunt_test_id(j.to_u8()))}
+        many.push(HuntCommit{id,parents:move parents})
+    }
+    assert hunt_rejected(many,a,[b],"hunt-graph-limit")
+}

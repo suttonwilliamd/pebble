@@ -1,0 +1,270 @@
+namespace pebble.reconcile
+
+extern service PlanNative {
+    fn rename_noreplace(from_fd:i32,from:std.ffi.CStr,to_fd:i32,to:std.ffi.CStr,flags:u32)->i32 fails {std.os.Errno} = "renameat2"
+}
+priv const PLAN_READ:i32=657408
+priv const PLAN_EXCLUSIVE:i32=655553
+priv const PLAN_NOFOLLOW:i32=256
+priv struct PlanError{stage:str,reason:str,uncertain:bool,native_code:i32}
+priv struct PlanFault{fail_at:str,pause_at:str}
+priv fn no_fault()->PlanFault{PlanFault{fail_at:"",pause_at:""}}
+priv fn err(stage:str,reason:str,uncertain:bool,code:i32)->PlanError{
+    PlanError{stage:stage.clone(),reason:reason.clone(),uncertain,native_code:code}
+}
+priv fn need(ok:bool,stage:str,reason:str,uncertain:bool) fails {PlanError}{if !ok{fail err(stage,reason,uncertain,0)}}
+priv fn from_codec(rule:str)->PlanError{err("verify",rule,false,0)}
+priv fn same_inode(a:std.sys.CStat,b:std.sys.CStat)->bool{std.sys.stat_dev(a)==std.sys.stat_dev(b)&&std.sys.stat_ino(a)==std.sys.stat_ino(b)}
+priv fn stable(a:std.sys.CStat,b:std.sys.CStat)->bool{
+    same_inode(a,b)&&std.sys.stat_meta(a)==std.sys.stat_meta(b)
+}
+priv fn ordinary(st:std.sys.CStat)->bool{(std.sys.stat_mode(st)&61440)==32768}
+priv fn open_dir(path:str)->std.os.DirFd from {} needs {std.os.Libc} fails {PlanError}{
+    need(std.os.target() is .Linux&&!path.is_empty()&&std.bytes.find_byte(path,0,path.len(),0)==path.len(),"open","unsafe-path",false)?
+    let dir=std.os.DirFd.open_dir_nofollow(if path.starts_with("/") {"/"} else {"."}) catch {std.os.Errno{code}=>fail err("open","unsafe-path",false,code)}
+    for part in path.split("/"){
+        if part.is_empty()||part=="."{continue}
+        // Disallow traversal tokens in explicit command paths. Paths outside
+        // the source directory can be passed by ordinary absolute spelling.
+        if part==".."{std.os.DirFd.close_quiet(move dir);fail err("open","unsafe-path",false,0)}
+        let next=dir.open_dir_at_nofollow(part) catch {std.os.Errno{code}=>{std.os.DirFd.close_quiet(move dir);fail err("open","unsafe-path",false,code)}}
+        std.os.DirFd.close_quiet(move dir);dir=move next
+    }
+    move dir
+}
+priv fn child(dir:std.os.DirFd,name:str)->std.os.DirFd from {} needs {std.os.Libc} fails {PlanError}{
+    dir.open_dir_at_nofollow(name) catch {std.os.Errno{code}=>fail err("open","unsafe-directory",false,code)}
+}
+priv fn stat_dir(d:std.os.DirFd)->std.sys.CStat needs {std.os.Libc} fails {PlanError}{
+    d.borrow().fstat() catch {std.os.Errno{code}=>fail err("open","directory-stat",false,code)}
+}
+priv struct SourceBind{root:std.sys.CStat,meta:std.sys.CStat,objects:std.sys.CStat,refs:std.sys.CStat}
+priv fn source_bind(path:str)->SourceBind needs {std.os.Libc} fails {PlanError}{
+    let root=open_dir(path)?;defer std.os.DirFd.close_quiet(move root)
+    let meta=child(root,".pebble")?;defer std.os.DirFd.close_quiet(move meta)
+    let objects=child(meta,"objects")?;defer std.os.DirFd.close_quiet(move objects)
+    let refs=child(meta,"refs")?;defer std.os.DirFd.close_quiet(move refs)
+    SourceBind{root:stat_dir(root)?,meta:stat_dir(meta)?,objects:stat_dir(objects)?,refs:stat_dir(refs)?}
+}
+priv fn source_pins(path:str,b:SourceBind,uncertain:bool) needs {std.os.Libc} fails {PlanError}{
+    let now=source_bind(path) catch {PlanError{stage,reason,native_code,..}=>fail err(stage,reason,uncertain,native_code)}
+    need(same_inode(b.root,now.root)&&same_inode(b.meta,now.meta)&&same_inode(b.objects,now.objects)&&same_inode(b.refs,now.refs),"source","repository-rebound",uncertain)?
+}
+priv fn external(path:str,b:SourceBind)->std.os.DirFd from {} needs {std.os.Libc} fails {PlanError}{
+    let dir=open_dir(path)?
+    let cur=child(dir,".") catch {PlanError{stage,reason,uncertain,native_code}=>{std.os.DirFd.close_quiet(move dir);fail PlanError{stage,reason,uncertain,native_code}}}
+    let out=try{
+        let depth:u64=0
+        loop{
+            let st=stat_dir(cur)?
+            need(!same_inode(st,b.root)&&!same_inode(st,b.meta),"plan-dir","inside-source-repository",false)?
+            need(depth<4096,"plan-dir","directory-depth",false)?;depth+=1
+            let parent=child(cur,"..")?
+            let pstat=stat_dir(parent) catch {PlanError{stage,reason,uncertain,native_code}=>{std.os.DirFd.close_quiet(move parent);fail PlanError{stage,reason,uncertain,native_code}}}
+            if same_inode(st,pstat){std.os.DirFd.close_quiet(move parent);break}
+            std.os.DirFd.close_quiet(move cur);cur=move parent
+        }
+    }
+    std.os.DirFd.close_quiet(move cur)
+    out? catch {PlanError{stage,reason,uncertain,native_code}=>{std.os.DirFd.close_quiet(move dir);fail PlanError{stage,reason,uncertain,native_code}}}
+    move dir
+}
+priv fn directory_pin(path:str,dir:std.os.DirFd,b:SourceBind,uncertain:bool) needs {std.os.Libc} fails {PlanError}{
+    let named=external(path,b) catch {PlanError{stage,reason,native_code,..}=>fail err(stage,reason,uncertain,native_code)}
+    defer std.os.DirFd.close_quiet(move named)
+    let a=stat_dir(dir) catch {PlanError{stage,reason,native_code,..}=>fail err(stage,reason,uncertain,native_code)}
+    let c=stat_dir(named) catch {PlanError{stage,reason,native_code,..}=>fail err(stage,reason,uncertain,native_code)}
+    need(same_inode(a,c),"plan-dir","directory-rebound",uncertain)?
+}
+priv fn hook(f:PlanFault,stage:str,uncertain:bool) needs {std.sys.Stdio} fails {PlanError}{
+    if f.pause_at==stage{
+        std.sys.Stdio.write_out("PAUSED $stage\n") catch {std.sys.IoError{..}=>fail err(stage,"pause-output",uncertain,0)}
+        let b=std.bytes.Bytes.new()
+        let n=std.sys.Stdio.read_in_max(mut b,1) catch {std.sys.IoError{..}=>fail err(stage,"pause-input",uncertain,0)}
+        need(n==1,stage,"pause-eof",uncertain)?
+    }
+    if f.fail_at==stage{fail err(stage,"injected-failure",uncertain,0)}
+}
+priv fn fsync_file(fd:std.os.Fd,uncertain:bool) needs {std.os.Libc} fails {PlanError}{
+    let _=std.os.Libc.fsync(fd.borrow().raw_fd()) catch {std.os.Errno{code}=>fail err("file-sync","fsync",uncertain,code)}
+}
+priv fn fsync_dir(dir:std.os.DirFd,uncertain:bool) needs {std.os.Libc} fails {PlanError}{
+    dir.sync() catch {std.os.Errno{code}=>fail err("directory-sync","fsync",uncertain,code)}
+}
+priv struct PlanFile{data:std.bytes.Bytes,stamp:std.sys.CStat}
+priv fn read_file(dir:std.os.DirFd,name:str,uncertain:bool)->Option<PlanFile> needs {std.os.Libc,std.sys.Fs} fails {PlanError}{
+    let fd=dir.open_at_bytes(name,PLAN_READ,0) catch {std.os.Errno{code}=>{if code==2{return .None};fail err("receipt","unsafe-open",uncertain,code)}}
+    defer std.os.close_quiet(move fd)
+    let st=fd.fstat() catch {std.os.Errno{code}=>fail err("receipt","stat",uncertain,code)}
+    need(ordinary(st)&&std.sys.stat_size(st)>=0&&std.sys.stat_size(st).to_u64()<=MAX_PLAN,"receipt","size-or-type",uncertain)?
+    let data=std.sys.Fs.read_regular_bounded_fd(fd,MAX_PLAN) catch {std.sys.IoError{..}=>fail err("receipt","read",uncertain,0)}
+    let after=dir.fstatat_bytes(name,PLAN_NOFOLLOW) catch {std.os.Errno{code}=>fail err("receipt","path-stat",uncertain,code)}
+    need(stable(st,after)&&std.sys.stat_size(st).to_u64()==data.len(),"receipt","path-changed",uncertain)?
+    .Some(PlanFile{data:move data,stamp:after})
+}
+priv fn exact_file(dir:std.os.DirFd,name:str,wire:[u8],uncertain:bool)->PlanFile needs {std.os.Libc,std.sys.Fs} fails {PlanError}{
+    let .Some(f)=read_file(dir,name,uncertain)? else{fail err("receipt","missing-plan",uncertain,0)}
+    need(std.bytes.cmp(f.data.view_of(),wire)==.Equal,"receipt","immutable-plan-conflict",uncertain)?
+    move f
+}
+priv fn verify_file_pin(dir:std.os.DirFd,name:str,prior:PlanFile,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PlanError}{
+    let actual=exact_file(dir,name,prior.data.view_of(),uncertain)?
+    need(stable(prior.stamp,actual.stamp),"receipt","file-rebound",uncertain)?
+}
+priv fn cleanup_temp(dir:std.os.DirFd,temp:str,identity:std.sys.CStat) needs {std.os.Libc} fails {PlanError}{
+    let named=dir.fstatat_bytes(temp,PLAN_NOFOLLOW) catch {std.os.Errno{code}=>{if code==2{return};fail err("cleanup","temp-stat",false,code)}}
+    need(same_inode(identity,named),"cleanup","foreign-temp",false)?
+    dir.unlink_at(temp,0) catch {std.os.Errno{code}=>fail err("cleanup","unlink",false,code)}
+}
+priv struct Staged{temp:str,stamp:std.sys.CStat}
+priv fn stage_file(dir:std.os.DirFd,wire:[u8],f:PlanFault)->Staged needs {std.os.Libc,std.sys.Random,std.sys.Stdio} fails {PlanError}{
+    let random=std.sys.Random.bytes(16) catch {std.os.Errno{code}=>fail err("stage","random",false,code)}
+    let temp=".pebble-plan-tmp-${std.enc.hex_str(random)}"
+    let fd=dir.open_at_bytes(temp,PLAN_EXCLUSIVE,384) catch {std.os.Errno{code}=>fail err("stage","exclusive-create",false,code)}
+    let own=fd.fstat() catch {std.os.Errno{code}=>{std.os.close_quiet(move fd);fail err("stage","stat",false,code)}}
+    let result=try{
+        if f.fail_at=="write"{std.os.write_all(fd,wire[..wire.len()/2]) catch {std.os.Errno{code}=>fail err("write","partial-write",false,code)}}
+        hook(f,"write",false)?
+        std.os.write_all(fd,wire) catch {std.os.Errno{code}=>fail err("stage","write",false,code)}
+        let before=fd.fstat() catch {std.os.Errno{code}=>fail err("stage","stat",false,code)}
+        need(ordinary(before)&&std.sys.stat_size(before)==wire.len().to_i64(),"stage","size",false)?
+        hook(f,"file-sync",false)?;fsync_file(fd,false)?
+        let after=fd.fstat() catch {std.os.Errno{code}=>fail err("stage","stat",false,code)}
+        need(stable(before,after),"stage","file-changed",false)?
+        hook(f,"close",false)?
+        after
+    }
+    let closed=try std.os.close(move fd)
+    let total=try{let st=result?;closed? catch {std.os.Errno{code}=>fail err("stage","close",false,code)};Staged{temp:temp.clone(),stamp:st}}
+    total? catch {PlanError{stage,reason,uncertain,native_code}=>{cleanup_temp(dir,temp,own)?;fail PlanError{stage,reason,uncertain,native_code}}}
+}
+priv fn publish_noreplace(dir:std.os.DirFd,temp:str,name:str)->bool needs {std.os.Libc,PlanNative} fails {PlanError}{
+    provide {std.mem.Arena}{
+        let from=std.ffi.CStr.from_str(temp) catch {std.Malformed{..}=>fail err("publish","temp-name",false,0)}
+        let to=std.ffi.CStr.from_str(name) catch {std.Malformed{..}=>fail err("publish","plan-name",false,0)}
+        let _=PlanNative.rename_noreplace(dir.raw_fd(),from,dir.raw_fd(),to,1) catch {std.os.Errno{code}=>{if code==17{return false};fail err("publish","atomic-noreplace",true,code)}}
+    }
+    true
+}
+priv fn reaffirm_file(dir:std.os.DirFd,name:str,wire:[u8],f:PlanFault,uncertain:bool)->PlanFile needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {PlanError}{
+    let prior=exact_file(dir,name,wire,uncertain)?
+    let fd=dir.open_at_bytes(name,PLAN_READ,0) catch {std.os.Errno{code}=>fail err("reaffirm","open",uncertain,code)}
+    let result=try{
+        let named=fd.fstat() catch {std.os.Errno{code}=>fail err("reaffirm","stat",uncertain,code)}
+        need(stable(named,prior.stamp),"reaffirm","file-rebound",uncertain)?
+        hook(f,"reaffirm-sync",uncertain)?;fsync_file(fd,uncertain)?
+        verify_file_pin(dir,name,prior,uncertain)?
+        hook(f,"reaffirm-close",uncertain)?
+    }
+    let closed=try std.os.close(move fd)
+    result?
+    closed? catch {std.os.Errno{code}=>fail err("reaffirm","close",uncertain,code)}
+    move prior
+}
+priv fn verify_before_publication(repo:str,b:SourceBind,dirpath:str,dir:std.os.DirFd,r:Receipt) needs {std.os.Libc,std.sys.Fs} fails {PlanError}{
+    source_pins(repo,b,false)?;directory_pin(dirpath,dir,b,false)?
+    verify_receipt(repo,r) catch {pv2.CodecError{rule}=>fail from_codec(rule)}
+    need(selector_state(repo,r)=="current","source","plan-selectors-changed",false)?
+    source_pins(repo,b,false)?;directory_pin(dirpath,dir,b,false)?
+}
+priv fn durable_visible(repo:str,b:SourceBind,dirpath:str,dir:std.os.DirFd,name:str,prior:PlanFile,f:PlanFault) needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {PlanError}{
+    hook(f,"directory-sync",true)?;fsync_dir(dir,true)?
+    hook(f,"durable",true)?
+    source_pins(repo,b,true)?;directory_pin(dirpath,dir,b,true)?
+    verify_file_pin(dir,name,prior,true)?
+}
+priv fn publish_receipt(repo:str,b:SourceBind,dirpath:str,dir:std.os.DirFd,name:str,wire:[u8],r:Receipt,f:PlanFault)->str needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,PlanNative} fails {PlanError}{
+    source_pins(repo,b,false)?;directory_pin(dirpath,dir,b,false)?
+    if read_file(dir,name,false)? is .Some(existing){
+        need(std.bytes.cmp(existing.data.view_of(),wire)==.Equal,"receipt","immutable-plan-conflict",false)?
+        verify_before_publication(repo,b,dirpath,dir,r)?
+        let prior=reaffirm_file(dir,name,wire,f,true)?
+        durable_visible(repo,b,dirpath,dir,name,prior,f)?
+        return "reaffirmed"
+    }
+    let st=stage_file(dir,wire,f)?
+    let result=try{
+        hook(f,"before-publish",false)?
+        verify_before_publication(repo,b,dirpath,dir,r)?
+        let candidate=exact_file(dir,st.temp,wire,false)?
+        need(stable(candidate.stamp,st.stamp),"publish","staged-file-changed",false)?
+        let created=publish_noreplace(dir,st.temp,name)?
+        if created{
+            hook(f,"visible",true)?
+            let published=exact_file(dir,name,wire,true)?
+            need(same_inode(published.stamp,st.stamp),"publish","published-file-rebound",true)?
+            durable_visible(repo,b,dirpath,dir,name,published,f)?
+            "created"
+        }else{
+            // Another process won: accept only byte-exact same immutable
+            // address, with fresh file + directory durability barriers.
+            let _=exact_file(dir,name,wire,false)?
+            let prior=reaffirm_file(dir,name,wire,f,true)?
+            durable_visible(repo,b,dirpath,dir,name,prior,f)?
+            "reaffirmed"
+        }
+    }
+    let clean=try cleanup_temp(dir,st.temp,st.stamp)
+    let mode=result?
+    clean? catch {PlanError{stage,reason,native_code,..}=>fail err(stage,reason,true,native_code)}
+    mode
+}
+priv fn valid_fault(s:str)->bool{s==""||s=="write"||s=="file-sync"||s=="close"||s=="before-publish"||s=="visible"||s=="directory-sync"||s=="durable"||s=="reaffirm-sync"||s=="reaffirm-close"}
+priv fn parse_fault(args:Vec<str>,start:u64)->PlanFault fails {PlanError}{
+    let f=no_fault()
+    for i in start..args.len(){
+        let p=args[i]
+        if p.starts_with("--fail=")&&f.fail_at.is_empty(){f.fail_at=p[7..].clone()}
+        else if p.starts_with("--pause=")&&f.pause_at.is_empty(){f.pause_at=p[8..].clone()}
+        else{fail err("args","fault-arguments",false,0)}
+    }
+    need(valid_fault(f.fail_at)&&valid_fault(f.pause_at),"args","fault-arguments",false)?
+    f
+}
+priv fn output_receipt(id:str,r:Receipt,state:str,operation:str)->u8 needs {std.sys.Stdio} fails {PlanError}{
+    let ts=selector_text(r.target);let s=selector_text(r.topic)
+    std.sys.Stdio.write_out("plan-id\t$id\nplan-state\t$state\nplan-operation\t$operation\ntarget-selector\t$ts\ntopic-selector\t$s\n${r.evidence}") catch {std.sys.IoError{..}=>fail err("ack","output",operation!="inspected",0)}
+    if state=="current"{0}else{4}
+}
+priv fn plan_create(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,PlanNative} fails {PlanError}{
+    need(args.len()>=5,"args","usage",false)?
+    let repo=args[1];let dirpath=args[4];let f=parse_fault(args,5)?
+    let bind=source_bind(repo)?
+    let dir=external(dirpath,bind)?;defer std.os.DirFd.close_quiet(move dir)
+    let r=new_receipt(repo,args[2],args[3]) catch {pv2.CodecError{rule}=>fail from_codec(rule)}
+    let wire=receipt_wire(r) catch {pv2.CodecError{rule}=>fail from_codec(rule)}
+    let id=receipt_id(wire.view_of())
+    let name=leaf(id) catch {pv2.CodecError{rule}=>fail from_codec(rule)}
+    let op=publish_receipt(repo,bind,dirpath,dir,name,wire.view_of(),r,f) catch {PlanError{stage,reason,uncertain,native_code}=>{
+        if uncertain{std.sys.Stdio.eprintln("recoverable-plan-id $id")}
+        fail PlanError{stage,reason,uncertain,native_code}
+    }}
+    let output=try{
+        let state=selector_state(repo,r)
+        source_pins(repo,bind,true)?;directory_pin(dirpath,dir,bind,true)?
+        output_receipt(id,r,state,op)?
+    }
+    output? catch {PlanError{stage,reason,native_code,..}=>{std.sys.Stdio.eprintln("recoverable-plan-id $id");fail err(stage,reason,true,native_code)}}
+}
+priv fn plan_inspect(args:Vec<str>,reaffirm:bool)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {PlanError}{
+    need((reaffirm&&args.len()>=4)||(!reaffirm&&args.len()==4),"args","usage",false)?
+    let repo=args[1];let dirpath=args[2];let id=args[3];let f=parse_fault(args,4)?
+    let name=leaf(id) catch {pv2.CodecError{rule}=>fail from_codec(rule)}
+    let bind=source_bind(repo)?
+    let dir=external(dirpath,bind)?;defer std.os.DirFd.close_quiet(move dir)
+    let .Some(old)=read_file(dir,name,false)? else{fail err("receipt","missing-plan",false,0)}
+    let r=receipt_read(old.data.view_of(),id) catch {pv2.CodecError{rule}=>fail from_codec(rule)}
+    verify_receipt(repo,r) catch {pv2.CodecError{rule}=>fail from_codec(rule)}
+    source_pins(repo,bind,false)?;directory_pin(dirpath,dir,bind,false)?
+    verify_file_pin(dir,name,old,false)?
+    let op=if reaffirm{
+        let prior=reaffirm_file(dir,name,old.data.view_of(),f,true)?
+        need(stable(prior.stamp,old.stamp),"receipt","file-rebound",true)?
+        durable_visible(repo,bind,dirpath,dir,name,prior,f)?
+        "reaffirmed"
+    }else{"inspected"}
+    let state=selector_state(repo,r)
+    source_pins(repo,bind,reaffirm)?;directory_pin(dirpath,dir,bind,reaffirm)?
+    verify_file_pin(dir,name,old,reaffirm)?
+    output_receipt(id,r,state,op)?
+}

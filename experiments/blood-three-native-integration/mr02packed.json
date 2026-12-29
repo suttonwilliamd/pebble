@@ -1,0 +1,27 @@
+{
+  "checks": [
+    {
+      "name": "main clean-topic",
+      "exact_packed_loose_receipt": true,
+      "cross_store_inspection": true
+    },
+    {
+      "name": "main conflict-topic",
+      "exact_packed_loose_receipt": true,
+      "cross_store_inspection": true
+    },
+    {
+      "name": "collision-left collision-right",
+      "exact_packed_loose_receipt": true,
+      "cross_store_inspection": true
+    },
+    {
+      "name": "packed footer corruption invalidates historical receipt",
+      "rejected": true,
+      "source_unchanged": true
+    }
+  ],
+  "raw_object_count": 56,
+  "go_fsck_verified": true,
+  "fixture_scope": "same synthetic Git-imported history repacked using actual native pack writer, not live conversion"
+}

@@ -4,7 +4,7 @@ Pin Blood 0.0.26 / Clang 19 on Linux. From this directory:
 
 ```sh
 blood check --all-errors
-blood test pv2 pebble_repo pebble_durability pebble_packwriter pebble_refwriter pebble_ingest pebble_stageplan pebble_packappend pebble_packedref pebble_stage_transport pebble_stagewriter pebble_addworkflow pebble_commitintent pebble_commitwriter pebble_inspection pebble_restorepreview pebble_diff_log pebble_singlerestore pebble_nestedrestore pebble_guardedcheckout pebble_commitworkflow pebble_public --engine native
+blood test pv2 pebble_retentionreceipt pebble_huntgraph pebble_repo pebble_durability pebble_packwriter pebble_refwriter pebble_ingest pebble_stageplan pebble_packappend pebble_packedref pebble_stage_transport pebble_stagewriter pebble_addworkflow pebble_commitintent pebble_commitwriter pebble_inspection pebble_restorepreview pebble_diff_log pebble_singlerestore pebble_nestedrestore pebble_guardedcheckout pebble_commitworkflow pebble_public --engine native
 blood lint
 (cd format-cli && blood build --release -o ../format/pv2-codec)
 (cd repo-foundation && blood build --release -o pebble-repo)
@@ -30,6 +30,8 @@ blood lint
 (cd public-cli && blood build --release -o pebble-blood)
 (cd reconcile-preview && blood build --release -o pebble-reconcile-preview)
 (cd planner && blood build --release -o tp01)
+(cd retention-receipt && blood build --release pebble.retentionreceipt.main -o pebble-retentionreceipt)
+(cd hunt-graph && blood build --release pebble.huntgraph.main -o pebble-hunt-graph)
 python3 format/check_goldens.py format/pv2-codec
 python3 repo-foundation/test_integration.py --blood repo-foundation/pebble-repo
 python3 durability/test_integration.py --blood durability/pebble-durability --init repo-foundation/pebble-repo
@@ -54,10 +56,12 @@ The common workspace separates the pv2, pack-append, stage-writer and commit-int
 
 Native root and nested restore now use the bounded operation-local materialization session. The isolated candidate passed 17 corruption and direct API cases, 49 nested / 43 root recovery cases, and three paired candidate histories passed original Go fsck. The integrated workspace passes all 58 native definitions; reconciliation preview contributes the documented copy-size advisory. See [qualification](../experiments/blood-restore-benchmark/session-candidate/REPORT.md).
 
-Standalone [reconciliation preview](reconcile-preview/README.md) provides a read-only deterministic typed path-level plan for unique bases. It qualified against eight actual Go/Git fixtures and four refusals, but does not merge, resolve, write a plan, or publish a branch.
+Standalone [reconciliation preview](reconcile-preview/README.md) provides a read-only deterministic typed path-level plan for unique bases. It qualified against eight actual Go/Git fixtures and four refusals, but does not merge, resolve, or publish a branch. Its MR-02a extension creates, inspects and reaffirms an immutable external local receipt; it does not apply a plan or change the source repository. See [MR-02a evidence](../experiments/blood-mr02a/REPORT.md).
 
 The [bounded multi-pack add qualification](multi-add/QUALIFICATION.md) constructs a 16 MiB asset plus 64 sources and ignore config (4252 distinct objects), survives a durable 4096-record interruption and commits/reconstructs all 66 leaves. Exact original Go staged index/status and raw wire parity pass, as does interrupted-prefix old Go fsck and independent complete staged/commit closure. Full legacy fsck and large historical show reached explicit timeouts; no claim those passed. Standalone [offline transfer planner](planner/README.md) is native read-only TP-01: 24 successful native invocations and 14 refusal cases against an independent old-Go oracle; quiescent complete stores and full source verification only, no actual transfer or performance claim.
 
 Native historical [status capture](../experiments/native-status-snapshot/REPORT.md) emits a bounded exact snapshot envelope with raw metadata pins and observed stamps; 38 cross-language cases including packed states, two observed races, and 51 inspection/44 public CLI regressions passed. It does not assert current state after capture; ordinary status is unchanged. The [retention design preview](intent-retention/README.md) is read-only and not an automatic compactor. The [local native CI qualification](ci/README.md) covers all 24 executable roots, explicit reduced dependency workspaces, all 57 native tests in the pinned qualification source and selected independent fixture checks; hosted execution remains separate.
 
 Qualified [operation-local staging checkpoint proof](../experiments/blood-native-16m-benchmark/diagnostic-repeat/PAIRED_REPORT.md) reduces the matched sixth-revision 16 MiB add+commit median 17.104 to 13.900 seconds without changing canonical object/pack/intent bytes (except physical repository binding). All transaction checks retained; no across-checkpoint cache. The combined historical-status capture regression passed 38 capture, 2 observed-race and 51 ordinary inspection cases. The separate earlier five-revision benchmark remains unchanged.
+
+Standalone [retention-receipt](retention-receipt/README.md) seals an already-installed add intent into an advisory immutable receipt and pin, never deleting or compacting data. It is not a GC capability or public add/commit routing. Standalone [hunt-graph](hunt-graph/README.md) exports a verified bounded parent graph for data-only regression-hunt planning, without checkout, runner or public routing. Both are experimental helpers. The canonical CI inventory dynamically checks all workspace members, discovered test definitions and executable roots; use `bash ci/qualify-native.sh` for explicit complete qualification.

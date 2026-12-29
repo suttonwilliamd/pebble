@@ -46,3 +46,11 @@ The guarded root/nested restore materialization now uses an operation-local vali
 Next: broader guarded checkout/restore/recovery, streaming ingestion beyond the bounded two-pack path, measured native performance improvements, Git interop and remaining workflow parity. Preserve useful behavior and deliberate compatibility while improving designs that actually benefit developers. See tickets for gates. Do not use the partial CLI implementations on valuable or untrusted repositories.
 
 Qualified [operation-local staging checkpoint proof](../experiments/blood-native-16m-benchmark/diagnostic-repeat/PAIRED_REPORT.md) reduces the matched sixth-revision 16 MiB add+commit median 17.104 to 13.900 seconds without changing canonical object/pack/intent bytes (except physical repository binding). All transaction checks retained; no across-checkpoint cache. The combined historical-status capture regression passed 38 capture, 2 observed-race and 51 ordinary inspection cases. The separate earlier five-revision benchmark remains unchanged.
+
+### Additional experimental helpers
+
+- [MR-02a immutable reconciliation receipts](../experiments/blood-mr02a/REPORT.md): local external create/inspect/reaffirm of pinned MR-01 evidence; no resolution, merge, application or branch publication.
+- [Native retention receipt and pin](retention-receipt/README.md): advisory seal of the currently installed exact staged intent, without deletion, compaction or effective GC capability.
+- [Native regression-hunt graph exporter](hunt-graph/README.md): verified bounded immutable commit-parent graph for offline data-only planning, not a bisect runner or checkout.
+
+These stand-alone helpers are not wired into the public CLI, its add/commit path, or any active policy.

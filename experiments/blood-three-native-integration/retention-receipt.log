@@ -1,0 +1,48 @@
+PASS actual native seal full independent recipe reconstructs exact original bundle
+PASS private immutable files mode 0600 and single link
+PASS exact repeat reaffirms without rewrite, no unstaged recapture
+PASS old Go staged fsck remains compatible with pin metadata
+PASS existing native add resume still accepts full original bundle
+PASS subsequent native commit preserves original immutable evidence, old Go fsck and show work
+PASS stale sealed intent refuses re-seal without mutation
+PASS prior pending intent not completion evidence
+PASS receipt without pin fail closed, no recreation
+PASS conflict receipt no pin created, foreign bytes preserved
+PASS conflict pin no receipt, foreign bytes preserved
+PASS symlink pin refused, target untouched
+PASS hardlink source refused
+PASS nonprivate source refused
+PASS wrong binding refused
+PASS symlink external directory refused
+PASS repo-internal intent refused
+PASS fault phase pin-write exact safe retry
+PASS fault phase pin-sync exact safe retry
+PASS fault phase pin-close exact safe retry
+PASS fault phase pin-before-publish exact safe retry
+PASS fault phase pin-visible exact safe retry
+PASS fault phase pin-durable exact safe retry
+PASS fault phase before-receipt exact safe retry
+PASS fault phase receipt-write exact safe retry
+PASS fault phase receipt-sync exact safe retry
+PASS fault phase receipt-close exact safe retry
+PASS fault phase receipt-before-publish exact safe retry
+PASS fault phase receipt-visible exact safe retry
+PASS fault phase receipt-durable exact safe retry
+PASS fault phase ack exact safe retry
+PASS SIGKILL pin-visible exact retry
+PASS SIGKILL before-receipt exact retry
+PASS SIGKILL receipt-visible exact retry
+PASS source same bytes but inode replaced before pin detects
+PASS external directory replacement fails before pin
+PASS receipt foreign collision after pin preserved (uncertain)
+PASS pin same bytes inode substitution after publish fails uncertain
+PASS receipt same bytes inode substitution before ack fails uncertain
+PASS index same bytes new inode fails before pin
+PASS corrupt pack refusal before pin
+PASS corrupt idx refusal before pin
+PASS corrupt catalog refusal before pin
+PASS unrelated retention pin namespace change refuses target publication, preserves foreign name
+PASS physical pack changed after verification refuses pin publication
+PASS existing worktree and write guards serialize competing native add
+PASS pin-only crash then superseding stage never gets retroactive completion receipt
+47/47 passed

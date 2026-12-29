@@ -1,0 +1,60 @@
+namespace pebble.huntgraph
+
+priv fn canonical_commit(text:str)->pv2.ID fails {pv2.CodecError}{
+    let id=pv2.parse_id(text)?
+    pv2.require(id.kind==5&&pv2.id_text(id)?==text,"hunt-typed-commit")?
+    id
+}
+priv fn q(text:str)->str{"\"$text\""}
+priv fn graph_json(rows:Vec<pv2.HuntCommit>)->str fails {pv2.CodecError}{
+    let names:Vec<str>=[]
+    let index=Map.new<str,u64>()
+    for i in 0..rows.len(){
+        let name=pv2.id_text(rows[i].id)?
+        index.insert(name.clone(),i)
+        names.push(name)
+    }
+    names.sort()
+    let out="{\"schema\":1,\"nodes\":["
+    for i in 0..names.len(){
+        if i>0{out.push(",")}
+        let name=names[i]
+        let .Some(n)=index.get_cloned(name) else{fail pv2.CodecError{rule:"hunt-json-index"}}
+        out.push("{\"id\":")
+        out.push(q(name))
+        out.push(",\"parents\":[")
+        for j in 0..rows[n].parents.len(){
+            if j>0{out.push(",")}
+            let p=pv2.id_text(rows[n].parents[j])?
+            out.push(q(p))
+        }
+        out.push("]}")
+    }
+    out.push("]}\n")
+    out
+}
+priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {pv2.CodecError,std.sys.IoError}{
+    pv2.require(args.len()>=4&&args.len()<=pv2.HUNT_MAX_NODES+3&&args[0]=="export","usage: export ROOT BAD_ID GOOD_ID [GOOD_ID...]")?
+    let bad=canonical_commit(args[2])?
+    let goods:Vec<pv2.ID>=[]
+    for i in 3..args.len(){goods.push(canonical_commit(args[i])?)}
+    let graph=pv2.verified_hunt_graph(args[1],bad,goods)?
+    let json=graph_json(graph)?
+    // All semantic verification finishes before first output.
+    std.sys.Stdio.write_out(json)?
+    0
+}
+pub fn main()->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.sys.Env} fails {std.sys.IoError}{
+    for arg in std.os.args_bytes(){
+        if !std.bytes.is_valid_utf8(arg.view_of()){std.sys.Stdio.eprintln("hunt-invalid-utf8-argument");return 1}
+    }
+    run(std.os.args()) catch {pv2.CodecError{rule}=>{std.sys.Stdio.eprintln(rule);1},_=>?}
+}
+test "hunt graph JSON sorts typed ids but preserves ordered parents"{
+    let a=pv2.ID{kind:5,digest:[1;32]};let b=pv2.ID{kind:5,digest:[2;32]};let tip=pv2.ID{kind:5,digest:[3;32]}
+    let rows:Vec<pv2.HuntCommit>=[pv2.HuntCommit{id:tip,parents:[b,a]},pv2.HuntCommit{id:a,parents:[]},pv2.HuntCommit{id:b,parents:[]}]
+    let out=graph_json(rows)?
+    let ai=pv2.id_text(a)?;let bi=pv2.id_text(b)?;let ti=pv2.id_text(tip)?
+    let expected="{\"schema\":1,\"nodes\":[{\"id\":\"$ai\",\"parents\":[]},{\"id\":\"$bi\",\"parents\":[]},{\"id\":\"$ti\",\"parents\":[\"$bi\",\"$ai\"]}]}\n"
+    assert out==expected
+}

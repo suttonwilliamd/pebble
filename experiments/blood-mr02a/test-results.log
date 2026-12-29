@@ -1,0 +1,84 @@
+PASS canonical receipt main clean-topic
+PASS read-only exact inspect main clean-topic
+PASS explicit pinned MR01 evidence main clean-topic
+PASS canonical receipt main conflict-topic
+PASS read-only exact inspect main conflict-topic
+PASS explicit pinned MR01 evidence main conflict-topic
+PASS canonical receipt base main
+PASS read-only exact inspect base main
+PASS explicit pinned MR01 evidence base main
+PASS canonical receipt main base
+PASS read-only exact inspect main base
+PASS explicit pinned MR01 evidence main base
+PASS canonical receipt main main
+PASS read-only exact inspect main main
+PASS explicit pinned MR01 evidence main main
+PASS canonical receipt collision-left collision-right
+PASS read-only exact inspect collision-left collision-right
+PASS explicit pinned MR01 evidence collision-left collision-right
+PASS normalized selector alias exact durable retry
+PASS HEAD symbolic selector separately bound
+PASS explicit immutable selectors distinct receipt
+PASS same graph and selectors across copy same deterministic plan
+PASS advanced target named plan stale but fully historical
+PASS explicit ID receipt still current without branch authority
+PASS advanced target creates distinct new immutable receipt
+PASS stale exact receipt can re-affirm without mutation
+PASS HEAD symbolic name movement stale even at same commit
+PASS missing selector historical receipt unavailable
+PASS no common base refuses durable receipt
+PASS multiple bases refuses durable receipt
+PASS nonportable refuses durable receipt
+PASS bad revision refuses durable receipt
+PASS missing branch refuses durable receipt
+PASS checksum tamper rejected
+PASS rehash forged conflict evidence rejected by canonical rerender
+PASS unknown receipt version rejected
+PASS invalid selector type rejected
+PASS trailing bytes with valid digest rejected
+PASS wrong plan id refused
+PASS unsafe receipt id refused
+PASS receipt symlink cannot be followed
+PASS creator cannot overwrite receipt symlink
+PASS receipt fifo refused without blocking
+PASS oversized receipt refused
+PASS foreign existing receipt refused and preserved
+PASS plan directory inside source worktree refused
+PASS plan directory is source metadata refused
+PASS plan dir symlink refused
+PASS pinned history object corruption invalidates inspection
+PASS simultaneous identical creation exclusive winner and exact retry
+PASS concurrent distinct immutable receipts both preserved
+PASS failure before publication write
+PASS fresh retry after write
+PASS failure before publication file-sync
+PASS fresh retry after file-sync
+PASS failure before publication close
+PASS fresh retry after close
+PASS failure before publication before-publish
+PASS fresh retry after before-publish
+PASS failure after publication visible
+PASS explicit crash-visible receipt reaffirm visible
+PASS failure after publication directory-sync
+PASS explicit crash-visible receipt reaffirm directory-sync
+PASS failure after publication durable
+PASS explicit crash-visible receipt reaffirm durable
+PASS SIGKILL prepublication orphan ignored write
+PASS SIGKILL prepublication orphan ignored file-sync
+PASS SIGKILL prepublication orphan ignored before-publish
+PASS SIGKILL complete visible receipt visible
+PASS SIGKILL complete visible receipt durable
+PASS reaffirm existing receipt failure reaffirm-sync
+PASS reaffirm exact retry reaffirm-sync
+PASS reaffirm existing receipt failure reaffirm-close
+PASS reaffirm exact retry reaffirm-close
+PASS branch movement before publication refuses stale plan
+PASS branch movement after visibility preserves historical stale receipt
+PASS external plan directory rebound refuses publication
+PASS foreign concurrent destination never overwritten
+PASS modified staged bytes refuse publication
+PASS source metadata directory replacement refuses publication
+PASS receipt same-byte inode replacement during reaffirm refused
+PASS source repository unchanged across all external operations
+PASS old Go full fsck still passes original fixture
+83 MR02a receipts cases passed

@@ -1,0 +1,170 @@
+{
+  "go_binary_sha256": "d98fbf932b480c5035af8b50dac9aec34d99f974fe192106e84dac2d30af0402",
+  "native_packed_only_old_go_fsck_and_ordered_history": true,
+  "original_dirty_worktrees_and_metadata_unchanged": true,
+  "planner_probes_after_bounds": 3,
+  "pure_planner_boundary_exact": true,
+  "real_imported_git_ordered_dag_exact": true,
+  "refusal_cases": [
+    {
+      "fixture": "unrelated-existing-bound",
+      "no_output": true,
+      "rule": "hunt-good-outside-tip",
+      "unchanged": true
+    },
+    {
+      "fixture": "descendant-bound",
+      "no_output": true,
+      "rule": "hunt-good-outside-tip",
+      "unchanged": true
+    },
+    {
+      "fixture": "duplicate-good-bound",
+      "no_output": true,
+      "rule": "hunt-bounds",
+      "unchanged": true
+    },
+    {
+      "fixture": "tip-as-good",
+      "no_output": true,
+      "rule": "hunt-bounds",
+      "unchanged": true
+    },
+    {
+      "fixture": "no-good-bound",
+      "no_output": true,
+      "rule": "usage: export ROOT BAD_ID GOOD_ID [GOOD_ID...]",
+      "unchanged": true
+    },
+    {
+      "fixture": "missing-good-id",
+      "no_output": true,
+      "rule": "hunt-good-outside-tip",
+      "unchanged": true
+    },
+    {
+      "fixture": "missing-bad-id",
+      "no_output": true,
+      "rule": "missing",
+      "unchanged": true
+    },
+    {
+      "fixture": "noncommit-id",
+      "no_output": true,
+      "rule": "hunt-typed-commit",
+      "unchanged": true
+    },
+    {
+      "fixture": "symbolic-HEAD",
+      "no_output": true,
+      "rule": "id",
+      "unchanged": true
+    },
+    {
+      "fixture": "revision-suffix",
+      "no_output": true,
+      "rule": "id",
+      "unchanged": true
+    },
+    {
+      "fixture": "uppercase-digest",
+      "no_output": true,
+      "rule": "id",
+      "unchanged": true
+    },
+    {
+      "fixture": "symlink-root",
+      "no_output": true,
+      "rule": "unsafe-repository-path",
+      "unchanged": true
+    },
+    {
+      "fixture": "invalid-utf8-argument",
+      "no_output": true,
+      "rule": "hunt-invalid-utf8-argument",
+      "unchanged": true
+    },
+    {
+      "fixture": "missing-ancestor",
+      "no_output": true,
+      "rule": "missing",
+      "unchanged": true
+    },
+    {
+      "fixture": "corrupt-ancestor",
+      "no_output": true,
+      "rule": "address",
+      "unchanged": true
+    },
+    {
+      "fixture": "malformed-addressed-commit",
+      "no_output": true,
+      "rule": "id-type",
+      "unchanged": true
+    },
+    {
+      "fixture": "refuses-corrupt-loose-duplicate-with-valid-pack",
+      "no_output": true,
+      "rule": "version",
+      "unchanged": true
+    },
+    {
+      "fixture": "corrupt-physical-pack",
+      "no_output": true,
+      "rule": "pack-checksum",
+      "unchanged": true
+    }
+  ],
+  "successful_cases": [
+    {
+      "deterministic": true,
+      "fixture": "git-imported-dag",
+      "nodes": 8,
+      "ordered_parent_ids_exact": true,
+      "unchanged": true
+    },
+    {
+      "deterministic": true,
+      "fixture": "git-imported-criss-cross",
+      "nodes": 9,
+      "ordered_parent_ids_exact": true,
+      "unchanged": true
+    },
+    {
+      "deterministic": true,
+      "fixture": "git-imported-subtopic",
+      "nodes": 4,
+      "ordered_parent_ids_exact": true,
+      "unchanged": true
+    },
+    {
+      "deterministic": true,
+      "fixture": "ignored-mutable-HEAD",
+      "nodes": 8,
+      "ordered_parent_ids_exact": true,
+      "unchanged": true
+    },
+    {
+      "deterministic": true,
+      "fixture": "ignored-mutable-index",
+      "nodes": 8,
+      "ordered_parent_ids_exact": true,
+      "unchanged": true
+    },
+    {
+      "deterministic": true,
+      "fixture": "go-loose-linear",
+      "nodes": 3,
+      "ordered_parent_ids_exact": true,
+      "unchanged": true
+    },
+    {
+      "deterministic": true,
+      "fixture": "native-packed-linear",
+      "nodes": 3,
+      "ordered_parent_ids_exact": true,
+      "unchanged": true
+    }
+  ],
+  "timing_claim": false
+}
