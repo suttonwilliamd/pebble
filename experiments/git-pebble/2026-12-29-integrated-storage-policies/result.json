@@ -1,0 +1,255 @@
+{
+  "verified": true,
+  "source_commit": "c5030a586d39bdafcb4a34b005f8dc9375adff99",
+  "source_repository_tree": "89802a3ee527faa342a7d060657a04cfd96ab5fc",
+  "raw_report_sha256": "6d84d0d85912fc4dc16c306f3f0daf96fe300cc4193fa54dba57cf9444b3d2f8",
+  "scope": "Matched actual Pebble Blood storage policy benchmark only, no Git comparison. Both explicit synchronous ADD and restore retirement vs full retention; no default or production change. 16 MiB five revisions, three pairs per chunk policy, 12 actual workflows. All physical trials completed and verified; summary-only persisted receipt audit completed finalization.",
+  "conditions": {
+    "default": {
+      "source_tree": "f6229612544800eab4348e0d4864289988186df5",
+      "source_files": 147,
+      "typed_records": 4295
+    },
+    "large": {
+      "source_tree": "aed4dfbd2d860cde07fa0f3e3e0b9a97253d4dae",
+      "source_files": 147,
+      "typed_records": 437
+    }
+  },
+  "results": {
+    "default": {
+      "full": {
+        "phase_median_s": {
+          "init": 0.0493527950020507,
+          "add": 19.630327839011443,
+          "commit": 10.188303743998404,
+          "restore": 1.612867569012451,
+          "workflow_total_s": 30.68843976104108
+        },
+        "phase_samples_s": {
+          "init": [
+            0.018219798992504366,
+            0.05394248801167123,
+            0.0493527950020507
+          ],
+          "add": [
+            18.649187579998397,
+            21.333494317004806,
+            19.630327839011443
+          ],
+          "commit": [
+            10.188303743998404,
+            14.200361281007645,
+            10.141710219031665
+          ],
+          "restore": [
+            1.612867569012451,
+            1.9778435210027965,
+            0.8670489079959225
+          ],
+          "workflow_total_s": [
+            30.468578692001756,
+            37.56564160702692,
+            30.68843976104108
+          ]
+        },
+        "pre_restore_storage": {
+          "apparent_file_bytes": 103657728,
+          "allocated_file_bytes": 103784448,
+          "directory_allocated_bytes": 57344,
+          "allocated_total_bytes": 103841792,
+          "files": 39,
+          "directories": 14
+        },
+        "after_restore_storage": {
+          "apparent_file_bytes": 137214041,
+          "allocated_file_bytes": 137355264,
+          "directory_allocated_bytes": 61440,
+          "allocated_total_bytes": 137416704,
+          "files": 43,
+          "directories": 15
+        },
+        "dirty_image_copies": 2
+      },
+      "both": {
+        "phase_median_s": {
+          "init": 0.048022793998825364,
+          "add": 47.14559595899482,
+          "commit": 10.865954664026503,
+          "restore": 1.4184031439945102,
+          "workflow_total_s": 59.47797656101466
+        },
+        "phase_samples_s": {
+          "init": [
+            0.03364402700390201,
+            0.048022793998825364,
+            0.048307649994967505
+          ],
+          "add": [
+            50.40636596600234,
+            47.14559595899482,
+            46.36528513702797
+          ],
+          "commit": [
+            10.115918592986418,
+            10.865954664026503,
+            11.291140956993331
+          ],
+          "restore": [
+            1.195007276997785,
+            1.4184031439945102,
+            1.6938873089966364
+          ],
+          "workflow_total_s": [
+            61.750935862990445,
+            59.47797656101466,
+            59.3986210530129
+          ]
+        },
+        "pre_restore_storage": {
+          "apparent_file_bytes": 18612976,
+          "allocated_file_bytes": 18767872,
+          "directory_allocated_bytes": 57344,
+          "allocated_total_bytes": 18825216,
+          "files": 49,
+          "directories": 14
+        },
+        "after_restore_storage": {
+          "apparent_file_bytes": 35392740,
+          "allocated_file_bytes": 35557376,
+          "directory_allocated_bytes": 61440,
+          "allocated_total_bytes": 35618816,
+          "files": 53,
+          "directories": 15
+        },
+        "dirty_image_copies": 1
+      },
+      "apparent_bytes_saved_after_restore": 101821301,
+      "apparent_percent_saved_after_restore": 74.20618200436208,
+      "median_paired_latency_ratio_both_over_full": {
+        "init": 0.9788229824260254,
+        "add": 2.3619210803441613,
+        "commit": 0.9928952696316474,
+        "restore": 0.7409208914340567,
+        "workflow_total_s": 1.9355373396473334
+      }
+    },
+    "large": {
+      "full": {
+        "phase_median_s": {
+          "init": 0.028987258003326133,
+          "add": 15.815964666006039,
+          "commit": 8.68099973599601,
+          "restore": 1.4742767899879254,
+          "workflow_total_s": 25.088614304040675
+        },
+        "phase_samples_s": {
+          "init": [
+            0.015868044007220306,
+            0.04002574300102424,
+            0.028987258003326133
+          ],
+          "add": [
+            15.955006546006189,
+            15.815964666006039,
+            14.724616240011528
+          ],
+          "commit": [
+            7.312360889001866,
+            8.68099973599601,
+            8.856195571017452
+          ],
+          "restore": [
+            1.0806173300079536,
+            1.4742767899879254,
+            1.4788152350083692
+          ],
+          "workflow_total_s": [
+            24.36385280902323,
+            26.011266934991,
+            25.088614304040675
+          ]
+        },
+        "pre_restore_storage": {
+          "apparent_file_bytes": 101569119,
+          "allocated_file_bytes": 101687296,
+          "directory_allocated_bytes": 57344,
+          "allocated_total_bytes": 101744640,
+          "files": 37,
+          "directories": 14
+        },
+        "after_restore_storage": {
+          "apparent_file_bytes": 135125435,
+          "allocated_file_bytes": 135254016,
+          "directory_allocated_bytes": 61440,
+          "allocated_total_bytes": 135315456,
+          "files": 41,
+          "directories": 15
+        },
+        "dirty_image_copies": 2
+      },
+      "both": {
+        "phase_median_s": {
+          "init": 0.04583033699600492,
+          "add": 34.703691352013266,
+          "commit": 8.099306654999964,
+          "restore": 1.7905775379913393,
+          "workflow_total_s": 44.63799685500271
+        },
+        "phase_samples_s": {
+          "init": [
+            0.03517188600380905,
+            0.07054546299332287,
+            0.04583033699600492
+          ],
+          "add": [
+            34.703691352013266,
+            32.97901053998794,
+            36.06840728201496
+          ],
+          "commit": [
+            8.099306654999964,
+            7.387973111006431,
+            11.39916015601193
+          ],
+          "restore": [
+            1.7998269619856728,
+            1.513568567999755,
+            1.7905775379913393
+          ],
+          "workflow_total_s": [
+            44.63799685500271,
+            41.95109768198745,
+            49.303975313014234
+          ]
+        },
+        "pre_restore_storage": {
+          "apparent_file_bytes": 17563927,
+          "allocated_file_bytes": 17715200,
+          "directory_allocated_bytes": 57344,
+          "allocated_total_bytes": 17772544,
+          "files": 47,
+          "directories": 14
+        },
+        "after_restore_storage": {
+          "apparent_file_bytes": 34343694,
+          "allocated_file_bytes": 34504704,
+          "directory_allocated_bytes": 61440,
+          "allocated_total_bytes": 34566144,
+          "files": 51,
+          "directories": 15
+        },
+        "dirty_image_copies": 1
+      },
+      "apparent_bytes_saved_after_restore": 100781741,
+      "apparent_percent_saved_after_restore": 74.58384204276567,
+      "median_paired_latency_ratio_both_over_full": {
+        "init": 1.762502272387989,
+        "add": 2.175097280715325,
+        "commit": 1.1076185623143548,
+        "restore": 1.2108189688627369,
+        "workflow_total_s": 1.8321403106848064
+      }
+    }
+  }
+}
