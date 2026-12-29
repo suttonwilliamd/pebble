@@ -1,6 +1,7 @@
 namespace pebble.reconcile
 
 extern service PlanNative {
+    fn euid()->u32 = "geteuid"
     fn rename_noreplace(from_fd:i32,from:std.ffi.CStr,to_fd:i32,to:std.ffi.CStr,flags:u32)->i32 fails {std.os.Errno} = "renameat2"
 }
 priv const PLAN_READ:i32=657408

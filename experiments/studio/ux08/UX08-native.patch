@@ -1,0 +1,318 @@
+--- a/blood-port/reconcile-preview/main.blood
++++ b/blood-port/reconcile-preview/main.blood
+@@ -186,7 +186,12 @@
+ pub fn main()->u8{
+     provide {PlanNative,std.os.Libc,std.sys.Host}{
+         let args=std.os.args()
+-        if args.len()>0&&(args[0]=="create-plan"||args[0]=="inspect-plan"||args[0]=="reaffirm-plan"){
++        if args.len()>0&&args[0]=="materialize-review"{
++            studio_review_dispatch(args) catch {PlanError{stage,reason,uncertain,native_code}=>{
++                std.sys.Stdio.eprintln("ERROR stage=$stage reason=$reason uncertain=$uncertain errno=$native_code")
++                if uncertain{3}else{1}
++            }}
++        }else if args.len()>0&&(args[0]=="create-plan"||args[0]=="inspect-plan"||args[0]=="reaffirm-plan"){
+             plan_dispatch(args) catch {PlanError{stage,reason,uncertain,native_code}=>{
+                 std.sys.Stdio.eprintln("ERROR stage=$stage reason=$reason uncertain=$uncertain errno=$native_code")
+                 if uncertain{3}else{1}
+--- a/blood-port/reconcile-preview/studio_candidate.blood
++++ b/blood-port/reconcile-preview/studio_candidate.blood
+@@ -13,16 +13,20 @@
+     else if representation{if mode{"representation+mode"}else{"representation"}}
+     else if mode{"mode"}else{"unchanged"}
+ }
++priv fn studio_candidate_record(f:StudioConflictFacts)->pv2.Record{
++    let rec=pv2.empty_record(4)
++    for p in f.paths{if p.selected is .Some(e){rec.edges.push(pv2.Edge{id:e.id,mode:e.mode,length:0,path:p.path.clone()})}}
++    rec
++}
+ priv fn studio_preview_resolution(root:str,base:str,left:str,right:str,raw:str)->str needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+     let f=studio_conflict_facts(root,base,left,right)?
+     let result=studio_resolution_check(mut f,raw)?
+     pv2.require(result.remaining==0&&result.sources.len()==f.paths.len(),"resolution-incomplete")?
+-    let rec=pv2.empty_record(4)
++    let rec=studio_candidate_record(f)
+     let left_changed:u64=0;let right_changed:u64=0
+     let rows=""
+     for i in 0..f.paths.len(){
+         let p=f.paths[i]
+-        if p.selected is .Some(e){rec.edges.push(pv2.Edge{id:e.id,mode:e.mode,length:0,path:p.path.clone()})}
+         let ld=studio_candidate_delta(p.target,p.selected);let rd=studio_candidate_delta(p.topic,p.selected)
+         if ld!="unchanged"{left_changed+=1};if rd!="unchanged"{right_changed+=1}
+         let line="path\t${std.enc.hex_str(p.path)}\t${result.sources[i]}\t${field(p.selected)?}\t${field(p.base)?}\t${field(p.target)?}\t${field(p.topic)?}\t$ld\t$rd\n"
+--- a/blood-port/reconcile-preview/publication.blood
++++ b/blood-port/reconcile-preview/publication.blood
+@@ -1,6 +1,7 @@
+ namespace pebble.reconcile
+ 
+ extern service PlanNative {
++    fn euid()->u32 = "geteuid"
+     fn rename_noreplace(from_fd:i32,from:std.ffi.CStr,to_fd:i32,to:std.ffi.CStr,flags:u32)->i32 fails {std.os.Errno} = "renameat2"
+ }
+ priv const PLAN_READ:i32=657408
+--- a/blood-port/reconcile-preview/package.blood
++++ b/blood-port/reconcile-preview/package.blood
+@@ -1 +1 @@
+-Package {name:"pebble_reconcile_preview",version:"0.1.0",entry:"pebble.reconcile.main",deps:[Dep{name:"pv2",source:.Path{path:"../format"},allow_ffi:true}],ffi:Ffi{symbols:["renameat2"]}}
++Package {name:"pebble_reconcile_preview",version:"0.1.0",entry:"pebble.reconcile.main",deps:[Dep{name:"pv2",source:.Path{path:"../format"},allow_ffi:true}],ffi:Ffi{symbols:["renameat2","geteuid"]}}
+--- /dev/null
++++ b/blood-port/reconcile-preview/studio_materialize.blood
+@@ -0,0 +1,259 @@
++namespace pebble.reconcile
++
++// Explicit Linux-only external review copy. Private, owned, new destination;
++// not repository checkout, merge, publication of objects, or execution.
++priv const REVIEW_FILE_LIMIT:u64=16777216
++priv const REVIEW_TOTAL_LIMIT:u64=67108864
++priv const REVIEW_OUTPUT_PATHS:u64=4096
++priv const REVIEW_DEPTH:u64=32
++priv struct ReviewImage{path:str,entry:Entry,data:std.bytes.Bytes}
++priv struct ReviewCapture{images:Vec<ReviewImage>,candidate:pv2.ID,plan_digest:str,facts_sha:str,total:u64}
++priv struct ReviewPin{path:str,stamp:std.sys.CStat}
++priv struct ReviewState{dirs:Map<str,std.sys.CStat>,files:Vec<ReviewPin>,paths:Set<str>}
++priv fn review_private_dir(dir:std.os.DirFd)->std.sys.CStat needs {std.os.Libc,PlanNative} fails {PlanError}{
++    let s=stat_dir(dir)?
++    need((std.sys.stat_mode(s)&61440)==16384&&(std.sys.stat_mode(s)&4095)==448&&std.sys.stat_uid(s)==PlanNative.euid(),"review-dir","private-owner-0700-required",false)?
++    s
++}
++priv fn review_absent(dir:std.os.DirFd,name:str) needs {std.os.Libc} fails {PlanError}{
++    let _=dir.fstatat_bytes(name,PLAN_NOFOLLOW) catch {std.os.Errno{code}=>{if code==2{return};fail err("review-output","stat",false,code)}}
++    fail err("review-output","destination-exists",false,0)
++}
++priv fn review_exists(dir:std.os.DirFd,name:str)->bool needs {std.os.Libc} fails {PlanError}{
++    let _=dir.fstatat_bytes(name,PLAN_NOFOLLOW) catch {std.os.Errno{code}=>{if code==2{return false};fail err("review-output","ancestor-stat",false,code)}}
++    true
++}
++// A provably empty .git directory is not an initialized repository. Reject
++// every file/link and any nonempty directory (including corrupt git metadata).
++// Only inspect directory entries, never read or change metadata contents.
++priv fn review_not_git(dir:std.os.DirFd) needs {std.os.Libc,std.sys.Fs} fails {PlanError}{
++    if review_exists(dir,".git")?{
++        let st=dir.fstatat_bytes(".git",PLAN_NOFOLLOW) catch {std.os.Errno{code}=>fail err("review-output","git-marker-stat",false,code)}
++        need((std.sys.stat_mode(st)&61440)==16384,"review-output","git-marker",false)?
++        let marker=child(dir,".git")?;defer std.os.DirFd.close_quiet(move marker)
++        need(same_inode(st,stat_dir(marker)?),"review-output","git-marker-rebound",false)?
++        let cursor=std.os.DirCursor.new();let buf=std.bytes.Bytes.new()
++        loop{
++            let next=cursor.next(marker,mut buf,32768) catch {std.os.Errno{code}=>fail err("review-output","git-marker-scan",false,code)}
++            let .Some(e)=next else{break}
++            need(e.name_off<=buf.len()&&e.name_len<=buf.len()-e.name_off,"review-output","git-marker-dirent",false)?
++            let raw=buf.view_of()[e.name_off..e.name_off+e.name_len]
++            need(std.bytes.cmp(raw,".")==.Equal||std.bytes.cmp(raw,"..")==.Equal,"review-output","nonempty-git-marker",false)?
++        }
++        let named=dir.fstatat_bytes(".git",PLAN_NOFOLLOW) catch {std.os.Errno{code}=>fail err("review-output","git-marker-stat",false,code)}
++        need(stable(st,named),"review-output","git-marker-changed",false)?
++    }
++    need(!(review_exists(dir,"HEAD")?&&review_exists(dir,"objects")?&&review_exists(dir,"refs")?),"review-output","bare-repository",false)?
++}
++priv fn review_outside_repos(dir:std.os.DirFd) needs {std.os.Libc,std.sys.Fs} fails {PlanError}{
++    let current=child(dir,".")?
++    for _ in 0..1024{
++        let result=try{
++            review_not_git(current)?
++            review_absent(current,".pebble")?
++            stat_dir(current)?
++        }
++        let st=result? catch {PlanError{stage,reason,uncertain,native_code}=>{std.os.DirFd.close_quiet(move current);fail PlanError{stage,reason,uncertain,native_code}}}
++        let up=child(current,"..") catch {PlanError{stage,reason,uncertain,native_code}=>{std.os.DirFd.close_quiet(move current);fail PlanError{stage,reason,uncertain,native_code}}}
++        std.os.DirFd.close_quiet(move current)
++        let pstat=stat_dir(up) catch {PlanError{stage,reason,uncertain,native_code}=>{std.os.DirFd.close_quiet(move up);fail PlanError{stage,reason,uncertain,native_code}}}
++        if same_inode(st,pstat){std.os.DirFd.close_quiet(move up);return}
++        current=move up
++    }
++    std.os.DirFd.close_quiet(move current);fail err("review-output","ancestor-depth",false,0)
++}
++priv fn review_checked_path(p:str)->bool{
++    if !portable(p){return false}
++    let parts=p.split("/")
++    if parts.len()>REVIEW_DEPTH{return false}
++    for x in parts{if x.len()>255{return false}}
++    true
++}
++priv fn review_facts(repo:str,b:str,l:str,r:str,raw:str)->ReviewCapture needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
++    let f=studio_conflict_facts(repo,b,l,r)?
++    let verified=studio_resolution_check(mut f,raw)?
++    pv2.require(verified.remaining==0,"resolution-incomplete")?
++    let wire=pv2.encode(studio_candidate_record(f))?
++    let id=pv2.object_id(wire.view_of())?
++    let paths=Set.new<str>();let total:u64=0
++    // Fail before any output stage exists, including unsupported modes/limits.
++    for p in f.paths{
++        if p.selected is .Some(e){
++            pv2.require(e.mode<=1&&e.size<=REVIEW_FILE_LIMIT&&e.size<=REVIEW_TOTAL_LIMIT-total&&review_checked_path(p.path),"review-path-mode-limit")?
++            total+=e.size
++            let prefix=""
++            for piece in p.path.split("/"){if !prefix.is_empty(){prefix.push("/")};prefix.push(piece);paths.insert(prefix.clone());pv2.require(paths.len()<=REVIEW_OUTPUT_PATHS,"review-output-limit")?}
++        }
++    }
++    let images:Vec<ReviewImage>=[]
++    for p in f.paths{
++        if p.selected is .Some(e){
++            // Existing independently anchored immutable store reader checks the
++            // manifest/pages/chunks, pack framing and raw digest. Retain bytes
++            // in memory; no borrowed stat-only or cross-operation cache proof.
++            let data=pv2.materialize_manifest(repo,e.id,REVIEW_FILE_LIMIT)?
++            pv2.require(data.len()==e.size&&std.crypto.sha256(data.view_of())==e.sum,"review-manifest-mismatch")?
++            images.push(ReviewImage{path:p.path.clone(),entry:e,data:move data})
++        }
++    }
++    ReviewCapture{images:move images,candidate:id,plan_digest:move verified.digest,facts_sha:move verified.facts_sha,total}
++}
++priv fn review_exact_capture(a:ReviewCapture,b:ReviewCapture)->bool{
++    if a.candidate!=b.candidate||a.plan_digest!=b.plan_digest||a.facts_sha!=b.facts_sha||a.total!=b.total||a.images.len()!=b.images.len(){return false}
++    for i in 0..a.images.len(){
++        let x=a.images[i];let y=b.images[i]
++        if x.path!=y.path||x.entry.id!=y.entry.id||x.entry.mode!=y.entry.mode||x.entry.size!=y.entry.size||x.entry.sum!=y.entry.sum||std.bytes.cmp(x.data.view_of(),y.data.view_of())!=.Equal{return false}
++    }
++    true
++}
++// Open or create only within the private, inode-pinned output draft.
++priv fn review_parent(root:std.os.DirFd,path:str,mut state:ReviewState,create:bool)->std.os.DirFd from {} needs {std.os.Libc,PlanNative} fails {PlanError}{
++    let at=child(root,".")?;let prefix="";let parts=path.split("/")
++    let outcome=try{
++        for i in 0..parts.len()-1{
++            let leaf=parts[i]
++            if !prefix.is_empty(){prefix.push("/")};prefix.push(leaf)
++            if state.dirs.get_view(prefix) is .None{
++                need(create,"review-dir","unrecorded-directory",false)?
++                review_absent(at,leaf)?
++                at.mkdir_at_bytes(leaf,448) catch {std.os.Errno{code}=>fail err("review-dir","mkdir",false,code)}
++                let named=child(at,leaf)?;defer std.os.DirFd.close_quiet(move named)
++                let st=review_private_dir(named)?
++                need(state.paths.insert(prefix.clone()),"review-dir","duplicate-directory",false)?
++                state.dirs.insert(prefix.clone(),st);fsync_dir(at,false)?
++            }
++            let next=child(at,leaf)?
++            let checked=try{
++                let .Some(stamp)=state.dirs.get_view(prefix) else{fail err("review-dir","missing-pin",false,0)}
++                need(same_inode(stamp,review_private_dir(next)?),"review-dir","directory-rebound",false)?
++            }
++            checked? catch {PlanError{stage,reason,uncertain,native_code}=>{std.os.DirFd.close_quiet(move next);fail PlanError{stage,reason,uncertain,native_code}}}
++            std.os.DirFd.close_quiet(move at);at=move next
++        }
++    }
++    outcome? catch {PlanError{stage,reason,uncertain,native_code}=>{std.os.DirFd.close_quiet(move at);fail PlanError{stage,reason,uncertain,native_code}}}
++    move at
++}
++priv fn review_check_file(dir:std.os.DirFd,leaf:str,img:ReviewImage)->std.sys.CStat needs {std.os.Libc,std.sys.Fs,PlanNative} fails {PlanError}{
++    let fd=dir.open_at_bytes(leaf,PLAN_READ,0) catch {std.os.Errno{code}=>fail err("review-file","open",false,code)}
++    defer std.os.close_quiet(move fd)
++    let st=fd.fstat() catch {std.os.Errno{code}=>fail err("review-file","stat",false,code)}
++    let mode=if img.entry.mode==1{448u32}else{384u32}
++    need(ordinary(st)&&(std.sys.stat_mode(st)&4095)==mode&&std.sys.stat_uid(st)==PlanNative.euid()&&std.sys.stat_nlink(st)==1&&std.sys.stat_size(st)==img.entry.size.to_i64(),"review-file","metadata",false)?
++    let bytes=std.sys.Fs.read_regular_bounded_fd(fd,REVIEW_FILE_LIMIT) catch {std.sys.IoError{..}=>fail err("review-file","readback",false,0)}
++    let named=dir.fstatat_bytes(leaf,PLAN_NOFOLLOW) catch {std.os.Errno{code}=>fail err("review-file","named-stat",false,code)}
++    let after=fd.fstat() catch {std.os.Errno{code}=>fail err("review-file","stat-after",false,code)}
++    need(stable(st,named)&&stable(st,after)&&bytes.len()==img.entry.size&&std.crypto.sha256(bytes.view_of())==img.entry.sum&&std.bytes.cmp(bytes.view_of(),img.data.view_of())==.Equal,"review-file","readback-mismatch",false)?
++    st
++}
++priv fn review_make_file(root:std.os.DirFd,img:ReviewImage,mut state:ReviewState) needs {std.os.Libc,std.sys.Fs,PlanNative} fails {PlanError}{
++    let dir=review_parent(root,img.path,mut state,true)?;defer std.os.DirFd.close_quiet(move dir)
++    let parts=img.path.split("/");let name=parts[parts.len()-1]
++    review_absent(dir,name)?;need(state.paths.insert(img.path.clone()),"review-file","duplicate-path",false)?
++    let fd=dir.open_at_bytes(name,PLAN_EXCLUSIVE,384) catch {std.os.Errno{code}=>fail err("review-file","exclusive-create",false,code)}
++    let result=try{
++        std.os.write_all(fd,img.data.view_of()) catch {std.os.Errno{code}=>fail err("review-file","write",false,code)}
++        std.os.fchmod(fd.borrow().raw_fd(),if img.entry.mode==1{448}else{384}) catch {std.os.Errno{code}=>fail err("review-file","chmod",false,code)}
++        fsync_file(fd,false)?
++        fd.fstat() catch {std.os.Errno{code}=>fail err("review-file","stat",false,code)}
++    }
++    let closed=try std.os.close(move fd)
++    let prior=result?;closed? catch {std.os.Errno{code}=>fail err("review-file","close",false,code)}
++    let actual=review_check_file(dir,name,img)?
++    need(stable(prior,actual),"review-file","rebound",false)?
++    state.files.push(ReviewPin{path:img.path.clone(),stamp:actual});fsync_dir(dir,false)?
++}
++priv fn review_inventory(dir:std.os.DirFd,prefix:str,mut seen:Set<str>) needs {std.os.Libc,std.sys.Fs,PlanNative} fails {PlanError}{
++    let scan=child(dir,".")?;defer std.os.DirFd.close_quiet(move scan)
++    let cursor=std.os.DirCursor.new();let buf=std.bytes.Bytes.new()
++    loop{
++        let next=cursor.next(scan,mut buf,32768) catch {std.os.Errno{code}=>fail err("review-scan","read",false,code)}
++        let .Some(e)=next else{break}
++        need(e.name_off<=buf.len()&&e.name_len<=buf.len()-e.name_off,"review-scan","dirent",false)?
++        let raw=buf.view_of()[e.name_off..e.name_off+e.name_len]
++        if std.bytes.cmp(raw,".")==.Equal||std.bytes.cmp(raw,"..")==.Equal{continue}
++        let name=std.text.from_utf8_slice(raw) catch {std.Malformed{..}=>fail err("review-scan","encoding",false,0)}
++        let path=if prefix.is_empty(){name.clone()}else{"$prefix/$name"}
++        need(review_checked_path(path)&&seen.len()<REVIEW_OUTPUT_PATHS&&seen.insert(path.clone()),"review-scan","unexpected-path",false)?
++        let st=dir.fstatat_bytes(name,PLAN_NOFOLLOW) catch {std.os.Errno{code}=>fail err("review-scan","stat",false,code)}
++        if (std.sys.stat_mode(st)&61440)==16384{
++            let d=child(dir,name)?;defer std.os.DirFd.close_quiet(move d)
++            need(same_inode(st,review_private_dir(d)?),"review-scan","dir-rebound",false)?
++            review_inventory(d,path,mut seen)?
++        }else{need(ordinary(st),"review-scan","unsafe-type",false)?}
++    }
++}
++priv fn review_stage_check(dir:std.os.DirFd,c:ReviewCapture,mut state:ReviewState) needs {std.os.Libc,std.sys.Fs,PlanNative} fails {PlanError}{
++    let found=Set.new<str>();review_inventory(dir,"",mut found)?
++    need(found.len()==state.paths.len()&&state.files.len()==c.images.len(),"review-scan","inventory-count",false)?
++    for p in found.items_view(){need(state.paths.contains(p),"review-scan","foreign-path",false)?}
++    let tree=pv2.empty_record(4)
++    for i in 0..c.images.len(){
++        let img=c.images[i];let parts=img.path.split("/")
++        let parent=review_parent(dir,img.path,mut state,false)?;defer std.os.DirFd.close_quiet(move parent)
++        let st=review_check_file(parent,parts[parts.len()-1],img)?
++        need(state.files[i].path==img.path&&stable(state.files[i].stamp,st),"review-file","pin-mismatch",false)?
++        tree.edges.push(pv2.Edge{id:img.entry.id,mode:img.entry.mode,length:0,path:img.path.clone()})
++        fsync_dir(parent,false)?
++    }
++    let wire=pv2.encode(tree) catch {pv2.CodecError{rule}=>fail from_codec(rule)}
++    let identity=pv2.object_id(wire.view_of()) catch {pv2.CodecError{rule}=>fail from_codec(rule)}
++    need(identity==c.candidate,"review-tree","candidate-mismatch",false)?
++    let again=Set.new<str>();review_inventory(dir,"",mut again)?
++    need(again.len()==state.paths.len(),"review-scan","inventory-count",false)?
++    for p in again.items_view(){need(state.paths.contains(p),"review-scan","foreign-path",false)?}
++    fsync_dir(dir,false)?
++}
++priv fn studio_review_dispatch(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,PlanNative} fails {PlanError}{
++    need(args.len()==8,"review","usage",false)?
++    let repo=args[1];let b=args[2];let l=args[3];let r=args[4];let plan=args[5];let parent_path=args[6];let leaf=args[7]
++    need(repo.starts_with("/")&&parent_path.starts_with("/")&&portable(leaf)&&!leaf.contains("/")&&leaf.len()<=180&&!leaf.starts_with(".pebble-review-draft-"),"review","unsafe-output-name",false)?
++    let raw=std.sys.Fs.read_regular_bounded_nofollow(plan,STUDIO_PLAN_BYTES) catch {std.sys.IoError{..}=>fail err("review","plan-read",false,0)}
++    let text=std.text.from_utf8_slice(raw.view_of()) catch {std.Malformed{..}=>fail err("review","plan-encoding",false,0)}
++    // Keep source root/meta descriptors throughout, alongside independently
++    // anchored immutable object reads and two complete strict graph proofs.
++    let source=open_dir(repo)?;defer std.os.DirFd.close_quiet(move source)
++    let meta=child(source,".pebble")?;defer std.os.DirFd.close_quiet(move meta)
++    let pin=source_bind(repo)?
++    need(same_inode(stat_dir(source)?,pin.root)&&same_inode(stat_dir(meta)?,pin.meta),"review","source-rebound",false)?
++    let parent=external(parent_path,pin)?;defer std.os.DirFd.close_quiet(move parent)
++    let parent_id=review_private_dir(parent)?;review_outside_repos(parent)?;review_absent(parent,leaf)?
++    let first=review_facts(repo,b,l,r,text) catch {pv2.CodecError{rule}=>fail from_codec(rule)}
++    source_pins(repo,pin,false)?;directory_pin(parent_path,parent,pin,false)?;review_outside_repos(parent)?;review_private_dir(parent)?;review_absent(parent,leaf)?
++    let random=std.sys.Random.bytes(16) catch {std.os.Errno{code}=>fail err("review","random",false,code)}
++    let draft=".pebble-review-draft-${std.enc.hex_str(random)}"
++    parent.mkdir_at_bytes(draft,448) catch {std.os.Errno{code}=>fail err("review","draft-create",false,code)}
++    // Bounded safe failure: leave private draft (never recursively delete
++    // potentially foreign files), name it explicitly, never claim success.
++    let result=try{
++        let dir=child(parent,draft)?;defer std.os.DirFd.close_quiet(move dir)
++        let stage_id=review_private_dir(dir)?;fsync_dir(parent,false)?
++        let state=ReviewState{dirs:Map.new<str,std.sys.CStat>(),files:[],paths:Set.new<str>()}
++        for img in first.images{review_make_file(dir,img,mut state)?}
++        let again=review_facts(repo,b,l,r,text) catch {pv2.CodecError{rule}=>fail from_codec(rule)}
++        need(review_exact_capture(first,again),"review","source-proof-different",false)?
++        source_pins(repo,pin,false)?;directory_pin(parent_path,parent,pin,false)?
++        review_outside_repos(parent)?;review_stage_check(dir,first,mut state)?
++        let named=child(parent,draft)?;defer std.os.DirFd.close_quiet(move named)
++        need(same_inode(stage_id,review_private_dir(named)?)&&same_inode(parent_id,review_private_dir(parent)?),"review","draft-or-parent-rebound",false)?
++        source_pins(repo,pin,false)?;directory_pin(parent_path,parent,pin,false)?;review_outside_repos(parent)?;review_absent(parent,leaf)?
++        let renamed=publish_noreplace(parent,draft,leaf)?
++        need(renamed,"review","destination-exists",false)?
++        let published=try{
++            let visible=child(parent,leaf)?;defer std.os.DirFd.close_quiet(move visible)
++            need(same_inode(stage_id,review_private_dir(visible)?),"review","published-rebound",true)?
++            fsync_dir(parent,true)?;review_stage_check(visible,first,mut state)?
++            directory_pin(parent_path,parent,pin,true)?;source_pins(repo,pin,true)?;review_outside_repos(parent)?;review_private_dir(parent)?
++            let bound=child(parent,leaf)?;defer std.os.DirFd.close_quiet(move bound)
++            need(same_inode(stage_id,review_private_dir(bound)?),"review","published-rebound",true)?
++        }
++        published? catch {PlanError{stage,reason,native_code,..}=>fail PlanError{stage,reason,uncertain:true,native_code}}
++    }
++    result? catch {PlanError{stage,reason,uncertain,native_code}=>{
++        std.sys.Stdio.eprintln("review-draft-or-uncertain-output: $draft ; no automatic cleanup")
++        fail PlanError{stage,reason,uncertain,native_code}
++    }}
++    let id=pv2.id_text(first.candidate) catch {pv2.CodecError{rule}=>fail err("review",rule,true,0)}
++    std.sys.Stdio.write_out("schema\tpebble-studio-review-directory-v1\nstatus\tcreated-review-copy-only\ncandidate-tree\t$id\nplan-digest\t${first.plan_digest}\nfiles\t${first.images.len()}\nbytes\t${first.total}\n") catch {std.sys.IoError{..}=>fail err("review","output",true,0)}
++    0
++}

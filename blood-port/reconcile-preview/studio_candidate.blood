@@ -13,16 +13,20 @@ priv fn studio_candidate_delta(a:Option<Entry>,b:Option<Entry>)->str{
     else if representation{if mode{"representation+mode"}else{"representation"}}
     else if mode{"mode"}else{"unchanged"}
 }
+priv fn studio_candidate_record(f:StudioConflictFacts)->pv2.Record{
+    let rec=pv2.empty_record(4)
+    for p in f.paths{if p.selected is .Some(e){rec.edges.push(pv2.Edge{id:e.id,mode:e.mode,length:0,path:p.path.clone()})}}
+    rec
+}
 priv fn studio_preview_resolution(root:str,base:str,left:str,right:str,raw:str)->str needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
     let f=studio_conflict_facts(root,base,left,right)?
     let result=studio_resolution_check(mut f,raw)?
     pv2.require(result.remaining==0&&result.sources.len()==f.paths.len(),"resolution-incomplete")?
-    let rec=pv2.empty_record(4)
+    let rec=studio_candidate_record(f)
     let left_changed:u64=0;let right_changed:u64=0
     let rows=""
     for i in 0..f.paths.len(){
         let p=f.paths[i]
-        if p.selected is .Some(e){rec.edges.push(pv2.Edge{id:e.id,mode:e.mode,length:0,path:p.path.clone()})}
         let ld=studio_candidate_delta(p.target,p.selected);let rd=studio_candidate_delta(p.topic,p.selected)
         if ld!="unchanged"{left_changed+=1};if rd!="unchanged"{right_changed+=1}
         let line="path\t${std.enc.hex_str(p.path)}\t${result.sources[i]}\t${field(p.selected)?}\t${field(p.base)?}\t${field(p.target)?}\t${field(p.topic)?}\t$ld\t$rd\n"
