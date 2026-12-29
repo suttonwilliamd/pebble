@@ -1,0 +1,171 @@
+namespace tp01
+
+// Offline plan only. Source is a complete, immutable disposable v2 store.
+// Metadata: every commit/tree/manifest/page in the target's ancestor graph.
+// Content: every chunk of explicitly selected target-tree paths.
+// No writes, ref resolution, HTTP, or sparse-store publication.
+struct Row {
+    id: pv2.ID,
+    text: str,
+    size: u64,
+    cached: bool,
+}
+fn checked_read(root:str,id:pv2.ID)->pv2.LooseObject needs {std.sys.Fs,std.os.Libc} fails {pv2.CodecError} {
+    pv2.read_loose(root,id)?
+}
+fn cached(root:str,id:pv2.ID,size:u64)->bool needs {std.sys.Fs,std.os.Libc} fails {pv2.CodecError} {
+    let obj=checked_read(root,id) catch {
+        pv2.CodecError{rule}=>{
+            if rule=="missing"{return false}
+            fail pv2.CodecError{rule:move rule}
+        }
+    }
+    pv2.require(obj.wire.len()==size,"cache-size")?
+    true
+}
+fn append_row(mut rows:Vec<Row>,cache:str,id:pv2.ID,size:u64) needs {std.sys.Fs,std.os.Libc} fails {pv2.CodecError} {
+    pv2.require(rows.len()<pv2.MAX_GRAPH_OBJECTS,"plan-limit")?
+    rows.push(Row{id,text:pv2.id_text(id)?,size,cached:cached(cache,id,size)?})
+}
+fn selected_closure(source:str,cache:str,manifest:pv2.ID,mut selected:Map<pv2.ID,bool>,mut rows:Vec<Row>,mut work:u64)->bool needs {std.sys.Fs,std.os.Libc} fails {pv2.CodecError} {
+    let man=checked_read(source,manifest)?
+    let ready=cached(cache,manifest,man.wire.len())?
+    for pe in man.record.edges{
+        let page=checked_read(source,pe.id)?
+        if !cached(cache,pe.id,page.wire.len())? {ready=false}
+        for ce in page.record.edges{
+            work+=1
+            pv2.require(work<=pv2.MAX_GRAPH_EDGES,"plan-limit")?
+            // Full source graph verification authenticated this exact page
+            // length and canonical chunk. Only the cache copy remains to
+            // inspect; duplicate selected chunk IDs reuse that result.
+            let hit=if selected.get_view(ce.id) is .Some(prior){prior}else{
+                let size=ce.length+pv2.HEADER_SIZE
+                let present=cached(cache,ce.id,size)?
+                selected.insert(ce.id,present)
+                pv2.require(rows.len()<pv2.MAX_GRAPH_OBJECTS,"plan-limit")?
+                rows.push(Row{id:ce.id,text:pv2.id_text(ce.id)?,size,cached:present})
+                present
+            }
+            if !hit {ready=false}
+        }
+    }
+    ready
+}
+fn plan(args:[str])->u8 needs {std.sys.Fs,std.os.Libc,std.sys.Stdio} fails {pv2.CodecError,std.sys.IoError} {
+    pv2.require(args.len()>=4,"usage: tp01 <source-v2> <cache-v2> <pinned-commit-id> <exact-path>...")?
+    pv2.require(args.len()<=10003,"selection-limit")?
+    let source=args[0]
+    let cache=args[1]
+    let target=pv2.parse_id(args[2])?
+    pv2.require(target.kind==5,"target-not-commit")?
+    let selections:Vec<str>=[]
+    for i in 3..args.len(){
+        let path=args[i]
+        pv2.require(pv2.valid_path(path),"invalid-selection-path")?
+        selections.push(path.clone())
+    }
+    selections.sort()
+    for i in 1..selections.len(){pv2.require(selections[i-1]!=selections[i],"duplicate-selection")?}
+    let verified=pv2.verify_loose_graph(source,target)?
+    // Check the pinned tree and exact selection before constructing the plan.
+    let commit=checked_read(source,target)?
+    let tree=checked_read(source,commit.record.edges[0].id)?
+    let chosen:Vec<pv2.ID>=[]
+    for path in selections{
+        let found=for edge in tree.record.edges{
+            if edge.path==path{
+                pv2.require(edge.mode<=1,"selected-symlink-unsupported")?
+                chosen.push(edge.id)
+                break true
+            }
+        }else{false}
+        pv2.require(found,"selection-not-found")?
+    }
+    let row:Vec<Row>=[]
+    let seen=Set.new<pv2.ID>()
+    let stack:Vec<pv2.ID>=[target]
+    let full_chunks:Vec<pv2.ID>=[]
+    let chunk_sizes=Map.new<pv2.ID,u64>()
+    while !stack.is_empty(){
+        let id=stack.pop() catch {std.NotFound=>fail pv2.CodecError{rule:"stack"}}
+        if seen.contains(id){continue}
+        seen.insert(id)
+        if id.kind==1{
+            full_chunks.push(id)
+            continue
+        }
+        let obj=checked_read(source,id)?
+        append_row(mut row,cache,id,obj.wire.len())?
+        for edge in obj.record.edges{
+            if edge.id.kind==1{
+                if chunk_sizes.get_view(edge.id) is .Some(prior){pv2.require(prior==edge.length+pv2.HEADER_SIZE,"chunk-length")?}
+                else{chunk_sizes.insert(edge.id,edge.length+pv2.HEADER_SIZE)}
+            }
+            stack.push(edge.id)
+        }
+    }
+    let metadata_ready=true
+    for r in row{if !r.cached {metadata_ready=false}}
+    let selected=Map.new<pv2.ID,bool>()
+    let manifest_readiness=Map.new<pv2.ID,bool>()
+    let work:u64=0
+    let readiness:Vec<bool>=[]
+    for man in chosen{
+        let ready=if manifest_readiness.get_view(man) is .Some(prior){prior}else{
+            let v=selected_closure(source,cache,man,mut selected,mut row,mut work)?
+            manifest_readiness.insert(man,v)
+            v
+        }
+        readiness.push(ready)
+    }
+    row.sort_by {a,b=>std.bytes.cmp(a.text,b.text)}
+    let meta_count:u64=0
+    let meta_bytes:u64=0
+    let meta_miss_count:u64=0
+    let meta_miss_bytes:u64=0
+    let chunk_count:u64=0
+    let chunk_bytes:u64=0
+    let chunk_miss_count:u64=0
+    let chunk_miss_bytes:u64=0
+    let chunk_payload_bytes:u64=0
+    let chunk_miss_payload_bytes:u64=0
+    for r in row{
+        if r.id.kind==1{
+            chunk_count+=1;chunk_bytes+=r.size;chunk_payload_bytes+=r.size-pv2.HEADER_SIZE
+            if !r.cached{chunk_miss_count+=1;chunk_miss_bytes+=r.size;chunk_miss_payload_bytes+=r.size-pv2.HEADER_SIZE}
+        }else{
+            meta_count+=1;meta_bytes+=r.size
+            if !r.cached{meta_miss_count+=1;meta_miss_bytes+=r.size}
+        }
+    }
+    std.sys.Stdio.write_out("TP01\t1\t${pv2.id_text(target)?}\n")?
+    std.sys.Stdio.write_out("metadata\t$meta_count\t$meta_bytes\t$meta_miss_count\t$meta_miss_bytes\t$metadata_ready\n")?
+    std.sys.Stdio.write_out("chunks\t$chunk_count\t$chunk_bytes\t$chunk_miss_count\t$chunk_miss_bytes\t$chunk_payload_bytes\t$chunk_miss_payload_bytes\n")?
+    let content_ready=true
+    for ready in readiness{if !ready{content_ready=false}}
+    std.sys.Stdio.write_out("selected-content-ready\t$content_ready\n")?
+    std.sys.Stdio.write_out("offline-ready\t${metadata_ready&&content_ready}\n")?
+    std.sys.Stdio.write_out("excluded-unique-chunks\t${full_chunks.len()-selected.len()}\n")?
+    std.sys.Stdio.write_out("source-graph-objects\t${verified.objects}\n")?
+    for i in 0..selections.len(){
+        std.sys.Stdio.write_out("path\t${selections[i]}\t${pv2.id_text(chosen[i])?}\t${readiness[i]}\n")?
+    }
+    let excluded:Vec<str>=[]
+    for id in full_chunks{
+        if !selected.contains(id){
+            let .Some(size)=chunk_sizes.get_view(id) else{fail pv2.CodecError{rule:"chunk-length"}}
+            excluded.push("${pv2.id_text(id)?}\t$size")
+        }
+    }
+    excluded.sort()
+    for id in excluded{std.sys.Stdio.write_out("excluded\t$id\n")?}
+    for r in row {
+        let state=if r.cached{"cached"}else{"missing"}
+        std.sys.Stdio.write_out("object\t${pv2.id_text(r.id)?}\t${r.size}\t$state\n")?
+    }
+    0
+}
+pub fn main()->u8 needs {std.sys.Env,std.sys.Stdio,std.sys.Fs,std.os.Libc} fails {std.sys.IoError} {
+    plan(std.os.args()) catch {pv2.CodecError{rule}=>{std.sys.Stdio.eprintln(rule);1},_=>?}
+}

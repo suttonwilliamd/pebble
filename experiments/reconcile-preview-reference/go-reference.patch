@@ -1,0 +1,821 @@
+--- a/cmd/pebble/main.go
++++ b/cmd/pebble/main.go
+@@ -43,6 +43,7 @@
+   pebble show [revision] [-- file] Show a commit patch or literal file bytes
+   pebble diff [--staged] [rev [rev]] [-- path...] Inspect revision/index/worktree
+   pebble check-ignore [-v] <path>... Explain ignore rules (tracked paths stay tracked)
++  pebble reconcile preview --target <branch-or-id> --topic <branch-or-id> --json  Read-only path-level merge preview
+   pebble branch [name]            List branches or create one at HEAD
+   pebble checkout <branch>        Switch branch; keeps unrelated edits, refuses to overwrite unsaved work
+   pebble restore [--source rev] [--] <path> Discard selected working edits only
+@@ -90,7 +91,7 @@
+ 		return errors.New("pull/merge is not implemented: use pebble fetch <url> [branch], inspect history, then checkout incoming/<branch>; keep Git and backups")
+ 	}
+ 	switch cmd {
+-	case "init", "add", "config", "status", "check-ignore", "log", "show", "diff", "branch", "checkout", "commit", "restore", "recover", "enable-filesystem", "push", "fetch", "fsck":
++	case "init", "add", "config", "status", "check-ignore", "log", "show", "diff", "branch", "checkout", "commit", "restore", "recover", "enable-filesystem", "push", "fetch", "fsck", "reconcile":
+ 	default:
+ 		return fmt.Errorf("unknown command %q; run pebble help", cmd)
+ 	}
+@@ -137,6 +138,8 @@
+ 		return err
+ 	}
+ 	switch cmd {
++	case "reconcile":
++		return handleReconcile(params, repo, w)
+ 	case "config":
+ 		return handleConfig(params, repo.RootPath(), w)
+ 	case "add":
+--- /dev/null
++++ b/cmd/pebble/reconcile.go
+@@ -0,0 +1,30 @@
++package main
++
++import (
++	"context"
++	"encoding/json"
++	"fmt"
++	"io"
++
++	"github.com/suttonwilliamd/pebble/internal/repository"
++)
++
++func handleReconcile(params []string, repo *repository.Repository, w io.Writer) error {
++	if len(params) != 6 || params[0] != "preview" || params[1] != "--target" || params[3] != "--topic" || params[5] != "--json" {
++		return fmt.Errorf("usage: pebble reconcile preview --target <branch-or-id> --topic <branch-or-id> --json")
++	}
++	result, err := repo.PreviewMerge(context.Background(), params[2], params[4])
++	enc := json.NewEncoder(w)
++	enc.SetEscapeHTML(false)
++	if err != nil {
++		// Never emit an incomplete plan on input or graph failure.
++		if e := enc.Encode(struct {
++			Schema int    `json:"schema"`
++			Error  string `json:"error"`
++		}{1, repository.MergePreviewErrorCode(err)}); e != nil {
++			return e
++		}
++		return err
++	}
++	return enc.Encode(result)
++}
+--- /dev/null
++++ b/cmd/pebble/reconcile_exec_test.go
+@@ -0,0 +1,194 @@
++package main
++
++import (
++	"bytes"
++	"crypto/sha256"
++	"encoding/hex"
++	"encoding/json"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"reflect"
++	"runtime"
++	"strings"
++	"testing"
++
++	"github.com/suttonwilliamd/pebble/internal/repository"
++)
++
++func previewSnapshot(t *testing.T, root string) map[string]string {
++	t.Helper()
++	state := map[string]string{}
++	if err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
++		if err != nil {
++			return err
++		}
++		rel, e := filepath.Rel(root, p)
++		if e != nil {
++			return e
++		}
++		info, e := d.Info()
++		if e != nil {
++			return e
++		}
++		if d.IsDir() {
++			state[rel] = info.Mode().String()
++			return nil
++		}
++		b, e := os.ReadFile(p)
++		if e != nil {
++			return e
++		}
++		h := sha256.Sum256(b)
++		state[rel] = info.Mode().String() + hex.EncodeToString(h[:])
++		return nil
++	}); err != nil {
++		t.Fatal(err)
++	}
++	return state
++}
++
++func TestReconcilePreviewDifferentialCLI(t *testing.T) {
++	if runtime.GOOS == "windows" {
++		t.Skip("executable-mode Git fixture requires POSIX import")
++	}
++	g := newGitTool(t)
++	bin := buildPebble(t)
++	root := longTempDir(t)
++	src := filepath.Join(root, "source")
++	g.run(root, nil, "init", "-q", "-b", "main", src)
++	writeTree(t, src, map[string][]byte{"common": []byte("base\n"), "unchanged": []byte("stay"), "asset": []byte{0, 1, 2, 3}, "delete": []byte("remove"), "mode": []byte("script")})
++	g.run(src, nil, "add", "-A")
++	g.commit(src, "base", 1)
++	g.run(src, nil, "checkout", "-q", "-b", "clean-topic")
++	writeTree(t, src, map[string][]byte{"topic": []byte("addition"), "mode": []byte("script")})
++	g.run(src, nil, "rm", "-q", "delete")
++	g.run(src, nil, "add", "-A")
++	g.run(src, nil, "update-index", "--chmod=+x", "mode")
++	g.commit(src, "topic", 2)
++	g.run(src, nil, "checkout", "-q", "-b", "conflict-topic")
++	writeTree(t, src, map[string][]byte{"asset": []byte{0, 8, 2, 3}})
++	g.run(src, nil, "add", "-A")
++	g.commit(src, "conflict topic", 3)
++	g.run(src, nil, "checkout", "-q", "main")
++	writeTree(t, src, map[string][]byte{"common": []byte("target\n"), "asset": []byte{0, 9, 2, 3}})
++	g.run(src, nil, "add", "-A")
++	g.commit(src, "target", 4)
++	dst := filepath.Join(root, "imported")
++	pebble := func(dir string, args ...string) ([]byte, error) {
++		cmd := exec.Command(bin, args...)
++		cmd.Dir = dir
++		cmd.Env = []string{"PATH=", "SystemRoot=" + os.Getenv("SystemRoot"), "HOME=" + root, "TMPDIR=" + root}
++		return cmd.Output()
++	}
++	if out, e := pebble(root, "git", "import", src, dst); e != nil {
++		t.Fatalf("import %v %s", e, out)
++	}
++	writeTree(t, dst, map[string][]byte{"common": []byte("dirty precious"), "untracked": []byte("do not touch")})
++	before := previewSnapshot(t, dst)
++	plan := func(topic string) repository.MergePreview {
++		t.Helper()
++		args := []string{"reconcile", "preview", "--target", "main", "--topic", topic, "--json"}
++		a, e := pebble(dst, args...)
++		if e != nil {
++			t.Fatalf("preview %v %q", e, a)
++		}
++		b, e := pebble(dst, args...)
++		if e != nil || !bytes.Equal(a, b) {
++			t.Fatalf("non-deterministic preview %v", e)
++		}
++		var out repository.MergePreview
++		if e = json.Unmarshal(a, &out); e != nil {
++			t.Fatal(e)
++		}
++		if out.Schema != 1 || out.BaseCommit == "" || len(out.BaseCandidates) != 1 || out.Relation != "divergent" {
++			t.Fatalf("unexpected plan envelope %+v", out)
++		}
++		if after := previewSnapshot(t, dst); !reflect.DeepEqual(before, after) {
++			t.Fatal("preview mutated metadata/worktree")
++		}
++		return out
++	}
++	clean := plan("clean-topic")
++	if clean.Outcome != "path-level-clean" {
++		t.Fatalf("expected supported clean merge %+v", clean)
++	}
++	tree := strings.TrimSpace(g.run(src, nil, "merge-tree", "--write-tree", "main", "clean-topic"))
++	actual := map[string]*repository.PreviewEntry{}
++	for _, p := range clean.Paths {
++		if p.Selected != nil {
++			actual[p.Path] = p.Selected
++		}
++	}
++	entries := strings.Split(g.run(src, nil, "ls-tree", "-rz", tree), "\x00")
++	for _, entry := range entries {
++		if entry == "" {
++			continue
++		}
++		prefix, path, _ := strings.Cut(entry, "\t")
++		fields := strings.Fields(prefix)
++		if len(fields) != 3 {
++			t.Fatal(entry)
++		}
++		got, ok := actual[path]
++		if !ok {
++			t.Fatal("missing planned path", path)
++		}
++		raw := []byte(g.run(src, nil, "cat-file", "blob", fields[2]))
++		h := sha256.Sum256(raw)
++		wantMode := "regular"
++		if fields[0] == "100755" {
++			wantMode = "executable"
++		}
++		if got.Mode != wantMode || got.Length != uint64(len(raw)) || got.SHA256 != hex.EncodeToString(h[:]) {
++			t.Fatalf("Git selected bytes/mode differ for %s: %+v", path, got)
++		}
++		delete(actual, path)
++	}
++	if len(actual) != 0 {
++		t.Fatal("extra planned paths", actual)
++	}
++	conflicted := plan("conflict-topic")
++	if conflicted.Outcome != "conflicts" {
++		t.Fatal("missing binary conflict")
++	}
++	var conflict repository.PreviewPath
++	for _, p := range conflicted.Paths {
++		if p.Path == "asset" {
++			conflict = p
++		}
++	}
++	if conflict.Decision != "conflict" || conflict.Selected != nil {
++		t.Fatal("binary picked silently", conflict)
++	}
++	cmd := exec.Command("git", "merge-tree", "--write-tree", "main", "conflict-topic")
++	cmd.Dir = src
++	cmd.Env = g.env
++	raw, err := cmd.Output()
++	if e, ok := err.(*exec.ExitError); !ok || e.ExitCode() != 1 {
++		t.Fatalf("Git conflict oracle: %v %s", err, raw)
++	}
++	sides := map[string]*repository.PreviewEntry{"1": conflict.Base, "2": conflict.Target, "3": conflict.Topic}
++	for _, line := range strings.Split(string(raw), "\n") {
++		f := strings.Fields(line)
++		if len(f) != 4 || f[3] != "asset" || sides[f[2]] == nil {
++			continue
++		}
++		want := []byte(g.run(src, nil, "cat-file", "blob", f[1]))
++		h := sha256.Sum256(want)
++		got := sides[f[2]]
++		if got.SHA256 != hex.EncodeToString(h[:]) || got.Length != uint64(len(want)) || got.Mode != "regular" {
++			t.Fatal("Git conflict stage differs", f[2], got)
++		}
++		delete(sides, f[2])
++	}
++	if len(sides) != 0 {
++		t.Fatalf("missing Git conflict stages: %v output %q", sides, raw)
++	}
++	if out, e := pebble(dst, "reconcile", "preview", "--target", "missing", "--topic", "main", "--json"); e == nil || !bytes.Contains(out, []byte("\"error\"")) {
++		t.Fatalf("expected structured refusal %s %v", out, e)
++	}
++	if after := previewSnapshot(t, dst); !reflect.DeepEqual(before, after) {
++		t.Fatal("bad input mutated metadata/worktree")
++	}
++}
+--- /dev/null
++++ b/internal/repository/merge_preview.go
+@@ -0,0 +1,399 @@
++package repository
++
++import (
++	"context"
++	"encoding/hex"
++	"errors"
++	"fmt"
++	"sort"
++	"strings"
++	"unicode"
++
++	"github.com/suttonwilliamd/pebble/internal/storev2"
++)
++
++// MergePreview is a read-only path-level reconciliation diagnostic, not an
++// executable merge, a checkout, a persisted plan, or a publication receipt.
++type MergePreview struct {
++	Schema         int                `json:"schema"`
++	Strategy       string             `json:"strategy"`
++	Target         string             `json:"target"`
++	Topic          string             `json:"topic"`
++	TargetCommit   string             `json:"target_commit"`
++	TopicCommit    string             `json:"topic_commit"`
++	BaseCommit     string             `json:"base_commit,omitempty"`
++	BaseCandidates []string           `json:"base_candidates"`
++	Relation       string             `json:"relation"`
++	Outcome        string             `json:"outcome"`
++	Paths          []PreviewPath      `json:"paths"`
++	Collisions     []PreviewCollision `json:"collisions"`
++	Limitations    []string           `json:"limitations"`
++}
++type PreviewEntry struct {
++	Manifest string `json:"manifest"`
++	Mode     string `json:"mode"`
++	Length   uint64 `json:"length"`
++	SHA256   string `json:"sha256"`
++}
++type PreviewPath struct {
++	Path     string        `json:"path"`
++	Base     *PreviewEntry `json:"base"`
++	Target   *PreviewEntry `json:"target"`
++	Topic    *PreviewEntry `json:"topic"`
++	Selected *PreviewEntry `json:"selected"`
++	Decision string        `json:"decision"`
++}
++type PreviewCollision struct {
++	Kind  string   `json:"kind"`
++	Paths []string `json:"paths"`
++}
++
++const previewPathBytes = 16 << 20
++
++type previewCommit struct {
++	tree    storev2.ID
++	parents []storev2.ID
++}
++
++// Find maximal common ancestors with two iterative ancestor walks and one
++// linear scan. Every parent of a common node is also common; therefore marking
++// these immediate parents removes exactly the nonmaximal common ancestors.
++func mergeBases(ctx context.Context, target, topic storev2.ID, read func(context.Context, storev2.ID) (storev2.CommitData, error)) ([]storev2.ID, map[storev2.ID]previewCommit, error) {
++	nodes := map[storev2.ID]previewCommit{}
++	reach := map[storev2.ID]uint8{}
++	edges := 0
++	for i, tip := range []storev2.ID{target, topic} {
++		bit := uint8(1) << i
++		pending := []storev2.ID{tip}
++		for len(pending) > 0 {
++			if err := ctx.Err(); err != nil {
++				return nil, nil, err
++			}
++			id := pending[len(pending)-1]
++			pending = pending[:len(pending)-1]
++			if reach[id]&bit != 0 {
++				continue
++			}
++			n, ok := nodes[id]
++			if !ok {
++				if len(nodes) >= storev2.MaxGraphObjects {
++					return nil, nil, storev2.ErrGraphLimit
++				}
++				c, err := read(ctx, id)
++				if err != nil {
++					return nil, nil, err
++				}
++				if len(c.Parents) > storev2.MaxGraphEdges-edges {
++					return nil, nil, storev2.ErrGraphLimit
++				}
++				edges += len(c.Parents)
++				n = previewCommit{tree: c.Tree, parents: c.Parents}
++				nodes[id] = n
++			}
++			reach[id] |= bit
++			pending = append(pending, n.parents...)
++		}
++	}
++	nonmax := map[storev2.ID]bool{}
++	for id, n := range nodes {
++		if err := ctx.Err(); err != nil {
++			return nil, nil, err
++		}
++		if reach[id] == 3 {
++			for _, p := range n.parents {
++				nonmax[p] = true
++			}
++		}
++	}
++	out := make([]storev2.ID, 0)
++	for id, mask := range reach {
++		if mask == 3 && !nonmax[id] {
++			out = append(out, id)
++		}
++	}
++	sort.Slice(out, func(i, j int) bool { return out[i].String() < out[j].String() })
++	return out, nodes, nil
++}
++
++func previewMode(e storev2.TreeEntry) string {
++	if e.DirectoryLink {
++		return "directory-link"
++	}
++	if e.Symlink {
++		return "symlink"
++	}
++	if e.Executable {
++		return "executable"
++	}
++	return "regular"
++}
++func equivalent(a, b *PreviewEntry) bool {
++	if a == nil || b == nil {
++		return a == b
++	}
++	return a.Mode == b.Mode && a.Length == b.Length && a.SHA256 == b.SHA256
++}
++func selectPreview(path string, b, t, s *PreviewEntry) PreviewPath {
++	p := PreviewPath{Path: path, Base: b, Target: t, Topic: s}
++	switch {
++	case equivalent(t, s):
++		p.Selected = t
++		if equivalent(t, b) {
++			p.Decision = "unchanged"
++		} else {
++			p.Decision = "same-change"
++		}
++	case equivalent(t, b):
++		p.Selected = s
++		p.Decision = "take-topic"
++	case equivalent(s, b):
++		p.Selected = t
++		p.Decision = "take-target"
++	default:
++		p.Decision = "conflict"
++	}
++	return p
++}
++
++// Match Go EqualFold's simple Unicode case folding rather than relying on
++// ToLower, whose treatment of some code points differs. Unicode normalization
++// aliases depend on the target filesystem and are NOT preflighted by preview.
++func previewFold(s string) string {
++	return strings.Map(func(r rune) rune {
++		min := r
++		for x := unicode.SimpleFold(r); x != r; x = unicode.SimpleFold(x) {
++			if x < min {
++				min = x
++			}
++		}
++		return min
++	}, s)
++}
++
++// Only paths that might appear in a result are collision candidates. Paths
++// selected as deleted cannot conflict with a new folder; unresolved variants
++// remain candidates, making this diagnostic deliberately conservative.
++func previewCollisions(ctx context.Context, paths []PreviewPath) ([]PreviewCollision, error) {
++	type entry struct {
++		spelling string
++		owners   map[int]bool
++		leaf     bool
++	}
++	// Cap prefix work and emitted collision memberships in addition to input
++	// path bytes. Nested paths must not multiply allocations without limit.
++	byFold := map[string]*entry{}
++	cases := map[string]map[int]bool{}
++	prefixBudget, memberBudget := previewPathBytes, storev2.MaxGraphEdges
++	for i, p := range paths {
++		if err := ctx.Err(); err != nil {
++			return nil, err
++		}
++		if p.Selected == nil && p.Decision != "conflict" {
++			continue
++		}
++		parts := strings.Split(p.Path, "/")
++		for j := range parts {
++			prefix := strings.Join(parts[:j+1], "/")
++			if len(prefix) > prefixBudget || memberBudget == 0 {
++				return nil, storev2.ErrGraphLimit
++			}
++			prefixBudget -= len(prefix)
++			memberBudget--
++			key := previewFold(prefix)
++			e := byFold[key]
++			if e == nil {
++				e = &entry{spelling: prefix, owners: map[int]bool{}}
++				byFold[key] = e
++			}
++			e.owners[i] = true
++			if j == len(parts)-1 {
++				e.leaf = true
++			}
++			if e.spelling != prefix {
++				if cases[key] == nil {
++					cases[key] = e.owners
++				}
++			}
++		}
++	}
++	result := make([]PreviewCollision, 0)
++	outputBudget := previewPathBytes
++	emit := func(kind string, owners map[int]bool) error {
++		group := make([]string, 0, len(owners))
++		for i := range owners {
++			if len(paths[i].Path) > outputBudget {
++				return storev2.ErrGraphLimit
++			}
++			outputBudget -= len(paths[i].Path)
++			group = append(group, paths[i].Path)
++			paths[i].Decision = "namespace-conflict"
++			paths[i].Selected = nil
++		}
++		sort.Strings(group)
++		result = append(result, PreviewCollision{Kind: kind, Paths: group})
++		return nil
++	}
++	for _, e := range cases {
++		if err := emit("case-alias", e); err != nil {
++			return nil, err
++		}
++	}
++	for _, e := range byFold {
++		if e.leaf && len(e.owners) > 1 {
++			if err := emit("file-directory-or-case-alias", e.owners); err != nil {
++				return nil, err
++			}
++		}
++	}
++	sort.Slice(result, func(i, j int) bool {
++		if result[i].Kind != result[j].Kind {
++			return result[i].Kind < result[j].Kind
++		}
++		return strings.Join(result[i].Paths, "\x00") < strings.Join(result[j].Paths, "\x00")
++	})
++	return result, nil
++}
++
++func (r *Repository) PreviewMerge(ctx context.Context, target, topic string) (MergePreview, error) {
++	p := MergePreview{Schema: 1, Strategy: "path-three-way-v1", Target: target, Topic: topic,
++		BaseCandidates: []string{}, Paths: []PreviewPath{}, Collisions: []PreviewCollision{},
++		Limitations: []string{"read-only preview; no merge result or publication", "no text auto-merge or rename inference", "filesystem-specific normalization aliases require materialization preflight", "ref identities are immutable observed commits, not a transaction pin"}}
++	// Require exact branch names, HEAD or complete typed commit IDs. Avoid
++	// ambiguous revision spellings and unbounded suffix syntax in this milestone.
++	resolve := func(rev string) (storev2.ID, error) {
++		if strings.HasPrefix(rev, "pv2:") {
++			id, err := storev2.ParseID(rev)
++			if err != nil {
++				return id, err
++			}
++			if id.Kind != storev2.Commit {
++				return id, fmt.Errorf("not a commit ID")
++			}
++			return id, r.store.Verify(ctx, id)
++		}
++		if rev == "HEAD" {
++			return r.ResolveRevision(ctx, rev)
++		}
++		if strings.HasPrefix(rev, "heads/") {
++			if !storev2.ValidRef(rev) {
++				return storev2.ID{}, fmt.Errorf("invalid branch name")
++			}
++		} else {
++			if !storev2.ValidBranch(rev) {
++				return storev2.ID{}, fmt.Errorf("invalid branch name")
++			}
++			rev = "heads/" + rev
++		}
++		return r.store.GetRef(ctx, rev)
++	}
++	t, err := resolve(target)
++	if err != nil {
++		return p, err
++	}
++	s, err := resolve(topic)
++	if err != nil {
++		return p, err
++	}
++	p.TargetCommit = t.String()
++	p.TopicCommit = s.String()
++	bases, nodes, err := mergeBases(ctx, t, s, r.store.ReadCommit)
++	if err != nil {
++		return p, err
++	}
++	for _, id := range bases {
++		p.BaseCandidates = append(p.BaseCandidates, id.String())
++	}
++	if len(bases) != 1 {
++		p.Relation = "divergent"
++		p.Outcome = "unsupported-multiple-bases"
++		if len(bases) == 0 {
++			p.Outcome = "unsupported-unrelated"
++		}
++		return p, nil
++	}
++	b := bases[0]
++	p.BaseCommit = b.String()
++	switch {
++	case t == s:
++		p.Relation = "equal"
++	case b == t:
++		p.Relation = "fast-forward"
++	case b == s:
++		p.Relation = "already-integrated"
++	default:
++		p.Relation = "divergent"
++	}
++	treeMaps := make([]map[string]*PreviewEntry, 0, 3)
++	cache := map[storev2.ID]PreviewEntry{}
++	paths := map[string]bool{}
++	bytes := 0
++	for _, id := range []storev2.ID{b, t, s} {
++		entries, err := r.store.ReadTree(ctx, nodes[id].tree)
++		if err != nil {
++			return p, err
++		}
++		if err = validateEntries(entries); err != nil {
++			return p, err
++		}
++		m := make(map[string]*PreviewEntry, len(entries))
++		for _, e := range entries {
++			if err = ctx.Err(); err != nil {
++				return p, err
++			}
++			if len(e.Path) > previewPathBytes-bytes {
++				return p, storev2.ErrGraphLimit
++			}
++			bytes += len(e.Path)
++			v, ok := cache[e.Manifest]
++			if !ok {
++				n, h, err := r.store.FileInfo(ctx, e.Manifest)
++				if err != nil {
++					return p, err
++				}
++				v = PreviewEntry{Manifest: e.Manifest.String(), Length: n, SHA256: hex.EncodeToString(h[:])}
++				cache[e.Manifest] = v
++			}
++			v.Mode = previewMode(e)
++			m[e.Path] = &v
++			paths[e.Path] = true
++		}
++		treeMaps = append(treeMaps, m)
++	}
++	names := make([]string, 0, len(paths))
++	for name := range paths {
++		names = append(names, name)
++	}
++	sort.Strings(names)
++	for _, name := range names {
++		if err = ctx.Err(); err != nil {
++			return p, err
++		}
++		p.Paths = append(p.Paths, selectPreview(name, treeMaps[0][name], treeMaps[1][name], treeMaps[2][name]))
++	}
++	p.Collisions, err = previewCollisions(ctx, p.Paths)
++	if err != nil {
++		return p, err
++	}
++	p.Outcome = "path-level-clean"
++	for _, path := range p.Paths {
++		if path.Decision == "conflict" || path.Decision == "namespace-conflict" {
++			p.Outcome = "conflicts"
++			break
++		}
++	}
++	if err = ctx.Err(); err != nil {
++		return p, err
++	}
++	return p, nil
++}
++
++// Keep error classification outside user-controlled revision text.
++func MergePreviewErrorCode(err error) string {
++	if errors.Is(err, storev2.ErrGraphLimit) {
++		return "resource-limit"
++	}
++	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
++		return "canceled"
++	}
++	return "invalid-or-unavailable-input"
++}
+--- /dev/null
++++ b/internal/repository/merge_preview_test.go
+@@ -0,0 +1,158 @@
++package repository
++
++import (
++	"bytes"
++	"context"
++	"fmt"
++	"os"
++	"path/filepath"
++	"reflect"
++	"sort"
++	"testing"
++
++	"github.com/suttonwilliamd/pebble/internal/rock"
++	"github.com/suttonwilliamd/pebble/internal/storev2"
++)
++
++func TestMergePreviewDAG(t *testing.T) {
++	ctx := context.Background()
++	r, err := Init(t.TempDir())
++	if err != nil {
++		t.Fatal(err)
++	}
++	create := func(msg string, parents ...storev2.ID) storev2.ID {
++		tree, e := r.store.CreateTree(ctx, nil)
++		if e != nil {
++			t.Fatal(e)
++		}
++		id, e := r.store.CreateCommit(ctx, storev2.CommitData{Tree: tree, Parents: parents, Author: "x", Email: "x@example.invalid", Offset: "+0000", Message: msg})
++		if e != nil {
++			t.Fatal(e)
++		}
++		return id
++	}
++	base := create("base")
++	a, b := create("a", base), create("b", base)
++	m, n := create("m", a, b), create("n", b, a)
++	unrelated := create("unrelated")
++	before := metadataSnapshot(t, r.root)
++	for _, c := range []struct {
++		a, b              storev2.ID
++		relation, outcome string
++		bases             []storev2.ID
++	}{
++		{a, a, "equal", "path-level-clean", []storev2.ID{a}},
++		{base, a, "fast-forward", "path-level-clean", []storev2.ID{base}},
++		{a, base, "already-integrated", "path-level-clean", []storev2.ID{base}},
++		{a, b, "divergent", "path-level-clean", []storev2.ID{base}},
++		{m, n, "divergent", "unsupported-multiple-bases", []storev2.ID{a, b}},
++		{a, unrelated, "divergent", "unsupported-unrelated", nil},
++	} {
++		p, e := r.PreviewMerge(ctx, c.a.String(), c.b.String())
++		if e != nil {
++			t.Fatal(e)
++		}
++		wants := []string{}
++		for _, id := range c.bases {
++			wants = append(wants, id.String())
++		}
++		sort.Strings(wants)
++		if p.Relation != c.relation || p.Outcome != c.outcome || !reflect.DeepEqual(p.BaseCandidates, wants) {
++			t.Fatalf("wrong DAG plan: %+v want %v", p, wants)
++		}
++	}
++	if after := metadataSnapshot(t, r.root); !reflect.DeepEqual(before, after) {
++		t.Fatal("DAG preview changed metadata")
++	}
++	p := filepath.Join(r.root, ".pebble", "objects", fmt.Sprintf("%02x-%x.obj", byte(a.Kind), a.Digest))
++	canonical, e := os.ReadFile(p)
++	if e != nil {
++		t.Fatal(e)
++	}
++	canonical[len(canonical)-1] ^= 1
++	if e = os.WriteFile(p, canonical, 0600); e != nil {
++		t.Fatal(e)
++	}
++	before = metadataSnapshot(t, r.root)
++	if _, e = r.PreviewMerge(ctx, a.String(), b.String()); e == nil {
++		t.Fatal("corrupt commit accepted")
++	}
++	if after := metadataSnapshot(t, r.root); !reflect.DeepEqual(before, after) {
++		t.Fatal("corrupt preview changed metadata")
++	}
++}
++
++func TestMergePreviewEquivalentManifests(t *testing.T) {
++	ctx := context.Background()
++	r, err := Init(t.TempDir())
++	if err != nil {
++		t.Fatal(err)
++	}
++	data := bytes.Repeat([]byte("same body different chunk policy"), 400)
++	a, e := r.store.IngestFile(ctx, bytes.NewReader(data), rock.NewFastCDC(512, 1024, 48))
++	if e != nil {
++		t.Fatal(e)
++	}
++	b, e := r.store.IngestFile(ctx, bytes.NewReader(data), rock.NewFastCDC(2048, 4096, 48))
++	if e != nil {
++		t.Fatal(e)
++	}
++	if a == b {
++		t.Fatal("fixture did not change manifest identity")
++	}
++	create := func(msg string, entry []storev2.TreeEntry, parents ...storev2.ID) storev2.ID {
++		tr, e := r.store.CreateTree(ctx, entry)
++		if e != nil {
++			t.Fatal(e)
++		}
++		id, e := r.store.CreateCommit(ctx, storev2.CommitData{Tree: tr, Parents: parents, Author: "x", Email: "x@example.invalid", Offset: "+0000", Message: msg})
++		if e != nil {
++			t.Fatal(e)
++		}
++		return id
++	}
++	base := create("base", nil)
++	target := create("target", []storev2.TreeEntry{{Path: "asset", Manifest: a}}, base)
++	topic := create("topic", []storev2.TreeEntry{{Path: "asset", Manifest: b}}, base)
++	plan, e := r.PreviewMerge(ctx, target.String(), topic.String())
++	if e != nil {
++		t.Fatal(e)
++	}
++	if plan.Outcome != "path-level-clean" || len(plan.Paths) != 1 || plan.Paths[0].Decision != "same-change" || plan.Paths[0].Selected.Manifest != a.String() {
++		t.Fatalf("false conflict: %+v", plan)
++	}
++	// Distinct branch modes must not be hidden by matching raw bytes.
++	topic = create("mode", []storev2.TreeEntry{{Path: "asset", Manifest: b, Executable: true}}, base)
++	plan, e = r.PreviewMerge(ctx, target.String(), topic.String())
++	if e != nil {
++		t.Fatal(e)
++	}
++	if plan.Outcome != "conflicts" || plan.Paths[0].Decision != "conflict" {
++		t.Fatalf("mode conflict hidden: %+v", plan)
++	}
++}
++
++func TestMergePreviewCollisions(t *testing.T) {
++	ctx := context.Background()
++	e := &PreviewEntry{Mode: "regular", Length: 1, SHA256: "valid-fixture"}
++	paths := []PreviewPath{
++		selectPreview("Alpha/a", nil, e, nil), selectPreview("alpha/b", nil, nil, e),
++		selectPreview("file", nil, e, nil), selectPreview("file/child", nil, nil, e),
++		selectPreview("deleted", e, nil, e), selectPreview("deleted/new", nil, nil, e),
++	}
++	collisions, err := previewCollisions(ctx, paths)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if len(collisions) != 2 {
++		t.Fatalf("expected two groups: %+v", collisions)
++	}
++	for i, p := range paths {
++		if i < 4 && p.Decision != "namespace-conflict" {
++			t.Fatal("missing namespace conflict", p)
++		}
++		if i >= 4 && p.Decision == "namespace-conflict" {
++			t.Fatal("false namespace conflict", p)
++		}
++	}
++}

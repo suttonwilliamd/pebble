@@ -1,0 +1,171 @@
+namespace pebble.reconcile
+
+priv const LIMIT:u64=16777216
+priv struct Node{id:pv2.ID,tree:pv2.ID,parents:Vec<pv2.ID>,reach:u8}
+@derive(Copy)
+priv struct Entry{id:pv2.ID,mode:u8,size:u64,sum:[u8;32]}
+priv struct Choice{path:str,base:Option<Entry>,target:Option<Entry>,topic:Option<Entry>,selected:Option<Entry>,decision:str}
+priv struct Group{spelling:str,owners:Vec<u64>,leaf:bool,alias:bool}
+
+priv fn resolve(root:str,rev:str)->pv2.ID needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    if rev.starts_with("pv2:"){let id=pv2.parse_id(rev)?;pv2.require(id.kind==5,"not-commit-revision")?;let _=pv2.verify_loose_graph(root,id)?;return id}
+    if rev=="HEAD"{return pv2.resolve_revision(root,rev)?}
+    let name=if rev.starts_with("heads/"){rev.clone()}else{"heads/$rev"}
+    pv2.require(pv2.valid_ref(name),"invalid-branch")?
+    pv2.get_ref(root,name)?
+}
+priv fn ancestors(root:str,t:pv2.ID,s:pv2.ID)->Vec<Node> needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let nodes:Vec<Node>=[];let index=Map.new<pv2.ID,u64>();let edges:u64=0
+    for side in 0..2{
+        let tip=if side==0{t}else{s};let bit:u8=if side==0{1}else{2};let pending:Vec<pv2.ID>=[tip]
+        while !pending.is_empty(){
+            let id=pending.pop() catch {std.NotFound=>fail pv2.CodecError{rule:"stack"}}
+            let i=if index.get_cloned(id) is .Some(j){j}else{
+                pv2.require(nodes.len()<pv2.MAX_GRAPH_OBJECTS,"graph-limit")?
+                let c=pv2.read_loose(root,id)?.record
+                pv2.require(c.kind==5&&c.edges.len()>0,"commit-type")?
+                let ps:Vec<pv2.ID>=[];for e in 1..c.edges.len(){ps.push(c.edges[e].id)}
+                pv2.require(ps.len()<=pv2.MAX_GRAPH_EDGES-edges,"graph-limit")?;edges+=ps.len()
+                let j=nodes.len();nodes.push(Node{id,tree:c.edges[0].id,parents:move ps,reach:0});index.insert(id,j);j
+            }
+            if (nodes[i].reach&bit)!=0{continue}
+            nodes[i].reach=nodes[i].reach|bit
+            for parent in nodes[i].parents{pending.push(parent)}
+        }
+    }
+    nodes
+}
+priv fn bases(nodes:Vec<Node>)->Vec<str> fails {pv2.CodecError}{
+    let nonmax=Set.new<pv2.ID>();for n in nodes{if n.reach==3{for p in n.parents{nonmax.insert(p)}}}
+    let out:Vec<str>=[];for n in nodes{if n.reach==3&&!nonmax.contains(n.id){out.push(pv2.id_text(n.id)?)}}
+    out.sort();out
+}
+priv fn tree_id(nodes:Vec<Node>,id:pv2.ID)->pv2.ID fails {pv2.CodecError}{
+    for n in nodes{if n.id==id{return n.tree}}
+    fail pv2.CodecError{rule:"missing-commit"}
+}
+priv fn portable(path:str)->bool{
+    if !pv2.valid_path(path){return false}
+    // Native first gate: portable ASCII paths only. No guessed case-fold
+    // normalization; fail closed until Unicode parity is independently tested.
+    for c in path.chars(){if c<32||c>126{return false}}
+    for part in path.split("/"){
+        if part.ends_with(".")||part.ends_with(" ")||part.contains("<")||part.contains(">")||part.contains("\"")||part.contains("|")||part.contains("?")||part.contains("*"){return false}
+        let base=std.text.upper(part.split(".")[0]).trim_end()
+        for reserved in ["CON","PRN","AUX","NUL","CLOCK$","CONIN$","CONOUT$"]{if base==reserved{return false}}
+        for prefix in ["COM","LPT"]{if base.starts_with(prefix){for d in ["1","2","3","4","5","6","7","8","9"]{if base[3..]==d{return false}}}}
+    }
+    true
+}
+priv fn tree(root:str,id:pv2.ID,mut budget:u64)->Map<str,Entry> needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let rec=pv2.read_loose(root,id)?.record;pv2.require(rec.kind==4,"tree-type")?
+    let out=Map.new<str,Entry>();let spell=Map.new<str,str>();let leaf=Set.new<str>();let prefix_budget=LIMIT
+    for e in rec.edges{
+        pv2.require(portable(e.path),"unsupported/nonportable-path")?
+        pv2.require(e.path.len()<=budget,"resource-limit")?;budget-=e.path.len()
+        let prefix=""
+        for part in e.path.split("/"){
+            if !prefix.is_empty(){prefix.push("/")};prefix.push(part)
+            pv2.require(prefix.len()<=prefix_budget,"resource-limit")?;prefix_budget-=prefix.len()
+            let key=std.text.lower(prefix)
+            if spell.get_view(key) is .Some(old){pv2.require(old==prefix,"path-alias")?}
+            else{spell.insert(key,prefix.clone())}
+        }
+        pv2.require(leaf.insert(std.text.lower(e.path)),"path-alias")?
+        let m=pv2.read_loose(root,e.id)?.record;pv2.require(m.kind==3,"manifest-type")?
+        out.insert(e.path.clone(),Entry{id:e.id,mode:e.mode,size:m.total,sum:m.checksum})
+    }
+    for path in out.keys_view(){
+        let prefix="";let parts=path.split("/")
+        for j in 0..parts.len()-1{if j>0{prefix.push("/")};prefix.push(parts[j]);pv2.require(!leaf.contains(std.text.lower(prefix)),"path-collision")?}
+    }
+    out
+}
+priv fn same(a:Option<Entry>,b:Option<Entry>)->bool{
+    if a is .Some(x)&&b is .Some(y){return x.mode==y.mode&&x.size==y.size&&x.sum==y.sum}
+    a.is_none()&&b.is_none()
+}
+priv fn decide(path:str,b:Option<Entry>,t:Option<Entry>,s:Option<Entry>)->Choice{
+    let selected:Option<Entry>=if same(t,s){t}else if same(t,b){s}else if same(s,b){t}else{.None}
+    let decision=if same(t,s){if same(t,b){"unchanged"}else{"same-change"}}else if same(t,b){"take-topic"}else if same(s,b){"take-target"}else{"conflict"}
+    Choice{path:path.clone(),base:b,target:t,topic:s,selected,decision}
+}
+priv fn field(e:Option<Entry>)->str fails {pv2.CodecError}{
+    let .Some(v)=e else{return "-"}
+    let id=pv2.id_text(v.id)?
+    let mode=if v.mode==0{"regular"}else if v.mode==1{"executable"}else if v.mode==2{"symlink"}else{"directory-link"}
+    let sum=std.enc.hex_32(v.sum);let size=v.size
+    "$id,$mode,$size,$sum"
+}
+priv fn collisions(mut paths:Vec<Choice>)->Vec<str> fails {pv2.CodecError}{
+    let groups:Vec<Group>=[];let lookup=Map.new<str,u64>();let budget=LIMIT;let members=pv2.MAX_GRAPH_EDGES
+    for i in 0..paths.len(){
+        if paths[i].selected.is_none()&&paths[i].decision!="conflict"{continue}
+        let parts=paths[i].path.split("/");let prefix=""
+        for j in 0..parts.len(){
+            if j>0{prefix.push("/")};prefix.push(parts[j])
+            pv2.require(prefix.len()<=budget&&members>0,"resource-limit")?;budget-=prefix.len();members-=1
+            let key=std.text.lower(prefix)
+            let k=if lookup.get_cloned(key) is .Some(n){n}else{let n=groups.len();groups.push(Group{spelling:prefix.clone(),owners:[],leaf:false,alias:false});lookup.insert(key,n);n}
+            groups[k].owners.push(i)
+            if j==parts.len()-1{groups[k].leaf=true}
+            if groups[k].spelling!=prefix{groups[k].alias=true}
+        }
+    }
+    let out:Vec<str>=[];let output_budget=LIMIT
+    for g in groups{
+        let kinds:Vec<str>=[];if g.alias{kinds.push("case-alias")};if g.leaf&&g.owners.len()>1{kinds.push("file-directory-or-case-alias")}
+        for kind in kinds{
+            let line="collision\t$kind"
+            for i in g.owners{
+                pv2.require(paths[i].path.len()<=output_budget,"resource-limit")?;output_budget-=paths[i].path.len()
+                line.push("\t");line.push(paths[i].path);paths[i].decision="namespace-conflict";paths[i].selected=.None
+            }
+            out.push(line)
+        }
+    }
+    out.sort();out
+}
+priv fn preview(root:str,target:str,topic:str)->str needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let t=resolve(root,target)?;let s=resolve(root,topic)?
+    let nodes=ancestors(root,t,s)?;let bs=bases(nodes)?
+    let ts=pv2.id_text(t)?;let ss=pv2.id_text(s)?
+    let out="schema\t1\nstrategy\tpath-three-way-v1\ntarget\t$ts\ntopic\t$ss\n"
+    for b in bs{out.push("base\t");out.push(b);out.push("\n")}
+    let relation="divergent";let outcome="path-level-clean"
+    let paths:Vec<Choice>=[];let groups:Vec<str>=[]
+    if bs.len()!=1{outcome=if bs.is_empty(){"unsupported-unrelated"}else{"unsupported-multiple-bases"}}
+    else{
+        let b=pv2.parse_id(bs[0])?
+        relation=if t==s{"equal"}else if b==t{"fast-forward"}else if b==s{"already-integrated"}else{"divergent"}
+        let budget=LIMIT
+        let old=tree(root,tree_id(nodes,b)?,mut budget)?
+        let left=tree(root,tree_id(nodes,t)?,mut budget)?
+        let right=tree(root,tree_id(nodes,s)?,mut budget)?
+        let set=Set.new<str>()
+        for k in old.keys_view(){set.insert(k.clone())}
+        for k in left.keys_view(){set.insert(k.clone())}
+        for k in right.keys_view(){set.insert(k.clone())}
+        let names:Vec<str>=[];for k in set.items_view(){names.push(k.clone())};names.sort()
+        for k in names{paths.push(decide(k,old.get_cloned(k),left.get_cloned(k),right.get_cloned(k)))}
+        groups=collisions(mut paths)?
+        for p in paths{if p.decision=="conflict"||p.decision=="namespace-conflict"{outcome="conflicts";break}}
+    }
+    out.push("relation\t$relation\noutcome\t$outcome\n")
+    for p in paths{
+        let path=p.path;let decision=p.decision;let b=field(p.base)?;let t=field(p.target)?;let s=field(p.topic)?;let chosen=field(p.selected)?
+        out.push("path\t$path\t$decision\t$b\t$t\t$s\t$chosen\n")
+    }
+    for g in groups{out.push(g);out.push("\n")}
+    out
+}
+priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {pv2.CodecError,std.sys.IoError}{
+    // Native machine-readable TSV; ASCII path restriction prevents ambiguity.
+    pv2.require(args.len()==4&&args[0]=="preview","usage")?
+    let data=preview(args[1],args[2],args[3])?
+    std.sys.Stdio.write_out(data)?
+    0
+}
+pub fn main()->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.sys.Env} fails {std.sys.IoError}{
+    run(std.os.args()) catch {pv2.CodecError{rule}=>{std.sys.Stdio.eprintln(rule);1},_=>?}
+}

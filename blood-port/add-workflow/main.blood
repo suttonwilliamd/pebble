@@ -144,6 +144,38 @@ priv fn candidate_matches(repo:str,i:pebble.stagewriter.StageIntent,b:Bundle)->b
     require(std.bytes.cmp(current.sidecar.view_of(),b.sidecar.view_of())==.Equal && std.bytes.cmp(current.batch.view_of(),b.batch.view_of())==.Equal,"intent","working-selection-or-expected-state-changed",false)?
     true
 }
+// Preserve the full exact intent. Only bounded physical frames are partitioned.
+priv fn partitions(batch:[u8], count:u64)->Vec<std.bytes.Bytes> fails {PublishError}{
+    require(batch.len()>=12 && std.bytes.cmp(batch[..7],"PBBATCH")==.Equal && batch[7]==0,"batch","batch-magic",false)?
+    let r=std.bytes.Reader.new(batch[8..])
+    let .Some(n)=r.u32_be() else{fail codec("batch-count")}
+    require(n.to_u64()==count && count>0 && count<=8192,"batch","batch-count",false)?
+    let chunks:Vec<std.bytes.Bytes>=[]
+    let prior=std.bytes.Bytes.new()
+    let frame=std.bytes.Bytes.new()
+    let in_frame:u64=0
+    for j in 0..count{
+        let start=r.pos()
+        let .Some(address)=r.take(33) else{fail codec("batch-address")}
+        require(j==0||std.bytes.cmp(prior.view_of(),address)==.Less,"batch","batch-order",false)?
+        prior.clear();prior.push_bytes(address)
+        let .Some(size)=r.u64_be() else{fail codec("batch-length")}
+        let .Some(wire)=r.take(size) else{fail codec("batch-length")}
+        let id=pv2.object_id(wire) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        require(id.kind==address[0] && id.kind<=4 && std.bytes.cmp(id.digest,address[1..])==.Equal,"batch","batch-address",false)?
+        if in_frame==0{frame.push_str("PBBATCH");frame.push_byte(0);frame.push_u32_be(0)}
+        frame.push_bytes(batch[8+start..8+r.pos()])
+        in_frame+=1
+        if in_frame==4096||j+1==count{
+            frame.put_u32_be(8,in_frame.to_u32())
+            chunks.push(move frame)
+            frame=std.bytes.Bytes.new()
+            in_frame=0
+        }
+    }
+    require(r.is_empty(),"batch","batch-trailing",false)?
+    chunks
+}
 pub struct WorkflowFault{pub local:Fault,pub pack_fail:str,pub stage_fail:str}
 priv fn defaults()->WorkflowFault{WorkflowFault{local:no_fault(),pack_fail:"",stage_fail:""}}
 pub fn resume(repo:str,dir_path:str,fault:WorkflowFault) needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.packappend.Native,pebble.stagewriter.Native} fails {PublishError}{
@@ -163,9 +195,22 @@ pub fn resume(repo:str,dir_path:str,fault:WorkflowFault) needs {std.os.Libc,std.
     if new_pack{
         // No outer guards here: the pack and index primitives acquire their
         // own locks, and the later index writer rechecks expected state.
-        let f=pebble.packappend.Fault{fail_at:fault.pack_fail.clone(),pause_at:""}
-        let out=pebble.packappend.append_pack(repo,bundle.batch.view_of(),f) catch {pebble.packappend.PublishError{stage,reason,uncertain,native_code}=>fail error("pack-$stage",reason,uncertain,native_code)}
-        std.sys.Stdio.write_err_bytes("pack new=${out.count} reused=${out.reused}\n") catch {std.sys.IoError{..}=>fail error("pack-ack","output",true,0)}
+        let frames=partitions(bundle.batch.view_of(),i.batch_count)?
+        for j in 0..frames.len(){
+            require_binding(repo,bound) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,j>0,native_code)}
+            if j>0 {
+                let now=pebble.staging.inspect(repo) catch {pv2.CodecError{rule}=>fail error("intent",rule,true,0)}
+                require(now.head==i.state.head && now.current==i.state.base && now.metadata.fingerprint==i.prior && now.metadata.caps.staging,"intent","stale-stage-between-packs",true)?
+                let marker=if now.metadata.caps.filesystem{"pebble-format 2\nrequires filesystem-v1\nrequires staging-v1\n"}else{"pebble-format 2\nrequires staging-v1\n"}
+                require(std.bytes.cmp(i.marker.view_of(),marker)==.Equal,"intent","marker-changed",true)?
+            }
+            check_intent_dir(dir_path,dir,bound,j>0)?
+            require(same_old(old,old_value(dir,BUNDLE_LEAF,MAX_BUNDLE)?),"intent","bundle-changed",j>0)?
+            let f=pebble.packappend.Fault{fail_at:fault.pack_fail.clone(),pause_at:""}
+            let out=pebble.packappend.append_pack(repo,frames[j].view_of(),f) catch {pebble.packappend.PublishError{stage,reason,uncertain,native_code}=>fail error("pack-$stage",reason,uncertain||j>0,native_code)}
+            std.sys.Stdio.write_err_bytes("pack new=${out.count} reused=${out.reused}\n") catch {std.sys.IoError{..}=>fail error("pack-ack","output",true,0)}
+            if j+1<frames.len(){hook(fault.local,"between-packs",true)?}
+        }
     }
     hook(fault.local,"after-pack",true)?
     require_binding(repo,bound) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
@@ -202,7 +247,7 @@ priv fn usage()->u8 needs {std.sys.Stdio}{
     2
 }
 priv fn valid_local(s:str)->bool{
-    s==""||s=="old-file-sync"||s=="packs-barrier"||s=="neutral-write"||s=="neutral-sync"||s=="neutral-close"||s=="neutral-before-publish"||s=="neutral-visible"||s=="neutral-durable"||s=="marker-write"||s=="marker-sync"||s=="marker-close"||s=="marker-before-publish"||s=="marker-visible"||s=="marker-durable"||s=="after-enable"||s=="after-transport"||s=="bundle-write"||s=="bundle-sync"||s=="bundle-close"||s=="bundle-before-publish"||s=="bundle-visible"||s=="bundle-durable"||s=="after-bundle"||s=="before-pack"||s=="after-pack"||s=="before-stage"||s=="after-stage"
+    s==""||s=="old-file-sync"||s=="packs-barrier"||s=="neutral-write"||s=="neutral-sync"||s=="neutral-close"||s=="neutral-before-publish"||s=="neutral-visible"||s=="neutral-durable"||s=="marker-write"||s=="marker-sync"||s=="marker-close"||s=="marker-before-publish"||s=="marker-visible"||s=="marker-durable"||s=="after-enable"||s=="after-transport"||s=="bundle-write"||s=="bundle-sync"||s=="bundle-close"||s=="bundle-before-publish"||s=="bundle-visible"||s=="bundle-durable"||s=="after-bundle"||s=="before-pack"||s=="between-packs"||s=="after-pack"||s=="before-stage"||s=="after-stage"
 }
 priv fn valid_pack(s:str)->bool{s==""||s=="lock-acquired"||s=="old-file-sync"||s=="pack-write"||s=="pack-sync"||s=="pack-close"||s=="index-write"||s=="index-sync"||s=="index-close"||s=="catalog-write"||s=="catalog-sync"||s=="catalog-close"||s=="before-publish"||s=="pack-visible"||s=="pack-durable"||s=="indexes-visible"||s=="catalog-visible"||s=="metadata-durable"||s=="release"}
 priv fn valid_stage(s:str)->bool{s==""||s=="worktree-locked"||s=="writer-locked"||s=="old-file-sync"||s=="packs-barrier"||s=="metadata-write"||s=="metadata-sync"||s=="metadata-close"||s=="before-publish"||s=="visible"||s=="durable"||s=="retry-reaffirmed"||s=="release"}

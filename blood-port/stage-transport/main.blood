@@ -2,7 +2,7 @@ namespace pebble.transport
 
 // Existing raw pack transport limits, not a new persistent repository format.
 pub const MAX_BATCH:u64=67108864
-pub const MAX_RECORDS:u64=4096
+pub const MAX_RECORDS:u64=8192
 priv const TMP_FLAGS:i32=4784130 // Linux O_TMPFILE|O_RDWR|O_CLOEXEC
 @derive(Copy)
 priv struct Slot {pub start:u64,pub size:u64}

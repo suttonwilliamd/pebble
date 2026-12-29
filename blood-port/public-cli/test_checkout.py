@@ -102,7 +102,10 @@ def main():
         require("single changed nested leaf refused",rc.returncode==1 and preserved(r,before) and immutable(r)==objects and head(r)==h and not journal(r).exists(),rc.stderr)
         r=fresh("multi-transition");(r/"file").write_bytes(b"newer file");(r/"keep").write_bytes(b"newer keep");stage(r,"multi",["file","keep"]);commit(r,"multi")
         before=work(r);objects=immutable(r);h=head(r);rc=p(r,"checkout","same")
-        require("multiple changed tracked paths refused",rc.returncode==1 and preserved(r,before) and immutable(r)==objects and head(r)==h and not journal(r).exists(),rc.stderr)
+        after=work(r)
+        require("multiple clean changed root files replaced, unrelated files untouched",rc.returncode==0 and (r/"file").read_bytes()==NEW and (r/"keep").read_bytes()==b"clean tracked" and
+                {k:v for k,v in before.items() if k not in ("file","keep")}=={k:v for k,v in after.items() if k not in ("file","keep")} and
+                immutable(r)==objects and head(r)==b"ref: heads/same\n" and not journal(r).exists() and g(r,"fsck").returncode==0,rc.stderr)
         # Native -> native exact recovery. Incorrect v4 routes must not
         # consume or modify the checkout journal (even in matching context).
         r=fresh("native-recovery");before=work(r);objects=immutable(r);rc=p(r,"checkout","old","--fail=journal-published")
@@ -153,7 +156,7 @@ def main():
         missing=t/"missing-checkout-bundle";missing.mkdir();shutil.copy2(b,missing/b.name);r=fresh("missing-helper");before=work(r);objects=immutable(r)
         rc=run(missing/b.name,r,"checkout",r,"old",env=env2)
         require("missing checkout helper exit127 without any fallback",rc.returncode==127 and preserved(r,before) and immutable(r)==objects and head(r)==b"ref: heads/main\n" and not marker.exists(),rc.stderr)
-        rc=p(r,"--help");require("help advertises exact guarded checkout and recovery",rc.returncode==0 and b"recover-checkout" in rc.stderr and b"one clean root regular replacement only" in rc.stderr)
+        rc=p(r,"--help");require("help advertises exact guarded checkout and recovery",rc.returncode==0 and b"recover-checkout" in rc.stderr and b"up to 32 clean root regular replacements" in rc.stderr)
     n=sum(x["pass"] for x in results);report={"passed":n,"total":len(results),"results":results}
     if a.report:a.report.write_text(json.dumps(report,indent=2)+"\n")
     print(f"{n}/{len(results)} public native checkout checks");assert n==len(results)

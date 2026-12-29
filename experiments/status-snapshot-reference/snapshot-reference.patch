@@ -1,0 +1,971 @@
+diff --git a/internal/repository/status_snapshot_linux.go b/internal/repository/status_snapshot_linux.go
+new file mode 100644
+--- /dev/null
++++ b/internal/repository/status_snapshot_linux.go
+@@ -0,0 +1,730 @@
++//go:build linux
++
++package repository
++
++// Experimental historical status capture. Not a live working-generation
++// authority, atomic snapshot, persistent cache, or a new default status path.
++import (
++	"bytes"
++	"context"
++	"crypto/sha256"
++	"encoding/binary"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"io"
++	"os"
++	"path/filepath"
++	"reflect"
++	"sort"
++	"strings"
++	"syscall"
++	"time"
++	"unicode/utf8"
++
++	"github.com/suttonwilliamd/pebble/internal/storev2"
++	"golang.org/x/sys/unix"
++)
++
++const SnapshotLimit = 64 << 20
++const snapshotMaxEntries = 100000
++
++type snapStat struct {
++	Dev, Ino         uint64
++	Mode             uint32
++	Size             int64
++	MTimeNS, CTimeNS int64
++}
++type snapPin struct {
++	Name   string
++	Exists bool
++	Stat   snapStat
++	Bytes  []byte
++}
++type snapTree struct {
++	Path, Manifest                     string
++	Executable, Symlink, DirectoryLink bool
++	Size                               uint64
++	SHA                                [32]byte
++}
++type snapWork struct {
++	Path                               string
++	Executable, Symlink, DirectoryLink bool
++	Size                               uint64
++	SHA                                [32]byte
++	Stat                               snapStat
++}
++type StatusCapture struct {
++	Version                         int
++	Freshness                       string
++	StartedNS, FinishedNS           int64
++	Root, Meta, Refs                snapStat
++	Pins                            []snapPin
++	Head, Base, HeadTree, IndexTree string
++	HeadCommitWire                  []byte
++	GuardExists                     bool
++	Guard                           snapStat
++	HeadEntries, IndexEntries       []snapTree
++	Working                         []snapWork
++}
++type SnapshotEnvelope struct {
++	ID      string
++	Capture StatusCapture
++}
++
++func snapDigest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
++func snapStamp(info os.FileInfo) (snapStat, error) {
++	st, ok := info.Sys().(*syscall.Stat_t)
++	if !ok {
++		return snapStat{}, fmt.Errorf("snapshot: identity unavailable")
++	}
++	return snapStat{uint64(st.Dev), st.Ino, st.Mode, st.Size, st.Mtim.Sec*1e9 + st.Mtim.Nsec, st.Ctim.Sec*1e9 + st.Ctim.Nsec}, nil
++}
++func snapDir(path string) (snapStat, error) {
++	a, e := anchorPath(path, false)
++	if e != nil {
++		return snapStat{}, e
++	}
++	defer a.close()
++	fd, e := unix.Openat(a.parent, a.leaf, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
++	if e != nil {
++		return snapStat{}, e
++	}
++	f := os.NewFile(uintptr(fd), a.leaf)
++	defer f.Close()
++	info, e := f.Stat()
++	if e != nil {
++		return snapStat{}, e
++	}
++	named, e := os.Lstat(path)
++	if e != nil {
++		return snapStat{}, e
++	}
++	if !os.SameFile(info, named) || !named.IsDir() {
++		return snapStat{}, fmt.Errorf("snapshot: directory rebound")
++	}
++	return snapStamp(info)
++}
++func snapOpen(path string) (*os.File, snapStat, error) {
++	a, e := anchorPath(path, false)
++	if e != nil {
++		return nil, snapStat{}, e
++	}
++	defer a.close()
++	f, e := a.openRead()
++	if e != nil {
++		return nil, snapStat{}, e
++	}
++	info, e := f.Stat()
++	if e != nil {
++		f.Close()
++		return nil, snapStat{}, e
++	}
++	named, e := os.Lstat(path)
++	if e != nil || !info.Mode().IsRegular() || !os.SameFile(info, named) {
++		f.Close()
++		return nil, snapStat{}, fmt.Errorf("snapshot: unsafe or rebound leaf: %s", filepath.Base(path))
++	}
++	v, e := snapStamp(info)
++	if e != nil {
++		f.Close()
++		return nil, v, e
++	}
++	return f, v, nil
++}
++func snapRead(path, name string, limit int, optional bool) (snapPin, error) {
++	p := snapPin{Name: name}
++	f, st, e := snapOpen(path)
++	if optional && errors.Is(e, os.ErrNotExist) {
++		return p, nil
++	}
++	if e != nil {
++		return p, e
++	}
++	defer f.Close()
++	if st.Size < 0 || st.Size > int64(limit) {
++		return p, fmt.Errorf("snapshot: metadata length")
++	}
++	data, e := io.ReadAll(io.LimitReader(f, int64(limit)+1))
++	if e != nil {
++		return p, e
++	}
++	after, e := os.Lstat(path)
++	if e != nil {
++		return p, e
++	}
++	now, e := snapStamp(after)
++	if e != nil || st != now || len(data) != int(st.Size) {
++		return p, fmt.Errorf("snapshot: metadata changed: %s", name)
++	}
++	p.Exists, p.Stat, p.Bytes = true, st, data
++	return p, nil
++}
++func snapAbsent(path string) error {
++	if _, e := os.Lstat(path); !errors.Is(e, os.ErrNotExist) {
++		return fmt.Errorf("snapshot: pending recovery or unsafe path %s: %v", filepath.Base(path), e)
++	}
++	return nil
++}
++func snapMeta(r *Repository, head string) ([]snapPin, error) {
++	meta := filepath.Join(r.root, ".pebble")
++	out := []snapPin{}
++	fields := []struct {
++		name     string
++		limit    int
++		optional bool
++	}{{"format", 128, false}, {"HEAD", 4110, false}, {"index", 8192, true}, {"refs/" + snapDigest([]byte(head)) + ".ref", 4134, true}}
++	for _, x := range fields {
++		p, e := snapRead(filepath.Join(meta, filepath.FromSlash(x.name)), x.name, x.limit, x.optional)
++		if e != nil {
++			return nil, e
++		}
++		out = append(out, p)
++	}
++	return out, nil
++}
++func snapTreeEntries(r *Repository, entries []storev2.TreeEntry, withInfo bool) ([]snapTree, error) {
++	if len(entries) > snapshotMaxEntries {
++		return nil, fmt.Errorf("snapshot: path bound")
++	}
++	out := make([]snapTree, 0, len(entries))
++	for _, v := range entries {
++		if !utf8.ValidString(v.Path) {
++			return nil, fmt.Errorf("snapshot: invalid path encoding")
++		}
++		x := snapTree{Path: v.Path, Manifest: v.Manifest.String(), Executable: v.Executable, Symlink: v.Symlink, DirectoryLink: v.DirectoryLink}
++		if withInfo {
++			n, sum, e := r.store.FileInfo(context.Background(), v.Manifest)
++			if e != nil {
++				return nil, e
++			}
++			x.Size, x.SHA = n, sum
++		}
++		out = append(out, x)
++	}
++	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
++	return out, nil
++}
++func snapWorking(files []workingFile) ([]snapWork, error) {
++	if len(files) > snapshotMaxEntries {
++		return nil, fmt.Errorf("snapshot: path bound")
++	}
++	out := make([]snapWork, 0, len(files))
++	for _, v := range files {
++		if !utf8.ValidString(v.name) {
++			return nil, fmt.Errorf("snapshot: invalid path encoding")
++		}
++		st, e := snapStamp(v.info)
++		if e != nil {
++			return nil, e
++		}
++		out = append(out, snapWork{v.name, v.executable, v.symlink, v.directoryLink, v.size, v.sum, st})
++	}
++	return out, nil
++}
++func snapshotBytes(c StatusCapture) ([]byte, error) {
++	b, e := json.Marshal(c)
++	if e != nil {
++		return nil, e
++	}
++	if len(b) > SnapshotLimit {
++		return nil, fmt.Errorf("snapshot: byte bound")
++	}
++	return b, nil
++}
++
++// SnapshotStatus captures exact observed content and metadata from two
++// independent ordinary strict scans. Captured interval is historical; an
++// uncontrolled external writer can still perform ABA or change earlier files
++// after their last read. Never assert a point-in-time/live authority.
++func (r *Repository) SnapshotStatus() (_ SnapshotEnvelope, err error) {
++	c := StatusCapture{Version: 1, Freshness: "historical-observation-not-current", StartedNS: time.Now().UnixNano()}
++	meta := filepath.Join(r.root, ".pebble")
++	gp := filepath.Join(meta, "worktree.guard")
++	if e := snapAbsent(filepath.Join(meta, "worktree.lock")); e != nil {
++		return SnapshotEnvelope{}, e
++	}
++	if e := snapAbsent(r.journalPath()); e != nil {
++		return SnapshotEnvelope{}, e
++	}
++	// Existing guard only; ordinary status creates one when absent. Do not
++	// change repository metadata for this read-only capture.
++	guard, guardst, e := snapOpen(gp)
++	if e != nil && !errors.Is(e, os.ErrNotExist) {
++		return SnapshotEnvelope{}, e
++	}
++	if guard != nil {
++		c.GuardExists, c.Guard = true, guardst
++		if e = unix.Flock(int(guard.Fd()), unix.LOCK_EX|unix.LOCK_NB); e != nil {
++			guard.Close()
++			return SnapshotEnvelope{}, e
++		}
++		defer func() { err = errors.Join(err, unix.Flock(int(guard.Fd()), unix.LOCK_UN), guard.Close()) }()
++	}
++	checkGuard := func() error {
++		if e := snapAbsent(filepath.Join(meta, "worktree.lock")); e != nil {
++			return e
++		}
++		if e := snapAbsent(r.journalPath()); e != nil {
++			return e
++		}
++		if guard == nil {
++			return snapAbsent(gp)
++		}
++		info, e := os.Lstat(gp)
++		if e != nil {
++			return e
++		}
++		st, e := snapStamp(info)
++		if e != nil || st != guardst {
++			return fmt.Errorf("snapshot: guard changed")
++		}
++		return nil
++	}
++	if e = checkGuard(); e != nil {
++		return SnapshotEnvelope{}, e
++	}
++	if c.Root, e = snapDir(r.root); e != nil {
++		return SnapshotEnvelope{}, e
++	}
++	if c.Meta, e = snapDir(meta); e != nil {
++		return SnapshotEnvelope{}, e
++	}
++	if c.Refs, e = snapDir(filepath.Join(meta, "refs")); e != nil {
++		return SnapshotEnvelope{}, e
++	}
++	head, base, e := r.current()
++	if e != nil {
++		return SnapshotEnvelope{}, e
++	}
++	c.Head = head
++	c.Base = "-"
++	if base != (storev2.ID{}) {
++		c.Base = base.String()
++	}
++	c.Pins, e = snapMeta(r, head)
++	if e != nil {
++		return SnapshotEnvelope{}, e
++	}
++	if e = validPins(c); e != nil {
++		return SnapshotEnvelope{}, e
++	}
++	_, idx, e := r.index()
++	if e != nil {
++		return SnapshotEnvelope{}, e
++	}
++	heads, e := r.tree(base)
++	if e != nil {
++		return SnapshotEnvelope{}, e
++	}
++	if c.HeadEntries, e = snapTreeEntries(r, heads, false); e != nil {
++		return SnapshotEnvelope{}, e
++	}
++	if c.IndexEntries, e = snapTreeEntries(r, idx, true); e != nil {
++		return SnapshotEnvelope{}, e
++	}
++	c.HeadTree, c.IndexTree = "-", "-"
++	if base != (storev2.ID{}) {
++		commit, e := r.GetCommit(base)
++		if e != nil {
++			return SnapshotEnvelope{}, e
++		}
++		c.HeadTree = commit.Tree.String()
++		var wire bytes.Buffer
++		if e = r.store.Copy(context.Background(), base, &wire); e != nil {
++			return SnapshotEnvelope{}, e
++		}
++		c.HeadCommitWire = wire.Bytes()
++	}
++	c.IndexTree, e = snapIndexTree(c)
++	if e != nil {
++		return SnapshotEnvelope{}, e
++	}
++	if e = validTrees(c); e != nil {
++		return SnapshotEnvelope{}, e
++	}
++
++	files, e := r.scan(idx)
++	if e != nil {
++		return SnapshotEnvelope{}, e
++	}
++	if c.Working, e = snapWorking(files); e != nil {
++		return SnapshotEnvelope{}, e
++	}
++	// Second exact content/name scan catches observed same-size edits and
++	// ignore/discovery changes; compare every file identity/ctime too.
++	again, e := r.scan(idx)
++	if e != nil {
++		return SnapshotEnvelope{}, e
++	}
++	live, e := snapWorking(again)
++	if e != nil {
++		return SnapshotEnvelope{}, e
++	}
++	if !reflect.DeepEqual(c.Working, live) {
++		return SnapshotEnvelope{}, fmt.Errorf("snapshot: worktree changed across capture")
++	}
++	if e = r.verifyWorkingOwnership(again); e != nil {
++		return SnapshotEnvelope{}, e
++	}
++	h2, b2, e := r.current()
++	if e != nil {
++		return SnapshotEnvelope{}, e
++	}
++	if h2 != head || b2 != base {
++		return SnapshotEnvelope{}, fmt.Errorf("snapshot: changed head")
++	}
++	_, idx2, e := r.index()
++	if e != nil {
++		return SnapshotEnvelope{}, e
++	}
++	idxMarks, e := snapTreeEntries(r, idx2, true)
++	if e != nil || !reflect.DeepEqual(idxMarks, c.IndexEntries) {
++		return SnapshotEnvelope{}, fmt.Errorf("snapshot: changed or invalid index: %v", e)
++	}
++	pins, e := snapMeta(r, head)
++	if e != nil || !reflect.DeepEqual(pins, c.Pins) {
++		return SnapshotEnvelope{}, fmt.Errorf("snapshot: metadata changed")
++	}
++	for _, x := range []struct {
++		path string
++		old  snapStat
++	}{{r.root, c.Root}, {meta, c.Meta}, {filepath.Join(meta, "refs"), c.Refs}} {
++		now, e := snapDir(x.path)
++		if e != nil || now != x.old {
++			return SnapshotEnvelope{}, fmt.Errorf("snapshot: directory changed")
++		}
++	}
++	if e = checkGuard(); e != nil {
++		return SnapshotEnvelope{}, e
++	}
++	c.FinishedNS = time.Now().UnixNano()
++	b, e := snapshotBytes(c)
++	if e != nil {
++		return SnapshotEnvelope{}, e
++	}
++	return SnapshotEnvelope{snapDigest(b), c}, nil
++}
++
++func validPins(c StatusCapture) error {
++	if !storev2.ValidBranchFromHead(c.Head) || len(c.Pins) != 4 {
++		return fmt.Errorf("snapshot: invalid head pins")
++	}
++	names := []string{"format", "HEAD", "index", "refs/" + snapDigest([]byte(c.Head)) + ".ref"}
++	caps := []string{"pebble-format 2\n", "pebble-format 2\nrequires staging-v1\n", "pebble-format 2\nrequires filesystem-v1\n", "pebble-format 2\nrequires filesystem-v1\nrequires staging-v1\n"}
++	for i, p := range c.Pins {
++		if p.Name != names[i] || p.Exists && (p.Stat.Size != int64(len(p.Bytes)) || p.Stat.Mode&unix.S_IFMT != unix.S_IFREG) || !p.Exists && (len(p.Bytes) != 0 || p.Stat != (snapStat{})) {
++			return fmt.Errorf("snapshot: invalid metadata pin")
++		}
++	}
++	p := c.Pins
++	good := false
++	for _, m := range caps {
++		good = good || string(p[0].Bytes) == m
++	}
++	if !p[0].Exists || !good || !p[1].Exists || string(p[1].Bytes) != "ref: "+c.Head+"\n" {
++		return fmt.Errorf("snapshot: format or HEAD binding")
++	}
++	if c.Base == "-" {
++		if p[3].Exists || c.Head != "heads/main" {
++			return fmt.Errorf("snapshot: invalid unborn")
++		}
++	} else {
++		id, e := storev2.ParseID(c.Base)
++		if e != nil || id.Kind != storev2.Commit {
++			return fmt.Errorf("snapshot: invalid base")
++		}
++		b := binary.BigEndian.AppendUint32(nil, uint32(len(c.Head)))
++		b = append(b, []byte(c.Head)...)
++		b = append(b, byte(id.Kind))
++		b = append(b, id.Digest[:]...)
++		if !p[3].Exists || !bytes.Equal(b, p[3].Bytes) {
++			return fmt.Errorf("snapshot: ref binding")
++		}
++	}
++	// Real capture already validates index and graph via ReadIndex. Require
++	// plausible exact index envelope in historical adapter too.
++	if p[2].Exists && string(p[2].Bytes) != "pebble-index 1\nempty\n" {
++		b := p[2].Bytes
++		magic := []byte("pebble-index 1\n")
++		if len(b) < len(magic)+4+99+32 || len(b) > 8192 || !bytes.HasPrefix(b, magic) {
++			return fmt.Errorf("snapshot: index envelope")
++		}
++		sum := sha256.Sum256(b[:len(b)-32])
++		if !bytes.Equal(sum[:], b[len(b)-32:]) {
++			return fmt.Errorf("snapshot: index checksum")
++		}
++		n := int(binary.BigEndian.Uint32(b[len(magic):]))
++		if n != len(c.Head) || len(b) != len(magic)+4+n+99+32 || string(b[len(magic)+4:len(magic)+4+n]) != c.Head {
++			return fmt.Errorf("snapshot: index HEAD")
++		}
++	}
++	return nil
++}
++func snapIndexTree(c StatusCapture) (string, error) {
++	b := c.Pins[2].Bytes
++	if len(b) == 0 || string(b) == "pebble-index 1\nempty\n" {
++		return c.HeadTree, nil
++	}
++	// validPins already checked raw envelope/checksum/head length.
++	magic := len("pebble-index 1\n")
++	start := magic + 4 + len(c.Head)
++	if start+99+32 != len(b) {
++		return "", fmt.Errorf("snapshot: index fields")
++	}
++	parse := func(raw []byte, kind storev2.Kind, optional bool) (string, error) {
++		if optional && bytes.Equal(raw, make([]byte, 33)) {
++			return "-", nil
++		}
++		if len(raw) != 33 || raw[0] != byte(kind) {
++			return "", fmt.Errorf("snapshot: invalid index typed link")
++		}
++		return fmt.Sprintf("pv2:%s:sha256:%x", kind, raw[1:]), nil
++	}
++	base, e := parse(b[start:start+33], storev2.Commit, true)
++	if e != nil {
++		return "", e
++	}
++	tree, e := parse(b[start+33:start+66], storev2.Tree, false)
++	if e != nil {
++		return "", e
++	}
++	next, e := parse(b[start+66:start+99], storev2.Commit, true)
++	if e != nil {
++		return "", e
++	}
++	if c.Base != base && (next == "-" || c.Base != next) {
++		return "", fmt.Errorf("snapshot: stale index")
++	}
++	if next != "-" && c.Base == next && tree != c.HeadTree {
++		return "", fmt.Errorf("snapshot: consumed index tree mismatch")
++	}
++	return tree, nil
++}
++func snapTreeID(entries []snapTree) (string, error) {
++	if e := validateSnapTree(entries); e != nil {
++		return "", e
++	}
++	if len(entries) > 10000 {
++		return "", fmt.Errorf("snapshot: native tree limit")
++	}
++	b := binary.BigEndian.AppendUint32(nil, uint32(len(entries)))
++	for _, x := range entries {
++		if x.DirectoryLink && !x.Symlink || x.Executable && x.Symlink {
++			return "", fmt.Errorf("snapshot: invalid mode")
++		}
++		if len(b) > storev2.MaxMetadataBytes-38-len(x.Path) {
++			return "", fmt.Errorf("snapshot: native tree size")
++		}
++		id, e := storev2.ParseID(x.Manifest)
++		if e != nil {
++			return "", e
++		}
++		b = binary.BigEndian.AppendUint32(b, uint32(len(x.Path)))
++		b = append(b, x.Path...)
++		mode := byte(0)
++		if x.Executable {
++			mode = 1
++		}
++		if x.Symlink {
++			mode = 2
++			if x.DirectoryLink {
++				mode = 3
++			}
++		}
++		b = append(b, mode, byte(id.Kind))
++		b = append(b, id.Digest[:]...)
++	}
++	id, e := storev2.NewID(storev2.Tree, b)
++	if e != nil {
++		return "", e
++	}
++	return id.String(), nil
++}
++func validTrees(c StatusCapture) error {
++	if c.Base == "-" {
++		if c.HeadTree != "-" || len(c.HeadEntries) != 0 || len(c.HeadCommitWire) != 0 {
++			return fmt.Errorf("snapshot: unborn tree binding")
++		}
++	} else {
++		wire := c.HeadCommitWire
++		if len(wire) < storev2.HeaderSize+33 || len(wire) > storev2.HeaderSize+storev2.MaxMetadataBytes {
++			return fmt.Errorf("snapshot: commit wire length")
++		}
++		hdr, e := storev2.Header(storev2.Commit, uint64(len(wire)-storev2.HeaderSize))
++		if e != nil || !bytes.Equal(hdr[:], wire[:storev2.HeaderSize]) {
++			return fmt.Errorf("snapshot: commit wire envelope")
++		}
++		id, e := storev2.NewID(storev2.Commit, wire[storev2.HeaderSize:])
++		if e != nil || id.String() != c.Base {
++			return fmt.Errorf("snapshot: commit wire address")
++		}
++		if wire[storev2.HeaderSize] != byte(storev2.Tree) || fmt.Sprintf("pv2:tree:sha256:%x", wire[storev2.HeaderSize+1:storev2.HeaderSize+33]) != c.HeadTree {
++			return fmt.Errorf("snapshot: commit tree link")
++		}
++		tree, e := snapTreeID(c.HeadEntries)
++		if e != nil || tree != c.HeadTree {
++			return fmt.Errorf("snapshot: HEAD tree address")
++		}
++	}
++	index, e := snapIndexTree(c)
++	if e != nil || index != c.IndexTree {
++		return fmt.Errorf("snapshot: index tree pin")
++	}
++	if index == "-" {
++		if len(c.IndexEntries) != 0 {
++			return fmt.Errorf("snapshot: unborn index entries")
++		}
++	} else {
++		tree, e := snapTreeID(c.IndexEntries)
++		if e != nil || tree != index {
++			return fmt.Errorf("snapshot: staged tree address")
++		}
++	}
++	return nil
++}
++
++func validateSnapTree(entries []snapTree) error {
++	if len(entries) > snapshotMaxEntries {
++		return fmt.Errorf("snapshot: entry bound")
++	}
++	t := make([]storev2.TreeEntry, 0, len(entries))
++	for j, x := range entries {
++		if j > 0 && entries[j-1].Path >= x.Path {
++			return fmt.Errorf("snapshot: noncanonical paths")
++		}
++		id, e := storev2.ParseID(x.Manifest)
++		if e != nil || id.Kind != storev2.Manifest || !utf8.ValidString(x.Path) {
++			return fmt.Errorf("snapshot: manifest or path")
++		}
++		t = append(t, storev2.TreeEntry{Path: x.Path, Manifest: id, Executable: x.Executable, Symlink: x.Symlink, DirectoryLink: x.DirectoryLink})
++	}
++	return validateEntries(t)
++}
++func snapshotChanges(c StatusCapture) ([]Change, error) {
++	if c.Version != 1 || c.Freshness != "historical-observation-not-current" || c.StartedNS <= 0 || c.FinishedNS < c.StartedNS {
++		return nil, fmt.Errorf("snapshot: version/interval")
++	}
++	if e := validPins(c); e != nil {
++		return nil, e
++	}
++	if e := validTrees(c); e != nil {
++		return nil, e
++	}
++	if e := validateSnapTree(c.HeadEntries); e != nil {
++		return nil, e
++	}
++	if e := validateSnapTree(c.IndexEntries); e != nil {
++		return nil, e
++	}
++	if len(c.Working) > snapshotMaxEntries {
++		return nil, fmt.Errorf("snapshot: working bound")
++	}
++	workTree := []storev2.TreeEntry{}
++	for j, w := range c.Working {
++		if j > 0 && c.Working[j-1].Path >= w.Path || !utf8.ValidString(w.Path) {
++			return nil, fmt.Errorf("snapshot: noncanonical working paths")
++		}
++		workTree = append(workTree, storev2.TreeEntry{Path: w.Path})
++	}
++	if e := validateEntries(workTree); e != nil {
++		return nil, e
++	}
++	hm, im, wm := map[string]snapTree{}, map[string]snapTree{}, map[string]snapWork{}
++	names := map[string]bool{}
++	for _, x := range c.HeadEntries {
++		hm[x.Path] = x
++		names[x.Path] = true
++	}
++	for _, x := range c.IndexEntries {
++		im[x.Path] = x
++		names[x.Path] = true
++	}
++	for _, x := range c.Working {
++		wm[x.Path] = x
++		names[x.Path] = true
++	}
++	sorted := []string{}
++	for p := range names {
++		sorted = append(sorted, p)
++	}
++	sort.Strings(sorted)
++	out := []Change{}
++	for _, p := range sorted {
++		a, ha := hm[p]
++		b, ib := im[p]
++		w, ww := wm[p]
++		x, y := " ", " "
++		if !ha && ib {
++			x = "A"
++		} else if ha && !ib {
++			x = "D"
++		} else if ha && ib && (a.Manifest != b.Manifest || a.Executable != b.Executable || a.Symlink != b.Symlink || a.DirectoryLink != b.DirectoryLink) {
++			x = "M"
++		}
++		if !ib && ww {
++			if x != " " {
++				out = append(out, Change{x + " ", p})
++			}
++			out = append(out, Change{"??", p})
++			continue
++		}
++		if ib && !ww {
++			y = "D"
++		} else if ib && ww && (w.Size != b.Size || w.SHA != b.SHA || w.Executable != b.Executable || w.Symlink != b.Symlink || w.DirectoryLink != b.DirectoryLink) {
++			y = "M"
++		}
++		if x+y != "  " {
++			out = append(out, Change{x + y, p})
++		}
++	}
++	return out, nil
++}
++
++// ReadSnapshotStatus validates a canonical capture against an independently
++// retained expected ID. A matching hash is binding, NOT source authentication;
++// a forged payload plus forged expected ID is not proof of a real capture.
++func ReadSnapshotStatus(raw []byte, expected string) (SnapshotEnvelope, []Change, error) {
++	if len(expected) != 64 || len(raw) > SnapshotLimit+1024 {
++		return SnapshotEnvelope{}, nil, fmt.Errorf("snapshot: expected id or size")
++	}
++	var env SnapshotEnvelope
++	dec := json.NewDecoder(bytes.NewReader(raw))
++	dec.DisallowUnknownFields()
++	if e := dec.Decode(&env); e != nil {
++		return env, nil, e
++	}
++	if e := dec.Decode(new(any)); e != io.EOF {
++		return env, nil, fmt.Errorf("snapshot: trailing data")
++	}
++	payload, e := snapshotBytes(env.Capture)
++	if e != nil {
++		return env, nil, e
++	}
++	if env.ID != expected || snapDigest(payload) != expected {
++		return env, nil, fmt.Errorf("snapshot: expected id mismatch")
++	}
++	canonical, e := json.Marshal(env)
++	if e != nil || !bytes.Equal(bytes.TrimSpace(raw), canonical) {
++		return env, nil, fmt.Errorf("snapshot: noncanonical envelope")
++	}
++	changes, e := snapshotChanges(env.Capture)
++	return env, changes, e
++}
++func RenderSnapshotStatus(c StatusCapture, changes []Change, filter string) (string, error) {
++	if filter != "" && filter != "--staged" && filter != "--unstaged" {
++		return "", fmt.Errorf("snapshot: invalid filter")
++	}
++	var b strings.Builder
++	fmt.Fprintln(&b, "On branch", strings.TrimPrefix(c.Head, "heads/"))
++	if len(changes) == 0 {
++		fmt.Fprintln(&b, "Working tree clean")
++	}
++	for _, x := range changes {
++		if filter == "--staged" && (x.Code[0] == ' ' || x.Code == "??") || filter == "--unstaged" && x.Code[1] == ' ' {
++			continue
++		}
++		fmt.Fprintf(&b, "%s %s\n", x.Code, x.Path)
++	}
++	return b.String(), nil
++}
+diff --git a/internal/repository/status_snapshot_linux_test.go b/internal/repository/status_snapshot_linux_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/repository/status_snapshot_linux_test.go
+@@ -0,0 +1,162 @@
++//go:build linux
++
++package repository
++
++import (
++	"context"
++	"os"
++	"path/filepath"
++	"reflect"
++	"testing"
++	"time"
++
++	"github.com/suttonwilliamd/pebble/internal/storev2"
++	"golang.org/x/sys/unix"
++)
++
++func TestSnapshotObservedRaceRefusal(t *testing.T) {
++	for _, name := range []string{"same-size content edit", "new path", "journal appears", "HEAD rebound", "guard appears"} {
++		t.Run(name, func(t *testing.T) {
++			root := t.TempDir()
++			r, e := Init(root)
++			if e != nil {
++				t.Fatal(e)
++			}
++			path := filepath.Join(root, "a")
++			if e = os.WriteFile(path, []byte("A"), 0600); e != nil {
++				t.Fatal(e)
++			}
++			st, e := os.Stat(path)
++			if e != nil {
++				t.Fatal(e)
++			}
++			reads := 0
++			r.fault = func(stage, pathName string) error {
++				if stage != "read-open" || pathName != "a" {
++					return nil
++				}
++				reads++
++				if reads != 2 {
++					return nil
++				}
++				switch name {
++				case "same-size content edit":
++					if e := os.WriteFile(path, []byte("B"), 0600); e != nil {
++						return e
++					}
++					return os.Chtimes(path, st.ModTime(), st.ModTime())
++				case "new path":
++					return os.WriteFile(filepath.Join(root, "new"), []byte("new"), 0600)
++				case "journal appears":
++					return os.WriteFile(r.journalPath(), []byte("pending"), 0600)
++				case "HEAD rebound":
++					h := filepath.Join(root, ".pebble", "HEAD")
++					b, e := os.ReadFile(h)
++					if e != nil {
++						return e
++					}
++					q := h + ".tmp"
++					if e = os.WriteFile(q, b, 0600); e != nil {
++						return e
++					}
++					return os.Rename(q, h)
++				case "guard appears":
++					return os.WriteFile(filepath.Join(root, ".pebble", "worktree.guard"), nil, 0600)
++				}
++				return nil
++			}
++			if _, e = r.SnapshotStatus(); e == nil || reads < 2 {
++				t.Fatalf("accepted observed race %s (reads=%d, err=%v)", name, reads, e)
++			}
++			if name == "same-size content edit" {
++				b, e := os.ReadFile(path)
++				if e != nil || string(b) != "B" {
++					t.Fatalf("lost later edit")
++				}
++			}
++		})
++	}
++}
++func TestSnapshotHeldGuardRefusal(t *testing.T) {
++	r, e := Init(t.TempDir())
++	if e != nil {
++		t.Fatal(e)
++	}
++	path := filepath.Join(r.root, ".pebble", "worktree.guard")
++	f, e := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
++	if e != nil {
++		t.Fatal(e)
++	}
++	defer f.Close()
++	if e = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); e != nil {
++		t.Fatal(e)
++	}
++	defer unix.Flock(int(f.Fd()), unix.LOCK_UN)
++	if _, e = r.SnapshotStatus(); e == nil {
++		t.Fatal("accepted held writer guard")
++	}
++}
++func TestSnapshotPreparedConsumedParity(t *testing.T) {
++	r, e := Init(t.TempDir())
++	if e != nil {
++		t.Fatal(e)
++	}
++	p := filepath.Join(r.root, "a")
++	if e = os.WriteFile(p, []byte("A"), 0600); e != nil {
++		t.Fatal(e)
++	}
++	if e = r.Stage([]string{"."}); e != nil {
++		t.Fatal(e)
++	}
++	i := Identity{"Fixture", "fixture@example.invalid", "Fixture", "fixture@example.invalid"}
++	base, e := r.Commit("base", i, false)
++	if e != nil {
++		t.Fatal(e)
++	}
++	if e = os.WriteFile(p, []byte("B"), 0600); e != nil {
++		t.Fatal(e)
++	}
++	if e = r.Stage([]string{"a"}); e != nil {
++		t.Fatal(e)
++	}
++	ctx := context.Background()
++	st, e := r.store.ReadIndex(ctx)
++	if e != nil || st == nil {
++		t.Fatalf("staged: %v", e)
++	}
++	next, e := r.store.CreateCommit(ctx, storev2.CommitData{Tree: st.Tree, Parents: []storev2.ID{base}, Author: i.Author, Email: i.Email, Committer: i.Committer, CommitterEmail: i.CommitterEmail, Seconds: time.Now().Unix(), Offset: "+0000", Message: "prepared fixture"})
++	if e != nil {
++		t.Fatal(e)
++	}
++	st.Next = next
++	if e = r.store.WriteIndex(ctx, st); e != nil {
++		t.Fatal(e)
++	}
++	verify := func() {
++		raw, e := os.ReadFile(filepath.Join(r.root, ".pebble", "index"))
++		if e != nil {
++			t.Fatal(e)
++		}
++		snap, e := r.SnapshotStatus()
++		if e != nil {
++			t.Fatal(e)
++		}
++		actual, e := snapshotChanges(snap.Capture)
++		if e != nil {
++			t.Fatal(e)
++		}
++		expected, e := r.Status()
++		if e != nil || !reflect.DeepEqual(actual, expected) {
++			t.Fatalf("ordinary parity: got %v want %v err %v", actual, expected, e)
++		}
++		after, e := os.ReadFile(filepath.Join(r.root, ".pebble", "index"))
++		if e != nil || !reflect.DeepEqual(raw, after) {
++			t.Fatal("index changed")
++		}
++	}
++	verify()
++	if e = r.store.UpdateRef(ctx, st.Head, &base, next); e != nil {
++		t.Fatal(e)
++	}
++	verify()
++}
+diff --git a/cmd/status-snapshot/main.go b/cmd/status-snapshot/main.go
+new file mode 100644
+--- /dev/null
++++ b/cmd/status-snapshot/main.go
+@@ -0,0 +1,64 @@
++//go:build linux
++
++package main
++
++import (
++	"encoding/json"
++	"fmt"
++	"github.com/suttonwilliamd/pebble/internal/repository"
++	"io"
++	"os"
++)
++
++func run() error {
++	a := os.Args[1:]
++	if len(a) == 2 && a[0] == "capture" {
++		r, e := repository.Open(a[1])
++		if e != nil {
++			return e
++		}
++		s, e := r.SnapshotStatus()
++		if e != nil {
++			return e
++		}
++		b, e := json.Marshal(s)
++		if e != nil {
++			return e
++		}
++		fmt.Println(string(b))
++		return nil
++	}
++	if (len(a) == 3 || len(a) == 4) && a[0] == "show" {
++		f, e := os.Open(a[1])
++		if e != nil {
++			return e
++		}
++		defer f.Close()
++		raw, e := io.ReadAll(io.LimitReader(f, repository.SnapshotLimit+1025))
++		if e != nil {
++			return e
++		}
++		s, changes, e := repository.ReadSnapshotStatus(raw, a[2])
++		if e != nil {
++			return e
++		}
++		filter := ""
++		if len(a) == 4 {
++			filter = a[3]
++		}
++		out, e := repository.RenderSnapshotStatus(s.Capture, changes, filter)
++		if e != nil {
++			return e
++		}
++		fmt.Printf("Historical snapshot %s (not current; capture again for current status)\n", s.ID)
++		fmt.Print(out)
++		return nil
++	}
++	return fmt.Errorf("usage: status-snapshot capture <repo> | show <capture-file> <expected-id> [--staged|--unstaged]")
++}
++func main() {
++	if e := run(); e != nil {
++		fmt.Fprintln(os.Stderr, e)
++		os.Exit(1)
++	}
++}

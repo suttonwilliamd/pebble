@@ -1,0 +1,74 @@
+{
+  "native_policies": "ASCII portable paths, deterministic TSV machine output, no text/rename inference, no state writes; separate helper",
+  "cases": [
+    {
+      "target": "main",
+      "topic": "clean-topic",
+      "outcome": "path-level-clean",
+      "paths": 6,
+      "deterministic": true,
+      "exact_go_fields": true
+    },
+    {
+      "target": "main",
+      "topic": "conflict-topic",
+      "outcome": "conflicts",
+      "paths": 6,
+      "deterministic": true,
+      "exact_go_fields": true
+    },
+    {
+      "target": "base",
+      "topic": "main",
+      "outcome": "path-level-clean",
+      "paths": 5,
+      "deterministic": true,
+      "exact_go_fields": true
+    },
+    {
+      "target": "main",
+      "topic": "base",
+      "outcome": "path-level-clean",
+      "paths": 5,
+      "deterministic": true,
+      "exact_go_fields": true
+    },
+    {
+      "target": "main",
+      "topic": "main",
+      "outcome": "path-level-clean",
+      "paths": 5,
+      "deterministic": true,
+      "exact_go_fields": true
+    },
+    {
+      "target": "cross-x",
+      "topic": "cross-y",
+      "outcome": "unsupported-multiple-bases",
+      "paths": 0,
+      "deterministic": true,
+      "exact_go_fields": true
+    },
+    {
+      "target": "main",
+      "topic": "unrelated",
+      "outcome": "unsupported-unrelated",
+      "paths": 0,
+      "deterministic": true,
+      "exact_go_fields": true
+    },
+    {
+      "target": "collision-left",
+      "topic": "collision-right",
+      "outcome": "conflicts",
+      "paths": 9,
+      "deterministic": true,
+      "exact_go_fields": true
+    }
+  ],
+  "git_clean_tree_exact": true,
+  "git_binary_stages_exact": true,
+  "failure_cases": 4,
+  "all_metadata_worktree_unchanged": true,
+  "timing_claim": false
+}

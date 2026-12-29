@@ -35,7 +35,7 @@ test "batch aggregate and count bounds"{
     let _=make_sink(large) catch {pv2.CodecError{rule}=>{assert rule=="batch-size";failed=true;Sink{slots:Map.new<pv2.ID,Slot>(),written:Set.new<pv2.ID>(),total:0}}}
     assert failed
     let too_many:Vec<pebble.ingest.PlannedObject>=[]
-    for i in 0..4097{too_many.push(obj(1,1,13))}
+    for i in 0..8193{too_many.push(obj(1,1,13))}
     let _=make_sink(too_many) catch {pv2.CodecError{rule}=>{assert rule=="batch-count";return}}
     assert false
 }

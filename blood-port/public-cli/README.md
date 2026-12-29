@@ -93,10 +93,11 @@ then another on a live repository. Checkout is a separate guarded operation:
 switch to an existing short branch name only (not a tag, arbitrary
 revision or detached HEAD), committed HEAD and verified staging-v1 index
 required. It supports an identical committed tree without touching working
-files, or exactly one changed root-portable regular leaf present in both
-trees, where the live original is clean. It preserves unrelated dirty
+files, or up to 32 changed root-portable regular leaves present in both
+trees, where every live original is clean; 64 MiB per leaf and 128 MiB
+combined original/target byte bound. It preserves unrelated dirty
 tracked and untracked content, refuses substantive staged changes,
-additions/deletions, changed symlinks, nested or multi-path changes and
+additions/deletions, changed symlinks, nested or unsupported changes and
 foreign live replacements. Only an exact matching Go v5 checkout journal
 can be resumed with recover-checkout; existing recover-root and
 recover-nested still handle specific v4 restore journals only. A generic
@@ -126,7 +127,9 @@ redirection/injection, unsupported command and missing helper, fault and
 SIGKILL exact-intent recovery, stale intent, live competing add, malformed
 external intent and non-UTF8 argument rejection. Guarded checkout adds 46/46 independent public bundle integration checks
 and a route unit test. Both launcher native definitions pass, zero lint.
-The independent guarded-checkout helper remains unchanged. No actual user's repository or
+The guarded-checkout helper now qualifies bounded multi-file replacement
+with 138/138 additional checks and exact indexed original-Go v5 recovery.
+See guarded-checkout/README.md for scope and test-only helper build. No actual user's repository or
 upstream source modified. Next consolidate existing helpers into
 in-process library APIs plus one program root (without duplicate writer
 implementation or nested service grants), expand command parity and

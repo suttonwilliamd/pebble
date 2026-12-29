@@ -25,3 +25,38 @@ test "arbitrary bounded bundle bytes survive roundtrip" (seed:u64,mut tape:std.T
     assert std.bytes.cmp(bundle.sidecar.view_of(),got.sidecar.view_of())==.Equal
     assert std.bytes.cmp(bundle.batch.view_of(),got.batch.view_of())==.Equal
 }
+
+priv struct PartitionTestRecord {id:pv2.ID,wire:std.bytes.Bytes}
+priv fn partition_test_batch(count:u64,duplicate_boundary:bool)->std.bytes.Bytes fails {pv2.CodecError}{
+    let records:Vec<PartitionTestRecord>=[]
+    for j in 0..count{
+        let rec=pv2.empty_record(1)
+        rec.chunk.push_u64_be(j)
+        let wire=pv2.encode(rec)?
+        let id=pv2.object_id(wire.view_of())?
+        records.push(PartitionTestRecord{id,wire:move wire})
+    }
+    records.sort_by{a,b=>std.bytes.cmp(a.id.digest,b.id.digest)}
+    let b=std.bytes.Bytes.new();b.push_str("PBBATCH");b.push_byte(0);b.push_u32_be(count.to_u32())
+    for j in 0..count{
+        let at=if duplicate_boundary&&j==4096{4095u64}else{j}
+        let rec=records[at]
+        b.push_byte(rec.id.kind);b.push_bytes(rec.id.digest);b.push_u64_be(rec.wire.len());b.push_bytes(rec.wire.view_of())
+    }
+    b
+}
+test "multi frame exact sorted partition and cross boundary duplicate rejection"{
+    let b=partition_test_batch(4097,false)?
+    let frames=partitions(b.view_of(),4097)?
+    assert frames.len()==2
+    assert frames[0].len()==12+4096*62
+    assert frames[1].len()==12+62
+    let restored=std.bytes.Bytes.new()
+    restored.push_bytes(b.view_of()[..12])
+    restored.push_bytes(frames[0].view_of()[12..])
+    restored.push_bytes(frames[1].view_of()[12..])
+    assert std.bytes.cmp(b.view_of(),restored.view_of())==.Equal
+    let malformed=partition_test_batch(4097,true)?
+    let _=partitions(malformed.view_of(),4097) catch {PublishError{reason,..}=>{assert reason=="batch-order";return}}
+    assert false
+}
