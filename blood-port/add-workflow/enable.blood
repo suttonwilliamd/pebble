@@ -14,9 +14,9 @@ priv fn worktree_pin(meta:std.os.DirFd,lock:std.os.Fd,uncertain:bool) needs {std
     worktree_guard(meta,uncertain)?
 }
 priv struct CapProof{
-    marker:Old,head:Old,index:Old,refs:Vec<pv2.RefEntry>,ns:Names,existing:Option<Existing>,caps:pv2.StoreCaps,
+    marker:Old,head:Old,index:Old,refs:Vec<pv2.RefEntry>,ns:Names,existing:Option<Existing>,caps:pv2.StoreCaps,resident:bool,
 }
-priv fn cap_proof(path:str,meta:std.os.DirFd,objects:std.os.DirFd)->CapProof needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+priv fn cap_proof_strict(path:str,meta:std.os.DirFd,objects:std.os.DirFd)->CapProof needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
     let marker=old_value(meta,"format",128)?
     require(marker.exists,"capability","missing-format",false)?
     let caps=pv2.marker_caps(marker.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
@@ -49,7 +49,64 @@ priv fn cap_proof(path:str,meta:std.os.DirFd,objects:std.os.DirFd)->CapProof nee
         }
         existing=.Some(move e)
     }
-    CapProof{marker:move marker,head:move head,index:move index,refs:move refs,ns:move ns,existing:move existing,caps}
+    CapProof{marker:move marker,head:move head,index:move index,refs:move refs,ns:move ns,existing:move existing,caps,resident:false}
+}
+// Already-enabled, nonempty raw packed store only. Both persistent guards
+// are held. Bind initial HEAD/index + entire reference semantic proofs to
+// exact raw physical bytes. Later no-op enable reaffirmation does not need
+// to re-decode an identical graph, but still rereads *every* physical byte
+// and exact canonical ref entry on each fresh checkpoint. Never cross a
+// marker/index publication or the add/pack/stage phases with this proof.
+priv fn cap_proof(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs_dir:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd)->CapProof needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let marker=old_value(meta,"format",128)?
+    require(marker.exists,"capability","missing-format",false)?
+    let caps=pv2.marker_caps(marker.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    if !caps.staging{return cap_proof_strict(path,meta,objects)?}
+    let ns=names(meta)?
+    if ns.packs.is_empty(){return cap_proof_strict(path,meta,objects)?}
+    check_pins(path,root,meta,objects,writer,false)?
+    refs_pin(meta,refs_dir,false)?
+    worktree_pin(meta,worktree,false)?
+    let head=old_value(meta,"HEAD",4102)?
+    require(head.exists,"capability","missing-head",false)?
+    let index=old_value(meta,"index",8192)?
+    require(index.exists,"capability","missing-index",false)?
+    let name=pv2.parse_head(head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    empty_loose(objects)?
+    let e=open_existing(meta,caps)?
+    require(names_equal(ns,e.ns),"cas","pack-namespace-changed",false)?
+    check_exact_physical(meta,objects,e,caps,false)?
+    // This checkpoint includes the original HEAD graph as its first root,
+    // the complete index closure and original stale/prepare checks. It
+    // subsumes the separate read_head proof without union with the ref
+    // catalogue (whose original distinct graph limits stay independent).
+    let observed=pebble.staging.inspect_for_add(path) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    require(observed.head==name&&observed.metadata.caps.staging==caps.staging&&observed.metadata.caps.filesystem==caps.filesystem&&observed.metadata.fingerprint==std.enc.hex_32(std.crypto.sha256(index.bytes.view_of())),"cas","capability-metadata-changed",false)?
+    let refs=catalog(path)?
+    if observed.current==pebble.staging.zero(){require(name=="heads/main"&&refs.is_empty(),"cas","unborn-head",false)?}
+    else{require(find(refs,name)==.Some(observed.current),"cas","ref-catalog-changed",false)?}
+    // Preserve the *separate* old semantic proof limits: do not combine the
+    // catalogue and index graphs into a single newly restrictive edge budget.
+    let ref_roots:Vec<pv2.ID>=[]
+    for entry in refs{ref_roots.push(entry.id)}
+    pin_closure(e,ref_roots)?
+    let stage_roots:Vec<pv2.ID>=[]
+    if observed.current!=pebble.staging.zero(){stage_roots.push(observed.current)}
+    if observed.metadata.state is .Some(s){
+        stage_roots.push(s.tree)
+        if s.base!=pebble.staging.zero(){stage_roots.push(s.base)}
+        if s.next!=pebble.staging.zero(){stage_roots.push(s.next)}
+    }
+    pin_closure(e,stage_roots)?
+    check_exact_physical(meta,objects,e,caps,false)?
+    pv2.require_ref_catalog_at(refs_dir,refs) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    check_exact_physical(meta,objects,e,caps,false)?
+    pv2.require_ref_catalog_at(refs_dir,refs) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    check_pins(path,root,meta,objects,writer,false)?
+    refs_pin(meta,refs_dir,false)?
+    worktree_pin(meta,worktree,false)?
+    require(same_old(marker,old_value(meta,"format",128)?)&&same_old(head,old_value(meta,"HEAD",4102)?)&&same_old(index,old_value(meta,"index",8192)?),"cas","capability-metadata-changed",false)?
+    CapProof{marker:move marker,head:move head,index:move index,refs:move refs,ns:move ns,existing:.Some(move e),caps,resident:true}
 }
 priv fn cap_pins(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,p:CapProof,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
     let proof=try{
@@ -59,8 +116,20 @@ priv fn cap_pins(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.Dir
         require(same_old(p.marker,old_value(meta,"format",128)?)&&same_old(p.head,old_value(meta,"HEAD",4102)?)&&same_old(p.index,old_value(meta,"index",8192)?),"cas","capability-metadata-changed",uncertain)?
         empty_loose(objects)?
         require(names_equal(p.ns,names(meta)?),"cas","pack-namespace-changed",uncertain)?
-        if p.existing is .Some(e){validate_existing(meta,e,uncertain)?}
-        require(equal_catalog(p.refs,catalog(path)?),"cas","ref-catalog-changed",uncertain)?
+        if p.resident{
+            require(p.caps.staging,"cas","resident-capability-proof",uncertain)?
+            let .Some(e)=p.existing else{fail error("cas","resident-capability-proof",uncertain,0)}
+            check_exact_physical(meta,objects,e,p.caps,uncertain)?
+            pv2.require_ref_catalog_at(refs,p.refs) catch {pv2.CodecError{rule}=>fail error("cas",rule,uncertain,0)}
+            check_exact_physical(meta,objects,e,p.caps,uncertain)?
+            pv2.require_ref_catalog_at(refs,p.refs) catch {pv2.CodecError{rule}=>fail error("cas",rule,uncertain,0)}
+            check_pins(path,root,meta,objects,writer,uncertain)?
+            refs_pin(meta,refs,uncertain)?
+            worktree_pin(meta,worktree,uncertain)?
+        }else{
+            if p.existing is .Some(e){validate_existing(meta,e,uncertain)?}
+            require(equal_catalog(p.refs,catalog(path)?),"cas","ref-catalog-changed",uncertain)?
+        }
         require(same_old(p.marker,old_value(meta,"format",128)?)&&same_old(p.head,old_value(meta,"HEAD",4102)?)&&same_old(p.index,old_value(meta,"index",8192)?),"cas","capability-metadata-changed",uncertain)?
     }
     proof? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
@@ -76,6 +145,7 @@ priv fn cap_reaffirm(meta:std.os.DirFd,refs:std.os.DirFd,p:CapProof,fault:Fault)
     dir_sync(meta,false)?
 }
 priv fn publish_cap_file(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,mut p:CapProof,leaf:str,data:[u8],label:str,fault:Fault,uncertain_before:bool) needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.sys.Random,Native} fails {PublishError}{
+    require(!p.resident,"capability","resident-proof-cannot-publish",false)?
     let old=if leaf=="index"{old_value(meta,"index",8192)?}else{old_value(meta,"format",128)?}
     let staged=stage(meta,leaf,data,label,fault)?
     let result=try{
@@ -98,7 +168,7 @@ priv fn publish_cap_file(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:st
     cleanup? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
 }
 priv fn enable_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,fault:Fault)->bool needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
-    let p=cap_proof(path,meta,objects)?
+    let p=cap_proof(path,root,meta,objects,refs,worktree,writer)?
     cap_pins(path,root,meta,objects,refs,worktree,writer,p,false)?
     cap_reaffirm(meta,refs,p,fault)?
     // Reaffirm the exact verified existing ref values before enabling.
