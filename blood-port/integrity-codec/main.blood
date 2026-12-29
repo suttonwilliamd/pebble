@@ -1,0 +1,23 @@
+namespace pebble.integritycodec
+
+priv fn load(path:str)->std.bytes.Bytes needs {std.sys.Fs} fails {std.sys.IoError}{std.sys.Fs.read_regular_bounded(path,LIMIT+42)?}
+priv fn run(args:Vec<str>)->u8 needs {std.sys.Fs,std.sys.Stdio} fails {Error,std.sys.IoError}{
+    if args.len()==2&&args[0]=="inspect"{let b=load(args[1])?;std.sys.Stdio.write_out("${address_text(address(b.view_of())?)?}\n")?;return 0}
+    if args.len()==2&&args[0]=="roundtrip"{let b=load(args[1])?;std.sys.Stdio.write_out(encode(decode(b.view_of())?)?.view_of())?;return 0}
+    if args.len()==4&&(args[0]=="prove"||args[0]=="prove-value"||args[0]=="update"){
+        let root=parse_address(args[1])?;let b=load(args[2])?;let .Leaf{v}=decode(b.view_of())? else{fail Error{rule:"query-leaf"}}
+        let raw=std.sys.Fs.read_regular_bounded(args[3],MAX_PROOF)?;let nodes=decode_proof(raw.view_of())?
+        if args[0]=="prove"{let found=prove(root,v,nodes)?;std.sys.Stdio.write_out(if found{"present\n"}else{"absent\n"})?}
+        else if args[0]=="prove-value"{let exact=prove_value(root,v,nodes)?;std.sys.Stdio.write_out(if exact{"exact\n"}else{"not-exact\n"})?}
+        else{let u=update(root,v,nodes)?;std.sys.Stdio.write_out("${address_text(u.root)?}\n")?;for w in u.wires{std.sys.Stdio.write_out("${std.enc.hex_str(w.view_of())}\n")?}}
+        return 0
+    }
+    if args.len()==5&&args[0]=="bind"{
+        let a=load(args[1])?;let b=load(args[2])?;let c=load(args[3])?;let .Segment{v:s}=decode(a.view_of())? else{fail Error{rule:"segment"}};let .Range{v:r}=decode(b.view_of())? else{fail Error{rule:"range"}};let .Receipt{v:x}=decode(c.view_of())? else{fail Error{rule:"receipt"}};let raw=std.sys.Fs.read_regular_bounded(args[4],MAX_PROOF)?;let nodes=decode_proof(raw.view_of())?;bind(s,r,x,nodes)?;std.sys.Stdio.write_out("OK structural inventory binding only\n")?;return 0
+    }
+    if args.len()==4&&args[0]=="transition"{
+        let a=load(args[1])?;let b=load(args[2])?;let c=load(args[3])?;let .Generation{v:old}=decode(a.view_of())? else{fail Error{rule:"generation"}};let .Generation{v:new}=decode(b.view_of())? else{fail Error{rule:"generation"}};let .Journal{v:j}=decode(c.view_of())? else{fail Error{rule:"journal"}};transition(old,new,j)?;std.sys.Stdio.write_out("OK structural transition only\n")?;return 0
+    }
+    std.sys.Stdio.eprintln("experimental data-only IV01: inspect|roundtrip <record> | prove|prove-value|update <root> <query-leaf> <proof> | bind <segment> <range> <receipt> <proof> | transition <old-generation> <new-generation> <journal>");2
+}
+pub fn main()->u8 needs {std.os.Libc,std.sys.Env,std.sys.Fs,std.sys.Stdio}{run(std.os.args()) catch {Error{rule}=>{std.sys.Stdio.eprintln(rule);1},std.sys.IoError{..}=>{std.sys.Stdio.eprintln("io");1}}}

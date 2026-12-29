@@ -52,7 +52,9 @@ Qualified [operation-local staging checkpoint proof](../experiments/blood-native
 - [MR-02a immutable reconciliation receipts](../experiments/blood-mr02a/REPORT.md): local external create/inspect/reaffirm of pinned MR-01 evidence; no resolution, merge, application or branch publication.
 - [Native retention receipt and pin](retention-receipt/README.md): advisory seal of the currently installed exact staged intent, without deletion, compaction or effective GC capability.
 - [Explicit native completed-add compact continuation](retention-compact/README.md): sealed exact current installed stage only, opt-in disposable private directory and advisory no-GC pin protocol; actual full-bundle reconstruction and guarded exchange/retirement. No production or default compaction.
-- [Read-only retired nested-restore archive inspection](retirement-inspect/README.md): explicit archive duplicate verification, original dirty preimage retained, no archive mutation or deletion.
+- [Retired nested-restore archive inspection and explicit recipe publication](retirement-inspect/README.md): archive duplicate verification and opt-in immutable durable recipe; both original dirty preimage and duplicate remain. No deletion or active restore changes.
 - [Native regression-hunt graph exporter](hunt-graph/README.md): verified bounded immutable commit-parent graph for offline data-only planning, not a bisect runner or checkout.
 
 These stand-alone helpers are not wired into the public CLI, its add/commit path, or any active policy.
+
+- [Native retention inventory preview](retention-inventory/README.md): verifies explicitly supplied sealed or compacted intent evidence against current roots and pinned closure, reports zero deletable under the advisory no-GC gate. No required capability activation, deletion or public routing.

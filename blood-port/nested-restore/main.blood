@@ -251,12 +251,21 @@ priv fn snapshot(path:str,meta:std.os.DirFd)->Snapshot needs {std.os.Libc,std.sy
     let marker=old_value(meta,"format",128)?
     let h=old_value(meta,"HEAD",4102)?
     require(h.exists,"guard","missing-head",false)?
+    let idx=old_value(meta,"index",8192)?
+    require(idx.exists,"guard","index-required",false)?
+    // Only identical single-root HEAD/catalog proof sharing. Every invocation
+    // is fresh, and the caller's exact raw metadata identities are rechecked.
+    if marker.exists && std.bytes.cmp(idx.bytes.view_of(),pebble.staging.NEUTRAL)==.Equal{
+        let shared=pv2.restore_single_root_session(path,meta,marker.bytes.view_of(),h.bytes.view_of(),idx.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        if shared is .Some(s){
+            require(same_old(marker,old_value(meta,"format",128)?)&&same_old(h,old_value(meta,"HEAD",4102)?)&&same_old(idx,old_value(meta,"index",8192)?),"guard","metadata-changed",false)?
+            return Snapshot{head:move s.name,current:s.current,index:.None,head_raw:move h,index_raw:move idx,marker:move marker,refs:move s.refs}
+        }
+    }
     let head=pv2.read_head(path) catch {pv2.CodecError{rule}=>fail codec(rule)}
     let .Some(current)=head.target else{fail error("guard","unborn-unsupported",false,0)}
     let name=pv2.parse_head(h.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
     require(name==head.name,"guard","head-changed",false)?
-    let idx=old_value(meta,"index",8192)?
-    require(idx.exists,"guard","index-required",false)?
     let state=pebble.staging.decode_index(idx.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
     let index:Option<pv2.ID>=if state is .Some(s){
         require(s.head==name&&(s.base==current||s.next==current),"guard","stale-index",false)?
@@ -304,7 +313,11 @@ priv fn select(path:str,s:Snapshot,source:pv2.ID,leaf:str)->Selection needs {std
     let prior=single_entry(entry_list(path,s.current)?,leaf)?
     let tracked=prior is .Some(_)
     if s.index is .Some(id){if single_entry(entry_list(path,id)?,leaf)? is .Some(_){tracked=true}}
-    let target=single_entry(entry_list(path,source)?,leaf)?
+    // Within this one selection checkpoint, an exact same typed root
+    // already provided a fully verified current-tree entry. Avoid repeating
+    // the identical closure proof. No reuse across select/pins/journal calls;
+    // the staged index and a different source receive independent proofs.
+    let target=if source==s.current{prior}else{single_entry(entry_list(path,source)?,leaf)?}
     require(tracked||target is .Some(_),"source","path-absent",false)?
     Selection{tracked,target}
 }

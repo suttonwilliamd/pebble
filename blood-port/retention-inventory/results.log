@@ -1,0 +1,32 @@
+PASS exact staged compact inventory, no filesystem mutation
+PASS explicit opt-in required
+PASS omitted receipt fails closed
+PASS duplicate receipt fails closed
+PASS historical complete receipt validated after commit
+PASS legacy Go status accepts advisory marker and prior compact
+PASS proposed required marker rejected by pinned Go read
+PASS proposed required marker rejected by pinned Go write
+PASS inventory refuses unknown future required marker
+PASS pin fails closed without repair or mutation
+PASS receipt fails closed without repair or mutation
+PASS compact fails closed without repair or mutation
+PASS missing-pin fails closed without repair or mutation
+PASS missing-receipt fails closed without repair or mutation
+PASS pack fails closed without repair or mutation
+PASS missing-pack fails closed without repair or mutation
+PASS unknown-namespace fails closed without repair or mutation
+PASS malformed-name fails closed without repair or mutation
+PASS hardlink fails closed without repair or mutation
+PASS public-directory fails closed without repair or mutation
+PASS missing-guard fails closed without repair or mutation
+PASS receipt replaced during preview refused
+PASS new retention namespace during preview refused
+PASS writer contention refused
+PASS 16MiB historical plus abandoned staged compact both exact and pin-only closure distinguished
+PIN retention-pin-27d3cb8bba72baeae1f68b03d93025653f2158a76f942eb7bf73991ec04fd35e tree=pv2:tree:sha256:2e52b8ac49223a3a221f894fa34eb3609c9a46b4ba6a7e4b228b28abac12b37b base=none
+PIN retention-pin-9ac34b0e263bbd77843ea9b76ab32c83af8a0a0346a22779cd1bbd1efe6a141d tree=pv2:tree:sha256:c18fe43fe3ad29b78bc4d5a61d1c31d50c5cbd848efe41cf1f98aef063434cec base=pv2:commit:sha256:cd684ddb4228c5af5fcf2ee2870ab6181dd05a861bd6759df7d385215443ae7d
+OK pins=2 receipts=2 physical_copies=212 distinct_objects=212 regular_roots_objects=208 protected_objects=212 additionally_protected=4 outside_proven_roots=0 deletable=0 gate=blocked_legacy_advisory_v1
+
+PASS missing external historical lease cannot yield eligible preview
+PASS unsealed abandoned objects are outside proven roots, but never deletable
+PASS 27/27 disposable checks

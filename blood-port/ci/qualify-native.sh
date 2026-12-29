@@ -59,6 +59,9 @@ done 3< ci/builds.tsv
 # Independently executed native processes: frozen codec corpus, disposable
 # initialization, durable object publication and public helper bundle.
 python3 format/check_goldens.py format/pv2-codec
+# Explicit data-only IV01 canonical/proof oracle; no repository activation.
+python3 integrity-codec/check_oracle.py --blood "$(pwd)/integrity-codec/pebble-integrity-codec" --out "$reduced/iv01-oracle"
+python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["passed"] == 1204' "$reduced/iv01-oracle/results.json"
 python3 repo-foundation/test_integration.py --blood repo-foundation/pebble-repo
 python3 durability/test_integration.py --blood durability/pebble-durability --init repo-foundation/pebble-repo
 bundle="$reduced/bundle"

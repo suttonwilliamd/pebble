@@ -1,0 +1,33 @@
+namespace pebble.integritycodec
+
+priv fn test_leaf(name:str,tag:str)->Leaf{let b=std.bytes.Bytes.new();b.push_str(name);Leaf{scope:3,key:move b,value_domain:2,value_kind:5,value:std.crypto.sha256(tag)}}
+test "IV01 empty insertion, canonical address and exact value" {
+    let l=test_leaf("heads/test","value")
+    assert !prove(empty(),l,[])?
+    let u=update(empty(),l,[])?
+    assert u.wires.len()==1 && u.root==address(u.wires[0].view_of())?
+    let wire=encode(Record.Leaf{v:l.clone()})?
+    assert std.bytes.cmp(wire.view_of(),encode(decode(wire.view_of())?)?.view_of())==.Equal
+    assert prove_value(u.root,l,u.wires)?
+    let different=test_leaf("heads/test","different")
+    assert prove(u.root,different,u.wires)? && !prove_value(u.root,different,u.wires)?
+    assert update(u.root,l,u.wires)?.wires.is_empty()
+}
+test "IV01 path-local Patricia reconstruction is insertion-order independent" {
+    let a=test_leaf("heads/a","a");let b=test_leaf("heads/b","b")
+    let first=update(empty(),a,[])?;let second=update(first.root,b,first.wires)?
+    let rev=update(empty(),b,[])?;let rev2=update(rev.root,a,rev.wires)?
+    assert second.root==rev2.root && second.wires.len()==2
+}
+test "IV01 proof extra path rejected" {
+    let a=test_leaf("heads/a","a");let u=update(empty(),a,[])?
+    let wires:Vec<std.bytes.Bytes>=[u.wires[0].clone(),u.wires[0].clone()]
+    let rejected=try prove(u.root,a,wires)
+    assert rejected is .Err(_)
+}
+test "IV01 generation epoch fails closed and checksum detects tamper" {
+    let g=Generation{repo:[1;16],epoch:0,previous:empty(),validator:1,mode:1,objects:empty(),segments:empty(),refs:empty(),head:"heads/main",target:zero_id(),staged:zero_id(),staged_base:zero_id()}
+    let wr=encode(Record.Generation{v:g.clone()})?
+    let bytes=std.bytes.Bytes.new();bytes.push_bytes(wr.view_of()[..wr.len()-1]);bytes.push_byte(wr.view_of()[wr.len()-1]^1);let rejected=try decode(bytes.view_of());assert rejected is .Err(_)
+    let bad=g.clone();bad.epoch=MAX_EPOCH+1;let invalid=try encode(Record.Generation{v:bad});assert invalid is .Err(_)
+}

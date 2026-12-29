@@ -1,0 +1,63 @@
+{
+  "passed": 38,
+  "cases": [
+    "16MiB-native-exact-reference-receipt",
+    "initial-and-current-token-idempotence",
+    "old-native-inspector-byte-identical-before-after",
+    "native-receipt-consumable-by-reference-compactor",
+    "before-stage-kill",
+    "before-stage-fault",
+    "stage-created-kill",
+    "stage-created-fault",
+    "stage-written-kill",
+    "stage-written-fault",
+    "stage-synced-kill",
+    "stage-synced-fault",
+    "before-rename-kill",
+    "before-rename-fault",
+    "recipe-renamed-kill",
+    "recipe-renamed-fault",
+    "recipe-synced-kill",
+    "recipe-synced-fault",
+    "stale-token",
+    "bad-token",
+    "foreign-receipt",
+    "foreign-stage",
+    "duplicate-receipt-stage",
+    "active-journal",
+    "legacy-lock",
+    "old-corrupt",
+    "backup-corrupt",
+    "ticket-corrupt",
+    "intent-corrupt",
+    "compacted-refusal",
+    "race-before-stage",
+    "race-receipt-before-rename",
+    "race-stage-before-rename",
+    "race-old-before-rename",
+    "race-archive-before-rename",
+    "race-recipe-after-rename",
+    "race-guard-after-rename",
+    "race-root-after-sync"
+  ],
+  "evidence": {
+    "16m": {
+      "old_sha256": "4dab201f8e6d661b62b16f6162866f0ae9b35b777cf3f0741045c0cf85196419",
+      "receipt_sha256": "4215f826ef09e7bcbb02877dc6cc11526734c90f3ac9f59296a5c380c23324b1",
+      "receipt_bytes": 669,
+      "duplicate_bytes_still_retained": 16777216,
+      "preimage_bytes_still_retained": 16777216,
+      "result": {
+        "schema": 1,
+        "state": "recipe-published",
+        "archive": "worktree-completed-f5a12bd44b898d306f40214204479e1c",
+        "expected_sha256": "7e802cd118dc79d02a597de82bf714087a82deb627a9b485f916e51b3b8ef339",
+        "recipe_sha256": "4215f826ef09e7bcbb02877dc6cc11526734c90f3ac9f59296a5c380c23324b1",
+        "preimage_sha256": "4dab201f8e6d661b62b16f6162866f0ae9b35b777cf3f0741045c0cf85196419",
+        "duplicate_logical_bytes": 16777216,
+        "preimage_retained": true,
+        "duplicate_retained": true
+      }
+    }
+  }
+}

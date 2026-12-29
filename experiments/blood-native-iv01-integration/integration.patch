@@ -1,0 +1,563 @@
+diff --git a/blood-port/ci/README.md b/blood-port/ci/README.md
+index 1cdd41e..4ee8806 100644
+--- a/blood-port/ci/README.md
++++ b/blood-port/ci/README.md
+@@ -151,3 +151,9 @@ No native benchmark timings or cross-platform qualification claimed.
+ The explicit experimental retention-compact and read-only retirement-inspect roots are included in the dynamic workspace/build/test inventory. Neither is installed in the default public helper bundle or invoked by existing add/commit/restore. Their external fault/Go/reference-oracle suites use explicitly disposable fixtures and are integrated qualification steps, not production retention/GC authorization.
+ 
+ Latest isolated integration with the two explicit experimental roots: 32 members, 28 executable roots, 27 test-containing packages, 70 actual definitions passed; full offline local qualification script and all declared release roots completed with no failures. The existing public bundle remains exactly eleven source-identical executables; experimental helper tests are separately executed on disposable repositories. This is a local qualification, not a hosted CI verdict.
++
++The explicit experimental `integrity-codec` IV01 root is data-only and not
++installed in the default public bundle. The native qualification script runs
++its independent Python binary vector and full Patricia reconstruction oracle
++(1,204 checks) against the newly built executable. No repository format,
++authority, AOD mode or production integration is activated.
+diff --git a/blood-port/ci/builds.tsv b/blood-port/ci/builds.tsv
+index 424d2d4..92f72aa 100644
+--- a/blood-port/ci/builds.tsv
++++ b/blood-port/ci/builds.tsv
+@@ -28,3 +28,4 @@ hunt-graph	pebble.huntgraph.main	hunt-graph/pebble-hunt-graph	workspace
+ retention-compact	pebble.retentioncompact.main	retention-compact/pebble-retentioncompact	workspace
+ retirement-inspect	pebble.retirementinspect.main	retirement-inspect/pebble-retirement-inspect	workspace
+ retention-inventory	pebble.retentioninventory.main	retention-inventory/pebble-retention-inventory	workspace
++integrity-codec	pebble.integritycodec.main	integrity-codec/pebble-integrity-codec	workspace
+diff --git a/blood-port/ci/qualify-native.sh b/blood-port/ci/qualify-native.sh
+index 661bd55..2484ced 100644
+--- a/blood-port/ci/qualify-native.sh
++++ b/blood-port/ci/qualify-native.sh
+@@ -59,6 +59,9 @@ done 3< ci/builds.tsv
+ # Independently executed native processes: frozen codec corpus, disposable
+ # initialization, durable object publication and public helper bundle.
+ python3 format/check_goldens.py format/pv2-codec
++# Explicit data-only IV01 canonical/proof oracle; no repository activation.
++python3 integrity-codec/check_oracle.py --blood "$(pwd)/integrity-codec/pebble-integrity-codec" --out "$reduced/iv01-oracle"
++python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["passed"] == 1204' "$reduced/iv01-oracle/results.json"
+ python3 repo-foundation/test_integration.py --blood repo-foundation/pebble-repo
+ python3 durability/test_integration.py --blood durability/pebble-durability --init repo-foundation/pebble-repo
+ bundle="$reduced/bundle"
+diff --git a/blood-port/integrity-codec/.gitignore b/blood-port/integrity-codec/.gitignore
+new file mode 100644
+index 0000000..d232da9
+--- /dev/null
++++ b/blood-port/integrity-codec/.gitignore
+@@ -0,0 +1 @@
++pebble-integrity-codec
+diff --git a/blood-port/integrity-codec/README.md b/blood-port/integrity-codec/README.md
+new file mode 100644
+index 0000000..ef84b22
+--- /dev/null
++++ b/blood-port/integrity-codec/README.md
+@@ -0,0 +1,45 @@
++# IV01 experimental canonical integrity metadata codec v1
++
++Standalone data-only Blood helper. Not a Pebble repository format marker, not an active capability, not a trusted authority or proof that a physical object exists. This is the first codec/map slice of the explicit incremental integrity design. Existing v2 writer, reader and integrity semantics unchanged. The caller supplies a root; proof success says a particular canonical path/value is committed by **that root**, not that the root was authorized, live or fully admitted. No secret, network, repository open/write, deletion, generation activation, latency claim or default policy change.
++
++## Binary frame and typed addresses
++
++All integers unsigned big-endian; bytes exact, no trailing accepted. Frame: ASCII `PBIC` (4), version u8=`1`, record-kind u8 (below), payload length u32, exact payload (≤1,048,576 bytes), checksum 32 bytes = SHA256(`PBIC-check-v1` + NUL + header+payload). Record address is kind u8 + SHA256(`PBIC-address-v1` + NUL + entire frame with checksum); displayed `ic1:<kind>:sha256:<64 lower hex>`. Empty map or absent internal predecessor is **only** kind zero + 32 zero bytes (`empty`); nonzero kinds require nonzero digest. v2 typed IDs use existing kind 1..6 + digest32; optional typed ID sentinel only entire zero; these are not IV01 addresses. Every record decode validates fields, exact grammar and byte-for-byte canonical re-encode as well as checksum. Canonical check/typed digest not a signature. `bytes` below uses u32 length then exact bytes; text is strict UTF-8 and validated canonical path/ref syntax where applicable. UUID 16 nonzero bytes, validator u32 >0 is version token not proof validity. No system secret used.
++
++| Kind | Name | Payload layout in order |
++|---|---|---|
++| 1 | Segment | raw segment digest32, physical length u64 (1..1GiB), count u32 (1..100,000), inventory map root address, seal algorithm u8 (0 absent/1 32-byte SHA256 seal digest), seal digest32 (zero iff absent), validator u32 |
++| 2 | Receipt | typed v2 object ID, segment descriptor address(kind1), independent range descriptor address(kind7), offset/stored/raw u64 each, codec u8 (0 raw,1 bounded zlib), validator u32, semantic-summary digest32, dependency count u32, sorted distinct typed IDs |
++| 3 | Patricia leaf | scope u8, key bytes (1..4096), value-domain u8 (1 IV01/2 v2), value-kind u8, value digest32 |
++| 4 | Patricia branch | scope u8, prefix bits u32 (0..255), masked prefix32 (all suffix bits zero), nonempty distinct left/right map child addresses (kind3/4; at depth255 both leaves) |
++| 5 | Generation | repo UUID16, epoch u64 (≤2^63−1), previous generation address, validator u32, mode u8=1 (experimental AOD token only), objects/segments/refs map root addresses, symbolic HEAD text, optional v2 target commit, optional staged tree and staged-base commit |
++| 6 | Journal | repo UUID16, old/new epoch u64 (exact +1, no overflow), old/new generation addresses, operation u8 (1 stage/2 commit/3 compound), nonzero external intent digest32, count u32 ≤4096, sorted distinct segment descriptor addresses |
++| 7 | Range | typed v2 object, offset/stored/raw u64, codec u8, exact stored-byte SHA256 digest32 |
++
++Receipt/range u64 range checks use subtraction after bounds check, no overflowing offset+length. Raw envelope size limits match v2 MAX_CHUNK/MAX_META+header; raw codec requires stored==raw; zlib stored≤raw+65536. Physical bytes not read, decompressed, or hashed here. Receipt dependency set maximum4096 (explicit experimental bound; larger valid v2 closure requires future adapter or explicit fallback). Sorted by type then digest, unique, no self-reference. Structurally allowed edge kinds: chunk none, page one+ chunk up to v2 page entries, manifest page, tree manifest, commit exactly one tree and zero..64 commit dependencies, tag exactly one typed ID. This **sorted distinct set** is not the ordered v2 semantic record (repeated chunk refs, ordered parents, path/mode/length, raw SHA, link target and other semantics remain in canonical object and future admission). Semantic-summary digest is opaque, not verified by codec. Actual root membership, every range, inventory cardinality/non-overlap, physical duplicate validation, stored hash/decode/typed SHA and manifest reconstruction are IV03 admission gates.
++
++### Avoiding circular hashes
++
++Segment inventory must **not** be a map of receipts that refer to the segment descriptor itself. Kind7 Range commits independent typed identity and raw/stored range/codec/stored-byte hash without segment address. Inventory scope5 maps typed object key to exact Range address. Segment kind1 commits inventory map root and raw segment digest. Receipt kind2 then commits segment and range addresses. `bind` checks exact receipt object/range/segment/codec/validator relation, range within segment length, and authenticated **value** inclusion of the exact Range for the typed object key under supplied segment inventory root. It does not assert existence, full inventory validation, seal support or actual stored-byte SHA.
++
++## Compressed canonical Patricia map
++
++Key digest = SHA256(`PBIC-map-key-v1` + NUL + scope u8 + key bytes framing). Five independent scopes:
++
++1. object key exact v2 typed ID → IV01 receipt (kind2)
++2. segment key exact raw segment digest32 → IV01 segment descriptor (kind1)
++3. canonical ref name → v2 typed target (heads requires commit; tags may target native kind)
++4. canonical path → v2 manifest (kind3)
++5. inventory key exact v2 typed ID → IV01 range (kind7)
++
++A canonical tree constructed from valid leaves at the first differing key-digest bit has exactly two nonempty children per branch and masked common prefix. No uncompressed 256-level empty skeleton, no duplicate leaves. Hash/typed-key collision between different canonical keys is refused along queried path. Proof path root to terminal validates each frame and exact expected child address, scope, strictly increasing branch prefix lengths and relation to parent/direction, terminal leaf exact key or divergent prefix. Nonmembership terminates at mismatched authenticated branch prefix, different leaf, or empty root; extra/missing/reordered nodes fail. Untouched sibling subtree is opaque address; this is not a global map validity proof for a malicious arbitrary root. Initial trusted root must have been built and admitted by independent canonical construction; subsequent updates derive exact new immutable nodes with sibling roots unchanged. Future authority must bind actual generation/root, not self-checksummed caller data.
++
++Proof file: ASCII `PBIP`, version u8=1, count u32 ≤257, count repetitions of framed record as u32 length + bytes; total ≤2MiB. Frames themselves checksummed and address verified against expected root/child. `prove` checks key membership only; `prove-value` checks **exact complete leaf address** (domain/kind/value included). `update` verifies old path, then inserts/replaces one leaf and rebuilds affected immutable ancestor path; emits exact new root and hex frames in child-before-parent order. Identical value is true no-op (no emitted nodes). No map delete, disk writes, mutable map root or compaction. Independent Python oracle reconstructs whole map from sorted key digests after every incremental update, proving deterministic root equality with no timing claim.
++
++## Generation and journal structural check
++
++Genesis epoch0, empty predecessor/maps/target/staged state and `heads/main`; subsequent generation has typed predecessor kind5. Optional staged-base equals target when staged tree present (unborn base zero), neutral requires no staged-base. `transition` verifies actual canonical old/new generation addresses, journal exact old/new epochs and roots, previous pointer, unchanged UUID/validator/mode/symbolic HEAD. Stage leaves HEAD/refs unchanged and stages typed tree; ordinary commit requires staged old state, changed typed commit target/refs root, neutral new stage; compound requires neutral old and new stage. This checks structural transition only, never performs CAS or durable transaction, proves actual map root membership, authorized selection, commit/tree links, new segments in roots or old/new reference closure. Those need IV02 trusted epoch anchor + IV03/IV04 admission + IV05 coordinator, and full independent strict scrub. No root address supplied by mutable disk treated as trusted.
++
++## CLI (reads disposable record/proof fixtures only, stdout result)
++
++`inspect RECORD` prints typed IV01 address; `roundtrip RECORD` prints canonical binary frame; `prove ROOT QUERY_LEAF PROOF` prints present/absent; `prove-value` prints exact/not-exact; `update ROOT QUERY_LEAF PROOF` prints new root then new node hex; `bind SEGMENT RANGE RECEIPT INVENTORY_PROOF` prints structural-only success; `transition OLD NEW JOURNAL` prints structural-only success. Bad input nonzero, no success output. This CLI has no repository path command or writes. Bounded ordinary file reads. All inputs should be experimental fixtures.
+diff --git a/blood-port/integrity-codec/check_oracle.py b/blood-port/integrity-codec/check_oracle.py
+new file mode 100644
+index 0000000..196f58d
+--- /dev/null
++++ b/blood-port/integrity-codec/check_oracle.py
+@@ -0,0 +1,121 @@
++#!/usr/bin/env python3
++"""Independent IV01 binary vector + full Patricia reconstruction oracle.
++No Pebble repository I/O or authority simulation. Native executable only reads
++small deterministic temporary record/proof files and emits bytes/diagnostics.
++"""
++import argparse,hashlib,json,pathlib,random,struct,subprocess,tempfile
++P=pathlib.Path
++sha=lambda x:hashlib.sha256(x).digest();u32=lambda x:struct.pack('>I',x);u64=lambda x:struct.pack('>Q',x);z=bytes(33);repo=bytes(range(1,17))
++def frame(kind,payload,version=1):
++ h=b'PBIC'+bytes([version,kind])+u32(len(payload))+payload;return h+sha(b'PBIC-check-v1\0'+h)
++def address(w):return w[5:6]+sha(b'PBIC-address-v1\0'+w)
++def astr(a):return 'empty' if a==z else f'ic1:{a[0]}:sha256:{a[1:].hex()}'
++def digest(label):return sha(label.encode())
++def typed(kind,label):return bytes([kind])+digest(label)
++def val(data):return u32(len(data))+data
++def seg(d,length,count,inventory,seal_kind=0,seal=bytes(32),validator=1):return frame(1,d+u64(length)+u32(count)+inventory+bytes([seal_kind])+seal+u32(validator))
++def receipt(obj,segment,range_id,offset,stored,raw,codec,validator,summary,deps=()):return frame(2,obj+segment+range_id+u64(offset)+u64(stored)+u64(raw)+bytes([codec])+u32(validator)+summary+u32(len(deps))+b''.join(deps))
++def leaf(scope,k,domain,kind,d):return frame(3,bytes([scope])+val(k)+bytes([domain,kind])+d)
++def branch(scope,n,prefix,left,right):return frame(4,bytes([scope])+u32(n)+prefix+left+right)
++def gen(epoch,prev,objects,segments,refs,head=b'heads/main',target=z,staged=z,base=z,validator=1,mode=1,uuid=repo):return frame(5,uuid+u64(epoch)+prev+u32(validator)+bytes([mode])+objects+segments+refs+val(head)+target+staged+base)
++def journal(old,new,oldroot,newroot,op,intent,segments=(),uuid=repo):return frame(6,uuid+u64(old)+u64(new)+oldroot+newroot+bytes([op])+intent+u32(len(segments))+b''.join(segments))
++def rng(obj,offset,stored,raw,codec,stored_sha):return frame(7,obj+u64(offset)+u64(stored)+u64(raw)+bytes([codec])+stored_sha)
++def leaf_k(w):n=int.from_bytes(w[11:15],'big');return w[10],w[15:15+n]
++def keyhash(w):scope,k=leaf_k(w);return sha(b'PBIC-map-key-v1\0'+bytes([scope])+val(k))
++def bit(d,n):return (d[n//8]>>(7-n%8))&1
++def mask(d,n):return ((int.from_bytes(d,'big')>>(256-n))<<(256-n)).to_bytes(32,'big')
++def diff(a,b):return 256-(int.from_bytes(a,'big')^int.from_bytes(b,'big')).bit_length()
++def parts(w):return w[10],int.from_bytes(w[11:15],'big'),w[15:47],w[47:80],w[80:113]
++def rebuild(leaves):
++ nodes={}
++ def put(w):k=address(w);nodes[k]=w;return k
++ def go(ls):
++  if not ls:return z
++  if len(ls)==1:return put(ls[0])
++  pairs=sorted((keyhash(w),w) for w in ls);n=diff(pairs[0][0],pairs[-1][0]);assert n<256;scope=leaf_k(ls[0])[0];assert all(leaf_k(w)[0]==scope for _,w in pairs)
++  left=go([w for d,w in pairs if not bit(d,n)]);right=go([w for d,w in pairs if bit(d,n)]);assert left!=z and right!=z;return put(branch(scope,n,mask(pairs[0][0],n),left,right))
++ root=go(list(leaves));return root,nodes
++def proof(root,nodes,query):
++ out=[];kid=keyhash(query);at=root
++ while at!=z:
++  w=nodes[at];out.append(w)
++  if w[5]==3:break
++  _,n,p,l,r=parts(w)
++  if mask(kid,n)!=p:break
++  at=r if bit(kid,n) else l
++ return out
++def proofwire(nodes):return b'PBIP\x01'+u32(len(nodes))+b''.join(val(n) for n in nodes)
++def main():
++ ap=argparse.ArgumentParser();ap.add_argument('--blood',type=P,required=True);ap.add_argument('--out',type=P,required=True);a=ap.parse_args();a.out.mkdir(parents=True,exist_ok=False);report={'scope':'standalone canonical codec and supplied-root proof oracle; no authority, repo writes, or latency claim','passed':0,'groups':{},'vectors':{}}
++ with tempfile.TemporaryDirectory(prefix='iv01-vectors-') as t:
++  t=P(t);i=0
++  def path(w):
++   nonlocal i;i+=1;p=t/f'v{i:05d}.bin';p.write_bytes(w);return p
++  def run(*args):return subprocess.run([a.blood,*map(str,args)],capture_output=True,timeout=15)
++  def ck(group,name,ok):
++   if not ok:raise AssertionError((group,name))
++   report['passed']+=1;report['groups'][group]=report['groups'].get(group,0)+1
++  def reject(group,name,*args):
++   r=run(*args);ck(group,name,r.returncode==1 and not r.stdout)
++  def valid(name,w):
++   file=path(w);r=run('inspect',file);ck('canonical',name,r.returncode==0 and r.stdout==(astr(address(w))+'\n').encode());r=run('roundtrip',file);ck('canonical',name+'-roundtrip',r.returncode==0 and r.stdout==w);report['vectors'][name]={'hex':w.hex(),'address':astr(address(w))};return file
++  raw=b'PB2\0\1'+u64(3)+b'abc';obj=b'\1'+sha(raw);rr=rng(obj,62,len(raw),len(raw),0,sha(raw));rr2=rng(typed(1,'chunk2'),180,20,20,0,digest('range2'))
++  il=leaf(5,obj,1,7,address(rr)[1:]);il2=leaf(5,rr2[10:43],1,7,address(rr2)[1:]);inv,nodes=rebuild([il,il2]);se=seg(digest('segment'),300,2,inv);rc=receipt(obj,address(se),address(rr),62,len(raw),len(raw),0,1,digest('semantic'));ol=leaf(1,obj,1,2,address(rc)[1:]);sl=leaf(2,digest('segment'),1,1,address(se)[1:]);rl=leaf(3,b'heads/main',2,5,digest('commit1'));pl=leaf(4,b'assets/file.bin',2,3,digest('manifest'))
++  ge0=gen(0,z,z,z,z);ge1=gen(1,address(ge0),address(ol),address(sl),z,staged=typed(4,'tree1'));j1=journal(0,1,address(ge0),address(ge1),1,digest('stage intent'),[address(se)]);ge2=gen(2,address(ge1),address(ol),address(sl),address(rl),target=typed(5,'commit1'));j2=journal(1,2,address(ge1),address(ge2),2,digest('commit intent'));rl2=leaf(3,b'heads/main',2,5,digest('commit2'));ge3=gen(3,address(ge2),address(ol),address(sl),address(rl2),target=typed(5,'commit2'));j3=journal(2,3,address(ge2),address(ge3),3,digest('compound intent'))
++  vectors={'range':rr,'range2':rr2,'inventory-leaf':il,'inventory-branch':nodes[inv],'segment':se,'sealed-segment':seg(digest('sealed'),300,2,inv,1,digest('seal')),'receipt':rc,'object-leaf':ol,'segment-leaf':sl,'ref-leaf':rl,'path-leaf':pl,'genesis':ge0,'staged-gen':ge1,'commit-gen':ge2,'compound-gen':ge3,'stage-journal':j1,'commit-journal':j2,'compound-journal':j3}
++  files={k:valid(k,w) for k,w in vectors.items()}
++  # Exact binding to inventory value, not mere typed key membership.
++  pr=path(proofwire(proof(inv,nodes,il)));r=run('bind',files['segment'],files['range'],files['receipt'],pr);ck('binding','exact member',r.returncode==0 and r.stdout==b'OK structural inventory binding only\n')
++  wrong_il=leaf(5,obj,1,7,address(rr2)[1:]);bad_inv,bad_nodes=rebuild([wrong_il,il2]);bad_seg=seg(digest('segment'),300,2,bad_inv);bad_rc=receipt(obj,address(bad_seg),address(rr),62,len(raw),len(raw),0,1,digest('semantic'));reject('binding','right key wrong value','bind',path(bad_seg),files['range'],path(bad_rc),path(proofwire(proof(bad_inv,bad_nodes,wrong_il))))
++  reject('binding','wrong receipt range','bind',files['segment'],files['range2'],files['receipt'],pr)
++  reject('binding','wrong segment','bind',files['sealed-segment'],files['range'],files['receipt'],pr)
++  bad_seg=seg(digest('segment'),70,2,inv);bad_rc=receipt(obj,address(bad_seg),address(rr),62,len(raw),len(raw),0,1,digest('semantic'));reject('binding','outside actual segment','bind',path(bad_seg),files['range'],path(bad_rc),pr)
++  reject('binding','wrong validator','bind',files['segment'],files['range'],path(receipt(obj,address(se),address(rr),62,len(raw),len(raw),0,2,digest('semantic'))),pr)
++  for x,y,j in ((ge0,ge1,j1),(ge1,ge2,j2),(ge2,ge3,j3)):
++   r=run('transition',path(x),path(y),path(j));ck('transition','valid',r.returncode==0 and r.stdout==b'OK structural transition only\n')
++  # Self-checksummed legal journal record but exact structural relation wrong.
++  for name,x,y,j in [('wrong old root',ge0,ge1,journal(0,1,address(ge2),address(ge1),1,digest('intent'))),('wrong mode',ge1,ge2,journal(1,2,address(ge1),address(ge2),3,digest('intent'))),('wrong new generation',ge0,ge2,j1),('wrong validator',ge0,gen(1,address(ge0),address(ol),address(sl),z,staged=typed(4,'tree1'),validator=2),j1)]:reject('transition',name,'transition',path(x),path(y),path(j))
++  # Every insertion compared against independent full reconstruction, and
++  # emitted immutable nodes checked exactly (including sibling reuse).
++  rnggen=random.Random(20261228)
++  def map_cases(scope,ls):
++   store={};old=z;current={};rnggen.shuffle(ls)
++   for idx,w in enumerate(ls):
++    q=path(w);pf=path(proofwire(proof(old,store,w)));r=run('prove',astr(old),q,pf);ck('map','prior absence',r.returncode==0 and r.stdout==b'absent\n')
++    r=run('update',astr(old),q,pf);ck('map','insert exit',r.returncode==0);lines=r.stdout.decode().splitlines();current[leaf_k(w)[1]]=w;expected,next_nodes=rebuild(current.values());ck('map','root equals full rebuild',lines[0]==astr(expected))
++    emitted=[bytes.fromhex(x) for x in lines[1:]];ck('map','emitted exact canonical tree nodes',all(address(x) in next_nodes and next_nodes[address(x)]==x for x in emitted) and set(next_nodes)-set(store)<=set(map(address,emitted)))
++    old=expected;store.update(next_nodes);pf2=path(proofwire(proof(old,store,w)));r=run('prove-value',astr(old),q,pf2);ck('map','exact value',r.returncode==0 and r.stdout==b'exact\n');r=run('update',astr(old),q,pf2);ck('map','idempotent insertion',r.returncode==0 and r.stdout.decode().splitlines()==[astr(old)])
++   # Replace existing leaf value (same key), compare root independent rebuild.
++   w=ls[0];sc,k=leaf_k(w);n=len(k);domain=w[15+n];vk=w[16+n];replacement=leaf(sc,k,domain,vk,digest(f'replacement-{scope}'));q=path(replacement);pf=path(proofwire(proof(old,store,replacement)));r=run('prove',astr(old),q,pf);ck('map','key presence independent value',r.returncode==0 and r.stdout==b'present\n');r=run('prove-value',astr(old),q,pf);ck('map','non-exact prior value',r.returncode==0 and r.stdout==b'not-exact\n');r=run('update',astr(old),q,pf);current[k]=replacement;target,_=rebuild(current.values());ck('map','replace root',r.returncode==0 and r.stdout.decode().splitlines()[0]==astr(target));return old,store,ls[0]
++  map_cases(1,[leaf(1,typed(1,f'o{i}'),1,2,digest(f'proof{i}'))for i in range(24)])
++  map_cases(2,[leaf(2,digest(f'seg{i}'),1,1,digest(f'seg-desc{i}'))for i in range(8)])
++  mr,ms,mq=map_cases(3,[leaf(3,f'heads/r{i}'.encode(),2,5,digest(f'commit{i}'))for i in range(12)])
++  map_cases(4,[leaf(4,f'assets/name{i}'.encode(),2,3,digest(f'manifest{i}'))for i in range(8)])
++  map_cases(5,[leaf(5,typed(1,f'inv{i}'),1,7,digest(f'range{i}'))for i in range(8)])
++  pp=proof(mr,ms,mq);query=path(mq);assert len(pp)>1
++  for name,root,raw in [('wrong root',address(ol),proofwire(pp)),('missing terminal',mr,proofwire(pp[:-1])),('duplicate extra',mr,proofwire(pp+[pp[-1]])),('wrong node order',mr,proofwire(list(reversed(pp)))),('trailing proof',mr,proofwire(pp)+b'x'),('over proof-count',mr,b'PBIP\x01'+u32(258)),('empty-root extra',z,proofwire(pp))]:reject('proof-invalid',name,'prove',astr(root),query,path(raw))
++  # Authenticated mismatched parent/child relation, even if each frame canonical.
++  other=leaf(3,b'heads/other',2,5,digest('other'));d=keyhash(mq);wrong=keyhash(other);n=diff(d,wrong);left=address(other) if bit(d,n)==0 else address(mq);right=address(mq) if bit(d,n)==0 else address(other);bad=branch(3,n,mask(d,n),left,right);reject('proof-invalid','wrong relation','prove',astr(address(bad)),query,path(proofwire([bad,other])))
++  # Adversarial self-checksummed invalid frames (not just checksum failures).
++  invalid={
++   'version':frame(1,se[10:-32],2),'unknown-kind':frame(8,b'x'),'payload-trailing':frame(1,se[10:-32]+b'x'),'segment-zero':seg(bytes(32),300,2,inv),'segment-overflow':seg(digest('segment'),2**64-1,2,inv),'segment-empty-inventory':seg(digest('segment'),300,2,z),'segment-wrong-inventory':seg(digest('segment'),300,2,address(rr)),'segment-invalid-seal':seg(digest('segment'),300,2,inv,1,bytes(32)),'segment-too-many':seg(digest('segment'),300,100001,inv),'segment-zero-validator':seg(digest('segment'),300,2,inv,0,bytes(32),0),
++   'range-offset-overflow':rng(obj,2**64-1,20,20,0,digest('stored')),'range-stored-overflow':rng(obj,62,2**64-1,20,0,digest('stored')),'range-raw-short':rng(obj,62,12,12,0,digest('stored')),'range-wrong-codec':rng(obj,62,20,20,3,digest('stored')),'range-raw-mismatch':rng(obj,62,19,20,0,digest('stored')),'range-zero-hash':rng(obj,62,20,20,0,bytes(32)),
++   'receipt-wrong-range-kind':receipt(obj,address(se),address(ol),62,20,20,0,1,digest('summary')),'receipt-duplicate-dep':receipt(typed(2,'page'),address(se),address(rr),62,20,20,0,1,digest('summary'),[typed(1,'prior'),typed(1,'prior')]),'receipt-self-dep':receipt(obj,address(se),address(rr),62,20,20,0,1,digest('summary'),[obj]),'receipt-deps-reversed':receipt(obj,address(se),address(rr),62,20,20,0,1,digest('summary'),[typed(4,'a'),typed(1,'b')]),'receipt-dep-count-over':frame(2,rc[10:-32-4]+u32(4097)),'receipt-invalid-chunk-deps':receipt(obj,address(se),address(rr),62,20,20,0,1,digest('summary'),[typed(1,'other')]),'receipt-wrong-commit-tree':receipt(typed(5,'c'),address(se),address(rr),62,20,20,0,1,digest('summary'),[typed(5,'parent')]),
++   'leaf-wrong-scope':leaf(6,b'x',1,2,digest('v')),'leaf-wrong-value-kind':leaf(1,obj,1,1,digest('v')),'leaf-invalid-ref':leaf(3,b'heads/bad.lock',2,5,digest('v')),'leaf-branch-to-chunk':leaf(3,b'heads/main',2,1,digest('v')),'leaf-invalid-path':leaf(4,b'../escape',2,3,digest('v')),'leaf-long-key':leaf(4,b'a'*4097,2,3,digest('v')),
++   'branch-overdepth':branch(3,256,bytes(32),address(mq),address(other)),'branch-prefix-padding':branch(3,0,bytes([1])+bytes(31),address(mq),address(other)),'branch-empty-child':branch(3,0,bytes(32),address(mq),z),'branch-duplicate-children':branch(3,0,bytes(32),address(mq),address(mq)),'branch-child-kind':branch(3,0,bytes(32),address(mq),address(se)),
++   'genesis-prev':gen(0,address(ge0),z,z,z),'genesis-nonneutral':gen(0,z,address(ol),z,z),'gen-epoch-overflow':gen(2**64-1,address(ge0),z,z,z),'generation-wrong-map-kind':gen(1,address(ge0),address(se),z,z),'generation-wrong-stage-kind':gen(1,address(ge0),z,z,z,staged=typed(3,'x')),'generation-wrong-stage-base':gen(1,address(ge0),z,z,z,staged=typed(4,'tree'),base=typed(5,'unexpected')),'generation-wrong-mode':gen(1,address(ge0),z,z,z,mode=2),'generation-zero-uuid':gen(1,address(ge0),z,z,z,uuid=bytes(16)),
++   'journal-overflow':journal(2**63-1,2**63,address(ge0),address(ge1),1,digest('tx')),'journal-nonmonotonic':journal(0,2,address(ge0),address(ge1),1,digest('tx')),'journal-same-roots':journal(0,1,address(ge0),address(ge0),1,digest('tx')),'journal-duplicate-segments':journal(0,1,address(ge0),address(ge1),1,digest('tx'),[address(se),address(se)]),'journal-segment-wrong-kind':journal(0,1,address(ge0),address(ge1),1,digest('tx'),[address(rr)]),'journal-zero-intent':journal(0,1,address(ge0),address(ge1),1,bytes(32))}
++  for name,w in invalid.items():reject('invalid-canonical',name,'inspect',path(w))
++  # Crash prefix: every proper prefix of stage journal and generation, plus
++  # representative boundary prefixes on all other types. No partial parse/ack.
++  for name,w in [('journal',j1),('generation',ge1)]:
++   for n in range(len(w)):reject('crash-prefix',f'{name}:{n}','inspect',path(w[:n]))
++  for name,w in vectors.items():
++   for n in sorted(set([0,1,4,5,6,10,len(w)-33,len(w)-32,len(w)-1])):
++    if 0<=n<len(w):reject('crash-prefix',f'{name}:{n}','inspect',path(w[:n]))
++   bad=bytearray(w);bad[-1]^=1;reject('checksum',name,'inspect',path(bad));reject('trailing',name,'inspect',path(w+b'x'))
++  report['vectors']['inventory-proof']={'hex':proofwire(proof(inv,nodes,il)).hex(),'root':astr(inv)}
++  report['spec']='PBIC v1 experimental; SHA256(domain\0 + canonical bytes), big-endian lengths, typed root; proof trust supplied externally; no timing'
++  (a.out/'results.json').write_text(json.dumps(report,indent=2,sort_keys=True)+'\n')
++  print(json.dumps({k:v for k,v in report.items() if k!='vectors'},indent=2))
++if __name__=='__main__':main()
+diff --git a/blood-port/integrity-codec/codec.blood b/blood-port/integrity-codec/codec.blood
+new file mode 100644
+index 0000000..365474f
+--- /dev/null
++++ b/blood-port/integrity-codec/codec.blood
+@@ -0,0 +1,155 @@
++namespace pebble.integritycodec
++
++// Experimental data-only IV01; never a live repository/authority claim.
++pub const LIMIT:u64=1048576
++pub const MAX_SEGMENT:u64=1073741824
++pub const MAX_EPOCH:u64=9223372036854775807
++pub const MAX_DEPENDENCIES:u64=4096
++pub const MAX_NEW_SEGMENTS:u64=4096
++pub struct Error {pub rule:str}
++priv fn need(ok:bool,rule:str) fails {Error}{if !ok{fail Error{rule:rule.clone()}}}
++@derive(Copy,Eq,Hash)
++pub struct Address {pub kind:u8,pub digest:[u8;32]}
++pub fn empty()->Address{Address{kind:0,digest:[0;32]}}
++priv fn zero_id()->pv2.ID{pv2.ID{kind:0,digest:[0;32]}}
++priv fn nonzero(x:[u8;32])->bool{x!=[0;32]}
++priv fn valid_address(x:Address)->bool{if x.kind==0{x==empty()}else{x.kind<=7&&nonzero(x.digest)}}
++priv fn map_root(x:Address)->bool{x==empty()||((x.kind==3||x.kind==4)&&valid_address(x))}
++priv fn typed(x:pv2.ID)->bool{pv2.native_kind(x.kind)&&nonzero(x.digest)}
++priv fn optional_typed(x:pv2.ID,kind:u8)->bool{x==zero_id()||(x.kind==kind&&typed(x))}
++priv fn scope_valid(x:u8)->bool{x>=1&&x<=5}
++priv fn cmp(a:[u8;32],b:[u8;32])->bool{std.bytes.cmp(a,b)==.Less}
++priv fn typed_less(a:pv2.ID,b:pv2.ID)->bool{a.kind<b.kind||(a.kind==b.kind&&cmp(a.digest,b.digest))}
++priv fn hash(domain:str,bytes:[u8])->[u8;32]{let h=std.crypto.Sha256.new();h.update(domain);h.update(bytes);h.finish()}
++priv fn u8r(mut r:std.bytes.Reader)->u8 fails {Error}{let .Some(x)=r.u8() else{fail Error{rule:"truncated"}};x}
++priv fn u32r(mut r:std.bytes.Reader)->u32 fails {Error}{let .Some(x)=r.u32_be() else{fail Error{rule:"truncated"}};x}
++priv fn u64r(mut r:std.bytes.Reader)->u64 fails {Error}{let .Some(x)=r.u64_be() else{fail Error{rule:"truncated"}};x}
++priv fn digest_r(mut r:std.bytes.Reader)->[u8;32] fails {Error}{let .Some(x)=r.take(32) else{fail Error{rule:"truncated"}};let out:[u8;32]=[0;32];for i in 0..32{out[i]=x[i]};out}
++priv fn addr_r(mut r:std.bytes.Reader)->Address fails {Error}{let x=Address{kind:u8r(mut r)?,digest:digest_r(mut r)?};need(valid_address(x),"address")?;x}
++priv fn typed_r(mut r:std.bytes.Reader)->pv2.ID fails {Error}{let x=pv2.ID{kind:u8r(mut r)?,digest:digest_r(mut r)?};need(typed(x)||x==zero_id(),"typed-address")?;x}
++priv fn bytes_r(mut r:std.bytes.Reader,max:u64)->std.bytes.Bytes fails {Error}{let n=u32r(mut r)?.to_u64();need(n<=max,"limit")?;let .Some(raw)=r.take(n) else{fail Error{rule:"truncated"}};let b=std.bytes.Bytes.with_capacity(n);b.push_bytes(raw);b}
++priv fn text(bytes:[u8])->str fails {Error}{std.text.from_utf8_slice(bytes) catch {std.Malformed{..}=>fail Error{rule:"text"}}}
++priv fn addr_w(mut b:std.bytes.Bytes,a:Address){b.push_byte(a.kind);b.push_bytes(a.digest)}
++priv fn typed_w(mut b:std.bytes.Bytes,a:pv2.ID){b.push_byte(a.kind);b.push_bytes(a.digest)}
++priv fn bytes_w(mut b:std.bytes.Bytes,bytes:[u8]){b.push_u32_be(bytes.len().to_u32());b.push_bytes(bytes)}
++
++pub struct Segment {pub digest:[u8;32],pub length:u64,pub count:u32,pub inventory:Address,pub seal_kind:u8,pub seal:[u8;32],pub validator:u32}
++pub struct Range {pub object:pv2.ID,pub offset:u64,pub stored:u64,pub raw:u64,pub codec:u8,pub stored_sha:[u8;32]}
++pub struct Receipt {pub object:pv2.ID,pub segment:Address,pub range:Address,pub offset:u64,pub stored:u64,pub raw:u64,pub codec:u8,pub validator:u32,pub summary:[u8;32],pub dependencies:Vec<pv2.ID>}
++// Scope 1 typed object -> receipt; 2 raw segment digest -> descriptor;
++// 3 canonical ref name -> v2 target; 4 path -> manifest;
++// 5 typed object -> independent physical range descriptor (no segment cycle).
++// value_domain 1=IV01 Address, 2=v2 typed ID (same 33-byte physical width).
++pub struct Leaf {pub scope:u8,pub key:std.bytes.Bytes,pub value_domain:u8,pub value_kind:u8,pub value:[u8;32]}
++pub struct Branch {pub scope:u8,pub prefix_bits:u32,pub prefix:[u8;32],pub left:Address,pub right:Address}
++pub struct Generation {pub repo:[u8;16],pub epoch:u64,pub previous:Address,pub validator:u32,pub mode:u8,pub objects:Address,pub segments:Address,pub refs:Address,pub head:str,pub target:pv2.ID,pub staged:pv2.ID,pub staged_base:pv2.ID}
++pub struct Journal {pub repo:[u8;16],pub old_epoch:u64,pub new_epoch:u64,pub old_root:Address,pub new_root:Address,pub operation:u8,pub intent:[u8;32],pub segments:Vec<Address>}
++pub enum Record {Segment{v:Segment},Receipt{v:Receipt},Leaf{v:Leaf},Branch{v:Branch},Generation{v:Generation},Journal{v:Journal},Range{v:Range}}
++priv fn repo_r(mut r:std.bytes.Reader)->[u8;16] fails {Error}{let .Some(x)=r.take(16) else{fail Error{rule:"truncated"}};let b:[u8;16]=[0;16];for i in 0..16{b[i]=x[i]};b}
++priv fn check_segment(v:Segment) fails {Error}{
++    need(nonzero(v.digest)&&v.length>0&&v.length<=MAX_SEGMENT&&v.count>0&&v.count<=100000,"segment-bounds")?
++    need(map_root(v.inventory)&&v.inventory!=empty()&&v.validator>0,"segment-inventory")?
++    need((v.seal_kind==0&&v.seal==[0;32])||(v.seal_kind==1&&nonzero(v.seal)),"seal")?
++}
++priv fn check_range(v:Range) fails {Error}{
++    need(typed(v.object)&&nonzero(v.stored_sha),"range-binding")?
++    let limit=if v.object.kind==1{pv2.MAX_CHUNK}else{pv2.MAX_META}
++    need(v.raw>=pv2.HEADER_SIZE&&v.raw<=limit+pv2.HEADER_SIZE,"range-raw")?
++    need(v.stored>0&&v.offset<=MAX_SEGMENT&&v.stored<=MAX_SEGMENT-v.offset&&v.codec<=1,"range-bounds")?
++    need((v.codec==0&&v.stored==v.raw)||(v.codec==1&&v.stored<=v.raw+65536),"range-codec")?
++}
++priv fn check_receipt(v:Receipt) fails {Error}{
++    need(typed(v.object)&&valid_address(v.segment)&&v.segment.kind==1&&valid_address(v.range)&&v.range.kind==7&&v.validator>0&&nonzero(v.summary),"receipt-binding")?
++    let limit=if v.object.kind==1{pv2.MAX_CHUNK}else{pv2.MAX_META}
++    need(v.raw>=pv2.HEADER_SIZE&&v.raw<=limit+pv2.HEADER_SIZE,"receipt-raw")?
++    need(v.stored>0&&v.offset<=MAX_SEGMENT&&v.stored<=MAX_SEGMENT-v.offset&&v.codec<=1,"receipt-range")?
++    need((v.codec==0&&v.stored==v.raw)||(v.codec==1&&v.stored<=v.raw+65536),"receipt-codec")?
++    need(v.dependencies.len()<=MAX_DEPENDENCIES,"dependency-limit")?
++    for i in 0..v.dependencies.len(){let x=v.dependencies[i];need(typed(x)&&x!=v.object&&(i==0||typed_less(v.dependencies[i-1],x)),"dependency-order")?}
++    // This sorted distinct dependency SET is not a substitute for the exact
++    // ordered semantic v2 record. Reject structurally impossible edge kinds.
++    let n=v.dependencies.len()
++    if v.object.kind==1{need(n==0,"chunk-dependencies")?}
++    else if v.object.kind==2{need(n>0&&n<=pv2.PAGE_ENTRIES,"page-dependencies")?;for x in v.dependencies{need(x.kind==1,"page-dependencies")?}}
++    else if v.object.kind==3{need(n<=pv2.MAX_PAGES,"manifest-dependencies")?;for x in v.dependencies{need(x.kind==2,"manifest-dependencies")?}}
++    else if v.object.kind==4{for x in v.dependencies{need(x.kind==3,"tree-dependencies")?}}
++    else if v.object.kind==5{
++        need(n>=1&&n<=65&&v.dependencies[0].kind==4,"commit-dependencies")?;for i in 1..n{need(v.dependencies[i].kind==5,"commit-dependencies")?}
++    }else{need(n==1,"tag-dependencies")?}
++}
++priv fn check_leaf(v:Leaf) fails {Error}{
++    need(scope_valid(v.scope)&&v.key.len()>0&&v.key.len()<=4096&&nonzero(v.value),"leaf")?
++    if v.scope==1{
++        need(v.key.len()==33&&pv2.native_kind(v.key.view_of()[0])&&std.bytes.cmp(v.key.view_of()[1..],[0;32])!=.Equal&&v.value_domain==1&&v.value_kind==2,"object-leaf")?
++    }else if v.scope==2{
++        need(v.key.len()==32&&std.bytes.cmp(v.key.view_of(),[0;32])!=.Equal&&v.value_domain==1&&v.value_kind==1,"segment-leaf")?
++    }else if v.scope==3{
++        let name=text(v.key.view_of())?;need(pv2.valid_ref(name)&&v.value_domain==2&&pv2.native_kind(v.value_kind)&&(!name.starts_with("heads/")||v.value_kind==5),"ref-leaf")?
++    }else if v.scope==4{
++        need(pv2.valid_path(text(v.key.view_of())?)&&v.value_domain==2&&v.value_kind==3,"path-leaf")?
++    }else{
++        need(v.key.len()==33&&pv2.native_kind(v.key.view_of()[0])&&std.bytes.cmp(v.key.view_of()[1..],[0;32])!=.Equal&&v.value_domain==1&&v.value_kind==7,"inventory-leaf")?
++    }
++}
++priv fn bit(d:[u8;32],i:u64)->u8{(d[i/8]>>(7-i%8).to_u8())&1}
++priv fn prefix(d:[u8;32],n:u64)->[u8;32]{let x:[u8;32]=[0;32];for i in 0..n{if bit(d,i)!=0{x[i/8]|=(1u8<<(7-i%8).to_u8())}};x}
++priv fn check_branch(v:Branch) fails {Error}{
++    need(scope_valid(v.scope)&&v.prefix_bits<256&&prefix(v.prefix,v.prefix_bits.to_u64())==v.prefix,"prefix")?
++    need(map_root(v.left)&&map_root(v.right)&&v.left!=empty()&&v.right!=empty()&&v.left!=v.right,"branch-children")?
++    if v.prefix_bits==255{need(v.left.kind==3&&v.right.kind==3,"branch-depth")?}
++}
++priv fn check_generation(v:Generation) fails {Error}{
++    need(v.repo!=[0;16]&&v.epoch<=MAX_EPOCH&&v.validator>0&&v.mode==1,"generation-header")?
++    need(map_root(v.objects)&&map_root(v.segments)&&map_root(v.refs),"generation-map-root")?
++    need(pv2.valid_ref(v.head)&&v.head.starts_with("heads/"),"generation-head")?
++    need(optional_typed(v.target,5)&&optional_typed(v.staged,4)&&optional_typed(v.staged_base,5),"generation-typed-root")?
++    need(if v.staged==zero_id(){v.staged_base==zero_id()}else{v.staged_base==v.target},"generation-stage-base")?
++    if v.epoch==0{need(v.previous==empty()&&v.objects==empty()&&v.segments==empty()&&v.refs==empty()&&v.head=="heads/main"&&v.target==zero_id()&&v.staged==zero_id(),"genesis")?}
++    else{need(v.previous.kind==5&&valid_address(v.previous),"generation-parent")?}
++}
++priv fn check_journal(v:Journal) fails {Error}{
++    need(v.repo!=[0;16]&&v.old_epoch<MAX_EPOCH&&v.new_epoch==v.old_epoch+1,"journal-epoch")?
++    need(v.old_root.kind==5&&v.new_root.kind==5&&valid_address(v.old_root)&&valid_address(v.new_root)&&v.old_root!=v.new_root,"journal-roots")?
++    need(v.operation>=1&&v.operation<=3&&nonzero(v.intent)&&v.segments.len()<=MAX_NEW_SEGMENTS,"journal-fields")?
++    for i in 0..v.segments.len(){let x=v.segments[i];need(x.kind==1&&valid_address(x)&&(i==0||cmp(v.segments[i-1].digest,x.digest)),"journal-segment-order")?}
++}
++priv fn payload(rec:Record)->std.bytes.Bytes fails {Error}{
++    let b=std.bytes.Bytes.new()
++    match rec{
++        .Segment{v}=>{check_segment(v)?;b.push_bytes(v.digest);b.push_u64_be(v.length);b.push_u32_be(v.count);addr_w(mut b,v.inventory);b.push_byte(v.seal_kind);b.push_bytes(v.seal);b.push_u32_be(v.validator)},
++        .Receipt{v}=>{check_receipt(v)?;typed_w(mut b,v.object);addr_w(mut b,v.segment);addr_w(mut b,v.range);b.push_u64_be(v.offset);b.push_u64_be(v.stored);b.push_u64_be(v.raw);b.push_byte(v.codec);b.push_u32_be(v.validator);b.push_bytes(v.summary);b.push_u32_be(v.dependencies.len().to_u32());for x in v.dependencies{typed_w(mut b,x)}},
++        .Leaf{v}=>{check_leaf(v)?;b.push_byte(v.scope);bytes_w(mut b,v.key.view_of());b.push_byte(v.value_domain);b.push_byte(v.value_kind);b.push_bytes(v.value)},
++        .Branch{v}=>{check_branch(v)?;b.push_byte(v.scope);b.push_u32_be(v.prefix_bits);b.push_bytes(v.prefix);addr_w(mut b,v.left);addr_w(mut b,v.right)},
++        .Generation{v}=>{check_generation(v)?;b.push_bytes(v.repo);b.push_u64_be(v.epoch);addr_w(mut b,v.previous);b.push_u32_be(v.validator);b.push_byte(v.mode);addr_w(mut b,v.objects);addr_w(mut b,v.segments);addr_w(mut b,v.refs);bytes_w(mut b,v.head);typed_w(mut b,v.target);typed_w(mut b,v.staged);typed_w(mut b,v.staged_base)},
++        .Journal{v}=>{check_journal(v)?;b.push_bytes(v.repo);b.push_u64_be(v.old_epoch);b.push_u64_be(v.new_epoch);addr_w(mut b,v.old_root);addr_w(mut b,v.new_root);b.push_byte(v.operation);b.push_bytes(v.intent);b.push_u32_be(v.segments.len().to_u32());for x in v.segments{addr_w(mut b,x)}},
++        .Range{v}=>{check_range(v)?;typed_w(mut b,v.object);b.push_u64_be(v.offset);b.push_u64_be(v.stored);b.push_u64_be(v.raw);b.push_byte(v.codec);b.push_bytes(v.stored_sha)},
++    }
++    b
++}
++priv fn kind(rec:Record)->u8{match rec{.Segment{..}=>1,.Receipt{..}=>2,.Leaf{..}=>3,.Branch{..}=>4,.Generation{..}=>5,.Journal{..}=>6,.Range{..}=>7}}
++pub fn encode(rec:Record)->std.bytes.Bytes fails {Error}{
++    let p=payload(rec)?;need(p.len()<=LIMIT,"limit")?;let b=std.bytes.Bytes.new();b.push_str("PBIC");b.push_byte(1);b.push_byte(kind(rec));b.push_u32_be(p.len().to_u32());b.push_bytes(p.view_of());let sum=hash("PBIC-check-v1\0",b.view_of());b.push_bytes(sum);b
++}
++pub fn decode(data:[u8])->Record fails {Error}{
++    need(data.len()>=42&&data.len()<=LIMIT+42&&std.bytes.cmp(data[..4],"PBIC")==.Equal&&data[4]==1,"envelope")?
++    let end=data.len()-32;need(std.bytes.cmp(data[end..],hash("PBIC-check-v1\0",data[..end]))==.Equal,"checksum")?
++    let r=std.bytes.Reader.new(data[6..end]);let n=u32r(mut r)?.to_u64();need(n==r.remaining()&&n<=LIMIT,"length")?
++    let rec=match data[5]{
++        1=>Record.Segment{v:Segment{digest:digest_r(mut r)?,length:u64r(mut r)?,count:u32r(mut r)?,inventory:addr_r(mut r)?,seal_kind:u8r(mut r)?,seal:digest_r(mut r)?,validator:u32r(mut r)?}},
++        2=>{let object=typed_r(mut r)?;let segment=addr_r(mut r)?;let range=addr_r(mut r)?;let offset=u64r(mut r)?;let stored=u64r(mut r)?;let raw=u64r(mut r)?;let codec=u8r(mut r)?;let validator=u32r(mut r)?;let summary=digest_r(mut r)?;let count=u32r(mut r)?.to_u64();need(count<=MAX_DEPENDENCIES&&count<=r.remaining()/33,"dependency-limit")?;let deps:Vec<pv2.ID>=[];for _ in 0..count{deps.push(typed_r(mut r)?)};Record.Receipt{v:Receipt{object,segment,range,offset,stored,raw,codec,validator,summary,dependencies:move deps}}},
++        3=>Record.Leaf{v:Leaf{scope:u8r(mut r)?,key:bytes_r(mut r,4096)?,value_domain:u8r(mut r)?,value_kind:u8r(mut r)?,value:digest_r(mut r)?}},
++        4=>Record.Branch{v:Branch{scope:u8r(mut r)?,prefix_bits:u32r(mut r)?,prefix:digest_r(mut r)?,left:addr_r(mut r)?,right:addr_r(mut r)?}},
++        5=>Record.Generation{v:Generation{repo:repo_r(mut r)?,epoch:u64r(mut r)?,previous:addr_r(mut r)?,validator:u32r(mut r)?,mode:u8r(mut r)?,objects:addr_r(mut r)?,segments:addr_r(mut r)?,refs:addr_r(mut r)?,head:text(bytes_r(mut r,4096)?.view_of())?,target:typed_r(mut r)?,staged:typed_r(mut r)?,staged_base:typed_r(mut r)?}},
++        6=>{let repo=repo_r(mut r)?;let old_epoch=u64r(mut r)?;let new_epoch=u64r(mut r)?;let old_root=addr_r(mut r)?;let new_root=addr_r(mut r)?;let operation=u8r(mut r)?;let intent=digest_r(mut r)?;let count=u32r(mut r)?.to_u64();need(count<=MAX_NEW_SEGMENTS&&count<=r.remaining()/33,"journal-limit")?;let segments:Vec<Address>=[];for _ in 0..count{segments.push(addr_r(mut r)?)};Record.Journal{v:Journal{repo,old_epoch,new_epoch,old_root,new_root,operation,intent,segments:move segments}}},
++        7=>Record.Range{v:Range{object:typed_r(mut r)?,offset:u64r(mut r)?,stored:u64r(mut r)?,raw:u64r(mut r)?,codec:u8r(mut r)?,stored_sha:digest_r(mut r)?}},
++        _=>fail Error{rule:"record-kind"}
++    }
++    need(r.is_empty(),"trailing")?;need(std.bytes.cmp(data,encode(rec)?.view_of())==.Equal,"noncanonical")?;rec
++}
++pub fn address(data:[u8])->Address fails {Error}{let rec=decode(data)?;Address{kind:kind(rec),digest:hash("PBIC-address-v1\0",data)}}
++pub fn address_text(a:Address)->str fails {Error}{need(valid_address(a),"address")?;if a==empty(){"empty"}else{"ic1:${a.kind}:sha256:${std.enc.hex_32(a.digest)}"}}
++pub fn parse_address(s:str)->Address fails {Error}{
++    if s=="empty"{return empty()};let p=s.split(":");need(p.len()==4&&p[0]=="ic1"&&p[2]=="sha256"&&p[3].len()==64&&std.enc.is_lower_hex(p[3]),"address-text")?
++    let k:u8=0;for i in 1..=7{if p[1]=="$i"{k=i.to_u8()}};need(k>0,"address-text")?
++    let dig:[u8;32]=[0;32];let n=std.enc.hex_decode(p[3],mut dig) catch {std.Malformed{..}=>fail Error{rule:"address-text"}};need(n==32,"address-text")?;let a=Address{kind:k,digest:dig};need(valid_address(a),"address-text")?;a
++}
+diff --git a/blood-port/integrity-codec/main.blood b/blood-port/integrity-codec/main.blood
+new file mode 100644
+index 0000000..d5834a7
+--- /dev/null
++++ b/blood-port/integrity-codec/main.blood
+@@ -0,0 +1,23 @@
++namespace pebble.integritycodec
++
++priv fn load(path:str)->std.bytes.Bytes needs {std.sys.Fs} fails {std.sys.IoError}{std.sys.Fs.read_regular_bounded(path,LIMIT+42)?}
++priv fn run(args:Vec<str>)->u8 needs {std.sys.Fs,std.sys.Stdio} fails {Error,std.sys.IoError}{
++    if args.len()==2&&args[0]=="inspect"{let b=load(args[1])?;std.sys.Stdio.write_out("${address_text(address(b.view_of())?)?}\n")?;return 0}
++    if args.len()==2&&args[0]=="roundtrip"{let b=load(args[1])?;std.sys.Stdio.write_out(encode(decode(b.view_of())?)?.view_of())?;return 0}
++    if args.len()==4&&(args[0]=="prove"||args[0]=="prove-value"||args[0]=="update"){
++        let root=parse_address(args[1])?;let b=load(args[2])?;let .Leaf{v}=decode(b.view_of())? else{fail Error{rule:"query-leaf"}}
++        let raw=std.sys.Fs.read_regular_bounded(args[3],MAX_PROOF)?;let nodes=decode_proof(raw.view_of())?
++        if args[0]=="prove"{let found=prove(root,v,nodes)?;std.sys.Stdio.write_out(if found{"present\n"}else{"absent\n"})?}
++        else if args[0]=="prove-value"{let exact=prove_value(root,v,nodes)?;std.sys.Stdio.write_out(if exact{"exact\n"}else{"not-exact\n"})?}
++        else{let u=update(root,v,nodes)?;std.sys.Stdio.write_out("${address_text(u.root)?}\n")?;for w in u.wires{std.sys.Stdio.write_out("${std.enc.hex_str(w.view_of())}\n")?}}
++        return 0
++    }
++    if args.len()==5&&args[0]=="bind"{
++        let a=load(args[1])?;let b=load(args[2])?;let c=load(args[3])?;let .Segment{v:s}=decode(a.view_of())? else{fail Error{rule:"segment"}};let .Range{v:r}=decode(b.view_of())? else{fail Error{rule:"range"}};let .Receipt{v:x}=decode(c.view_of())? else{fail Error{rule:"receipt"}};let raw=std.sys.Fs.read_regular_bounded(args[4],MAX_PROOF)?;let nodes=decode_proof(raw.view_of())?;bind(s,r,x,nodes)?;std.sys.Stdio.write_out("OK structural inventory binding only\n")?;return 0
++    }
++    if args.len()==4&&args[0]=="transition"{
++        let a=load(args[1])?;let b=load(args[2])?;let c=load(args[3])?;let .Generation{v:old}=decode(a.view_of())? else{fail Error{rule:"generation"}};let .Generation{v:new}=decode(b.view_of())? else{fail Error{rule:"generation"}};let .Journal{v:j}=decode(c.view_of())? else{fail Error{rule:"journal"}};transition(old,new,j)?;std.sys.Stdio.write_out("OK structural transition only\n")?;return 0
++    }
++    std.sys.Stdio.eprintln("experimental data-only IV01: inspect|roundtrip <record> | prove|prove-value|update <root> <query-leaf> <proof> | bind <segment> <range> <receipt> <proof> | transition <old-generation> <new-generation> <journal>");2
++}
++pub fn main()->u8 needs {std.os.Libc,std.sys.Env,std.sys.Fs,std.sys.Stdio}{run(std.os.args()) catch {Error{rule}=>{std.sys.Stdio.eprintln(rule);1},std.sys.IoError{..}=>{std.sys.Stdio.eprintln("io");1}}}
+diff --git a/blood-port/integrity-codec/map.blood b/blood-port/integrity-codec/map.blood
+new file mode 100644
+index 0000000..4023a99
+--- /dev/null
++++ b/blood-port/integrity-codec/map.blood
+@@ -0,0 +1,92 @@
++namespace pebble.integritycodec
++
++pub const MAX_PROOF:u64=2097152
++pub const MAX_NODES:u64=257
++
++// Patricia prefix map: branch has two nonempty children, canonical masked
++// prefix, and strictly increasing bit index. An authenticated path proves
++// the supplied root's membership or nonmembership. It is NOT a proof that
++// an arbitrary root came from a trusted writer, nor full sibling semantics.
++pub fn key_digest(v:Leaf)->[u8;32] fails {Error}{check_leaf(v)?;let b=std.bytes.Bytes.new();b.push_byte(v.scope);bytes_w(mut b,v.key.view_of());hash("PBIC-map-key-v1\0",b.view_of())}
++priv fn first_difference(a:[u8;32],b:[u8;32])->u64{for i in 0..256{if bit(a,i)!=bit(b,i){return i}};256}
++pub fn decode_proof(wire:[u8])->Vec<std.bytes.Bytes> fails {Error}{
++    need(wire.len()>=9&&wire.len()<=MAX_PROOF&&std.bytes.cmp(wire[..4],"PBIP")==.Equal&&wire[4]==1,"proof-frame")?
++    let r=std.bytes.Reader.new(wire[5..]);let n=u32r(mut r)?.to_u64();need(n<=MAX_NODES&&n<=r.remaining()/46,"proof-count")?
++    let nodes:Vec<std.bytes.Bytes>=[];for _ in 0..n{let b=bytes_r(mut r,LIMIT+42)?;let a=address(b.view_of())?;need(map_root(a)&&a!=empty(),"proof-node-kind")?;nodes.push(move b)}
++    need(r.is_empty(),"proof-trailing")?;nodes
++}
++priv struct Walk {found:bool,terminal:Address,representative:[u8;32],ancestors:Vec<Branch>}
++priv fn walk(root:Address,query:Leaf,nodes:Vec<std.bytes.Bytes>)->Walk fails {Error}{
++    check_leaf(query)?;need(map_root(root)&&nodes.len()<=MAX_NODES,"proof-root")?;let wanted=key_digest(query)?
++    let ancestors:Vec<Branch>=[]
++    if root==empty(){need(nodes.is_empty(),"proof-extra")?;return Walk{found:false,terminal:root,representative:[0;32],ancestors:move ancestors}}
++    need(!nodes.is_empty(),"proof-missing")?
++    let expected=root
++    let parent:Option<Branch>=.None
++    for i in 0..nodes.len(){
++        let node=nodes[i];let actual=address(node.view_of())?;need(actual==expected,"proof-address")?
++        let rec=decode(node.view_of())?
++        if rec is .Leaf{v}{
++            need(v.scope==query.scope,"proof-scope")?;let digest=key_digest(v)?
++            if parent is .Some(p){need(prefix(digest,p.prefix_bits.to_u64())==p.prefix&&bit(digest,p.prefix_bits.to_u64())==bit(wanted,p.prefix_bits.to_u64()),"proof-relation")?}
++            need(i+1==nodes.len(),"proof-extra")?
++            let same=std.bytes.cmp(v.key.view_of(),query.key.view_of())==.Equal
++            need(same||digest!=wanted,"map-key-collision")?
++            return Walk{found:same,terminal:actual,representative:digest,ancestors:move ancestors}
++        }else if rec is .Branch{v}{
++            need(v.scope==query.scope,"proof-scope")?
++            let n=v.prefix_bits.to_u64()
++            if parent is .Some(p){let k=p.prefix_bits.to_u64();need(n>k&&prefix(v.prefix,k)==p.prefix&&bit(v.prefix,k)==bit(wanted,k),"proof-relation")?}
++            if prefix(wanted,n)!=v.prefix{need(i+1==nodes.len(),"proof-extra")?;return Walk{found:false,terminal:actual,representative:v.prefix,ancestors:move ancestors}}
++            expected=if bit(wanted,n)==0{v.left}else{v.right};ancestors.push(v.clone());parent=.Some(move v)
++        }else{fail Error{rule:"proof-node-kind"}}
++    }
++    fail Error{rule:"proof-missing"}
++}
++pub fn prove(root:Address,query:Leaf,nodes:Vec<std.bytes.Bytes>)->bool fails{Error}{walk(root,query,nodes)?.found}
++pub fn prove_value(root:Address,query:Leaf,nodes:Vec<std.bytes.Bytes>)->bool fails{Error}{let w=walk(root,query,nodes)?;w.found&&w.terminal==address(encode(Record.Leaf{v:query.clone()})?.view_of())?}
++pub struct Update {pub root:Address,pub wires:Vec<std.bytes.Bytes>}
++priv fn emit(rec:Record,mut wires:Vec<std.bytes.Bytes>)->Address fails {Error}{let b=encode(rec)?;let a=address(b.view_of())?;wires.push(move b);a}
++pub fn update(root:Address,leaf:Leaf,nodes:Vec<std.bytes.Bytes>)->Update fails {Error}{
++    let w=walk(root,leaf,nodes)?;let d=key_digest(leaf)?;let scope=leaf.scope
++    let wires:Vec<std.bytes.Bytes>=[]
++    let a=emit(Record.Leaf{v:leaf.clone()},mut wires)?
++    if w.found&&a==w.terminal{return Update{root,wires:[]}}
++    if !w.found&&w.terminal!=empty(){
++        let diff=first_difference(d,w.representative);need(diff<256,"map-key-collision")?
++        let left=if bit(d,diff)==0{a}else{w.terminal};let right=if bit(d,diff)==0{w.terminal}else{a}
++        a=emit(Record.Branch{v:Branch{scope,prefix_bits:diff.to_u32(),prefix:prefix(d,diff),left,right}},mut wires)?
++    }
++    let i=w.ancestors.len();while i>0{i-=1;let p=w.ancestors[i];let left=if bit(d,p.prefix_bits.to_u64())==0{a}else{p.left};let right=if bit(d,p.prefix_bits.to_u64())==0{p.right}else{a};a=emit(Record.Branch{v:Branch{scope,prefix_bits:p.prefix_bits,prefix:p.prefix,left,right}},mut wires)?}
++    Update{root:a,wires:move wires}
++}
++
++// Exact structural transition check only. Does not certify that the refs
++// map really holds this target, segments exist, closure was admitted, or a
++// durable monotonic CAS/authorization actually occurred. IV02+ required.
++pub fn transition(old:Generation,new:Generation,j:Journal) fails {Error}{
++    check_generation(old)?;check_generation(new)?;check_journal(j)?
++    let oa=address(encode(Record.Generation{v:old.clone()})?.view_of())?;let na=address(encode(Record.Generation{v:new.clone()})?.view_of())?
++    need(j.old_root==oa&&j.new_root==na&&new.previous==oa&&j.old_epoch==old.epoch&&j.new_epoch==new.epoch,"transition-root")?
++    need(old.repo==new.repo&&j.repo==old.repo&&old.validator==new.validator&&old.mode==new.mode&&old.head==new.head,"transition-policy")?
++    if j.operation==1{need(new.target==old.target&&new.refs==old.refs&&new.staged!=zero_id(),"transition-stage")?}
++    else{
++        need(new.target!=zero_id()&&new.target!=old.target&&new.refs!=old.refs&&new.staged==zero_id()&&new.staged_base==zero_id(),"transition-commit")?
++        need(if j.operation==2{old.staged!=zero_id()}else{old.staged==zero_id()},"transition-index")?
++    }
++}
++
++// Bind a receipt to the exact independent range member of a segment's
++// authenticated inventory. This avoids the segment->receipt->segment hash
++// cycle. Key membership alone is insufficient: terminal leaf must have
++// EXACT expected range value. No live segment bytes read or admitted here.
++pub fn bind(segment:Segment,range:Range,receipt:Receipt,nodes:Vec<std.bytes.Bytes>) fails {Error}{
++    check_segment(segment)?;check_range(range)?;check_receipt(receipt)?
++    let sa=address(encode(Record.Segment{v:segment.clone()})?.view_of())?;let ra=address(encode(Record.Range{v:range.clone()})?.view_of())?
++    need(receipt.segment==sa&&receipt.range==ra&&receipt.object==range.object&&receipt.offset==range.offset&&receipt.stored==range.stored&&receipt.raw==range.raw&&receipt.codec==range.codec&&receipt.validator==segment.validator,"receipt-range-binding")?
++    need(range.offset<=segment.length&&range.stored<=segment.length-range.offset,"segment-range")?
++    let k=std.bytes.Bytes.new();typed_w(mut k,range.object)
++    let leaf=Leaf{scope:5,key:move k,value_domain:1,value_kind:7,value:ra.digest}
++    let w=walk(segment.inventory,leaf,nodes)?
++    need(w.found&&w.terminal==address(encode(Record.Leaf{v:leaf.clone()})?.view_of())?,"inventory-membership-value")?
++}
+diff --git a/blood-port/integrity-codec/package.blood b/blood-port/integrity-codec/package.blood
+new file mode 100644
+index 0000000..e4cd8fb
+--- /dev/null
++++ b/blood-port/integrity-codec/package.blood
+@@ -0,0 +1 @@
++Package {name:"pebble_integritycodec",version:"0.1.0",entry:"pebble.integritycodec.main",deps:[Dep{name:"pv2",source:.Path{path:"../format"},allow_ffi:true}],ffi:Ffi{}}
+diff --git a/blood-port/integrity-codec/tests.blood b/blood-port/integrity-codec/tests.blood
+new file mode 100644
+index 0000000..93accf2
+--- /dev/null
++++ b/blood-port/integrity-codec/tests.blood
+@@ -0,0 +1,33 @@
++namespace pebble.integritycodec
++
++priv fn test_leaf(name:str,tag:str)->Leaf{let b=std.bytes.Bytes.new();b.push_str(name);Leaf{scope:3,key:move b,value_domain:2,value_kind:5,value:std.crypto.sha256(tag)}}
++test "IV01 empty insertion, canonical address and exact value" {
++    let l=test_leaf("heads/test","value")
++    assert !prove(empty(),l,[])?
++    let u=update(empty(),l,[])?
++    assert u.wires.len()==1 && u.root==address(u.wires[0].view_of())?
++    let wire=encode(Record.Leaf{v:l.clone()})?
++    assert std.bytes.cmp(wire.view_of(),encode(decode(wire.view_of())?)?.view_of())==.Equal
++    assert prove_value(u.root,l,u.wires)?
++    let different=test_leaf("heads/test","different")
++    assert prove(u.root,different,u.wires)? && !prove_value(u.root,different,u.wires)?
++    assert update(u.root,l,u.wires)?.wires.is_empty()
++}
++test "IV01 path-local Patricia reconstruction is insertion-order independent" {
++    let a=test_leaf("heads/a","a");let b=test_leaf("heads/b","b")
++    let first=update(empty(),a,[])?;let second=update(first.root,b,first.wires)?
++    let rev=update(empty(),b,[])?;let rev2=update(rev.root,a,rev.wires)?
++    assert second.root==rev2.root && second.wires.len()==2
++}
++test "IV01 proof extra path rejected" {
++    let a=test_leaf("heads/a","a");let u=update(empty(),a,[])?
++    let wires:Vec<std.bytes.Bytes>=[u.wires[0].clone(),u.wires[0].clone()]
++    let rejected=try prove(u.root,a,wires)
++    assert rejected is .Err(_)
++}
++test "IV01 generation epoch fails closed and checksum detects tamper" {
++    let g=Generation{repo:[1;16],epoch:0,previous:empty(),validator:1,mode:1,objects:empty(),segments:empty(),refs:empty(),head:"heads/main",target:zero_id(),staged:zero_id(),staged_base:zero_id()}
++    let wr=encode(Record.Generation{v:g.clone()})?
++    let bytes=std.bytes.Bytes.new();bytes.push_bytes(wr.view_of()[..wr.len()-1]);bytes.push_byte(wr.view_of()[wr.len()-1]^1);let rejected=try decode(bytes.view_of());assert rejected is .Err(_)
++    let bad=g.clone();bad.epoch=MAX_EPOCH+1;let invalid=try encode(Record.Generation{v:bad});assert invalid is .Err(_)
++}
+diff --git a/blood-port/workspace.blood b/blood-port/workspace.blood
+index 5af7c19..7a35c69 100644
+--- a/blood-port/workspace.blood
++++ b/blood-port/workspace.blood
+@@ -1 +1 @@
+-Workspace { members: ["format", "format-cli", "durability", "repo-foundation", "pack-writer", "ref-writer", "ingest", "staging", "pack-append", "pack-append-cli", "packed-ref-writer", "stage-transport", "stage-writer", "stage-writer-cli", "add-workflow", "commit-intent", "commit-intent-cli", "commit-writer", "inspection", "restore-preview", "diff-log", "single-restore", "nested-restore", "guarded-checkout", "commit-workflow", "public-cli", "reconcile-preview", "planner", "retention-receipt", "hunt-graph", "retention-compact", "retirement-inspect", "retention-inventory"] }
++Workspace { members: ["format", "format-cli", "durability", "repo-foundation", "pack-writer", "ref-writer", "ingest", "staging", "pack-append", "pack-append-cli", "packed-ref-writer", "stage-transport", "stage-writer", "stage-writer-cli", "add-workflow", "commit-intent", "commit-intent-cli", "commit-writer", "inspection", "restore-preview", "diff-log", "single-restore", "nested-restore", "guarded-checkout", "commit-workflow", "public-cli", "reconcile-preview", "planner", "retention-receipt", "hunt-graph", "retention-compact", "retirement-inspect", "retention-inventory", "integrity-codec"] }

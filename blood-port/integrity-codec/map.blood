@@ -1,0 +1,92 @@
+namespace pebble.integritycodec
+
+pub const MAX_PROOF:u64=2097152
+pub const MAX_NODES:u64=257
+
+// Patricia prefix map: branch has two nonempty children, canonical masked
+// prefix, and strictly increasing bit index. An authenticated path proves
+// the supplied root's membership or nonmembership. It is NOT a proof that
+// an arbitrary root came from a trusted writer, nor full sibling semantics.
+pub fn key_digest(v:Leaf)->[u8;32] fails {Error}{check_leaf(v)?;let b=std.bytes.Bytes.new();b.push_byte(v.scope);bytes_w(mut b,v.key.view_of());hash("PBIC-map-key-v1\0",b.view_of())}
+priv fn first_difference(a:[u8;32],b:[u8;32])->u64{for i in 0..256{if bit(a,i)!=bit(b,i){return i}};256}
+pub fn decode_proof(wire:[u8])->Vec<std.bytes.Bytes> fails {Error}{
+    need(wire.len()>=9&&wire.len()<=MAX_PROOF&&std.bytes.cmp(wire[..4],"PBIP")==.Equal&&wire[4]==1,"proof-frame")?
+    let r=std.bytes.Reader.new(wire[5..]);let n=u32r(mut r)?.to_u64();need(n<=MAX_NODES&&n<=r.remaining()/46,"proof-count")?
+    let nodes:Vec<std.bytes.Bytes>=[];for _ in 0..n{let b=bytes_r(mut r,LIMIT+42)?;let a=address(b.view_of())?;need(map_root(a)&&a!=empty(),"proof-node-kind")?;nodes.push(move b)}
+    need(r.is_empty(),"proof-trailing")?;nodes
+}
+priv struct Walk {found:bool,terminal:Address,representative:[u8;32],ancestors:Vec<Branch>}
+priv fn walk(root:Address,query:Leaf,nodes:Vec<std.bytes.Bytes>)->Walk fails {Error}{
+    check_leaf(query)?;need(map_root(root)&&nodes.len()<=MAX_NODES,"proof-root")?;let wanted=key_digest(query)?
+    let ancestors:Vec<Branch>=[]
+    if root==empty(){need(nodes.is_empty(),"proof-extra")?;return Walk{found:false,terminal:root,representative:[0;32],ancestors:move ancestors}}
+    need(!nodes.is_empty(),"proof-missing")?
+    let expected=root
+    let parent:Option<Branch>=.None
+    for i in 0..nodes.len(){
+        let node=nodes[i];let actual=address(node.view_of())?;need(actual==expected,"proof-address")?
+        let rec=decode(node.view_of())?
+        if rec is .Leaf{v}{
+            need(v.scope==query.scope,"proof-scope")?;let digest=key_digest(v)?
+            if parent is .Some(p){need(prefix(digest,p.prefix_bits.to_u64())==p.prefix&&bit(digest,p.prefix_bits.to_u64())==bit(wanted,p.prefix_bits.to_u64()),"proof-relation")?}
+            need(i+1==nodes.len(),"proof-extra")?
+            let same=std.bytes.cmp(v.key.view_of(),query.key.view_of())==.Equal
+            need(same||digest!=wanted,"map-key-collision")?
+            return Walk{found:same,terminal:actual,representative:digest,ancestors:move ancestors}
+        }else if rec is .Branch{v}{
+            need(v.scope==query.scope,"proof-scope")?
+            let n=v.prefix_bits.to_u64()
+            if parent is .Some(p){let k=p.prefix_bits.to_u64();need(n>k&&prefix(v.prefix,k)==p.prefix&&bit(v.prefix,k)==bit(wanted,k),"proof-relation")?}
+            if prefix(wanted,n)!=v.prefix{need(i+1==nodes.len(),"proof-extra")?;return Walk{found:false,terminal:actual,representative:v.prefix,ancestors:move ancestors}}
+            expected=if bit(wanted,n)==0{v.left}else{v.right};ancestors.push(v.clone());parent=.Some(move v)
+        }else{fail Error{rule:"proof-node-kind"}}
+    }
+    fail Error{rule:"proof-missing"}
+}
+pub fn prove(root:Address,query:Leaf,nodes:Vec<std.bytes.Bytes>)->bool fails{Error}{walk(root,query,nodes)?.found}
+pub fn prove_value(root:Address,query:Leaf,nodes:Vec<std.bytes.Bytes>)->bool fails{Error}{let w=walk(root,query,nodes)?;w.found&&w.terminal==address(encode(Record.Leaf{v:query.clone()})?.view_of())?}
+pub struct Update {pub root:Address,pub wires:Vec<std.bytes.Bytes>}
+priv fn emit(rec:Record,mut wires:Vec<std.bytes.Bytes>)->Address fails {Error}{let b=encode(rec)?;let a=address(b.view_of())?;wires.push(move b);a}
+pub fn update(root:Address,leaf:Leaf,nodes:Vec<std.bytes.Bytes>)->Update fails {Error}{
+    let w=walk(root,leaf,nodes)?;let d=key_digest(leaf)?;let scope=leaf.scope
+    let wires:Vec<std.bytes.Bytes>=[]
+    let a=emit(Record.Leaf{v:leaf.clone()},mut wires)?
+    if w.found&&a==w.terminal{return Update{root,wires:[]}}
+    if !w.found&&w.terminal!=empty(){
+        let diff=first_difference(d,w.representative);need(diff<256,"map-key-collision")?
+        let left=if bit(d,diff)==0{a}else{w.terminal};let right=if bit(d,diff)==0{w.terminal}else{a}
+        a=emit(Record.Branch{v:Branch{scope,prefix_bits:diff.to_u32(),prefix:prefix(d,diff),left,right}},mut wires)?
+    }
+    let i=w.ancestors.len();while i>0{i-=1;let p=w.ancestors[i];let left=if bit(d,p.prefix_bits.to_u64())==0{a}else{p.left};let right=if bit(d,p.prefix_bits.to_u64())==0{p.right}else{a};a=emit(Record.Branch{v:Branch{scope,prefix_bits:p.prefix_bits,prefix:p.prefix,left,right}},mut wires)?}
+    Update{root:a,wires:move wires}
+}
+
+// Exact structural transition check only. Does not certify that the refs
+// map really holds this target, segments exist, closure was admitted, or a
+// durable monotonic CAS/authorization actually occurred. IV02+ required.
+pub fn transition(old:Generation,new:Generation,j:Journal) fails {Error}{
+    check_generation(old)?;check_generation(new)?;check_journal(j)?
+    let oa=address(encode(Record.Generation{v:old.clone()})?.view_of())?;let na=address(encode(Record.Generation{v:new.clone()})?.view_of())?
+    need(j.old_root==oa&&j.new_root==na&&new.previous==oa&&j.old_epoch==old.epoch&&j.new_epoch==new.epoch,"transition-root")?
+    need(old.repo==new.repo&&j.repo==old.repo&&old.validator==new.validator&&old.mode==new.mode&&old.head==new.head,"transition-policy")?
+    if j.operation==1{need(new.target==old.target&&new.refs==old.refs&&new.staged!=zero_id(),"transition-stage")?}
+    else{
+        need(new.target!=zero_id()&&new.target!=old.target&&new.refs!=old.refs&&new.staged==zero_id()&&new.staged_base==zero_id(),"transition-commit")?
+        need(if j.operation==2{old.staged!=zero_id()}else{old.staged==zero_id()},"transition-index")?
+    }
+}
+
+// Bind a receipt to the exact independent range member of a segment's
+// authenticated inventory. This avoids the segment->receipt->segment hash
+// cycle. Key membership alone is insufficient: terminal leaf must have
+// EXACT expected range value. No live segment bytes read or admitted here.
+pub fn bind(segment:Segment,range:Range,receipt:Receipt,nodes:Vec<std.bytes.Bytes>) fails {Error}{
+    check_segment(segment)?;check_range(range)?;check_receipt(receipt)?
+    let sa=address(encode(Record.Segment{v:segment.clone()})?.view_of())?;let ra=address(encode(Record.Range{v:range.clone()})?.view_of())?
+    need(receipt.segment==sa&&receipt.range==ra&&receipt.object==range.object&&receipt.offset==range.offset&&receipt.stored==range.stored&&receipt.raw==range.raw&&receipt.codec==range.codec&&receipt.validator==segment.validator,"receipt-range-binding")?
+    need(range.offset<=segment.length&&range.stored<=segment.length-range.offset,"segment-range")?
+    let k=std.bytes.Bytes.new();typed_w(mut k,range.object)
+    let leaf=Leaf{scope:5,key:move k,value_domain:1,value_kind:7,value:ra.digest}
+    let w=walk(segment.inventory,leaf,nodes)?
+    need(w.found&&w.terminal==address(encode(Record.Leaf{v:leaf.clone()})?.view_of())?,"inventory-membership-value")?
+}

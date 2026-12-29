@@ -1,0 +1,267 @@
+--- a/blood-port/retirement-inspect/main.blood
++++ b/blood-port/retirement-inspect/main.blood
+@@ -4,8 +4,11 @@
+     fn xattr_count(fd:i32,mut buf:[u8])->i64 fails {std.os.Errno} = "flistxattr"
+     fn euid()->u32 = "geteuid"
+     fn egid()->u32 = "getegid"
++    fn rename_noreplace(from_fd:i32,from:std.ffi.CStr,to_fd:i32,to:std.ffi.CStr,flags:u32)->i32 fails {std.os.Errno} = "renameat2"
+ }
+ priv const READ_SAFE:i32=657408
++priv const CREATE_NEW:i32=655553
++priv const STAGE:str="duplicate-backup-recipe-stage-v1.json"
+ priv const NOFOLLOW:i32=256
+ priv const LIMIT:u64=67108864
+ priv const OLD:str="old-000000"
+@@ -117,7 +120,7 @@
+         need(e.name_off<=b.len()&&e.name_len<=b.len()-e.name_off&&out.len()<16,"archive-entry-limit")?
+         let name=std.text.from_utf8_slice(b.view_of()[e.name_off..e.name_off+e.name_len]) catch {std.Malformed=>fail error("retirement","archive-entry-utf8",false,0)}
+         if name=="."||name==".."{continue}
+-        need(name==OLD||name==BEFORE||name==PENDING||name==RECIPE||name==INTENT||name==TICKET,"unexpected-archive-entry")?
++        need(name==OLD||name==BEFORE||name==PENDING||name==RECIPE||name==STAGE||name==INTENT||name==TICKET,"unexpected-archive-entry")?
+         need(!out.contains(name),"duplicate-archive-entry")?;out.push(name)
+     }
+     out.sort();out
+@@ -183,7 +186,122 @@
+ priv fn check_stored(d:std.os.DirFd,n:str,s:Stored) needs {std.os.Libc} fails {PublishError}{
+     need(stable(s.stamp,entry_stat(d,n)?),"archive-content-changed")?
+ }
+-priv fn inspect(path:str,archive:str,pause:bool)->str needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,InspectNative} fails {PublishError}{
++priv struct Fault{pause_at:str,fail_at:str}
++priv fn fault_stage(s:str)->bool{
++    s==""||s=="before-stage"||s=="stage-created"||s=="stage-written"||s=="stage-synced"||s=="before-rename"||s=="recipe-renamed"||s=="recipe-synced"
++}
++priv fn hook(f:Fault,point:str) needs {std.sys.Stdio} fails {PublishError}{
++    if f.pause_at==point{
++        std.sys.Stdio.eprintln("PAUSED $point")
++        let b=std.bytes.Bytes.new()
++        let n=std.sys.Stdio.read_in_max(mut b,1) catch {std.sys.IoError{..}=>fail error("retirement","pause-read",false,0)}
++        need(n==1,"pause-eof")?
++    }
++    need(f.fail_at!=point,"injected-failure")?
++}
++priv fn preview_token(prefix:str,state:str,recipe_sha:str,source:str,old:Stored,back:Option<Stored>)->str{
++    let material="$prefix$state\n$recipe_sha\n$source\n${meta_json(meta_image(old.stamp))}\n"
++    if back is .Some(b){material.push(meta_json(meta_image(b.stamp)))}
++    std.enc.hex_32(std.crypto.sha256(material))
++}
++priv fn sync_fd(f:std.os.Fd) needs {std.os.Libc} fails {PublishError}{
++    let _=std.os.Libc.fsync(f.borrow().raw_fd()) catch {std.os.Errno{code}=>fail error("retirement","file-sync",false,code)}
++}
++priv fn sync_dir(d:std.os.DirFd) needs {std.os.Libc} fails {PublishError}{
++    let _=std.os.Libc.fsync(d.raw_fd()) catch {std.os.Errno{code}=>fail error("retirement","directory-sync",false,code)}
++}
++priv fn reaffirm(d:std.os.DirFd,n:str,expected:Stored) needs {std.os.Libc,std.sys.Fs,InspectNative} fails {PublishError}{
++    let f=read_open(d,n)?;defer std.os.close_quiet(move f)
++    need(stable(expected.stamp,fd_stat(f)?),"file-reaffirm-changed")?
++    let b=std.sys.Fs.read_regular_bounded_fd(f,LIMIT) catch {std.sys.IoError{..}=>fail error("retirement","file-reaffirm-read",false,0)}
++    need(std.bytes.cmp(b.view_of(),expected.data.view_of())==.Equal&&stable(expected.stamp,fd_stat(f)?),"file-reaffirm-bytes")?
++    sync_fd(f)?
++    check_stored(d,n,expected)?
++}
++priv fn verify_current(d:std.os.DirFd,slot:str,expected:Stored,max:u64) needs {std.os.Libc,std.sys.Fs,InspectNative} fails {PublishError}{
++    let current=read(d,slot,max)?
++    need(stable(expected.stamp,current.stamp)&&std.bytes.cmp(expected.data.view_of(),current.data.view_of())==.Equal,"publish-proof-changed")?
++}
++priv fn publish_pin(path:str,root:std.os.DirFd,meta:std.os.DirFd,archive:str,d:std.os.DirFd,wt:std.os.Fd,wr:std.os.Fd,entries:Vec<str>,raw:Stored,ticket:Stored,old:Stored,back:Stored) needs {std.os.Libc,std.sys.Fs,InspectNative} fails {PublishError}{
++    root_pin(path,root,meta,archive,d,wt,wr)?
++    need(namespace_entries(d)?==entries,"publish-namespace-changed")?
++    verify_current(d,INTENT,raw,1048576)?;verify_current(d,TICKET,ticket,8192)?
++    verify_current(d,OLD,old,LIMIT)?;verify_current(d,BEFORE,back,LIMIT)?
++    root_pin(path,root,meta,archive,d,wt,wr)?
++    need(namespace_entries(d)?==entries,"publish-namespace-changed")?
++}
++priv fn stage_recipe(d:std.os.DirFd,data:str,fault:Fault)->Stored needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,InspectNative} fails {PublishError}{
++    let f=d.open_at_bytes(STAGE,CREATE_NEW,384) catch {std.os.Errno{code}=>fail error("retirement","recipe-stage-create",false,code)}
++    let result=try{
++        hook(fault,"stage-created")?
++        std.os.write_all(f,data) catch {std.os.Errno{code}=>fail error("retirement","recipe-stage-write",false,code)}
++        hook(fault,"stage-written")?
++        sync_fd(f)?
++        fd_stat(f)?
++    }
++    let closed=try std.os.close(move f)
++    let stamp=result?
++    closed? catch {std.os.Errno{code}=>fail error("retirement","recipe-stage-close",false,code)}
++    sync_dir(d)?
++    let stored=read(d,STAGE,8192)?
++    need(stable(stamp,stored.stamp)&&std.bytes.cmp(stored.data.view_of(),data)==.Equal&&std.sys.stat_mode(stored.stamp)&511==384&&std.sys.stat_uid(stored.stamp)==InspectNative.euid(),"recipe-stage-proof")?
++    hook(fault,"stage-synced")?
++    stored
++}
++priv fn rename_recipe(d:std.os.DirFd) needs {std.mem.Arena,InspectNative} fails {PublishError}{
++    let a=std.ffi.CStr.from_str(STAGE) catch {std.Malformed=>fail error("retirement","recipe-stage-name",false,0)}
++    let b=std.ffi.CStr.from_str(RECIPE) catch {std.Malformed=>fail error("retirement","recipe-name",false,0)}
++    let _=InspectNative.rename_noreplace(d.raw_fd(),a,d.raw_fd(),b,1) catch {std.os.Errno{code}=>fail error("retirement","recipe-no-clobber",false,code)}
++}
++priv fn publish_recipe(path:str,root:std.os.DirFd,meta:std.os.DirFd,archive:str,d:std.os.DirFd,wt:std.os.Fd,wr:std.os.Fd,entries:Vec<str>,raw:Stored,ticket:Stored,old:Stored,back:Stored,recipe:Option<Stored>,stage:Option<Stored>,data:str,fault:Fault) needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,InspectNative} fails {PublishError}{
++    publish_pin(path,root,meta,archive,d,wt,wr,entries,raw,ticket,old,back)?
++    // Even a previous completed restore may be on a different durability
++    // boundary. Reaffirm the two exact stored slots before receipt publication.
++    reaffirm(d,OLD,old)?;reaffirm(d,BEFORE,back)?
++    if recipe is .Some(r){
++        need(std.bytes.cmp(r.data.view_of(),data)==.Equal,"existing-recipe-mismatch")?
++        reaffirm(d,RECIPE,r)?;sync_dir(d)?
++        publish_pin(path,root,meta,archive,d,wt,wr,entries,raw,ticket,old,back)?
++        check_stored(d,RECIPE,r)?
++        return
++    }
++    let staged_entries=entries.clone()
++    let st=if stage is .Some(s){
++        need(std.bytes.cmp(s.data.view_of(),data)==.Equal,"staged-recipe-mismatch")?
++        reaffirm(d,STAGE,s)?;sync_dir(d)?
++        s.clone()
++    }else{
++        hook(fault,"before-stage")?
++        publish_pin(path,root,meta,archive,d,wt,wr,entries,raw,ticket,old,back)?
++        staged_entries.push(STAGE.clone());staged_entries.sort()
++        stage_recipe(d,data,fault)?
++    }
++    hook(fault,"before-rename")?
++    publish_pin(path,root,meta,archive,d,wt,wr,staged_entries,raw,ticket,old,back)?
++    let fresh=read(d,STAGE,8192)?
++    need(stable(st.stamp,fresh.stamp)&&std.bytes.cmp(fresh.data.view_of(),data)==.Equal,"staged-recipe-changed")?
++    need(absent(d,RECIPE)?,"recipe-already-present")?
++    provide {std.mem.Arena}{rename_recipe(d)?}
++    hook(fault,"recipe-renamed")?
++    sync_dir(d)?
++    let final_entries=entries.clone()
++    if stage is .Some(_){
++        // entries contained the staged name; replace it with the final name.
++        final_entries.clear()
++        for n in entries{if n!=STAGE{final_entries.push(n.clone())}}
++    }
++    final_entries.push(RECIPE.clone());final_entries.sort()
++    publish_pin(path,root,meta,archive,d,wt,wr,final_entries,raw,ticket,old,back)?
++    let final=read(d,RECIPE,8192)?
++    // Rename can update ctime; compare the exact inode and content and
++    // supported metadata, not the pre-rename ctime.
++    need(inode(final.stamp,st.stamp)&&meta_json(meta_image(final.stamp))==meta_json(meta_image(st.stamp))&&std.bytes.cmp(final.data.view_of(),data)==.Equal,"published-recipe-changed")?
++    reaffirm(d,RECIPE,final)?;sync_dir(d)?
++    hook(fault,"recipe-synced")?
++    publish_pin(path,root,meta,archive,d,wt,wr,final_entries,raw,ticket,old,back)?
++    check_stored(d,RECIPE,final)?
++}
++priv fn inspect(path:str,archive:str,pause:bool,expected:str,fault:Fault)->str needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,InspectNative} fails {PublishError}{
+     need(valid_archive(archive),"archive-id")?
+     let root=root_open(path)?;defer std.os.DirFd.close_quiet(move root)
+     let meta=open_child(root,".pebble")?;defer std.os.DirFd.close_quiet(move meta)
+@@ -194,7 +312,7 @@
+     need(private_dir(dir_stat(d)?),"archive-not-private")?
+     root_pin(path,root,meta,archive,d,wt,wr)?
+     let entries=namespace_entries(d)?
+-    need(entries.contains(OLD)&&entries.contains(INTENT)&&entries.contains(TICKET)&&!(entries.contains(BEFORE)&&entries.contains(PENDING)),"archive-state")?
++    need(entries.contains(OLD)&&entries.contains(INTENT)&&entries.contains(TICKET)&&!(entries.contains(BEFORE)&&entries.contains(PENDING))&&!(entries.contains(STAGE)&&entries.contains(RECIPE)),"archive-state")?
+     let raw=read(d,INTENT,1048576)?
+     let j=read_record(raw.data.view_of())?
+     valid_record(j,identity(dir_stat(root)?))?
+@@ -217,6 +335,14 @@
+         validate_receipt(r,archive,raw,old,wantback,back)?
+         .Some(move v)
+     }else{need(source==BEFORE,"missing-recipe")?;.None}
++    let stage:Option<Stored>=if entries.contains(STAGE){
++        need(source==BEFORE&&recipe is .None,"staged-recipe-state")?
++        let v=read(d,STAGE,8192)?
++        let r=parse_receipt(v.data.view_of())?
++        validate_receipt(r,archive,raw,old,wantback,back)?
++        need(std.sys.stat_mode(v.stamp)&511==384&&std.sys.stat_uid(v.stamp)==InspectNative.euid(),"staged-recipe-metadata")?
++        .Some(move v)
++    }else{.None}
+     if pause{
+         std.sys.Stdio.eprintln("PAUSED before-final-pin")
+         let byte=std.bytes.Bytes.new()
+@@ -228,24 +354,49 @@
+     check_stored(d,INTENT,raw)?;check_stored(d,TICKET,ticket)?;check_stored(d,OLD,old)?
+     if back is .Some(b){check_stored(d,source,b)?}
+     if recipe is .Some(r){check_stored(d,RECIPE,r)?}
+-    let state=if source==""{"compacted"}else if source==PENDING{"quarantined"}else if recipe is .Some(_){"recipe-published"}else{"duplicate-present"}
++    if stage is .Some(r){check_stored(d,STAGE,r)?}
++    let state=if source==""{"compacted"}else if source==PENDING{"quarantined"}else if recipe is .Some(_){"recipe-published"}else if stage is .Some(_){"recipe-staged"}else{"duplicate-present"}
+     let intent_sha=std.enc.hex_32(std.crypto.sha256(raw.data.view_of()))
+     let ticket_sha=std.enc.hex_32(std.crypto.sha256(ticket.data.view_of()))
+     let content_sha=std.enc.hex_32(want.sum)
+-    let recipe_sha=if recipe is .Some(r){std.enc.hex_32(std.crypto.sha256(r.data.view_of()))}else{""}
++    let recipe_sha=if recipe is .Some(r){std.enc.hex_32(std.crypto.sha256(r.data.view_of()))}else if stage is .Some(r){std.enc.hex_32(std.crypto.sha256(r.data.view_of()))}else{""}
+     let logical=if back is .Some(b){b.data.len()}else{0}
+     let alloc=if back is .Some(b){std.sys.stat_blocks(b.stamp)*512}else{0}
+     need(alloc>=0,"negative-allocation")?
+     let differs=want.sum!=target.sum||want.size!=target.size||want.executable!=target.executable
+     let archive_id=identity(dir_stat(d)?)
+-    let token_material="pebble-retirement-preview-v1\n$archive\n${j.root_id}\n${identity(dir_stat(meta)?)}\n$archive_id\n${identity(fd_stat(wt)?)}\n${identity(fd_stat(wr)?)}\n$intent_sha\n$ticket_sha\n$state\n$recipe_sha\n$source\n${meta_json(meta_image(old.stamp))}\n"
+-    if back is .Some(b){token_material.push(meta_json(meta_image(b.stamp)))}
+-    let token=std.enc.hex_32(std.crypto.sha256(token_material))
++    let token_prefix="pebble-retirement-preview-v1\n$archive\n${j.root_id}\n${identity(dir_stat(meta)?)}\n$archive_id\n${identity(fd_stat(wt)?)}\n${identity(fd_stat(wr)?)}\n$intent_sha\n$ticket_sha\n"
++    let token=preview_token(token_prefix,state,recipe_sha,source,old,back)
++    if expected!=""{
++        need(valid_hex(expected,64)&&source==BEFORE,"publish-exact-duplicate-state-required")?
++        let initial_token=preview_token(token_prefix,"duplicate-present","",source,old,back)
++        need(expected==token||expected==initial_token,"preview-digest-changed")?
++        let .Some(b)=back else{fail error("retirement","duplicate-required",false,0)}
++        let expected_receipt=envelope_json(1,receipt_json(Receipt{archive:archive.clone(),intent:intent_sha.clone(),retained:meta_image(old.stamp),backup:meta_image(b.stamp),sum:content_sha.clone()}))
++        // A single explicit publish command changes only its own receipt stage
++        // and final name. The two image slots always remain.
++        publish_recipe(path,root,meta,archive,d,wt,wr,entries,raw,ticket,old,b,recipe,stage,expected_receipt,fault)?
++        let digest=std.enc.hex_32(std.crypto.sha256(expected_receipt))
++        let final_token=preview_token(token_prefix,"recipe-published",digest,source,old,back)
++        return "{\"schema\":1,\"state\":\"recipe-published\",\"archive\":\"$archive\",\"expected_sha256\":\"$final_token\",\"recipe_sha256\":\"$digest\",\"preimage_sha256\":\"$content_sha\",\"duplicate_logical_bytes\":$logical,\"preimage_retained\":true,\"duplicate_retained\":true}\n"
++    }
+     "{\"schema\":1,\"archive\":\"$archive\",\"state\":\"$state\",\"expected_sha256\":\"$token\",\"intent_sha256\":\"$intent_sha\",\"ticket_sha256\":\"$ticket_sha\",\"preimage_sha256\":\"$content_sha\",\"preimage_identity\":\"${want.identity}\",\"preimage_bytes\":${want.size},\"preimage_differs_from_restore_target\":$differs,\"preimage_retained\":true,\"history_equivalence_established\":false,\"duplicate_logical_bytes\":$logical,\"duplicate_allocated_bytes\":$alloc}\n"
+ }
+ priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,InspectNative} fails {PublishError,std.sys.IoError}{
+-    need((args.len()==3||args.len()==4)&&args[0]=="inspect"&&(args.len()==3||args[3]=="--pause-before-final-pin"),"usage: inspect ABS_ROOT ARCHIVE [--pause-before-final-pin]")?
+-    let result=inspect(args[1],args[2],args.len()==4)?
++    let result=if (args.len()==3||args.len()==4)&&args[0]=="inspect"&&(args.len()==3||args[3]=="--pause-before-final-pin"){
++        inspect(args[1],args[2],args.len()==4,"",Fault{pause_at:"",fail_at:""})?
++    }else{
++        need(args.len()>=5&&args.len()<=7&&args[0]=="publish-recipe"&&args[3]=="--expect"&&valid_hex(args[4],64),"usage: inspect ABS_ROOT ARCHIVE | publish-recipe ABS_ROOT ARCHIVE --expect SHA256 [--pause=STAGE] [--fail=STAGE]")?
++        let pause="";let fail_at=""
++        for i in 5..args.len(){
++            let a=args[i]
++            if a.starts_with("--pause="){need(pause=="","duplicate-pause")?;pause=a[8..].clone()}
++            else if a.starts_with("--fail="){need(fail_at=="","duplicate-fail")?;fail_at=a[7..].clone()}
++            else{fail error("retirement","unexpected-option",false,0)}
++        }
++        need(fault_stage(pause)&&fault_stage(fail_at),"invalid-fault-stage")?
++        inspect(args[1],args[2],false,args[4],Fault{pause_at:pause,fail_at})?
++    }
+     std.sys.Stdio.write_out(result)?
+     0
+ }
+--- a/blood-port/retirement-inspect/package.blood
++++ b/blood-port/retirement-inspect/package.blood
+@@ -1 +1 @@
+-Package {name:"pebble_retirementinspect",version:"0.1.0",entry:"pebble.retirementinspect.main",ffi:Ffi{symbols:["flistxattr","geteuid","getegid"]}}
++Package {name:"pebble_retirementinspect",version:"0.1.0",entry:"pebble.retirementinspect.main",ffi:Ffi{symbols:["flistxattr","geteuid","getegid","renameat2"]}}
+--- a/blood-port/retirement-inspect/README.md
++++ b/blood-port/retirement-inspect/README.md
+@@ -1,9 +1,11 @@
+-# RR-01A — read-only completed restore retirement preview
++# RR-01A/B — completed restore retirement preview and explicit durable recipe
+ 
+ This standalone native Blood helper proves whether the two independently
+ stored files in an explicitly named successfully retired **nested** restore
+-archive are literal duplicates. It does not write a receipt, rename, unlink,
+-compact, restore, remove objects or inspect worktree contents. The existing
++archive are literal duplicates. The `inspect` command does not write a receipt, rename,
++unlink, compact, restore, remove objects or inspect worktree contents. The new
++explicit `publish-recipe` command only publishes a durable reconstruction
++receipt and leaves both image slots untouched; see RECIPE-PUBLICATION.md. The existing
+ v4 active restore and recovery implementation is unchanged.
+ 
+ ```sh
+@@ -49,8 +51,8 @@
+ namespace contract at its validation boundary. Same-UID processes can bypass
+ locks; no claim of atomic snapshot against a malicious arbitrary process.
+ Future explicit compaction must acquire locks anew and repeat fresh validation,
+-not trust this digest as a durable deletion authorization. No native mutations
+-are implemented here. `--pause-before-final-pin` is a documented test seam,
++not trust this digest as a durable deletion authorization. No native cleanup or image-slot mutations
++are implemented here; RR-01B only writes the explicitly requested receipt. `--pause-before-final-pin` is a documented test seam,
+ only stderr marker + stdin wait before last pin; no successful output until
+ validation completes.
+ 
+@@ -98,4 +100,4 @@
+ `compact_retired.py` and `verify_retirement.py` evidence; not runtime
+ dependencies of this native helper. Native CI inventory integration appends
+ this workspace member and standalone executable build root. This adds three
+-native unit definitions. No public dispatcher registration or cleanup.
++native unit definitions. No public dispatcher registration or cleanup. See RECIPE-PUBLICATION.md for the new explicit receipt-publishing command and qualification.

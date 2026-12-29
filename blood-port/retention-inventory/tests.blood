@@ -1,0 +1,7 @@
+namespace pebble.retentioninventory
+test "advisory marker refuses proposed required retention" {
+    let marker="pebble-format 2\nrequires filesystem-v1\nrequires staging-v1\nrequires retention-v1\n"
+    let rejected=false
+    let _=pv2.marker_caps(marker) catch {pv2.CodecError{rule}=>{assert rule=="version";rejected=true;pv2.StoreCaps{filesystem:false,staging:false}}}
+    assert rejected
+}

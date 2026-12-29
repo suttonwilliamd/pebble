@@ -1,0 +1,30 @@
+{
+  "tests": [
+    "old:HEAD:exact",
+    "old:HEAD~1:exact",
+    "old:journal-publish:pack-corruption-refused",
+    "old:retain:pack-corruption-refused",
+    "old:complete:pack-corruption-refused",
+    "new:HEAD:exact",
+    "new:HEAD~1:exact",
+    "new:journal-publish:pack-corruption-refused",
+    "new:retain:pack-corruption-refused",
+    "new:complete:pack-corruption-refused",
+    "old:large-profiled:exact",
+    "new:large-profiled:exact"
+  ],
+  "counts": {
+    "old": {
+      "pack_reads": 2288077685,
+      "pack_preads": 1103266,
+      "pack_opens": 426962,
+      "fsync_calls": 20
+    },
+    "new": {
+      "pack_reads": 1361379667,
+      "pack_preads": 657634,
+      "pack_opens": 229940,
+      "fsync_calls": 20
+    }
+  }
+}

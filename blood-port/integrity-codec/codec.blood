@@ -1,0 +1,155 @@
+namespace pebble.integritycodec
+
+// Experimental data-only IV01; never a live repository/authority claim.
+pub const LIMIT:u64=1048576
+pub const MAX_SEGMENT:u64=1073741824
+pub const MAX_EPOCH:u64=9223372036854775807
+pub const MAX_DEPENDENCIES:u64=4096
+pub const MAX_NEW_SEGMENTS:u64=4096
+pub struct Error {pub rule:str}
+priv fn need(ok:bool,rule:str) fails {Error}{if !ok{fail Error{rule:rule.clone()}}}
+@derive(Copy,Eq,Hash)
+pub struct Address {pub kind:u8,pub digest:[u8;32]}
+pub fn empty()->Address{Address{kind:0,digest:[0;32]}}
+priv fn zero_id()->pv2.ID{pv2.ID{kind:0,digest:[0;32]}}
+priv fn nonzero(x:[u8;32])->bool{x!=[0;32]}
+priv fn valid_address(x:Address)->bool{if x.kind==0{x==empty()}else{x.kind<=7&&nonzero(x.digest)}}
+priv fn map_root(x:Address)->bool{x==empty()||((x.kind==3||x.kind==4)&&valid_address(x))}
+priv fn typed(x:pv2.ID)->bool{pv2.native_kind(x.kind)&&nonzero(x.digest)}
+priv fn optional_typed(x:pv2.ID,kind:u8)->bool{x==zero_id()||(x.kind==kind&&typed(x))}
+priv fn scope_valid(x:u8)->bool{x>=1&&x<=5}
+priv fn cmp(a:[u8;32],b:[u8;32])->bool{std.bytes.cmp(a,b)==.Less}
+priv fn typed_less(a:pv2.ID,b:pv2.ID)->bool{a.kind<b.kind||(a.kind==b.kind&&cmp(a.digest,b.digest))}
+priv fn hash(domain:str,bytes:[u8])->[u8;32]{let h=std.crypto.Sha256.new();h.update(domain);h.update(bytes);h.finish()}
+priv fn u8r(mut r:std.bytes.Reader)->u8 fails {Error}{let .Some(x)=r.u8() else{fail Error{rule:"truncated"}};x}
+priv fn u32r(mut r:std.bytes.Reader)->u32 fails {Error}{let .Some(x)=r.u32_be() else{fail Error{rule:"truncated"}};x}
+priv fn u64r(mut r:std.bytes.Reader)->u64 fails {Error}{let .Some(x)=r.u64_be() else{fail Error{rule:"truncated"}};x}
+priv fn digest_r(mut r:std.bytes.Reader)->[u8;32] fails {Error}{let .Some(x)=r.take(32) else{fail Error{rule:"truncated"}};let out:[u8;32]=[0;32];for i in 0..32{out[i]=x[i]};out}
+priv fn addr_r(mut r:std.bytes.Reader)->Address fails {Error}{let x=Address{kind:u8r(mut r)?,digest:digest_r(mut r)?};need(valid_address(x),"address")?;x}
+priv fn typed_r(mut r:std.bytes.Reader)->pv2.ID fails {Error}{let x=pv2.ID{kind:u8r(mut r)?,digest:digest_r(mut r)?};need(typed(x)||x==zero_id(),"typed-address")?;x}
+priv fn bytes_r(mut r:std.bytes.Reader,max:u64)->std.bytes.Bytes fails {Error}{let n=u32r(mut r)?.to_u64();need(n<=max,"limit")?;let .Some(raw)=r.take(n) else{fail Error{rule:"truncated"}};let b=std.bytes.Bytes.with_capacity(n);b.push_bytes(raw);b}
+priv fn text(bytes:[u8])->str fails {Error}{std.text.from_utf8_slice(bytes) catch {std.Malformed{..}=>fail Error{rule:"text"}}}
+priv fn addr_w(mut b:std.bytes.Bytes,a:Address){b.push_byte(a.kind);b.push_bytes(a.digest)}
+priv fn typed_w(mut b:std.bytes.Bytes,a:pv2.ID){b.push_byte(a.kind);b.push_bytes(a.digest)}
+priv fn bytes_w(mut b:std.bytes.Bytes,bytes:[u8]){b.push_u32_be(bytes.len().to_u32());b.push_bytes(bytes)}
+
+pub struct Segment {pub digest:[u8;32],pub length:u64,pub count:u32,pub inventory:Address,pub seal_kind:u8,pub seal:[u8;32],pub validator:u32}
+pub struct Range {pub object:pv2.ID,pub offset:u64,pub stored:u64,pub raw:u64,pub codec:u8,pub stored_sha:[u8;32]}
+pub struct Receipt {pub object:pv2.ID,pub segment:Address,pub range:Address,pub offset:u64,pub stored:u64,pub raw:u64,pub codec:u8,pub validator:u32,pub summary:[u8;32],pub dependencies:Vec<pv2.ID>}
+// Scope 1 typed object -> receipt; 2 raw segment digest -> descriptor;
+// 3 canonical ref name -> v2 target; 4 path -> manifest;
+// 5 typed object -> independent physical range descriptor (no segment cycle).
+// value_domain 1=IV01 Address, 2=v2 typed ID (same 33-byte physical width).
+pub struct Leaf {pub scope:u8,pub key:std.bytes.Bytes,pub value_domain:u8,pub value_kind:u8,pub value:[u8;32]}
+pub struct Branch {pub scope:u8,pub prefix_bits:u32,pub prefix:[u8;32],pub left:Address,pub right:Address}
+pub struct Generation {pub repo:[u8;16],pub epoch:u64,pub previous:Address,pub validator:u32,pub mode:u8,pub objects:Address,pub segments:Address,pub refs:Address,pub head:str,pub target:pv2.ID,pub staged:pv2.ID,pub staged_base:pv2.ID}
+pub struct Journal {pub repo:[u8;16],pub old_epoch:u64,pub new_epoch:u64,pub old_root:Address,pub new_root:Address,pub operation:u8,pub intent:[u8;32],pub segments:Vec<Address>}
+pub enum Record {Segment{v:Segment},Receipt{v:Receipt},Leaf{v:Leaf},Branch{v:Branch},Generation{v:Generation},Journal{v:Journal},Range{v:Range}}
+priv fn repo_r(mut r:std.bytes.Reader)->[u8;16] fails {Error}{let .Some(x)=r.take(16) else{fail Error{rule:"truncated"}};let b:[u8;16]=[0;16];for i in 0..16{b[i]=x[i]};b}
+priv fn check_segment(v:Segment) fails {Error}{
+    need(nonzero(v.digest)&&v.length>0&&v.length<=MAX_SEGMENT&&v.count>0&&v.count<=100000,"segment-bounds")?
+    need(map_root(v.inventory)&&v.inventory!=empty()&&v.validator>0,"segment-inventory")?
+    need((v.seal_kind==0&&v.seal==[0;32])||(v.seal_kind==1&&nonzero(v.seal)),"seal")?
+}
+priv fn check_range(v:Range) fails {Error}{
+    need(typed(v.object)&&nonzero(v.stored_sha),"range-binding")?
+    let limit=if v.object.kind==1{pv2.MAX_CHUNK}else{pv2.MAX_META}
+    need(v.raw>=pv2.HEADER_SIZE&&v.raw<=limit+pv2.HEADER_SIZE,"range-raw")?
+    need(v.stored>0&&v.offset<=MAX_SEGMENT&&v.stored<=MAX_SEGMENT-v.offset&&v.codec<=1,"range-bounds")?
+    need((v.codec==0&&v.stored==v.raw)||(v.codec==1&&v.stored<=v.raw+65536),"range-codec")?
+}
+priv fn check_receipt(v:Receipt) fails {Error}{
+    need(typed(v.object)&&valid_address(v.segment)&&v.segment.kind==1&&valid_address(v.range)&&v.range.kind==7&&v.validator>0&&nonzero(v.summary),"receipt-binding")?
+    let limit=if v.object.kind==1{pv2.MAX_CHUNK}else{pv2.MAX_META}
+    need(v.raw>=pv2.HEADER_SIZE&&v.raw<=limit+pv2.HEADER_SIZE,"receipt-raw")?
+    need(v.stored>0&&v.offset<=MAX_SEGMENT&&v.stored<=MAX_SEGMENT-v.offset&&v.codec<=1,"receipt-range")?
+    need((v.codec==0&&v.stored==v.raw)||(v.codec==1&&v.stored<=v.raw+65536),"receipt-codec")?
+    need(v.dependencies.len()<=MAX_DEPENDENCIES,"dependency-limit")?
+    for i in 0..v.dependencies.len(){let x=v.dependencies[i];need(typed(x)&&x!=v.object&&(i==0||typed_less(v.dependencies[i-1],x)),"dependency-order")?}
+    // This sorted distinct dependency SET is not a substitute for the exact
+    // ordered semantic v2 record. Reject structurally impossible edge kinds.
+    let n=v.dependencies.len()
+    if v.object.kind==1{need(n==0,"chunk-dependencies")?}
+    else if v.object.kind==2{need(n>0&&n<=pv2.PAGE_ENTRIES,"page-dependencies")?;for x in v.dependencies{need(x.kind==1,"page-dependencies")?}}
+    else if v.object.kind==3{need(n<=pv2.MAX_PAGES,"manifest-dependencies")?;for x in v.dependencies{need(x.kind==2,"manifest-dependencies")?}}
+    else if v.object.kind==4{for x in v.dependencies{need(x.kind==3,"tree-dependencies")?}}
+    else if v.object.kind==5{
+        need(n>=1&&n<=65&&v.dependencies[0].kind==4,"commit-dependencies")?;for i in 1..n{need(v.dependencies[i].kind==5,"commit-dependencies")?}
+    }else{need(n==1,"tag-dependencies")?}
+}
+priv fn check_leaf(v:Leaf) fails {Error}{
+    need(scope_valid(v.scope)&&v.key.len()>0&&v.key.len()<=4096&&nonzero(v.value),"leaf")?
+    if v.scope==1{
+        need(v.key.len()==33&&pv2.native_kind(v.key.view_of()[0])&&std.bytes.cmp(v.key.view_of()[1..],[0;32])!=.Equal&&v.value_domain==1&&v.value_kind==2,"object-leaf")?
+    }else if v.scope==2{
+        need(v.key.len()==32&&std.bytes.cmp(v.key.view_of(),[0;32])!=.Equal&&v.value_domain==1&&v.value_kind==1,"segment-leaf")?
+    }else if v.scope==3{
+        let name=text(v.key.view_of())?;need(pv2.valid_ref(name)&&v.value_domain==2&&pv2.native_kind(v.value_kind)&&(!name.starts_with("heads/")||v.value_kind==5),"ref-leaf")?
+    }else if v.scope==4{
+        need(pv2.valid_path(text(v.key.view_of())?)&&v.value_domain==2&&v.value_kind==3,"path-leaf")?
+    }else{
+        need(v.key.len()==33&&pv2.native_kind(v.key.view_of()[0])&&std.bytes.cmp(v.key.view_of()[1..],[0;32])!=.Equal&&v.value_domain==1&&v.value_kind==7,"inventory-leaf")?
+    }
+}
+priv fn bit(d:[u8;32],i:u64)->u8{(d[i/8]>>(7-i%8).to_u8())&1}
+priv fn prefix(d:[u8;32],n:u64)->[u8;32]{let x:[u8;32]=[0;32];for i in 0..n{if bit(d,i)!=0{x[i/8]|=(1u8<<(7-i%8).to_u8())}};x}
+priv fn check_branch(v:Branch) fails {Error}{
+    need(scope_valid(v.scope)&&v.prefix_bits<256&&prefix(v.prefix,v.prefix_bits.to_u64())==v.prefix,"prefix")?
+    need(map_root(v.left)&&map_root(v.right)&&v.left!=empty()&&v.right!=empty()&&v.left!=v.right,"branch-children")?
+    if v.prefix_bits==255{need(v.left.kind==3&&v.right.kind==3,"branch-depth")?}
+}
+priv fn check_generation(v:Generation) fails {Error}{
+    need(v.repo!=[0;16]&&v.epoch<=MAX_EPOCH&&v.validator>0&&v.mode==1,"generation-header")?
+    need(map_root(v.objects)&&map_root(v.segments)&&map_root(v.refs),"generation-map-root")?
+    need(pv2.valid_ref(v.head)&&v.head.starts_with("heads/"),"generation-head")?
+    need(optional_typed(v.target,5)&&optional_typed(v.staged,4)&&optional_typed(v.staged_base,5),"generation-typed-root")?
+    need(if v.staged==zero_id(){v.staged_base==zero_id()}else{v.staged_base==v.target},"generation-stage-base")?
+    if v.epoch==0{need(v.previous==empty()&&v.objects==empty()&&v.segments==empty()&&v.refs==empty()&&v.head=="heads/main"&&v.target==zero_id()&&v.staged==zero_id(),"genesis")?}
+    else{need(v.previous.kind==5&&valid_address(v.previous),"generation-parent")?}
+}
+priv fn check_journal(v:Journal) fails {Error}{
+    need(v.repo!=[0;16]&&v.old_epoch<MAX_EPOCH&&v.new_epoch==v.old_epoch+1,"journal-epoch")?
+    need(v.old_root.kind==5&&v.new_root.kind==5&&valid_address(v.old_root)&&valid_address(v.new_root)&&v.old_root!=v.new_root,"journal-roots")?
+    need(v.operation>=1&&v.operation<=3&&nonzero(v.intent)&&v.segments.len()<=MAX_NEW_SEGMENTS,"journal-fields")?
+    for i in 0..v.segments.len(){let x=v.segments[i];need(x.kind==1&&valid_address(x)&&(i==0||cmp(v.segments[i-1].digest,x.digest)),"journal-segment-order")?}
+}
+priv fn payload(rec:Record)->std.bytes.Bytes fails {Error}{
+    let b=std.bytes.Bytes.new()
+    match rec{
+        .Segment{v}=>{check_segment(v)?;b.push_bytes(v.digest);b.push_u64_be(v.length);b.push_u32_be(v.count);addr_w(mut b,v.inventory);b.push_byte(v.seal_kind);b.push_bytes(v.seal);b.push_u32_be(v.validator)},
+        .Receipt{v}=>{check_receipt(v)?;typed_w(mut b,v.object);addr_w(mut b,v.segment);addr_w(mut b,v.range);b.push_u64_be(v.offset);b.push_u64_be(v.stored);b.push_u64_be(v.raw);b.push_byte(v.codec);b.push_u32_be(v.validator);b.push_bytes(v.summary);b.push_u32_be(v.dependencies.len().to_u32());for x in v.dependencies{typed_w(mut b,x)}},
+        .Leaf{v}=>{check_leaf(v)?;b.push_byte(v.scope);bytes_w(mut b,v.key.view_of());b.push_byte(v.value_domain);b.push_byte(v.value_kind);b.push_bytes(v.value)},
+        .Branch{v}=>{check_branch(v)?;b.push_byte(v.scope);b.push_u32_be(v.prefix_bits);b.push_bytes(v.prefix);addr_w(mut b,v.left);addr_w(mut b,v.right)},
+        .Generation{v}=>{check_generation(v)?;b.push_bytes(v.repo);b.push_u64_be(v.epoch);addr_w(mut b,v.previous);b.push_u32_be(v.validator);b.push_byte(v.mode);addr_w(mut b,v.objects);addr_w(mut b,v.segments);addr_w(mut b,v.refs);bytes_w(mut b,v.head);typed_w(mut b,v.target);typed_w(mut b,v.staged);typed_w(mut b,v.staged_base)},
+        .Journal{v}=>{check_journal(v)?;b.push_bytes(v.repo);b.push_u64_be(v.old_epoch);b.push_u64_be(v.new_epoch);addr_w(mut b,v.old_root);addr_w(mut b,v.new_root);b.push_byte(v.operation);b.push_bytes(v.intent);b.push_u32_be(v.segments.len().to_u32());for x in v.segments{addr_w(mut b,x)}},
+        .Range{v}=>{check_range(v)?;typed_w(mut b,v.object);b.push_u64_be(v.offset);b.push_u64_be(v.stored);b.push_u64_be(v.raw);b.push_byte(v.codec);b.push_bytes(v.stored_sha)},
+    }
+    b
+}
+priv fn kind(rec:Record)->u8{match rec{.Segment{..}=>1,.Receipt{..}=>2,.Leaf{..}=>3,.Branch{..}=>4,.Generation{..}=>5,.Journal{..}=>6,.Range{..}=>7}}
+pub fn encode(rec:Record)->std.bytes.Bytes fails {Error}{
+    let p=payload(rec)?;need(p.len()<=LIMIT,"limit")?;let b=std.bytes.Bytes.new();b.push_str("PBIC");b.push_byte(1);b.push_byte(kind(rec));b.push_u32_be(p.len().to_u32());b.push_bytes(p.view_of());let sum=hash("PBIC-check-v1\0",b.view_of());b.push_bytes(sum);b
+}
+pub fn decode(data:[u8])->Record fails {Error}{
+    need(data.len()>=42&&data.len()<=LIMIT+42&&std.bytes.cmp(data[..4],"PBIC")==.Equal&&data[4]==1,"envelope")?
+    let end=data.len()-32;need(std.bytes.cmp(data[end..],hash("PBIC-check-v1\0",data[..end]))==.Equal,"checksum")?
+    let r=std.bytes.Reader.new(data[6..end]);let n=u32r(mut r)?.to_u64();need(n==r.remaining()&&n<=LIMIT,"length")?
+    let rec=match data[5]{
+        1=>Record.Segment{v:Segment{digest:digest_r(mut r)?,length:u64r(mut r)?,count:u32r(mut r)?,inventory:addr_r(mut r)?,seal_kind:u8r(mut r)?,seal:digest_r(mut r)?,validator:u32r(mut r)?}},
+        2=>{let object=typed_r(mut r)?;let segment=addr_r(mut r)?;let range=addr_r(mut r)?;let offset=u64r(mut r)?;let stored=u64r(mut r)?;let raw=u64r(mut r)?;let codec=u8r(mut r)?;let validator=u32r(mut r)?;let summary=digest_r(mut r)?;let count=u32r(mut r)?.to_u64();need(count<=MAX_DEPENDENCIES&&count<=r.remaining()/33,"dependency-limit")?;let deps:Vec<pv2.ID>=[];for _ in 0..count{deps.push(typed_r(mut r)?)};Record.Receipt{v:Receipt{object,segment,range,offset,stored,raw,codec,validator,summary,dependencies:move deps}}},
+        3=>Record.Leaf{v:Leaf{scope:u8r(mut r)?,key:bytes_r(mut r,4096)?,value_domain:u8r(mut r)?,value_kind:u8r(mut r)?,value:digest_r(mut r)?}},
+        4=>Record.Branch{v:Branch{scope:u8r(mut r)?,prefix_bits:u32r(mut r)?,prefix:digest_r(mut r)?,left:addr_r(mut r)?,right:addr_r(mut r)?}},
+        5=>Record.Generation{v:Generation{repo:repo_r(mut r)?,epoch:u64r(mut r)?,previous:addr_r(mut r)?,validator:u32r(mut r)?,mode:u8r(mut r)?,objects:addr_r(mut r)?,segments:addr_r(mut r)?,refs:addr_r(mut r)?,head:text(bytes_r(mut r,4096)?.view_of())?,target:typed_r(mut r)?,staged:typed_r(mut r)?,staged_base:typed_r(mut r)?}},
+        6=>{let repo=repo_r(mut r)?;let old_epoch=u64r(mut r)?;let new_epoch=u64r(mut r)?;let old_root=addr_r(mut r)?;let new_root=addr_r(mut r)?;let operation=u8r(mut r)?;let intent=digest_r(mut r)?;let count=u32r(mut r)?.to_u64();need(count<=MAX_NEW_SEGMENTS&&count<=r.remaining()/33,"journal-limit")?;let segments:Vec<Address>=[];for _ in 0..count{segments.push(addr_r(mut r)?)};Record.Journal{v:Journal{repo,old_epoch,new_epoch,old_root,new_root,operation,intent,segments:move segments}}},
+        7=>Record.Range{v:Range{object:typed_r(mut r)?,offset:u64r(mut r)?,stored:u64r(mut r)?,raw:u64r(mut r)?,codec:u8r(mut r)?,stored_sha:digest_r(mut r)?}},
+        _=>fail Error{rule:"record-kind"}
+    }
+    need(r.is_empty(),"trailing")?;need(std.bytes.cmp(data,encode(rec)?.view_of())==.Equal,"noncanonical")?;rec
+}
+pub fn address(data:[u8])->Address fails {Error}{let rec=decode(data)?;Address{kind:kind(rec),digest:hash("PBIC-address-v1\0",data)}}
+pub fn address_text(a:Address)->str fails {Error}{need(valid_address(a),"address")?;if a==empty(){"empty"}else{"ic1:${a.kind}:sha256:${std.enc.hex_32(a.digest)}"}}
+pub fn parse_address(s:str)->Address fails {Error}{
+    if s=="empty"{return empty()};let p=s.split(":");need(p.len()==4&&p[0]=="ic1"&&p[2]=="sha256"&&p[3].len()==64&&std.enc.is_lower_hex(p[3]),"address-text")?
+    let k:u8=0;for i in 1..=7{if p[1]=="$i"{k=i.to_u8()}};need(k>0,"address-text")?
+    let dig:[u8;32]=[0;32];let n=std.enc.hex_decode(p[3],mut dig) catch {std.Malformed{..}=>fail Error{rule:"address-text"}};need(n==32,"address-text")?;let a=Address{kind:k,digest:dig};need(valid_address(a),"address-text")?;a
+}
