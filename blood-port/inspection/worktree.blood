@@ -1,6 +1,6 @@
 namespace pebble.inspection
 
-pub struct Live{pub path:str,pub mode:u8,pub size:u64,pub sum:[u8;32]}
+pub struct Live{pub path:str,pub mode:u8,pub size:u64,pub sum:[u8;32],pub stamp:std.sys.Stat}
 priv struct Name{pub name:str,pub mode:u16}
 priv const MAX_FILES:u64=10000
 priv const MAX_DEPTH:u64=128
@@ -55,7 +55,7 @@ priv fn hash_leaf(dir:std.os.DirFd,leaf:str,path:str,before:std.sys.Stat)->Live 
         pv2.require(n>0&&n<65536&&std.bytes.find_byte(data[..n],0,n,0)==n&&std.bytes.find_byte(data[..n],0,n,92)==n,"link-target")?
         if n>=2&&data[1]==58{pv2.require(!((data[0]>=65&&data[0]<=90)||(data[0]>=97&&data[0]<=122)),"link-target")?}
         pv2.require(unchanged(before,stat_leaf(dir,leaf)?),"worktree-changed")?
-        return Live{path:path.clone(),mode:2,size:n,sum:std.crypto.sha256(data[..n])}
+        return Live{path:path.clone(),mode:2,size:n,sum:std.crypto.sha256(data[..n]),stamp:before}
     }
     pv2.require((before.mode&61440)==32768,"unsupported-worktree-leaf")?
     if (before.mode&73)!=0{mode=1}
@@ -73,7 +73,7 @@ priv fn hash_leaf(dir:std.os.DirFd,leaf:str,path:str,before:std.sys.Stat)->Live 
         size+=n;h.update(buf.view_of());buf.clear()
     }
     pv2.require(size==before.len&&unchanged(opened,stat_leaf(dir,leaf)?),"worktree-changed")?
-    Live{path:path.clone(),mode,size,sum:h.finish()}
+    Live{path:path.clone(),mode,size,sum:h.finish(),stamp:before}
 }
 priv fn walk(dir:std.os.DirFd,parts:Vec<str>,mut layers:Vec<Layer>,mut live:Map<str,Live>) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
     pv2.require(parts.len()<=MAX_DEPTH,"worktree-depth")?

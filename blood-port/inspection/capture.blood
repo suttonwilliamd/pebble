@@ -1,0 +1,164 @@
+namespace pebble.inspection
+
+// Experimental historical status capture on actual strict v2 scan.
+priv const CAPTURE_MAX:u64=67108864
+priv struct RawPin {name:str, stamp:Option<std.sys.Stat>, bytes:std.bytes.Bytes}
+priv fn capture_stat(fd:std.os.DirFd)->std.sys.Stat needs {std.os.Libc} fails {pv2.CodecError}{
+    std.sys.stat_meta(fd.borrow().fstat() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"capture-directory-stat"}})
+}
+priv fn capture_pin(dir:std.os.DirFd,leaf:str,name:str,limit:u64,optional:bool)->RawPin needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let fd=dir.open_at_bytes(leaf,READ_SAFE,0) catch {
+        std.os.Errno{code}=>{
+            if code==2&&optional{return RawPin{name:name.clone(),stamp:.None,bytes:std.bytes.Bytes.new()}}
+            fail pv2.CodecError{rule:"capture-pin-open"}
+        }
+    }
+    defer std.os.close_quiet(move fd)
+    let before=std.sys.stat_meta(fd.fstat() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"capture-pin-stat"}})
+    pv2.require((before.mode&61440)==32768&&before.len<=limit,"capture-pin-type-or-size")?
+    let raw=std.sys.Fs.read_regular_bounded_fd(fd,limit) catch {std.sys.IoError{..}=>fail pv2.CodecError{rule:"capture-pin-read"}}
+    pv2.require(raw.len()==before.len&&before==stat_leaf(dir,leaf)?,"capture-pin-changed")?
+    RawPin{name:name.clone(),stamp:.Some(before),bytes:move raw}
+}
+priv fn capture_pins(meta:std.os.DirFd,refs:std.os.DirFd)->Vec<RawPin> needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let marker=capture_pin(meta,"format","format",128,false)?
+    let head=capture_pin(meta,"HEAD","HEAD",4102,false)?
+    let name=pv2.parse_head(head.bytes.view_of())?
+    let refleaf=pv2.ref_filename(name)?
+    let refname="refs/";refname.push(refleaf)
+    let index=capture_pin(meta,"index","index",8192,true)?
+    let branch=capture_pin(refs,refleaf,refname,pv2.MAX_REF_BYTES,true)?
+    [move marker,move head,move index,move branch]
+}
+priv fn pins_equal(a:Vec<RawPin>,b:Vec<RawPin>)->bool{
+    if a.len()!=b.len(){return false}
+    for i in 0..a.len(){
+        if a[i].name!=b[i].name||a[i].stamp!=b[i].stamp||std.bytes.cmp(a[i].bytes.view_of(),b[i].bytes.view_of())!=.Equal{return false}
+    }
+    true
+}
+priv fn capture_bind(pins:Vec<RawPin>,state:pebble.staging.Snapshot) fails {pv2.CodecError}{
+    pv2.require(pins.len()==4&&pv2.parse_head(pins[1].bytes.view_of())?==state.head,"capture-head-pin")?
+    let caps=pv2.marker_caps(pins[0].bytes.view_of())?
+    pv2.require(caps.staging==state.metadata.caps.staging&&caps.filesystem==state.metadata.caps.filesystem,"capture-format-pin")?
+    let finger=if pins[2].stamp.is_none(){"missing"}else{std.enc.hex_32(std.crypto.sha256(pins[2].bytes.view_of()))}
+    pv2.require(finger==state.metadata.fingerprint,"capture-index-pin")?
+    if pins[3].stamp.is_none(){
+        pv2.require(state.current==pebble.staging.zero()&&state.head=="heads/main","capture-ref-pin")?
+    }else{
+        let entry=pv2.parse_ref(pins[3].bytes.view_of(),pv2.ref_filename(state.head)?)?
+        pv2.require(entry.name==state.head&&entry.id==state.current,"capture-ref-pin")?
+    }
+}
+priv fn live_equal(a:Map<str,Live>,b:Map<str,Live>)->bool{
+    if a.len()!=b.len(){return false}
+    for p in a.keys_view(){
+        let .Some(x)=a.get_view(p) else{return false}
+        let .Some(y)=b.get_view(p) else{return false}
+        if x.path!=y.path||x.mode!=y.mode||x.size!=y.size||x.sum!=y.sum||x.stamp!=y.stamp{return false}
+    }
+    true
+}
+priv fn capture_limit(b:std.bytes.Bytes) fails {pv2.CodecError}{pv2.require(b.len()<=CAPTURE_MAX,"capture-size")?}
+priv fn put_blob(mut b:std.bytes.Bytes,d:[u8]) fails {pv2.CodecError}{
+    capture_limit(b)?
+    pv2.require(d.len()<=CAPTURE_MAX-b.len()&&d.len()<=4294967295,"capture-size")?
+    b.push_u32_be(d.len().to_u32());b.push_bytes(d);capture_limit(b)?
+}
+priv fn put_id(mut b:std.bytes.Bytes,id:pv2.ID){b.push_byte(id.kind);b.push_bytes(id.digest)}
+priv fn put_stat(mut b:std.bytes.Bytes,s:std.sys.Stat) fails {pv2.CodecError}{
+    b.push_u64_be(s.dev);b.push_u64_be(s.inode);b.push_u64_be(s.inode_hi)
+    b.push_u64_be(s.mode.to_u64());b.push_u64_be(s.len);b.push_u64_be(s.nlink)
+    b.push_u64_be(s.modified.ns.to_u64());b.push_u64_be(s.changed.ns.to_u64());capture_limit(b)?
+}
+priv fn put_optional_stat(mut b:std.bytes.Bytes,s:Option<std.sys.Stat>) fails {pv2.CodecError}{
+    if s is .Some(st){b.push_byte(1);put_stat(mut b,st)?}else{b.push_byte(0)}
+}
+priv fn put_tree(mut b:std.bytes.Bytes,entries:Vec<pv2.Edge>,infos:Map<pv2.ID,FileInfo>,staged:bool) fails {pv2.CodecError}{
+    pv2.require(entries.len()<=10000,"capture-tree-limit")?
+    b.push_u32_be(entries.len().to_u32())
+    for e in entries{
+        put_blob(mut b,e.path)?;b.push_byte(e.mode);put_id(mut b,e.id)
+        if staged{
+            let .Some(info)=infos.get_view(e.id) else{fail pv2.CodecError{rule:"capture-manifest-info"}}
+            b.push_u64_be(info.size);b.push_bytes(info.sum)
+        }
+        capture_limit(b)?
+    }
+}
+priv fn capture_unlocked(root:str,dir:std.os.DirFd,meta:std.os.DirFd,guard:Option<std.sys.Stat>)->std.bytes.Bytes needs {std.os.Libc,std.sys.Fs,std.sys.Clock} fails {pv2.CodecError}{
+    let started=std.sys.Clock.now()
+    let wall=std.sys.Clock.wall()
+    let refs=meta.open_dir_at_nofollow("refs") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"capture-refs-path"}}
+    defer std.os.DirFd.close_quiet(move refs)
+    let rs=capture_stat(dir)?;let ms=capture_stat(meta)?;let fs=capture_stat(refs)?
+    let pins=capture_pins(meta,refs)?
+    let state=pebble.staging.inspect(root)?
+    capture_bind(pins,state)?
+    let head=tree_at(root,state.current)?
+    let wire=std.bytes.Bytes.new()
+    let head_tree=pebble.staging.zero()
+    if state.current!=pebble.staging.zero(){
+        let obj=pv2.read_loose(root,state.current)?
+        pv2.require(obj.record.kind==5&&obj.record.edges.len()>0,"capture-commit-wire")?
+        head_tree=obj.record.edges[0].id
+        wire=move obj.wire
+    }
+    let info=Map.new<pv2.ID,FileInfo>()
+    for e in state.entries{if !info.contains(e.id){info.insert(e.id,file_info(root,e.id)?)}}
+    let live=scan(root,state.entries)?
+    let again=scan(root,state.entries)?
+    pv2.require(live_equal(live,again),"capture-worktree-changed")?
+    state_unchanged(root,state)?
+    let later=capture_pins(meta,refs)?
+    pv2.require(pins_equal(pins,later),"capture-pins-changed")?
+    same_repo_dirs(root,dir,meta)?
+    pv2.require(rs==capture_stat(dir)?&&ms==capture_stat(meta)?&&fs==capture_stat(refs)?&&fs==stat_leaf(meta,"refs")?,"capture-directory-changed")?
+    let finish=std.sys.Clock.now()
+    pv2.require(finish>=started,"capture-clock")?
+    let b=std.bytes.Bytes.new()
+    b.push_str("PBSNAPB1");b.push_u64_be(started);b.push_u64_be(finish);b.push_u64_be(wall.ns.to_u64())
+    put_stat(mut b,rs)?;put_stat(mut b,ms)?;put_stat(mut b,fs)?;put_optional_stat(mut b,guard)?
+    b.push_u32_be(pins.len().to_u32())
+    for p in pins{put_blob(mut b,p.name)?;put_optional_stat(mut b,p.stamp)?;put_blob(mut b,p.bytes.view_of())?}
+    put_blob(mut b,state.head)?;put_id(mut b,state.current);put_id(mut b,head_tree);put_id(mut b,state.tree);put_blob(mut b,wire.view_of())?
+    put_tree(mut b,head,info,false)?;put_tree(mut b,state.entries,info,true)?
+    let paths:Vec<str>=[]
+    for path in live.keys_view(){paths.push(path.clone())}
+    paths.sort()
+    b.push_u32_be(paths.len().to_u32())
+    for p in paths{
+        let .Some(f)=live.get_view(p) else{fail pv2.CodecError{rule:"capture-live"}}
+        put_blob(mut b,p)?;b.push_byte(f.mode);b.push_u64_be(f.size);b.push_bytes(f.sum);put_stat(mut b,f.stamp)?
+    }
+    capture_limit(b)?
+    let digest=std.crypto.sha256(b.view_of());b.push_bytes(digest)
+    b
+}
+// Hold the ordinary guard for the whole capture, without creating it.
+pub fn capture_status(root:str)->std.bytes.Bytes needs {std.os.Libc,std.sys.Fs,std.sys.Clock} fails {pv2.CodecError}{
+    let dir=open_root(root)?
+    defer std.os.DirFd.close_quiet(move dir)
+    let meta=dir.open_dir_at_nofollow(".pebble") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-repository-path"}}
+    defer std.os.DirFd.close_quiet(move meta)
+    let fd=meta.open_at_bytes("worktree.guard",READ_SAFE,0) catch {
+        std.os.Errno{code}=>{
+            if code==2{
+                let result=capture_unlocked(root,dir,meta,.None)?
+                same_repo_dirs(root,dir,meta)?
+                let _=meta.fstatat("worktree.guard",256) catch {std.os.Errno{code}=>{if code==2{return result};fail pv2.CodecError{rule:"worktree-guard-stat"}}}
+                fail pv2.CodecError{rule:"worktree-guard-changed"}
+            }
+            fail pv2.CodecError{rule:"worktree-guard-open"}
+        }
+    }
+    defer std.os.close_quiet(move fd)
+    let held=std.sys.stat_meta(fd.fstat() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"worktree-guard-stat"}})
+    pv2.require((held.mode&61440)==32768,"unsafe-worktree-guard")?
+    let _=std.os.Libc.flock(fd.borrow().raw_fd(),6) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"worktree-locked"}}
+    pv2.require(held==stat_leaf(meta,"worktree.guard")?,"worktree-guard-changed")?
+    let result=capture_unlocked(root,dir,meta,.Some(held))?
+    same_repo_dirs(root,dir,meta)?
+    pv2.require(held==stat_leaf(meta,"worktree.guard")?,"worktree-guard-changed")?
+    result
+}

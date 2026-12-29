@@ -32,6 +32,9 @@ Goal: make Pebble a genuinely better version-control system for source and large
 - [Native commit workflow](commit-workflow/README.md) and [public CLI bundle](public-cli/README.md): exact-intent commit/resume, one public command dispatches to eleven native executables; no Go or Python fallback. The public bundle also routes bounded guarded checkout and explicit v5 recovery.
 - [Standalone reconciliation preview](reconcile-preview/README.md): read-only supported path-level unique-base comparison, eight Go/Git-matched scenarios and four refusals; restricted ASCII TSV output and no publication.
 - [Offline transfer planner](planner/README.md): 24 valid invocations and 14 refusals against a pinned old-Go oracle; exact selected object demand in complete quiescent v2 stores, not network transfer.
+- [Native historical status capture](../experiments/native-status-snapshot/REPORT.md): exact historical capture, 38 cross-language cases and two observed races; ordinary status remains unchanged.
+- [Intent retention design and read-only preview](intent-retention/README.md): potentially redundant object payload in a completed intent, no bytes reclaimed; safe compaction requires durable retention proof.
+- [Native CI qualification](ci/README.md): pinned toolchain, full source checks and explicit executable roots; local full qualifier passed, hosted run is separate.
 - [Integrated workspace](WORKSPACE.md): 28 packages, 57 native test definitions, one documented reconciliation preview lint advisory and 24 native release roots.
 
 The first bounded native init/add/commit prototype is operational. It is not yet a full command-compatible replacement for Go or Git.
