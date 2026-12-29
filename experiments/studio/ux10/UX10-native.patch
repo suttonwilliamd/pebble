@@ -1,0 +1,70 @@
+--- a/blood-port/reconcile-preview/main.blood
++++ b/blood-port/reconcile-preview/main.blood
+@@ -160,6 +160,19 @@
+     out
+ }
+ priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {pv2.CodecError,std.sys.IoError}{
++    if args.len()>0&&(args[0]=="preview-resolution-file"||args[0]=="preview-resolution-file-inline"){
++        pv2.require(args.len()==7,"usage")?
++        let text=if args[0]=="preview-resolution-file-inline"{
++            pv2.require(args[5].len()<=STUDIO_FILE_INLINE_LIMIT,"candidate-inline-limit")?
++            args[5].clone()
++        }else{
++            let raw=std.sys.Fs.read_regular_bounded_nofollow(args[5],STUDIO_PLAN_BYTES)?
++            std.text.from_utf8_slice(raw.view_of()) catch {std.Malformed{..}=>fail pv2.CodecError{rule:"resolution-encoding"}}
++        }
++        let out=studio_preview_resolution_file(args[1],args[2],args[3],args[4],text,args[6])?
++        std.sys.Stdio.write_out(out)?
++        return 0
++    }
+     if args.len()>0&&(args[0]=="verify-resolution"||args[0]=="preview-resolution"){
+         pv2.require(args.len()==6,"usage")?
+         let raw=std.sys.Fs.read_regular_bounded_nofollow(args[5],STUDIO_PLAN_BYTES)?
+--- /dev/null
++++ b/blood-port/reconcile-preview/studio_candidate_file.blood
+@@ -0,0 +1,45 @@
++namespace pebble.reconcile
++
++// Bounded UTF-8 text only, exact complete verified candidate. No arbitrary
++// object/path reads, symlinks, worktree, object publication or file writes.
++priv const STUDIO_FILE_LIMIT:u64=65536
++priv const STUDIO_FILE_INLINE_LIMIT:u64=8192
++priv struct StudioCandidateFilePin{tree:pv2.ID,entry:Entry,plan_digest:str,facts_sha:str}
++priv fn studio_candidate_file_pin(root:str,base:str,left:str,right:str,raw:str,path:str)->StudioCandidateFilePin needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
++    pv2.require(portable(path),"candidate-file-path")?
++    let f=studio_conflict_facts(root,base,left,right)?
++    let result=studio_resolution_check(mut f,raw)?
++    pv2.require(result.remaining==0,"resolution-incomplete")?
++    let wire=pv2.encode(studio_candidate_record(f))?
++    let tree=pv2.object_id(wire.view_of())?
++    for p in f.paths{
++        if p.path!=path{continue}
++        let .Some(e)=p.selected else{fail pv2.CodecError{rule:"candidate-file-absent"}}
++        pv2.require(e.mode<=1,"candidate-file-unsupported-mode")?
++        pv2.require(e.size<=STUDIO_FILE_LIMIT,"candidate-file-size")?
++        return StudioCandidateFilePin{tree,entry:e,plan_digest:move result.digest,facts_sha:move result.facts_sha}
++    }
++    fail pv2.CodecError{rule:"candidate-file-absent"}
++}
++priv fn studio_candidate_file_text(raw:[u8]) fails {pv2.CodecError}{
++    let text=std.text.from_utf8_slice(raw) catch {std.Malformed{..}=>fail pv2.CodecError{rule:"candidate-file-binary"}}
++    for c in text.chars(){
++        pv2.require(!(c<32&&c!=9&&c!=10&&c!=13)&&!(c>=127&&c<=159),"candidate-file-binary")?
++    }
++    for i in 0..raw.len(){
++        if raw[i]==13{pv2.require(i+1<raw.len()&&raw[i+1]==10,"candidate-file-binary")?}
++    }
++}
++priv fn studio_preview_resolution_file(root:str,base:str,left:str,right:str,raw:str,path:str)->str needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
++    let pin=studio_candidate_file_pin(root,base,left,right,raw,path)?
++    // Existing anchored manifest reader checks exact canonical manifests,
++    // pages, chunks, full pack framing and reconstructed raw content digest.
++    let data=pv2.materialize_manifest(root,pin.entry.id,STUDIO_FILE_LIMIT)?
++    pv2.require(data.len()==pin.entry.size&&std.crypto.sha256(data.view_of())==pin.entry.sum,"candidate-file-digest")?
++    studio_candidate_file_text(data.view_of())?
++    // Revalidate exact immutable selection against currently named repo.
++    // No claim of a persistent writer lock or post-return availability.
++    let again=studio_candidate_file_pin(root,base,left,right,raw,path)?
++    pv2.require(pin.tree==again.tree&&pin.plan_digest==again.plan_digest&&pin.facts_sha==again.facts_sha&&pin.entry.id==again.entry.id&&pin.entry.mode==again.entry.mode&&pin.entry.size==again.entry.size&&pin.entry.sum==again.entry.sum,"candidate-file-stale")?
++    "schema\tpebble-studio-candidate-file-v1\nbase\t$base\nleft\t$left\nright\t$right\nplan-digest\t${pin.plan_digest}\nfacts-sha256\t${pin.facts_sha}\ncandidate-tree\t${pv2.id_text(pin.tree)?}\npath-hex\t${std.enc.hex_str(path)}\nvariant\t${field(.Some(pin.entry))?}\nbytes-hex\t${std.enc.hex_str(data.view_of())}\n"
++}

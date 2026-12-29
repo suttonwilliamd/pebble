@@ -1,0 +1,11 @@
+"use strict";
+const assert=require("node:assert/strict"),{execFileSync}=require("node:child_process"),M=require("./web/plan.js");
+const o=JSON.parse(execFileSync("python3",["-B","-c","import json,native_resolution as n,candidate_oracle as c;h,e=n.facts();a=n.artifact(n.COMPLETE);print(json.dumps({'header':h,'entries':e,'choices':n.COMPLETE,'candidate':c.candidate(a)[0]}))"],{cwd:__dirname,encoding:"utf8"}));
+(async()=>{const t=Object.fromEntries(["base","left","right"].map(k=>[k,o.header[k]]));const f=await M.collect(t,async(t,start,limit)=>({...o.header,strategy:"path-three-way-v1",base_policy:"verified-unique-maximal-common-ancestor",start,count:o.entries.length,next:null,entries:o.entries}));
+ const choices=new Map(Object.entries(o.choices)),c=await M.candidate(f,choices);assert.deepEqual(c,o.candidate);assert.deepEqual(await M.candidate(f,new Map([...choices].reverse())),c);
+ await assert.rejects(()=>M.candidate(f,new Map()));let clash=new Map(choices);clash.set("collision","left");await assert.rejects(()=>M.candidate(f,clash));clash=new Map(choices);clash.set("folder/right.txt","right");await assert.rejects(()=>M.candidate(f,clash));
+ let edited=new Map(choices);edited.set("assets/mesh.bin","right");assert.notEqual((await M.candidate(f,edited)).candidate_tree,c.candidate_tree);
+ let deletion=new Map(choices);deletion.set("assets/mesh.bin","delete");assert.equal((await M.candidate(f,deletion)).leaves,c.leaves-1);
+ assert.equal(c.entries.find(e=>e.path==="representation.txt").left_delta,"unchanged");assert.equal(c.entries.find(e=>e.path==="representation.txt").right_delta,"representation");
+ assert.equal(c.entries.find(e=>e.path==="mode.txt").left_delta,"content+mode");assert.equal(c.entries.find(e=>e.path==="deleted.txt").right_delta,"removed");
+ console.log("PASS 11 scoped candidate checks, exact independent Python v2 wire/digest/rows and refusal cases");})().catch(e=>{console.error(e);process.exitCode=1});
