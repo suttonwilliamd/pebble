@@ -1,0 +1,449 @@
+
+== native-ci-diskfull.log ==
+37 workspace members, 33 executable roots, 32 test packages, 87 test definitions
+blood 0.0.26 (#9278c48e, store vintage #33f2e756)
+ok: check
+query-v2 test scope=local
+pebble.addworkflow.arbitrary bounded bundle bytes survive roundtrip (depth 0, Direct) native
+  pass cases=8
+pebble.difflog.maximal unequal binary runs match simple reference (depth 0, Direct) native
+  pass cases=8
+pebble.ingest.optimized ROCK boundary matches literal policy (depth 0, Direct) native
+  pass cases=8
+pebble.inspection.iterative globstar DP agrees with literal recursion (depth 0, Direct) native
+  pass cases=8
+pebble.staging.arbitrary typed index state roundtrip (depth 0, Direct) native
+  pass cases=8
+pebble.transport.arbitrary shuffled slot layouts remain sorted (depth 0, Direct) native
+  pass cases=8
+pv2.chunk roundtrip and typed address property (depth 0, Direct) native
+  pass cases=8
+pv2.ref typed address roundtrip across random digests (depth 0, Direct) native
+  pass cases=8
+pv2.zlib bounded stream reports exact consumed bytes (depth 0, Direct) native
+  pass cases=8
+ok listed=0 picked=87 executed=87 passed=87 failed=0 skipped=0 refused=0
+ok listed=0 picked=87 executed=87 passed=87 failed=0 skipped=0 refused=0
+nested-restore/main.blood:740:21: advice lint[shadowed_param] (pebble.nestedrestore.execute): local binding `leaf` shadows parameter `leaf` in `pebble.nestedrestore.execute` | fix: rename the local binding so parameter `leaf` remains unambiguous
+git-pack-reader/import_plan.blood:180:16: advice lint[needless_get_cloned] (pebble.gitpackreader.import_tree): get_cloned clones the value only to match or borrow it | fix: use get_view(k) to borrow the value without cloning
+git-pack-reader/repo.blood:169:22: advice lint[needless_get_cloned] (pebble.gitpackreader.verified_repository): get_cloned clones the value only to match or borrow it | fix: use get_view(k) to borrow the value without cloning
+git-pack-reader/repo.blood:176:52: advice lint[needless_get_cloned] (pebble.gitpackreader.verified_repository): get_cloned clones the value only to match or borrow it | fix: use get_view(k) to borrow the value without cloning
+reconcile-preview/main.blood:6:1: advice lint[large_copy_struct] (pebble.reconcile.Entry): `@derive(Copy)` struct `pebble.reconcile.Entry` is 80 bytes (limit 64 bytes) | fix: remove `Copy` from `@derive(...)` so values move instead of copying implicitly (parameters borrow by default), or allow `large_copy_struct` in blood-lint.json
+retirement-inspect/main.blood:207:1: advice lint[swappable_str_params] (pebble.retirementinspect.preview_token): function `pebble.retirementinspect.preview_token` takes 4 consecutive `str` parameters; adjacent strings are easy to transpose at call sites | fix: group related string arguments into a named struct or wrap distinct roles in newtypes
+retirement-inspect/main.blood:202:1: advice lint[swappable_str_params] (pebble.retirementinspect.token_meta): function `pebble.retirementinspect.token_meta` takes 4 consecutive `str` parameters; adjacent strings are easy to transpose at call sites | fix: group related string arguments into a named struct or wrap distinct roles in newtypes
+retirement-inspect/record.blood:3:1: advice lint[unmarked_copy] (pebble.retirementinspect.ID): `struct` holds only values that copy, and is not declared `@derive(Copy)` | fix: add `@derive(Copy)` if copying is intended; to keep it move-only, use `linear struct` (must be consumed) or list `pebble.retirementinspect.ID` under `"affine"` in `blood-lint.json`
+Building native format-cli (workspace)
+ok: built pv2cli.main -> blood-port/format/pv2-codec
+Building native repo-foundation (workspace)
+ok: built pebble.repo.main -> blood-port/repo-foundation/pebble-repo
+Building native durability (workspace)
+ok: built pebble.durability.main -> blood-port/durability/pebble-durability
+Building native pack-writer (workspace)
+ok: built pebble.packwriter.main -> blood-port/pack-writer/pebble-packwriter
+Building native ref-writer (workspace)
+ok: built pebble.refwriter.main -> blood-port/ref-writer/pebble-refwriter
+Building native ingest (closure-reduced)
+ok: built pebble.ingest.main -> blood-port/ingest/pebble-ingest-plan
+Building native staging (closure-reduced)
+ok: built pebble.staging.main -> blood-port/staging/pebble-stageplan
+Building native pack-append-cli (workspace)
+ok: built pebble.packappendcli.main -> blood-port/pack-append/pebble-packappend
+Building native packed-ref-writer (workspace)
+ok: built pebble.packedref.main -> blood-port/packed-ref-writer/pebble-packedref
+Building native stage-transport (closure-reduced)
+ok: built pebble.transport.main -> blood-port/stage-transport/pebble-stage-transport
+Building native stage-writer-cli (workspace)
+ok: built pebble.stagewritercli.main -> blood-port/stage-writer/pebble-stagewriter
+Building native add-workflow (workspace)
+ok: built pebble.addworkflow.main -> blood-port/add-workflow/pebble-native-add
+Building native commit-intent-cli (workspace)
+ok: built pebble.commitintentcli.main -> blood-port/commit-intent/pebble-commitintent
+Building native commit-writer (workspace)
+ok: built pebble.commitwriter.main -> blood-port/commit-writer/pebble-commitwriter
+Building native inspection (closure-reduced)
+ok: built pebble.inspection.main -> blood-port/inspection/pebble-inspect
+Building native restore-preview (workspace)
+ok: built pebble.restorepreview.main -> blood-port/restore-preview/pebble-restorepreview
+Building native diff-log (workspace)
+ok: built pebble.difflog.main -> blood-port/diff-log/pebble-diff-log
+Building native single-restore (workspace)
+ok: built pebble.singlerestore.main -> blood-port/single-restore/pebble-singlerestore
+Building native nested-restore (workspace)
+ok: built pebble.nestedrestore.main -> blood-port/nested-restore/pebble-nestedrestore
+Building native guarded-checkout (workspace)
+ok: built pebble.guardedcheckout.main -> blood-port/guarded-checkout/pebble-guardedcheckout
+Building native commit-workflow (workspace)
+error: [load] rejected store_error: store I/O errno 28 (No space left on device) (<compiler-cache>)
+
+== native-ci.log ==
+37 workspace members, 33 executable roots, 32 test packages, 87 test definitions
+blood 0.0.26 (#9278c48e, store vintage #33f2e756)
+ok: check
+query-v2 test scope=local
+pebble.addworkflow.arbitrary bounded bundle bytes survive roundtrip (depth 0, Direct) native
+  pass cases=8
+pebble.difflog.maximal unequal binary runs match simple reference (depth 0, Direct) native
+  pass cases=8
+pebble.ingest.optimized ROCK boundary matches literal policy (depth 0, Direct) native
+  pass cases=8
+pebble.inspection.iterative globstar DP agrees with literal recursion (depth 0, Direct) native
+  pass cases=8
+pebble.staging.arbitrary typed index state roundtrip (depth 0, Direct) native
+  pass cases=8
+pebble.transport.arbitrary shuffled slot layouts remain sorted (depth 0, Direct) native
+  pass cases=8
+pv2.chunk roundtrip and typed address property (depth 0, Direct) native
+  pass cases=8
+pv2.ref typed address roundtrip across random digests (depth 0, Direct) native
+  pass cases=8
+pv2.zlib bounded stream reports exact consumed bytes (depth 0, Direct) native
+  pass cases=8
+ok listed=0 picked=87 executed=87 passed=87 failed=0 skipped=0 refused=0
+ok listed=0 picked=87 executed=87 passed=87 failed=0 skipped=0 refused=0
+nested-restore/main.blood:740:21: advice lint[shadowed_param] (pebble.nestedrestore.execute): local binding `leaf` shadows parameter `leaf` in `pebble.nestedrestore.execute` | fix: rename the local binding so parameter `leaf` remains unambiguous
+git-pack-reader/import_plan.blood:180:16: advice lint[needless_get_cloned] (pebble.gitpackreader.import_tree): get_cloned clones the value only to match or borrow it | fix: use get_view(k) to borrow the value without cloning
+git-pack-reader/repo.blood:169:22: advice lint[needless_get_cloned] (pebble.gitpackreader.verified_repository): get_cloned clones the value only to match or borrow it | fix: use get_view(k) to borrow the value without cloning
+git-pack-reader/repo.blood:176:52: advice lint[needless_get_cloned] (pebble.gitpackreader.verified_repository): get_cloned clones the value only to match or borrow it | fix: use get_view(k) to borrow the value without cloning
+reconcile-preview/main.blood:6:1: advice lint[large_copy_struct] (pebble.reconcile.Entry): `@derive(Copy)` struct `pebble.reconcile.Entry` is 80 bytes (limit 64 bytes) | fix: remove `Copy` from `@derive(...)` so values move instead of copying implicitly (parameters borrow by default), or allow `large_copy_struct` in blood-lint.json
+retirement-inspect/main.blood:207:1: advice lint[swappable_str_params] (pebble.retirementinspect.preview_token): function `pebble.retirementinspect.preview_token` takes 4 consecutive `str` parameters; adjacent strings are easy to transpose at call sites | fix: group related string arguments into a named struct or wrap distinct roles in newtypes
+retirement-inspect/main.blood:202:1: advice lint[swappable_str_params] (pebble.retirementinspect.token_meta): function `pebble.retirementinspect.token_meta` takes 4 consecutive `str` parameters; adjacent strings are easy to transpose at call sites | fix: group related string arguments into a named struct or wrap distinct roles in newtypes
+retirement-inspect/record.blood:3:1: advice lint[unmarked_copy] (pebble.retirementinspect.ID): `struct` holds only values that copy, and is not declared `@derive(Copy)` | fix: add `@derive(Copy)` if copying is intended; to keep it move-only, use `linear struct` (must be consumed) or list `pebble.retirementinspect.ID` under `"affine"` in `blood-lint.json`
+Building native format-cli (workspace)
+ok: built pv2cli.main -> blood-port/format/pv2-codec
+Building native repo-foundation (workspace)
+ok: built pebble.repo.main -> blood-port/repo-foundation/pebble-repo
+Building native durability (workspace)
+ok: built pebble.durability.main -> blood-port/durability/pebble-durability
+Building native pack-writer (workspace)
+ok: built pebble.packwriter.main -> blood-port/pack-writer/pebble-packwriter
+Building native ref-writer (workspace)
+ok: built pebble.refwriter.main -> blood-port/ref-writer/pebble-refwriter
+Building native ingest (closure-reduced)
+ok: built pebble.ingest.main -> blood-port/ingest/pebble-ingest-plan
+Building native staging (closure-reduced)
+ok: built pebble.staging.main -> blood-port/staging/pebble-stageplan
+Building native pack-append-cli (workspace)
+ok: built pebble.packappendcli.main -> blood-port/pack-append/pebble-packappend
+Building native packed-ref-writer (workspace)
+ok: built pebble.packedref.main -> blood-port/packed-ref-writer/pebble-packedref
+Building native stage-transport (closure-reduced)
+ok: built pebble.transport.main -> blood-port/stage-transport/pebble-stage-transport
+Building native stage-writer-cli (workspace)
+ok: built pebble.stagewritercli.main -> blood-port/stage-writer/pebble-stagewriter
+Building native add-workflow (workspace)
+ok: built pebble.addworkflow.main -> blood-port/add-workflow/pebble-native-add
+Building native commit-intent-cli (workspace)
+ok: built pebble.commitintentcli.main -> blood-port/commit-intent/pebble-commitintent
+Building native commit-writer (workspace)
+ok: built pebble.commitwriter.main -> blood-port/commit-writer/pebble-commitwriter
+Building native inspection (closure-reduced)
+ok: built pebble.inspection.main -> blood-port/inspection/pebble-inspect
+Building native restore-preview (workspace)
+ok: built pebble.restorepreview.main -> blood-port/restore-preview/pebble-restorepreview
+Building native diff-log (workspace)
+ok: built pebble.difflog.main -> blood-port/diff-log/pebble-diff-log
+Building native single-restore (workspace)
+ok: built pebble.singlerestore.main -> blood-port/single-restore/pebble-singlerestore
+Building native nested-restore (workspace)
+ok: built pebble.nestedrestore.main -> blood-port/nested-restore/pebble-nestedrestore
+Building native guarded-checkout (workspace)
+ok: built pebble.guardedcheckout.main -> blood-port/guarded-checkout/pebble-guardedcheckout
+Building native commit-workflow (workspace)
+ok: built pebble.commitworkflow.main -> blood-port/commit-workflow/pebble-native-commit
+Building native public-cli (workspace)
+ok: built pebble.publiccli.main -> blood-port/public-cli/pebble-blood
+Building native reconcile-preview (workspace)
+ok: built pebble.reconcile.main -> blood-port/reconcile-preview/pebble-reconcile-preview
+Building native planner (workspace)
+ok: built tp01.main -> blood-port/planner/tp01
+Building native retention-receipt (workspace)
+ok: built pebble.retentionreceipt.main -> blood-port/retention-receipt/pebble-retentionreceipt
+Building native hunt-graph (workspace)
+ok: built pebble.huntgraph.main -> blood-port/hunt-graph/pebble-hunt-graph
+Building native retention-compact (workspace)
+ok: built pebble.retentioncompact.main -> blood-port/retention-compact/pebble-retentioncompact
+Building native retirement-inspect (workspace)
+ok: built pebble.retirementinspect.main -> blood-port/retirement-inspect/pebble-retirement-inspect
+Building native retention-inventory (workspace)
+ok: built pebble.retentioninventory.main -> blood-port/retention-inventory/pebble-retention-inventory
+Building native integrity-codec (closure-reduced)
+ok: built pebble.integritycodec.main -> blood-port/integrity-codec/pebble-integrity-codec
+Building native git-export-plan (workspace)
+ok: built pebble.gitexportplan.main -> blood-port/git-export-plan/pebble-git-export-plan
+Building native authority-anchor (workspace)
+ok: built pebble.authorityanchor.main -> blood-port/authority-anchor/pebble-authority-anchor
+Building native git-pack-reader (workspace)
+ok: built pebble.gitpackreader.main -> blood-port/git-pack-reader/pebble-git-pack-reader
+{
+  "upstream_corpus_sha256": "00b6dbee0d9ebe8b31dd6a8be8d830772b19b8fb01abb692f1ef496faaf5bb62",
+  "scope_counts": {
+    "valid": 101,
+    "invalid": 42,
+    "address": 2,
+    "graph_deferred": 8,
+    "protocol_deferred": 31,
+    "marker_deferred": 6,
+    "extra": 11
+  },
+  "pass": 164,
+  "tested": 164
+}
+{
+  "scope": "standalone canonical codec and supplied-root proof oracle; no authority, repo writes, or latency claim",
+  "passed": 1204,
+  "groups": {
+    "canonical": 36,
+    "binding": 6,
+    "transition": 7,
+    "map": 375,
+    "proof-invalid": 8,
+    "invalid-canonical": 48,
+    "crash-prefix": 688,
+    "checksum": 18,
+    "trailing": 18
+  },
+  "spec": "PBIC v1 experimental; SHA256(domain\u0000 + canonical bytes), big-endian lengths, typed root; proof trust supplied externally; no timing"
+}
+PASS: 37 disposable scenarios; Go cross-tool tests skipped
+PASS: 42 disposable scenarios, typed failures, no-clobber and process locks; Go tests skipped
+Pebble Blood experimental native bundle (Linux)
+init | discover  (current directory)
+add <repo> <external-intent-dir> [--file leaf | --delete missing-leaf]...
+resume-add <repo> <external-intent-dir>
+commit <repo> <external-intent-dir> <author> <email> <committer> <committer-email> <seconds> <nanos> <offset> <message>
+resume-commit <repo> <external-intent-dir> | resume-prepared <repo>
+status <repo> [--staged|--unstaged] | show <repo> [rev] [-- file]
+diff <repo> [--staged] [rev [rev]] [-- path...] | log <repo> [rev]
+head | list-refs | history | resolve | get-ref | verify-graph <repo> [argument]
+fsck <repo> | fsck-inventory <repo>
+ref <repo> <name> <expected-id|-> <target-id>
+restore <repo> <rev> <regular-leaf> | recover-root <repo> | recover-nested <repo>
+checkout <repo> <existing-short-branch> | recover-checkout <repo>
+Guarded checkout supports same tree or up to 32 clean root regular replacements (128 MiB combined).
+No implicit add-all, general checkout, merges, remotes, or production qualification.
+
+== staging-regression.log ==
+PASS unborn neutral/missing index {'state': 'neutral', 'head': 'heads/main', 'current': 'none', 'tree': 'none', 'fingerprint': 'missing'}
+PASS first add exact wire, untracked omitted {'tree': 'pv2:tree:sha256:dba84b66e6cbc1515e8a4ea6f25955f859961ac4dd8e38585387aca6ae83b13f', 'entries': 2, 'objects': 7}
+PASS unborn staged state {'state': 'staged', 'head': 'heads/main', 'current': 'none', 'tree': 'pv2:tree:sha256:dba84b66e6cbc1515e8a4ea6f25955f859961ac4dd8e38585387aca6ae83b13f', 'fingerprint': 'e651c040f7aaea14d734eb8a0b51fb5682a8ba39f58c60ecfd665fe61bb3a003'}
+PASS select change/add, preserve unselected staged b {'tree': 'pv2:tree:sha256:7f0343ec9b044ed1e851c1e17fb7e6005e57b6ec26ea989aaeb6df123851cb66', 'entries': 3, 'objects': 7}
+PASS selected tracked deletion {'tree': 'pv2:tree:sha256:a2cd14c5a360decec54bc4d65bdce356cf5608a0073d02b1a6c42e6aaa35ead9', 'entries': 2, 'objects': 1}
+PASS untracked deletion denied deletion-not-missing-tracked-path
+PASS existing selected deletion denied deletion-not-missing-tracked-path
+PASS unsafe capture denied selection
+PASS duplicate operation denied selection
+PASS committed neutral uses HEAD tree {'state': 'neutral', 'head': 'heads/main', 'current': 'pv2:commit:sha256:7d925cd9718989a777dfa2edc3b10138f892125d2e5e5f9513a7e17bb3e66ee6', 'tree': 'pv2:tree:sha256:a2cd14c5a360decec54bc4d65bdce356cf5608a0073d02b1a6c42e6aaa35ead9', 'fingerprint': '77fe11351643f35ed107289837d4142daf30310a620a1329d46f80faf13bed25'}
+PASS replace prior file ancestor with selected child {'tree': 'pv2:tree:sha256:66186d31c1d3c81c912a46cfcfb15ddde84728d9ffddcf6b669d42b1ce0e7ac6', 'entries': 2, 'objects': 4}
+PASS replace prior staged descendants with file {'tree': 'pv2:tree:sha256:29e2645344d7d2621795d91fe516a2daf1631608e1f6fd16b13be745e389e53b', 'entries': 2, 'objects': 4}
+PASS executable mode {'tree': 'pv2:tree:sha256:38cafd3a598b4b6f57f74ae00964fc6bb6c695dfe0841849ca02558b29f17254', 'entries': 3, 'objects': 4}
+PASS filesystem capability gate filesystem-capability
+PASS filesystem enabled link {'tree': 'pv2:tree:sha256:a5a7d5402d7d28245350534e55507dd7cabd29de69321bd6c4df7fb28189a2a5', 'entries': 4, 'objects': 4}
+PASS prepared commit consumed by exact HEAD {'state': 'consumed', 'head': 'heads/main', 'current': 'pv2:commit:sha256:75de4e452338efab506615f929ccecc5f145b5d77e12111a89a7f3919886a46c', 'tree': 'pv2:tree:sha256:a5a7d5402d7d28245350534e55507dd7cabd29de69321bd6c4df7fb28189a2a5', 'fingerprint': '709482b6052b960bf519ef9d33a58266e379e4b77ef4887d7124578c22d8ac43'}
+PASS prepared commit pending at exact Base {'state': 'prepared', 'head': 'heads/main', 'current': 'pv2:commit:sha256:7d925cd9718989a777dfa2edc3b10138f892125d2e5e5f9513a7e17bb3e66ee6', 'tree': 'pv2:tree:sha256:a5a7d5402d7d28245350534e55507dd7cabd29de69321bd6c4df7fb28189a2a5', 'fingerprint': '709482b6052b960bf519ef9d33a58266e379e4b77ef4887d7124578c22d8ac43'}
+PASS pending prepared index replacement resets Next exactly like Go add 
+PASS consumed prepared index becomes neutral prior state then stages new bytes {'tree': 'pv2:tree:sha256:74c04af9c40901770612aaf6d8c105b4276dfe3ca04f60324f61587451d9901c', 'entries': 5, 'objects': 4}
+PASS stale HEAD name stale-index
+PASS stale base commit stale-index
+PASS invalid prepared commit parents/tree prepared-commit
+PASS missing staged tree missing
+PASS index branch namespace index-fields
+PASS nonzero zero-kind base index-fields
+PASS tree wrong kind index-fields
+PASS checksum corruption index-checksum
+PASS extra trailing byte index-checksum
+PASS noncanonical neutral index-envelope
+PASS oversized index metadata-length-or-type
+PASS missing index with staging capability missing-index
+PASS index symlink metadata-open
+PASS index FIFO metadata-length-or-type
+PASS unadvertised non-neutral index unexpected-index
+PASS pending worktree recovery recovery-required
+PASS legacy worktree lock legacy-lock
+PASS restored valid staged index {'state': 'staged', 'head': 'heads/main', 'current': 'pv2:commit:sha256:75de4e452338efab506615f929ccecc5f145b5d77e12111a89a7f3919886a46c', 'tree': 'pv2:tree:sha256:74c04af9c40901770612aaf6d8c105b4276dfe3ca04f60324f61587451d9901c', 'fingerprint': '58e995ca95fc345783733d839f9c413df3cd0d5093e2118105bede8f33af77d5'}
+37/37 passed
+
+== transport-baseline.log ==
+PASS initial deterministic sorted batch/sidecar 
+PASS initial exact raw typed object envelopes and canonical index 44 objects, 144710 bytes
+PASS initial existing pack publisher accepts transport OK name=a917f717c986e2644f7f4f208fe9e06796d1d30d9060dbcd8d3477baf6d392ee count=44 file_syncs=3 directory_syncs=2
+
+PASS initial both readers verify stored objects and closure 
+PASS initial Go fsck accepts staged tree in Blood packed-only store 
+PASS append deterministic sorted batch/sidecar 
+PASS append exact raw typed object envelopes and canonical index 30 objects, 100281 bytes
+PASS append existing pack publisher accepts transport OK name=c11cac3fea81d926c8a5937dc12be8898f3af6d664f1ee3cbb0268a78f855045 count=5 reused=25 file_syncs=5 directory_syncs=2
+
+PASS append both readers verify stored objects and closure 
+PASS append Go fsck accepts staged tree in Blood packed-only store 
+PASS append retries exact batch idempotently OK name= count=0 reused=30 file_syncs=5 directory_syncs=2
+
+PASS deletion-only deterministic sorted batch/sidecar 
+PASS deletion-only exact raw typed object envelopes and canonical index 1 objects, 369 bytes
+PASS deletion-only existing pack publisher accepts transport OK name=7c2cc8d8c6f8188bce8f68c890e965c0d07dbf5be33b9f01ff16afc57ee1ac14 count=1 reused=0 file_syncs=7 directory_syncs=2
+
+PASS deletion-only both readers verify stored objects and closure 
+PASS deletion-only Go fsck accepts staged tree in Blood packed-only store 
+PASS unsafe capture selection
+PASS missing path missing-or-unsafe-leaf
+PASS existing tracked deletion deletion-not-missing-tracked-path
+PASS duplicate selection selection
+PASS empty selection usage: pebble-stage-transport <repo> [--file leaf | --delete vanished-tracked-leaf]... > batch.bin 2> plan.tsv
+PASS corrupt prior index index-checksum
+PASS FIFO capture unsupported-leaf
+PASS symlink ancestor unsafe-worktree-path
+24/24 passed
+
+== transport-regression.log ==
+PASS initial deterministic sorted batch/sidecar 
+PASS initial exact raw typed object envelopes and canonical index 44 objects, 144710 bytes
+PASS initial existing pack publisher accepts transport OK name=a917f717c986e2644f7f4f208fe9e06796d1d30d9060dbcd8d3477baf6d392ee count=44 file_syncs=3 directory_syncs=2
+
+PASS initial both readers verify stored objects and closure 
+PASS initial Go fsck accepts staged tree in Blood packed-only store 
+PASS append deterministic sorted batch/sidecar 
+PASS append exact raw typed object envelopes and canonical index 30 objects, 100281 bytes
+PASS append existing pack publisher accepts transport OK name=c11cac3fea81d926c8a5937dc12be8898f3af6d664f1ee3cbb0268a78f855045 count=5 reused=25 file_syncs=5 directory_syncs=2
+
+PASS append both readers verify stored objects and closure 
+PASS append Go fsck accepts staged tree in Blood packed-only store 
+PASS append retries exact batch idempotently OK name= count=0 reused=30 file_syncs=5 directory_syncs=2
+
+PASS deletion-only deterministic sorted batch/sidecar 
+PASS deletion-only exact raw typed object envelopes and canonical index 1 objects, 369 bytes
+PASS deletion-only existing pack publisher accepts transport OK name=7c2cc8d8c6f8188bce8f68c890e965c0d07dbf5be33b9f01ff16afc57ee1ac14 count=1 reused=0 file_syncs=7 directory_syncs=2
+
+PASS deletion-only both readers verify stored objects and closure 
+PASS deletion-only Go fsck accepts staged tree in Blood packed-only store 
+PASS unsafe capture selection
+PASS missing path missing-or-unsafe-leaf
+PASS existing tracked deletion deletion-not-missing-tracked-path
+PASS duplicate selection selection
+PASS empty selection usage: pebble-stage-transport <repo> [--file leaf | --delete vanished-tracked-leaf]... > batch.bin 2> plan.tsv
+PASS corrupt prior index index-checksum
+PASS FIFO capture unsupported-leaf
+PASS symlink ancestor unsafe-worktree-path
+24/24 passed
+
+== writer-regression.log ==
+PASS transport prospective index equals actual Go stage 
+PASS actual native staged index publish OK file_syncs=7 directory_syncs=4 reaffirmed=false
+PASS Go status exactly matches actual staged tree 
+PASS old Go fsck understands installed index 
+PASS exact retry keeps original stage despite post-stage edits OK file_syncs=6 directory_syncs=3 reaffirmed=true
+PASS second prospective selected merge/deletion exact Go 
+PASS second actual publish with existing staged state OK file_syncs=9 directory_syncs=4 reaffirmed=false
+PASS second staged status exact Go 
+PASS actual Go commit consumes Blood staged index 
+PASS actual Go show returns staged bytes despite later working edit 
+PASS previsibility fault worktree-locked stage=worktree-locked reason=injected-failure uncertain=false errno=0
+PASS previsibility fault writer-locked stage=writer-locked reason=injected-failure uncertain=false errno=0
+PASS previsibility fault old-file-sync stage=old-file-sync reason=injected-failure uncertain=false errno=0
+PASS previsibility fault packs-barrier stage=packs-barrier reason=injected-failure uncertain=false errno=0
+PASS previsibility fault metadata-write stage=metadata-write reason=injected-failure uncertain=false errno=0
+PASS previsibility fault metadata-sync stage=metadata-sync reason=injected-failure uncertain=false errno=0
+PASS previsibility fault metadata-close stage=metadata-close reason=injected-failure uncertain=false errno=0
+PASS previsibility fault before-publish stage=before-publish reason=injected-failure uncertain=false errno=0
+PASS postvisibility fault and exact retry visible stage=visible reason=injected-failure uncertain=true errno=0
+OK file_syncs=6 directory_syncs=3 reaffirmed=true
+PASS postvisibility fault and exact retry durable stage=durable reason=injected-failure uncertain=true errno=0
+OK file_syncs=6 directory_syncs=3 reaffirmed=true
+PASS postvisibility fault and exact retry release stage=release reason=injected-failure uncertain=true errno=0
+OK file_syncs=6 directory_syncs=3 reaffirmed=true
+PASS SIGKILL before-publish retry 
+PASS SIGKILL visible retry 
+PASS SIGKILL durable retry 
+PASS contended worktree guard blocks writer stage=lock reason=guard-locked uncertain=false errno=11
+PASS contended write guard releases worktree guard stage=lock reason=guard-locked uncertain=false errno=11
+PASS worktree guard is acquired before writer guard 
+PASS both guards held during critical section 
+PASS selected tracked deletion reappears before index CAS stage=cas reason=deletion-changed uncertain=false errno=0
+PASS worktree-file-race stage=cas reason=working-selection-or-index-changed uncertain=false errno=0
+PASS worktree-mode-race stage=cas reason=working-selection-or-index-changed uncertain=false errno=0
+PASS index-race stage=validate reason=index-envelope uncertain=false errno=0
+PASS head-race stage=validate reason=missing-head-target uncertain=false errno=0
+PASS marker-race stage=guard reason=capabilities-changed uncertain=false errno=0
+PASS catalog-race stage=pins reason=physical-changed uncertain=false errno=0
+PASS index-derived-race stage=pins reason=physical-changed uncertain=false errno=0
+PASS legacy-worktree-lock stage=guard reason=worktree-recovery-or-legacy-lock uncertain=false errno=0
+PASS active-worktree-recovery stage=guard reason=worktree-recovery-or-legacy-lock uncertain=false errno=0
+PASS nonempty-loose stage=guard reason=nonempty-loose-store uncertain=false errno=0
+PASS missing-index stage=cas reason=staging-index-required uncertain=false errno=0
+PASS index-symlink stage=cas reason=metadata-open uncertain=false errno=40
+PASS index-FIFO stage=cas reason=metadata-not-regular uncertain=false errno=0
+PASS worktree-guard-symlink stage=lock reason=writer-guard-open uncertain=false errno=40
+PASS missing-pack-index stage=validate reason=index-missing-repair-required uncertain=false errno=0
+PASS corrupt-pack stage=validate reason=pack-checksum-version uncertain=false errno=0
+PASS unadvertised-staging stage=guard reason=staging-enabled-required uncertain=false errno=0
+PASS forged-batch-hash stage=intent reason=batch-hash uncertain=false errno=0
+PASS forged-prior-index stage=cas reason=stale-index uncertain=false errno=0
+PASS forged-capture-mode stage=intent reason=capture-proof-mismatch uncertain=false errno=0
+PASS sidecar-extra stage=intent reason=selection-count uncertain=false errno=0
+PASS corrupt batch binding stage=batch reason=sidecar-batch-mismatch uncertain=false errno=0
+PASS unpublished dependency fails before index stage=validate reason=batch-object-not-published uncertain=false errno=0
+PASS prepared pending actual stage exact Go bytes 
+PASS prepared consumed actual stage exact Go bytes 
+54/54 passed
+
+== regular-regression.log ==
+PASS transport prospective index equals actual Go stage 
+PASS actual native staged index publish OK file_syncs=7 directory_syncs=4 reaffirmed=false
+PASS Go status exactly matches actual staged tree 
+PASS old Go fsck understands installed index 
+PASS exact retry keeps original stage despite post-stage edits OK file_syncs=6 directory_syncs=3 reaffirmed=true
+PASS second prospective selected merge/deletion exact Go 
+PASS second actual publish with existing staged state OK file_syncs=9 directory_syncs=4 reaffirmed=false
+PASS second staged status exact Go 
+PASS actual Go commit consumes Blood staged index 
+PASS actual Go show returns staged bytes despite later working edit 
+PASS previsibility fault worktree-locked stage=worktree-locked reason=injected-failure uncertain=false errno=0
+PASS previsibility fault writer-locked stage=writer-locked reason=injected-failure uncertain=false errno=0
+PASS previsibility fault old-file-sync stage=old-file-sync reason=injected-failure uncertain=false errno=0
+PASS previsibility fault packs-barrier stage=packs-barrier reason=injected-failure uncertain=false errno=0
+PASS previsibility fault metadata-write stage=metadata-write reason=injected-failure uncertain=false errno=0
+PASS previsibility fault metadata-sync stage=metadata-sync reason=injected-failure uncertain=false errno=0
+PASS previsibility fault metadata-close stage=metadata-close reason=injected-failure uncertain=false errno=0
+PASS previsibility fault before-publish stage=before-publish reason=injected-failure uncertain=false errno=0
+PASS postvisibility fault and exact retry visible stage=visible reason=injected-failure uncertain=true errno=0
+OK file_syncs=6 directory_syncs=3 reaffirmed=true
+PASS postvisibility fault and exact retry durable stage=durable reason=injected-failure uncertain=true errno=0
+OK file_syncs=6 directory_syncs=3 reaffirmed=true
+PASS postvisibility fault and exact retry release stage=release reason=injected-failure uncertain=true errno=0
+OK file_syncs=6 directory_syncs=3 reaffirmed=true
+PASS SIGKILL before-publish retry 
+PASS SIGKILL visible retry 
+PASS SIGKILL durable retry 
+PASS contended worktree guard blocks writer stage=lock reason=guard-locked uncertain=false errno=11
+PASS contended write guard releases worktree guard stage=lock reason=guard-locked uncertain=false errno=11
+PASS worktree guard is acquired before writer guard 
+PASS both guards held during critical section 
+PASS selected tracked deletion reappears before index CAS stage=cas reason=deletion-changed uncertain=false errno=0
+PASS worktree-file-race stage=worktree reason=working-selection-changed uncertain=false errno=0
+PASS same-size-file-restored-mtime stage=worktree reason=working-selection-changed uncertain=false errno=0
+PASS alias-added stage=validate reason=path-alias uncertain=false errno=0
+PASS leaf-replaced-symlink stage=worktree reason=capture-mode-changed uncertain=false errno=0
+PASS pack-data-race stage=pins reason=physical-changed uncertain=false errno=0
+PASS worktree-mode-race stage=worktree reason=capture-mode-changed uncertain=false errno=0
+PASS index-race stage=cas reason=index-changed uncertain=false errno=0
+PASS head-race stage=cas reason=head-ref-or-marker-changed uncertain=false errno=0
+PASS marker-race stage=guard reason=capabilities-changed uncertain=false errno=0
+PASS catalog-race stage=pins reason=physical-changed uncertain=false errno=0
+PASS index-derived-race stage=pins reason=physical-changed uncertain=false errno=0
+PASS legacy-worktree-lock stage=guard reason=worktree-recovery-or-legacy-lock uncertain=false errno=0
+PASS active-worktree-recovery stage=guard reason=worktree-recovery-or-legacy-lock uncertain=false errno=0
+PASS nonempty-loose stage=guard reason=nonempty-loose-store uncertain=false errno=0
+PASS missing-index stage=cas reason=staging-index-required uncertain=false errno=0
+PASS index-symlink stage=cas reason=metadata-open uncertain=false errno=40
+PASS index-FIFO stage=cas reason=metadata-not-regular uncertain=false errno=0
+PASS worktree-guard-symlink stage=lock reason=writer-guard-open uncertain=false errno=40
+PASS missing-pack-index stage=validate reason=index-missing-repair-required uncertain=false errno=0
+PASS corrupt-pack stage=validate reason=pack-checksum-version uncertain=false errno=0
+PASS unadvertised-staging stage=guard reason=staging-enabled-required uncertain=false errno=0
+PASS forged-batch-hash stage=intent reason=batch-hash uncertain=false errno=0
+PASS forged-prior-index stage=cas reason=stale-index uncertain=false errno=0
+PASS forged-capture-mode stage=intent reason=capture-proof-mismatch uncertain=false errno=0
+PASS sidecar-extra stage=intent reason=selection-count uncertain=false errno=0
+PASS corrupt batch binding stage=batch reason=sidecar-batch-mismatch uncertain=false errno=0
+PASS unpublished dependency fails before index stage=validate reason=batch-object-not-published uncertain=false errno=0
+PASS prepared pending actual stage exact Go bytes 
+PASS prepared consumed actual stage exact Go bytes 
+58/58 passed

@@ -112,9 +112,9 @@ priv fn read_bundle(path:str,dir:std.os.DirFd,want:Binding)->Old needs {std.os.L
     dir_sync(dir,false)?
     old
 }
-priv fn capture_bundle(repo:str,b:Binding,files:Vec<str>,deletes:Vec<str>)->Bundle needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+priv fn capture_bundle(repo:str,b:Binding,files:Vec<str>,deletes:Vec<str>,before:Option<pebble.staging.Snapshot>)->Bundle needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
     provide {std.sys.Stdio.Capture}{
-        pebble.transport.stream_stage(repo,files,deletes) catch {
+        try {if before is .Some(snapshot){pebble.transport.stream_stage_from_inspection(repo,files,deletes,snapshot)?}else{pebble.transport.stream_stage(repo,files,deletes)?}} catch {
             pv2.CodecError{rule}=>fail codec(rule),std.sys.IoError{..}=>fail codec("transport-output")
         }
         let data=std.bytes.Bytes.from_vec(std.sys.Stdio.Capture.stdout_bytes())
@@ -140,7 +140,7 @@ priv fn candidate_matches(repo:str,i:pebble.stagewriter.StageIntent,b:Bundle)->b
     for c in i.captures{files.push(c.path.clone())}
     // Recreate the canonical transport from current selection before allowing
     // pack mutation, not merely trust a supplied self-checksummed intent.
-    let current=capture_bundle(repo,b.binding,files,i.deletes)?
+    let current=capture_bundle(repo,b.binding,files,i.deletes,.Some(move state))?
     require(std.bytes.cmp(current.sidecar.view_of(),b.sidecar.view_of())==.Equal && std.bytes.cmp(current.batch.view_of(),b.batch.view_of())==.Equal,"intent","working-selection-or-expected-state-changed",false)?
     true
 }
@@ -235,7 +235,7 @@ pub fn add(repo:str,dir_path:str,files:Vec<str>,deletes:Vec<str>,fault:WorkflowF
     let _=enable_staging(repo,fault.local)?
     hook(fault.local,"after-enable",false)?
     require_binding(repo,bound)?
-    let bundle=capture_bundle(repo,bound,files,deletes)?
+    let bundle=capture_bundle(repo,bound,files,deletes,.None)?
     let _=parse_sidecar(bundle)?
     hook(fault.local,"after-transport",false)?
     save_bundle(dir_path,dir,bundle,fault.local)?

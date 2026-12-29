@@ -103,11 +103,17 @@ priv fn read_marker(root:str)->std.bytes.Bytes needs {std.os.Libc,std.sys.Fs} fa
     data
 }
 pub fn stream_stage(root:str,captures:Vec<str>,deletions:Vec<str>) needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {pv2.CodecError,std.sys.IoError} {
+    stream_stage_with(root,captures,deletions,.None)?
+}
+pub fn stream_stage_from_inspection(root:str,captures:Vec<str>,deletions:Vec<str>,before:pebble.staging.Snapshot) needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {pv2.CodecError,std.sys.IoError}{
+    stream_stage_with(root,captures,deletions,.Some(before.clone()))?
+}
+priv fn stream_stage_with(root:str,captures:Vec<str>,deletions:Vec<str>,before:Option<pebble.staging.Snapshot>) needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {pv2.CodecError,std.sys.IoError}{
     // Plan before creating a spool. This first pass retains only metadata and
     // dedup IDs; recapture computes and proves the canonical envelopes again.
     let marker=read_marker(root)?
     let caps=pv2.marker_caps(marker.view_of())?
-    let plan=pebble.staging.plan_stage(root,captures,deletions)?
+    let plan=if before is .Some(snapshot){pebble.staging.plan_stage_from_inspection(root,captures,deletions,snapshot)?}else{pebble.staging.plan_stage(root,captures,deletions)?}
     pv2.require(caps.staging!=plan.requires_staging,"metadata-changed")?
     let sink=make_sink(plan.objects)?
     let spool=std.os.open("/tmp",TMP_FLAGS,384) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"anonymous-spool-unavailable"}}

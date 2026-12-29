@@ -32,3 +32,18 @@ test "arbitrary typed index state roundtrip" (seed:u64,mut tape:std.Tape) {
     let .Some(decoded)=decode_index(b.view_of())? else {assert false;return}
     assert decoded.head==name && decoded.base==base && decoded.tree==pv2.ID{kind:4,digest:tree} && decoded.next==next
 }
+
+test "stage snapshot entry proof compares each field and order" {
+    let m=pv2.ID{kind:3,digest:[0;32]}
+    let a:Vec<pv2.Edge>=[pv2.Edge{id:m,path:"a",mode:0,length:0},pv2.Edge{id:m,path:"b",mode:1,length:0}]
+    let b:Vec<pv2.Edge>=[pv2.Edge{id:m,path:"a",mode:0,length:0},pv2.Edge{id:m,path:"b",mode:1,length:0}]
+    assert same_stage_entries(a,b)
+    b[1].length=1
+    assert !same_stage_entries(a,b)
+    b[1].length=0
+    b[1].mode=0
+    assert !same_stage_entries(a,b)
+    b[1].mode=1
+    b[1].path="c"
+    assert !same_stage_entries(a,b)
+}

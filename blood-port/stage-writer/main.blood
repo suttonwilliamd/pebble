@@ -182,8 +182,8 @@ priv fn selected_paths(i:StageIntent)->Vec<str>{
     for c in i.captures{files.push(c.path.clone())}
     files
 }
-priv fn verify_plan(path:str,i:StageIntent,ids:Set<pv2.ID>) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
-    let candidate=pebble.staging.plan_stage(path,selected_paths(i),i.deletes) catch {pv2.CodecError{rule}=>fail codec(rule)}
+priv fn verify_plan(path:str,i:StageIntent,ids:Set<pv2.ID>,before:Option<pebble.staging.Snapshot>) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let candidate=try {if before is .Some(snapshot){pebble.staging.plan_stage_from_inspection(path,selected_paths(i),i.deletes,snapshot)?}else{pebble.staging.plan_stage(path,selected_paths(i),i.deletes)?}} catch {pv2.CodecError{rule}=>fail codec(rule)}
     require(!candidate.requires_staging && candidate.prior_fingerprint==i.prior && std.bytes.cmp(candidate.wire.view_of(),i.index.view_of())==.Equal,"cas","working-selection-or-index-changed",false)?
     require(candidate.objects.len()==ids.len(),"batch","batch-set-mismatch",false)?
     for o in candidate.objects{require(ids.contains(o.id),"batch","batch-set-mismatch",false)?}
@@ -326,7 +326,7 @@ priv fn compare_regular_capture(root:std.os.DirFd,existing:Existing,c:Capture) n
     closed? catch {std.os.Errno{code}=>fail error("worktree","capture-close",false,code)}
 }
 priv fn repeat_capture(path:str,root:std.os.DirFd,existing:Existing,i:StageIntent,ids:Set<pv2.ID>) needs {std.os.Libc,std.sys.Fs} fails {PublishError} {
-    for c in i.captures{if c.mode>=2{verify_plan(path,i,ids)?;return}}
+    for c in i.captures{if c.mode>=2{verify_plan(path,i,ids,.None)?;return}}
     for c in i.captures{compare_regular_capture(root,existing,c)?}
     for d in i.deletes{
         require(missing_leaf(path,d) catch {pv2.CodecError{rule}=>fail codec(rule)},"cas","deletion-changed",false)?
@@ -362,7 +362,7 @@ priv fn locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd
     if !already{
         stamps=selected_stamps(root,i)?
         check_exact_physical(meta,objects,existing,caps,false)?
-        verify_plan(path,i,ids)?
+        verify_plan(path,i,ids,.Some(move old))?
         check_exact_physical(meta,objects,existing,caps,false)?
         require(same_stamps(stamps,selected_stamps(root,i)?),"cas","working-selection-changed",false)?
     }
