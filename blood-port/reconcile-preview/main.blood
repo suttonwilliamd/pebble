@@ -160,6 +160,14 @@ priv fn preview(root:str,target:str,topic:str)->str needs {std.os.Libc,std.sys.F
     out
 }
 priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {pv2.CodecError,std.sys.IoError}{
+    if args.len()>0&&args[0]=="verify-resolution"{
+        pv2.require(args.len()==6,"usage")?
+        let raw=std.sys.Fs.read_regular_bounded_nofollow(args[5],STUDIO_PLAN_BYTES)?
+        let text=std.text.from_utf8_slice(raw.view_of()) catch {std.Malformed{..}=>fail pv2.CodecError{rule:"resolution-encoding"}}
+        let out=studio_verify_resolution(args[1],args[2],args[3],args[4],text)?
+        std.sys.Stdio.write_out(out)?
+        return 0
+    }
     if args.len()>0&&args[0]=="inspect-page"{
         pv2.require(args.len()==7,"usage")?
         let out=studio_conflict_page(args[1],args[2],args[3],args[4],studio_conflict_uint(args[5])?,studio_conflict_uint(args[6])?)?

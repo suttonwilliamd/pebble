@@ -1,0 +1,137 @@
+--- a/blood-port/reconcile-preview/main.blood
++++ b/blood-port/reconcile-preview/main.blood
+@@ -160,6 +160,14 @@
+     out
+ }
+ priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {pv2.CodecError,std.sys.IoError}{
++    if args.len()>0&&args[0]=="verify-resolution"{
++        pv2.require(args.len()==6,"usage")?
++        let raw=std.sys.Fs.read_regular_bounded_nofollow(args[5],STUDIO_PLAN_BYTES)?
++        let text=std.text.from_utf8_slice(raw.view_of()) catch {std.Malformed{..}=>fail pv2.CodecError{rule:"resolution-encoding"}}
++        let out=studio_verify_resolution(args[1],args[2],args[3],args[4],text)?
++        std.sys.Stdio.write_out(out)?
++        return 0
++    }
+     if args.len()>0&&args[0]=="inspect-page"{
+         pv2.require(args.len()==7,"usage")?
+         let out=studio_conflict_page(args[1],args[2],args[3],args[4],studio_conflict_uint(args[5])?,studio_conflict_uint(args[6])?)?
+--- a/blood-port/reconcile-preview/studio_conflict.blood
++++ b/blood-port/reconcile-preview/studio_conflict.blood
+@@ -14,9 +14,9 @@
+     pv2.require("$n"==s,"conflict-number")?
+     n
+ }
+-priv fn studio_conflict_page(root:str,base:str,left:str,right:str,start:u64,limit:u64)->str needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
++priv struct StudioConflictFacts{base:pv2.ID,left:pv2.ID,right:pv2.ID,base_tree:pv2.ID,left_tree:pv2.ID,right_tree:pv2.ID,paths:Vec<Choice>,conflicts:u64,namespace_conflicts:u64,unchanged:u64,collision_groups:u64}
++priv fn studio_conflict_facts(root:str,base:str,left:str,right:str)->StudioConflictFacts needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+     let b=studio_conflict_id(base)?;let t=studio_conflict_id(left)?;let s=studio_conflict_id(right)?
+-    pv2.require(limit>0&&limit<=STUDIO_CONFLICT_LIMIT&&start<=STUDIO_CONFLICT_PATHS,"conflict-page")?
+     // Exact immutable IDs only. Existing MR01 resolver verifies both complete
+     // tip closures, then bounded parents compute maximal common ancestors.
+     pv2.require(resolve(root,left)?==t&&resolve(root,right)?==s,"conflict-exact-id")?
+@@ -41,15 +41,22 @@
+         else if p.decision=="namespace-conflict"{namespace_conflicts+=1}
+         else if p.decision=="unchanged"{unchanged+=1}
+     }
+-    let total=paths.len()
++    StudioConflictFacts{base:b,left:t,right:s,base_tree:bt,left_tree:lt,right_tree:rt,paths:move paths,conflicts,namespace_conflicts,unchanged,collision_groups:groups.len()}
++}
++priv fn studio_conflict_page(root:str,base:str,left:str,right:str,start:u64,limit:u64)->str needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
++    pv2.require(limit>0&&limit<=STUDIO_CONFLICT_LIMIT&&start<=STUDIO_CONFLICT_PATHS,"conflict-page")?
++    let f=studio_conflict_facts(root,base,left,right)?
++    let total=f.paths.len()
++    let b=f.base;let t=f.left;let s=f.right;let bt=f.base_tree;let lt=f.left_tree;let rt=f.right_tree
++    let conflicts=f.conflicts;let namespace_conflicts=f.namespace_conflicts;let unchanged=f.unchanged
+     pv2.require(start<=total,"conflict-page")?
+     let count=if limit<total-start{limit}else{total-start}
+     let next=if start+count<total{"${start+count}"}else{"none"}
+     let relation=if t==s{"equal"}else if b==t{"fast-forward"}else if b==s{"already-integrated"}else{"divergent"}
+     let outcome=if conflicts+namespace_conflicts>0{"conflicts"}else{"path-level-clean"}
+-    let out="schema\tpebble-conflict-page-v1\nstrategy\tpath-three-way-v1\nbase-policy\tverified-unique-maximal-common-ancestor\nbase\t$base\nleft\t$left\nright\t$right\nbase-tree\t${pv2.id_text(bt)?}\nleft-tree\t${pv2.id_text(lt)?}\nright-tree\t${pv2.id_text(rt)?}\nrelation\t$relation\noutcome\t$outcome\ntotal\t$total\nconflicts\t$conflicts\nnamespace-conflicts\t$namespace_conflicts\nunchanged\t$unchanged\ncollision-groups\t${groups.len()}\nstart\t$start\ncount\t$count\nnext\t$next\n"
++    let out="schema\tpebble-conflict-page-v1\nstrategy\tpath-three-way-v1\nbase-policy\tverified-unique-maximal-common-ancestor\nbase\t$base\nleft\t$left\nright\t$right\nbase-tree\t${pv2.id_text(bt)?}\nleft-tree\t${pv2.id_text(lt)?}\nright-tree\t${pv2.id_text(rt)?}\nrelation\t$relation\noutcome\t$outcome\ntotal\t$total\nconflicts\t$conflicts\nnamespace-conflicts\t$namespace_conflicts\nunchanged\t$unchanged\ncollision-groups\t${f.collision_groups}\nstart\t$start\ncount\t$count\nnext\t$next\n"
+     for i in start..start+count{
+-        let p=paths[i];let bb=field(p.base)?;let ll=field(p.target)?;let rr=field(p.topic)?;let chosen=field(p.selected)?
++        let p=f.paths[i];let bb=field(p.base)?;let ll=field(p.target)?;let rr=field(p.topic)?;let chosen=field(p.selected)?
+         out.push("path\t${std.enc.hex_str(p.path)}\t${p.decision}\t$bb\t$ll\t$rr\t$chosen\n")
+     }
+     pv2.require(out.len()<=1048576,"conflict-output-limit")?
+--- /dev/null
++++ b/blood-port/reconcile-preview/studio_resolution.blood
+@@ -0,0 +1,77 @@
++namespace pebble.reconcile
++
++// Exact UX05 canonical JSON, NOT a generic JSON parser. Generate typed rows
++// from native facts only, match allowed row bytes in canonical order, rebuild
++// the complete expected document and compare every byte including both hashes.
++priv const STUDIO_PLAN_BYTES:u64=8388608
++priv const STUDIO_PLAN_PATHS:u64=1024
++priv fn studio_json_side(e:Option<Entry>)->str fails {pv2.CodecError}{
++    let .Some(v)=e else{return "null"}
++    let id=pv2.id_text(v.id)?
++    let mode=if v.mode==0{"regular"}else if v.mode==1{"executable"}else if v.mode==2{"symlink"}else{"directory-link"}
++    "{\"manifest\":\"$id\",\"mode\":${v.mode},\"kind\":\"$mode\",\"length\":\"${v.size}\",\"sha256\":\"${std.enc.hex_32(v.sum)}\"}"
++}
++priv fn studio_json_fact(p:Choice)->str fails {pv2.CodecError}{
++    pv2.require(portable(p.path),"resolution-path")?
++    // portable() + valid_path() exclude quotes, backslash, controls and non-ASCII.
++    "{\"path\":\"${p.path}\",\"decision\":\"${p.decision}\",\"base\":${studio_json_side(p.base)?},\"left\":${studio_json_side(p.target)?},\"right\":${studio_json_side(p.topic)?},\"candidate\":${studio_json_side(p.selected)?}}"
++}
++priv fn studio_json_ids(f:StudioConflictFacts)->str fails {pv2.CodecError}{
++    "\"base\":\"${pv2.id_text(f.base)?}\",\"left\":\"${pv2.id_text(f.left)?}\",\"right\":\"${pv2.id_text(f.right)?}\",\"base_tree\":\"${pv2.id_text(f.base_tree)?}\",\"left_tree\":\"${pv2.id_text(f.left_tree)?}\",\"right_tree\":\"${pv2.id_text(f.right_tree)?}\""
++}
++priv fn studio_json_choice(path:str,choice:str,selected:Option<Entry>)->str fails {pv2.CodecError}{
++    "{\"path\":\"$path\",\"choice\":\"$choice\",\"selected\":${studio_json_side(selected)?}}"
++}
++priv fn studio_resolution_check(mut f:StudioConflictFacts,raw:str)->str fails {pv2.CodecError}{
++    pv2.require(raw.len()<=STUDIO_PLAN_BYTES&&f.paths.len()<=STUDIO_PLAN_PATHS,"resolution-limit")?
++    let ids=studio_json_ids(f)?
++    let header="{$ids,\"total\":${f.paths.len()},\"conflicts\":${f.conflicts},\"namespace_conflicts\":${f.namespace_conflicts},\"unchanged\":${f.unchanged},\"collision_groups\":${f.collision_groups}}"
++    let facts="{\"header\":$header,\"entries\":["
++    let bytes:u64=0
++    for i in 0..f.paths.len(){
++        let row=studio_json_fact(f.paths[i])?
++        pv2.require(row.len()<=STUDIO_PLAN_BYTES-bytes,"resolution-limit")?;bytes+=row.len()
++        if i>0{facts.push(",")};facts.push(row)
++    }
++    facts.push("]}")
++    let facts_sha=std.enc.hex_32(std.crypto.sha256(facts))
++    // Only one exact delimiter is permitted. The approved ASCII paths cannot
++    // contain quotes, so a selection value cannot inject this marker.
++    let parts=raw.split("\"selections\":[")
++    pv2.require(parts.len()==2,"resolution-frame")?
++    let rest=parts[1]
++    let at:u64=0;let selected_count:u64=0;let remaining:u64=0
++    let selections=""
++    for i in 0..f.paths.len(){
++        if f.paths[i].decision!="conflict"&&f.paths[i].decision!="namespace-conflict"{continue}
++        let chosen=false
++        let spelling=f.paths[i].path.clone()
++        for choice in ["base","left","right","delete"]{
++            let side:Option<Entry>=if choice=="base"{f.paths[i].base}else if choice=="left"{f.paths[i].target}else if choice=="right"{f.paths[i].topic}else{.None}
++            if choice!="delete"&&side.is_none(){continue}
++            let row=studio_json_choice(spelling,choice,side)?
++            let exact=if selected_count>0{",$row"}else{row.clone()}
++            if rest[at..].starts_with(exact){
++                at+=exact.len();selections.push(exact);selected_count+=1
++                f.paths[i].selected=side;chosen=true;break
++            }
++        }
++        if !chosen{remaining+=1;f.paths[i].selected=.None}
++        // Unresolved/delete paths are absent in the provisional selection.
++        // Leave native independent candidates immutable; collision() sees all
++        // chosen existing entries and ignores unchosen paths.
++        f.paths[i].decision="resolution-choice"
++    }
++    pv2.require(collisions(mut f.paths)?.is_empty(),"resolution-namespace-collision")?
++    let status=if remaining>0{"partial"}else{"complete"}
++    let payload="{\"schema\":\"pebble-studio-resolution-plan-v1\",$ids,\"facts_sha256\":\"$facts_sha\",\"status\":\"$status\",\"remaining\":$remaining,\"selections\":[$selections]}"
++    let digest=std.enc.hex_32(std.crypto.sha256(payload))
++    let expected="${payload[..payload.len()-1]},\"digest_sha256\":\"$digest\"}\n"
++    pv2.require(raw==expected,"resolution-noncanonical-or-stale")?
++    // Stable proof-of-validation summary, not a merge result or authority.
++    "schema\tpebble-studio-resolution-verification-v1\nstatus\t$status\nremaining\t$remaining\nselected\t$selected_count\nfacts-sha256\t$facts_sha\ndigest-sha256\t$digest\n"
++}
++priv fn studio_verify_resolution(root:str,base:str,left:str,right:str,raw:str)->str needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
++    let facts=studio_conflict_facts(root,base,left,right)?
++    studio_resolution_check(mut facts,raw)?
++}

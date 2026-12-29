@@ -1,0 +1,256 @@
+--- a/adapter.py
++++ b/adapter.py
+@@ -11,11 +11,11 @@
+ HERE = Path(__file__).absolute().parent
+ RUNTIME = HERE / "runtime"
+ BUNDLE_SOURCE = HERE / "verified-bundle"
+-SOURCE_REVISION = "ux04-pcs01b-default-blood-tree:00219ad838ffde3ab16d483712fcb54453294bb5"
++SOURCE_REVISION = "ux06-default-source-manifest-sha256:2b3da34f15ab8b6c294689fa0ec931dcd448d247b751537ca9553a6a1344c375"
+ SCHEMA = "pebble-studio-fixture-v1"
+ # Exact SHA list pinned from qualified Blood default bundle. Do not accept arbitrary CLI binaries.
+ BUNDLE_EXPECTED = {
+-    "pebble-reconcile-preview":"ab3fb56d12f806ec7413d01d7dca2823a00663d9a88d69b461fff5c7f9bc506d",
++    "pebble-reconcile-preview":"ab65d360a694fdd357d911670a629bb237a602e5a9d37281ac0b87ecb4854965",
+     "pebble-blood":"9b8bbf2f3c3f7dfefb4c805d96577cca0d3ee6b8646cbc56fb20a720a1018c29",
+     "pebble-diff-log":"42c05ff500e57d000a5059dbbc3711ae9e561b81d7b598d74b5e4d83ce0fab22",
+     "pebble-guardedcheckout":"70947cad722fbe5e26ccc3e762a9a19baf4d3bd8a17f744192c506fa2d422c59",
+@@ -28,7 +28,7 @@
+     "pebble-singlerestore":"8a5a57ab3bb00e85b8b966ca541ef85b3863bd6e49a11912c74e8b85ad17d29a",
+     "pv2-codec":"b11e68f24bf30676a71a261a73c4f3e5f8839230a8b061e78455829233aca625",
+ }
+-STRUCTURED_BUNDLE_QUALIFIED = True # exact isolated release and 11 baseline helpers SHA pinned
++STRUCTURED_BUNDLE_QUALIFIED = True # exact newly built UX06 helper and eleven unchanged prior pins; local qualification gate only
+ ROUTED = {"review-page":"pv2-codec","commit-meta":"pv2-codec","tree-page":"pv2-codec","head":"pv2-codec", "list-refs":"pv2-codec", "history":"pv2-codec",
+           "resolve":"pv2-codec", "log":"pebble-diff-log", "diff":"pebble-diff-log", "show":"pebble-inspect"}
+ FIXTURE_ID = re.compile(r"[a-f0-9]{32}\Z")
+--- a/bundle.sha256
++++ b/bundle.sha256
+@@ -6,7 +6,7 @@
+ 6f5b62858dec18c8121216bc7dd15f088f47e8b9dcdc2c1a1f2533c8372aad68  pebble-native-commit
+ 7e6328bdfe4edb9954a37f9a80f7cfc2fb974cde8dad73d1b0e7b7940319b3da  pebble-nestedrestore
+ 877f661141903517a13e20c9de237b0a51c2686146e560885f8e82fc9b7851a9  pebble-packedref
+-ab3fb56d12f806ec7413d01d7dca2823a00663d9a88d69b461fff5c7f9bc506d  pebble-reconcile-preview
++ab65d360a694fdd357d911670a629bb237a602e5a9d37281ac0b87ecb4854965  pebble-reconcile-preview
+ 33cc7061a64092dcca08f6758c2e14cb8aa4eb4da93e011f3ef29f56093d8b60  pebble-repo
+ 8a5a57ab3bb00e85b8b966ca541ef85b3863bd6e49a11912c74e8b85ad17d29a  pebble-singlerestore
+ b11e68f24bf30676a71a261a73c4f3e5f8839230a8b061e78455829233aca625  pv2-codec
+--- a/web/index.html
++++ b/web/index.html
+@@ -28,6 +28,7 @@
+ <div class="buttons"><button id="plan-load" type="button">Load all verified plan facts</button><button id="plan-export" type="button" disabled>Download plan JSON</button></div>
+ <label for="plan-import">Import canonical plan JSON (local file)</label><input type="file" id="plan-import" accept=".json,application/json" disabled>
+ <p id="plan-status" role="status" aria-live="polite">No plan loaded.</p><div id="plan-choices"></div><div id="plan-locks"></div>
++<h3>Verify an exchanged plan with Pebble Blood</h3><p>Save the JSON file, then run the independently read-only native verifier on your exact repository and revisions. Browser checking is not native checking; this local web service never uploads your plan or runs verification for you.</p><code id="plan-native-command">Load verified plan facts for the exact command template.</code>
+ <p class="muted">SHA-256 identifies exact canonical bytes, not a signature or approval. A complete proposal has selected every unresolved path and passed portable namespace checks; it is not a merged tree or proof of executable merge. Maximum 1,024 paths / 8 MiB.</p></section>
+ </section>
+ <article class="limitations"><h2>What this does not implement</h2><p id="scope"></p><ul id="unsupported"></ul><p>Textual log and diff are displayed as native output, not interpreted as structured author/line metadata. File display is exact stored leaf bytes (UTF-8 if printable, otherwise size/hash and hex preview); no mode inferred, no links dereferenced. Native verification contract is scoped; this is not an independent audit.</p></article></section>
+--- a/web/app.js
++++ b/web/app.js
+@@ -172,10 +172,10 @@
+ for(const name of ["conflict-base","conflict-left","conflict-right"])$(name).addEventListener("change",()=>{clearConflict();resetPlan();});
+ let planFacts=null,planChoices=new Map(),planBusy=false;
+ function currentTriple(){return {base:$("conflict-base").value,left:$("conflict-left").value,right:$("conflict-right").value};}
+-function resetPlan(){planFacts=null;planChoices=new Map();$("plan-choices").replaceChildren();$("plan-locks").replaceChildren();$("plan-status").textContent="No plan loaded. Revision change discards in-memory selections.";updatePlanControls();}
++function resetPlan(){$("plan-native-command").textContent="Load verified plan facts for the exact command template.";planFacts=null;planChoices=new Map();$("plan-choices").replaceChildren();$("plan-locks").replaceChildren();$("plan-status").textContent="No plan loaded. Revision change discards in-memory selections.";updatePlanControls();}
+ function updatePlanControls(){const blocked=busy||planBusy;$("plan-load").disabled=blocked||!model;$("plan-import").disabled=blocked||!planFacts;$("plan-export").disabled=blocked||!planFacts||(planFacts&&ResolutionPlan.evaluate(planFacts,planChoices).status==="blocked");for(const x of $("plan-choices").querySelectorAll("select"))x.disabled=blocked;}
+ function planStatus(){const r=ResolutionPlan.evaluate(planFacts,planChoices);$("plan-status").textContent=(r.status==="complete"?"Complete proposal":r.status==="partial"?"Partial proposal":"Blocked proposal")+" · "+r.remaining+" unresolved · "+r.selections.length+" explicit choices"+(r.collisions.length?" · "+r.collisions.join("; "):"");updatePlanControls();}
+-function drawPlan(){const choices=$("plan-choices");choices.replaceChildren();const locked=$("plan-locks");locked.replaceChildren();
++function drawPlan(){const h=planFacts.header;$("plan-native-command").textContent="pebble-reconcile-preview verify-resolution <repository> "+h.base+" "+h.left+" "+h.right+" <plan.json>";const choices=$("plan-choices");choices.replaceChildren();const locked=$("plan-locks");locked.replaceChildren();
+  for(const e of planFacts.entries){if(e.decision!=="conflict"&&e.decision!=="namespace-conflict")continue;const card=add(choices,"article","");card.className="review-card plan-card";add(card,"h3",e.path);add(card,"p",dispositions[e.decision]);const sides=add(card,"div","");sides.className="conflict-sides";for(const k of ["base","left","right"])variant(sides,k,e[k],null);
+  const select=add(card,"select","");select.setAttribute("aria-label","Resolution choice for "+e.path);
+  for(const [k,label] of [["","Unresolved"],["base","Keep common base"],["left","Keep left variant"],["right","Keep right variant"],["delete","Delete path"]]){if(k&&k!=="delete"&&!e[k])continue;const option=add(select,"option",label);option.value=k;}
+--- a/test_browser.cjs
++++ b/test_browser.cjs
+@@ -94,6 +94,10 @@
+    await select("collision","delete");await waitPlan("Complete proposal");
+    const full=await download(),parsed=JSON.parse(full);assert.equal(parsed.remaining,0);assert.equal(parsed.selections.length,7);assert.equal(parsed.status,"complete");
+    assert.equal(full,await download());
++   assert.match(await page.locator("#plan-native-command").innerText(),/^pebble-reconcile-preview verify-resolution <repository> pv2:commit:sha256:/);
++   assert(process.env.UX06_PLAN_TEST_OUTPUT,"Actual verifier artifact directory must be specified by harness");
++   const fs=require("node:fs"),output=require("node:path");fs.writeFileSync(output.join(process.env.UX06_PLAN_TEST_OUTPUT,"browser-"+width+"-partial.json"),partial,{flag:"wx",mode:0o600});fs.writeFileSync(output.join(process.env.UX06_PLAN_TEST_OUTPUT,"browser-"+width+"-complete.json"),full,{flag:"wx",mode:0o600});
++
+    const upload=async text=>page.locator("#plan-import").setInputFiles({name:"proposal.json",mimeType:"application/json",buffer:Buffer.from(text)});
+    await upload(partial);await waitPlan("7 unresolved");await upload(full);await waitPlan("Complete proposal");
+    parsed.selections[0].selected.sha256="0".repeat(64);await upload(JSON.stringify(parsed)+"\n");await waitPlan("tampered");assert.equal(await page.getByRole("combobox",{name:"Resolution choice for Folder/left.txt",exact:true}).inputValue(),"left");
+--- a/qualify_actual.py
++++ b/qualify_actual.py
+@@ -162,11 +162,26 @@
+             check("blocked "+method+" "+path+" "+str(query or headers or ""),request(path,query,method,headers)[0]==status)
+         if with_browser:
+             env={"PATH":os.environ.get("PATH","/usr/bin:/bin"),"HOME":os.environ.get("HOME","/tmp"),"CHROMIUM_PATH":os.environ.get("CHROMIUM_PATH","/tmp/chromium")}
++            # Outside the fixture container, under ignored synthetic test output.
++            # This is harness-only: the web service has no upload/write/verify route.
++            artifact_dir=a.HERE/"qualification"/("ux06-browser-"+fid);artifact_dir.mkdir(mode=0o700,parents=True,exist_ok=False)
++            env["UX06_PLAN_TEST_OUTPUT"]=str(artifact_dir)
+             # Browser test runs only inside this explicit release gate.
+             r=subprocess.run(["node",str(a.HERE/"test_browser.cjs"),f"http://127.0.0.1:{port}/"],cwd=a.HERE,env={**env, "NODE_PATH":os.environ.get("NODE_PATH","")},capture_output=True,timeout=360)
+             print(r.stdout.decode("utf-8","replace"),flush=True);print(r.stderr.decode("utf-8","replace"),file=sys.stderr,flush=True)
+             check("desktop and mobile actual browser interactions",r.returncode==0)
+             evidence["browser_stdout"]=r.stdout.decode("utf-8","replace")
++            import native_resolution as oracle
++            evidence["browser_native_plan_verification"]=[]
++            triple=oracle.facts()[0]
++            for width in (1440,390):
++                for status,choices in (("partial",{}),("complete",oracle.COMPLETE)):
++                    path=artifact_dir/("browser-"+str(width)+"-"+status+".json");raw=path.read_bytes()
++                    check("browser exact artifact independent Python canonical parity",raw==oracle.artifact(choices))
++                    native=direct_conflict("verify-resolution",triple["base"],triple["left"],triple["right"],str(path))
++                    check("browser exported actual native verification parity",native==oracle.report(raw))
++                    evidence["browser_native_plan_verification"].append({"width":width,"status":status,"artifact_sha256":hashlib.sha256(raw).hexdigest(),"native_summary":native.decode("ascii")})
++
+     finally:
+         if p.poll() is None:p.terminate()
+         try:p.communicate(timeout=5)
+--- /dev/null
++++ b/native_resolution.py
+@@ -0,0 +1,45 @@
++"""Independent fixture oracle, not a production JSON parser or verifier."""
++import hashlib,json
++import reconcile_fixture as fixture
++
++def canonical(obj):
++    return json.dumps(obj,ensure_ascii=False,separators=(",",":")).encode("utf-8")
++def digest(payload):
++    return hashlib.sha256(payload).hexdigest()
++def facts(reverse=False):
++    g=fixture.graph();ids=g["ids"];b,l,r=(ids[k] for k in ("base","left","right"))
++    if reverse:l,r=r,l
++    header={"base":b,"left":l,"right":r,"base_tree":g["trees"][b],"left_tree":g["trees"][l],"right_tree":g["trees"][r],"total":len(g["dispositions"]),"conflicts":3,"namespace_conflicts":4,"unchanged":2,"collision_groups":2}
++    entries=[]
++    for path,decision in sorted(g["dispositions"].items()):
++        if reverse:decision={"take-target":"take-topic","take-topic":"take-target"}.get(decision,decision)
++        old,a,z=(g["entries"][i].get(path) for i in (b,l,r))
++        # Native UI v1 side property order is fixed by its browser canonical serializer.
++        def side(e):
++            return None if e is None else {k:e[k] for k in ("manifest","mode","kind","length","sha256")}
++        candidate=None if decision in ("conflict","namespace-conflict") else z if decision=="take-topic" else a
++        entries.append({"path":path,"decision":decision,"base":side(old),"left":side(a),"right":side(z),"candidate":side(candidate)})
++    return header,entries
++COMPLETE={"assets/mesh.bin":"left","deleted.txt":"delete","mode.txt":"right","Folder/left.txt":"left","folder/right.txt":"delete","collision":"delete","collision/child":"right"}
++def artifact(choices,reverse=False):
++    h,entries=facts(reverse);return artifact_from_facts(h,entries,choices)
++def artifact_from_facts(h,entries,choices):
++    selected=[]
++    unresolved=[e for e in entries if e["decision"] in ("conflict","namespace-conflict")]
++    for e in unresolved:
++        p=e["path"]
++        if p not in choices:continue
++        choice=choices[p];s=None if choice=="delete" else e[choice]
++        assert choice=="delete" or s is not None
++        selected.append({"path":p,"choice":choice,"selected":s})
++    assert set(choices)=={x["path"] for x in selected}
++    remaining=len(unresolved)-len(selected)
++    body={"schema":"pebble-studio-resolution-plan-v1",**{k:h[k] for k in ("base","left","right","base_tree","left_tree","right_tree")},"facts_sha256":digest(canonical({"header":h,"entries":entries})),"status":"partial" if remaining else "complete","remaining":remaining,"selections":selected}
++    return resign(body)
++def resign(body):
++    body=dict(body);body.pop("digest_sha256",None);return canonical({**body,"digest_sha256":digest(canonical(body))})+b"\n"
++def report(raw):
++    obj=json.loads(raw)
++    return ("schema\tpebble-studio-resolution-verification-v1\n"
++            f"status\t{obj['status']}\nremaining\t{obj['remaining']}\nselected\t{len(obj['selections'])}\n"
++            f"facts-sha256\t{obj['facts_sha256']}\ndigest-sha256\t{obj['digest_sha256']}\n").encode()
+--- /dev/null
++++ b/test_native_plan.py
+@@ -0,0 +1,94 @@
++"""Explicit native verifier gate. Synthetic fixture only; never run from server."""
++import argparse,hashlib,json,os,secrets,subprocess
++from pathlib import Path
++import adapter as a,reconcile_fixture as fixture,native_resolution as oracle
++from qualify_actual import snap
++
++def verify():
++    assert a.STRUCTURED_BUNDLE_QUALIFIED
++    helper=a.BUNDLE_SOURCE/"pebble-reconcile-preview"
++    a.read_pinned_file(helper,4*1024*1024,True,a.BUNDLE_EXPECTED[helper.name])
++    parent=a.HERE/"conflict-fixtures"/("fixture-"+secrets.token_hex(16));parent.mkdir(mode=0o700,parents=True,exist_ok=False)
++    home=parent/"home";home.mkdir(mode=0o700);repo=fixture.write_fixture(parent)
++    docs=parent/"plans";docs.mkdir(mode=0o700)
++    g=fixture.graph();b,l,r=(g["ids"][k] for k in ("base","left","right"));triple=(b,l,r);checks=[]
++    def cmd(path,ids=triple):
++        out=subprocess.run([str(helper),"verify-resolution",str(repo),*ids,str(path)],cwd=repo,env=a.safe_env(home),stdin=subprocess.DEVNULL,capture_output=True,timeout=30)
++        assert len(out.stdout)<=1024 and len(out.stderr)<=1024
++        return out
++    def trial(name,raw,expected=None,ids=triple):
++        p=docs/(name+".json");p.write_bytes(raw)
++        before=snap(parent);out=cmd(p,ids);assert snap(parent)==before,name
++        if expected is not None:assert out.returncode==0 and out.stdout==expected and not out.stderr,(name,out)
++        else:assert out.returncode!=0 and not out.stdout and out.stderr,(name,out)
++        checks.append(name);return p
++    empty=oracle.artifact({});partial=oracle.artifact({"assets/mesh.bin":"left"});full=oracle.artifact(oracle.COMPLETE)
++    for name,raw in (("empty",empty),("partial",partial),("complete",full)):trial(name,raw,oracle.report(raw))
++    reverse=oracle.artifact({},True);trial("reverse",reverse,oracle.report(reverse),(b,r,l))
++    base_entries=g["entries"][b];base_tree=g["trees"][b]
++    h={"base":b,"left":b,"right":b,"base_tree":base_tree,"left_tree":base_tree,"right_tree":base_tree,"total":len(base_entries),"conflicts":0,"namespace_conflicts":0,"unchanged":len(base_entries),"collision_groups":0}
++    facts=[]
++    for name,value in sorted(base_entries.items()):
++        v={k:value[k] for k in ("manifest","mode","kind","length","sha256")}
++        facts.append({"path":name,"decision":"unchanged","base":v,"left":v,"right":v,"candidate":v})
++    clean=oracle.artifact_from_facts(h,facts,{})
++    trial("zero-conflicts",clean,oracle.report(clean),(b,b,b))
++
++    # Every variant choice, including executable/regular and explicit deletion.
++    for e in oracle.facts()[1]:
++        if e["decision"] not in ("conflict","namespace-conflict"):continue
++        for choice in ("base","left","right","delete"):
++            if choice!="delete" and e[choice] is None:continue
++            raw=oracle.artifact({e["path"]:choice});trial("variant-"+str(len(checks)),raw,oracle.report(raw))
++    trial("stale-reverse",full,ids=(b,r,l));trial("wrong-base",full,ids=(l,l,r));trial("mutable-ref",full,ids=("HEAD",l,r))
++    trial("oversized",b"x"*(8*1024*1024+1));trial("not-json",b"not json");trial("truncated",full[:-2]);trial("trailing",full+b"x")
++    trial("duplicate-key",full.replace(b'{"schema":',b'{"schema":"extra","schema":'));trial("duplicate-selection-marker",full+b'"selections":[')
++    trial("bom",b"\xef\xbb\xbf"+full);trial("invalid-utf8",b"\xff");trial("whitespace",b" "+full)
++    def attack(name,edit):
++        obj=json.loads(full);edit(obj);trial(name,oracle.resign(obj))
++    for name,edit in (("changed-manifest",lambda o:o["selections"][0]["selected"].update(manifest=g["entries"][b]["assets/mesh.bin"]["manifest"])),
++                      ("changed-mode",lambda o:o["selections"][0]["selected"].update(mode=3)),
++                      ("changed-size",lambda o:o["selections"][0]["selected"].update(length="99")),
++                      ("changed-content",lambda o:o["selections"][0]["selected"].update(sha256="0"*64)),
++                      ("duplicate-selection",lambda o:o["selections"].append(o["selections"][0])),
++                      ("unknown-path",lambda o:o["selections"][0].update(path="unknown")),
++                      ("escape-path",lambda o:o["selections"][0].update(path="../escape")),
++                      ("unknown-choice",lambda o:o["selections"][0].update(choice="replace")),
++                      ("locked-path",lambda o:o["selections"][0].update(path="README.md")),
++                      ("false-remaining",lambda o:o.update(remaining=2)),
++                      ("false-status",lambda o:o.update(status="partial")),
++                      ("false-facts",lambda o:o.update(facts_sha256="0"*64)),
++                      ("unknown-field",lambda o:o.update(extra="no")),
++                      ("wrong-order",lambda o:o["selections"].reverse())):
++        attack(name,edit)
++    bad=json.loads(full);bad["digest_sha256"]="0"*64;trial("digest",oracle.canonical(bad)+b"\n")
++    trial("case-collision",oracle.artifact({"Folder/left.txt":"left","folder/right.txt":"right"}))
++    trial("file-directory-collision",oracle.artifact({"collision":"left","collision/child":"right"}))
++    # Directory/symlink artifact refused; no source repo changes.
++    link=docs/"link.json";link.symlink_to(docs/"complete.json")
++    before=snap(parent);assert cmd(link).returncode!=0 and cmd(docs).returncode!=0;assert snap(parent)==before;checks+=["symlink-artifact","directory-artifact"]
++
++    # Independently extend only this synthetic repository with a 1,025-path
++    # commit, verifying the explicit 1,024 path cap; no actual worktree.
++    objects=repo/".pebble"/"objects"
++    def put(kind,payload):
++        wire=b"PB2\0"+bytes([kind])+fixture.u64(len(payload))+payload
++        ident=hashlib.sha256(wire).digest();(objects/(f"{kind:02x}-"+ident.hex()+".obj")).write_bytes(wire)
++        return bytes([kind])+ident
++    value=g["entries"][b]["README.md"];manifest=bytes([3])+bytes.fromhex(value["manifest"].split(":")[-1])
++    payload=fixture.u32(1025)+b"".join(fixture.string(f"path-{i:04d}")+bytes([value["mode"]])+manifest for i in range(1025))
++    tre=put(4,payload);person=fixture.string("Plan fixture")+fixture.string("fixture@example.invalid")+fixture.u64(1)+fixture.u32(0)+b"+0000"+fixture.string("Bound test")
++    commit=put(5,tre+fixture.u32(0)+person);too_many="pv2:commit:sha256:"+commit[1:].hex()
++    trial("path-cap",empty,ids=(too_many,too_many,too_many))
++    # Exact commit triple must remain valid across unrelated named-ref movement.
++    ref=repo/".pebble"/"refs"/(hashlib.sha256(b"heads/main").hexdigest()+".ref")
++    ref.write_bytes(fixture.string("heads/main")+bytes([5])+bytes.fromhex(r.split(":")[-1]))
++    before=snap(parent);assert cmd(docs/"complete.json").stdout==oracle.report(full) and snap(parent)==before;checks.append("ref-move-stable")
++    # Corrupt a manifest in disposable fixture; strict physical graph gate refuses.
++    ident=g["entries"][l]["assets/mesh.bin"]["manifest"];obj=repo/".pebble"/"objects"/("03-"+ident.split(":")[-1]+".obj")
++    old=obj.read_bytes();obj.write_bytes(old[:-1]+bytes([old[-1]^1]));before=snap(parent)
++    out=cmd(docs/"complete.json");assert out.returncode!=0 and not out.stdout and snap(parent)==before;checks.append("corrupt-manifest")
++    a.read_pinned_file(helper,4*1024*1024,True,a.BUNDLE_EXPECTED[helper.name])
++    print(json.dumps({"qualified":True,"checks":checks,"count":len(checks),"scope":"synthetic fixture only; no execution or authority"}))
++if __name__=="__main__":
++    p=argparse.ArgumentParser();p.add_argument("--execute-native-fixture-only",action="store_true",required=True);p.parse_args();verify()
+--- /dev/null
++++ b/test_plan_oracle.cjs
+@@ -0,0 +1,5 @@
++"use strict";
++const assert=require("node:assert/strict"),{execFileSync}=require("node:child_process"),model=require("./web/plan.js");
++const o=JSON.parse(execFileSync("python3",["-B","-c","import json,native_resolution as n;h,e=n.facts();print(json.dumps({'header':h,'entries':e,'empty':n.artifact({}).decode(),'complete':n.artifact(n.COMPLETE).decode(),'choices':n.COMPLETE}))"],{cwd:__dirname,encoding:"utf8"}));
++(async()=>{const t=Object.fromEntries(["base","left","right"].map(k=>[k,o.header[k]]));const f=await model.collect(t,async(t,start,limit)=>({...o.header,strategy:"path-three-way-v1",base_policy:"verified-unique-maximal-common-ancestor",start,count:Math.min(limit,o.entries.length-start),next:null,entries:o.entries.slice(start,start+limit)}));
++assert.equal(await model.serialize(f,new Map()),o.empty);assert.equal(await model.serialize(f,new Map(Object.entries(o.choices))),o.complete);console.log("PASS independent Python/JavaScript canonical partial and complete bytes");})().catch(e=>{console.error(e);process.exitCode=1});
