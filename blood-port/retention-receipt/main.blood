@@ -187,11 +187,23 @@ priv fn all_pins(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.Dir
     require(equal_catalog(p.refs,actual),"cas","ref-catalog-changed",uncertain)?
     check_meta(meta,refs,p,check_index,uncertain)?
 }
-priv fn checked_source(path:str,external:str,dir:std.os.DirFd,b:Binding,old:Old,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+priv fn checked_source(path:str,external:str,dir:std.os.DirFd,b:Binding,old:Old,uncertain:bool,expected:Option<ExpectedSource>) needs {std.os.Libc,std.sys.Fs,Native} fails {PublishError}{
     check_intent_dir(external,dir,b,uncertain)?
     source_pin(path,dir,b,old,uncertain)?
+    expect_source(dir,b,old,expected,uncertain)?
 }
-priv fn seal_locked(path:str,external:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,dir:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,bound:Binding,fault:Fault)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+// Explicit orchestrated caller's exact, already-observed source. The source
+// must still be the same named private regular file when locks are held.
+pub struct ExpectedSource {pub binding:Binding,pub directory:std.sys.CStat,pub source:std.sys.CStat,pub length:u64,pub digest:[u8;32]}
+priv fn expect_source(dir:std.os.DirFd,bound:Binding,old:Old,expected:Option<ExpectedSource>,uncertain:bool) needs {std.os.Libc,Native} fails {PublishError}{
+    if expected is .Some(want){
+        let ds=dir.borrow().fstat() catch {std.os.Errno{code}=>fail error("intent","directory-stat",uncertain,code)}
+        let .Some(fs)=old.stamp else{fail error("intent","missing",uncertain,0)}
+        require(bound==want.binding&&same_inode(ds,want.directory)&&stable(fs,want.source)&&old.bytes.len()==want.length&&std.crypto.sha256(old.bytes.view_of())==want.digest,"intent","retention-source-replaced",uncertain)?
+        require((std.sys.stat_mode(ds)&4095)==448&&std.sys.stat_uid(ds)==Native.euid()&&std.sys.stat_uid(fs)==Native.euid()&&ordinary(fs)&&std.sys.stat_nlink(fs)==1&&(std.sys.stat_mode(fs)&63)==0,"intent","private-owner-retention-required",uncertain)?
+    }
+}
+priv fn seal_locked(path:str,external:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,dir:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,bound:Binding,fault:Fault,expected:Option<ExpectedSource>)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
     let caps=guard(meta)?
     require(caps.staging,"guard","staging-enabled-required",false)?
     worktree_pin(meta,worktree,false)?
@@ -201,6 +213,7 @@ priv fn seal_locked(path:str,external:str,root:std.os.DirFd,meta:std.os.DirFd,ob
     check_intent_dir(external,dir,bound,false)?
     let old=old_value(dir,BUNDLE_LEAF,MAX_BUNDLE)?
     private_one(old,false)?
+    expect_source(dir,bound,old,expected,false)?
     let bundle=decode_bundle(old.bytes.view_of())?
     require(bundle.binding==bound,"intent","wrong-repository",false)?
     let i=parse_intent(bundle.sidecar.view_of())?
@@ -232,7 +245,7 @@ priv fn seal_locked(path:str,external:str,root:std.os.DirFd,meta:std.os.DirFd,ob
     dir_sync(refs,false)?;dir_sync(meta,false)?;dir_sync(dir,false)?
     all_pins(path,root,meta,objects,refs,worktree,writer,existing,caps,p,true,false)?
     check_retention(meta,e.leaf,others,false)?
-    checked_source(path,external,dir,bound,old,false)?
+    checked_source(path,external,dir,bound,old,false,expected)?
     require(same_old(oldpin,old_value(meta,e.leaf,MAX_PIN)?)&&same_old(oldreceipt,old_value(dir,RECEIPT_LEAF,MAX_RECEIPT)?),"receipt","evidence-namespace-changed",false)?
     // The metadata pin must be durable before any external receipt is visible.
     let pin_stamp=if oldpin.exists{
@@ -246,7 +259,7 @@ priv fn seal_locked(path:str,external:str,root:std.os.DirFd,meta:std.os.DirFd,ob
             hook(fault,"pin-before-publish",false)?
             all_pins(path,root,meta,objects,refs,worktree,writer,existing,caps,p,true,false)?
             check_retention(meta,e.leaf,others,false)?
-            checked_source(path,external,dir,bound,old,false)?
+            checked_source(path,external,dir,bound,old,false,expected)?
             require(same_old(oldpin,old_value(meta,e.leaf,MAX_PIN)?)&&same_old(oldreceipt,old_value(dir,RECEIPT_LEAF,MAX_RECEIPT)?),"receipt","evidence-namespace-changed",false)?
             let ident=write_metadata(meta,st,oldpin)?
             hook(fault,"pin-visible",true)?
@@ -271,7 +284,7 @@ priv fn seal_locked(path:str,external:str,root:std.os.DirFd,meta:std.os.DirFd,ob
         hook(fault,"before-receipt",true)?
         all_pins(path,root,meta,objects,refs,worktree,writer,existing,caps,p,true,true)?
         check_retention(meta,e.leaf,others,true)?
-        checked_source(path,external,dir,bound,old,true)?
+        checked_source(path,external,dir,bound,old,true,expected)?
         require(same_old(installedpin,old_value(meta,e.leaf,MAX_PIN)?)&&same_old(oldreceipt,old_value(dir,RECEIPT_LEAF,MAX_RECEIPT)?),"receipt","evidence-namespace-changed",true)?
         let receipt_stamp=if oldreceipt.exists{
             reaffirm(dir,RECEIPT_LEAF,oldreceipt,fault)?;syncs+=1
@@ -284,7 +297,7 @@ priv fn seal_locked(path:str,external:str,root:std.os.DirFd,meta:std.os.DirFd,ob
                 hook(fault,"receipt-before-publish",true)?
                 all_pins(path,root,meta,objects,refs,worktree,writer,existing,caps,p,true,true)?
                 check_retention(meta,e.leaf,others,true)?
-                checked_source(path,external,dir,bound,old,true)?
+                checked_source(path,external,dir,bound,old,true,expected)?
                 require(same_old(installedpin,old_value(meta,e.leaf,MAX_PIN)?)&&same_old(oldreceipt,old_value(dir,RECEIPT_LEAF,MAX_RECEIPT)?),"receipt","evidence-namespace-changed",true)?
                 let ident=write_metadata(dir,st,oldreceipt)?
                 hook(fault,"receipt-visible",true)?
@@ -301,7 +314,7 @@ priv fn seal_locked(path:str,external:str,root:std.os.DirFd,meta:std.os.DirFd,ob
         }
         all_pins(path,root,meta,objects,refs,worktree,writer,existing,caps,p,true,true)?
         check_retention(meta,e.leaf,others,true)?
-        checked_source(path,external,dir,bound,old,true)?
+        checked_source(path,external,dir,bound,old,true,expected)?
         require(same_old(installedpin,old_value(meta,e.leaf,MAX_PIN)?),"receipt","pin-replaced",true)?
         let installedreceipt=old_value(dir,RECEIPT_LEAF,MAX_RECEIPT)?
         require(installedreceipt.exists,"receipt","receipt-missing",true)?
@@ -312,13 +325,16 @@ priv fn seal_locked(path:str,external:str,root:std.os.DirFd,meta:std.os.DirFd,ob
         hook(fault,"ack",true)?
         all_pins(path,root,meta,objects,refs,worktree,writer,existing,caps,p,true,true)?
         check_retention(meta,e.leaf,others,true)?
-        checked_source(path,external,dir,bound,old,true)?
+        checked_source(path,external,dir,bound,old,true,expected)?
         require(same_old(installedpin,old_value(meta,e.leaf,MAX_PIN)?)&&same_old(installedreceipt,old_value(dir,RECEIPT_LEAF,MAX_RECEIPT)?),"receipt","evidence-namespace-changed",true)?
         Outcome{file_syncs:syncs,directory_syncs:6,reaffirmed:oldpin.exists&&oldreceipt.exists}
     }
     result? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
 }
 pub fn seal(path:str,external:str,fault:Fault)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    seal_expected(path,external,fault,.None)?
+}
+pub fn seal_expected(path:str,external:str,fault:Fault,expected:Option<ExpectedSource>)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
     let bound=binding(path)?
     let root=open_root(path)?
     defer std.os.DirFd.close_quiet(move root)
@@ -340,7 +356,7 @@ pub fn seal(path:str,external:str,fault:Fault)->Outcome needs {std.os.Libc,std.s
         let writer=acquire(meta,"write.guard")?
         let result=try{
             hook(fault,"writer-locked",false)?
-            seal_locked(path,external,root,meta,objects,refs,dir,worktree,writer,bound,fault)?
+            seal_locked(path,external,root,meta,objects,refs,dir,worktree,writer,bound,fault,expected)?
         }
         let released=try release(move writer)
         let out=result?
@@ -353,7 +369,7 @@ pub fn seal(path:str,external:str,fault:Fault)->Outcome needs {std.os.Libc,std.s
     hook(fault,"release",true)?
     out
 }
-priv fn allowed(s:str)->bool {
+pub fn valid_fault(s:str)->bool {
     s==""||s=="worktree-locked"||s=="writer-locked"||s=="old-file-sync"||s=="packs-barrier"||s=="pin-write"||s=="pin-sync"||s=="pin-close"||s=="pin-before-publish"||s=="pin-visible"||s=="pin-durable"||s=="before-receipt"||s=="receipt-write"||s=="receipt-sync"||s=="receipt-close"||s=="receipt-before-publish"||s=="receipt-visible"||s=="receipt-durable"||s=="ack"||s=="release"
 }
 priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
@@ -363,13 +379,11 @@ priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.
         let arg=args[3]
         if arg.starts_with("--fail="){fault.fail_at=arg[7..].clone()}else if arg.starts_with("--pause="){fault.pause_at=arg[8..].clone()}else{fail codec("fault-arg")}
     }
-    require(allowed(fault.fail_at)&&allowed(fault.pause_at),"args","fault-stage",false)?
+    require(valid_fault(fault.fail_at)&&valid_fault(fault.pause_at),"args","fault-stage",false)?
     let out=seal(args[1],args[2],fault)?
     std.sys.Stdio.write_out("OK sealed reaffirmed=${out.reaffirmed} file_syncs=${out.file_syncs} directory_syncs=${out.directory_syncs}\n") catch {std.sys.IoError{..}=>fail error("ack","stdout",true,0)}
     0
 }
-pub fn main()->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,std.sys.Env}{
-    provide {Native}{
-        run(std.os.args()) catch {PublishError{stage,reason,uncertain,native_code}=>{std.sys.Stdio.eprintln("ERROR stage=$stage reason=$reason uncertain=$uncertain errno=$native_code");if uncertain{3}else{1}}}
-    }
+pub fn run_cli(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native}{
+    run(args) catch {PublishError{stage,reason,uncertain,native_code}=>{std.sys.Stdio.eprintln("ERROR stage=$stage reason=$reason uncertain=$uncertain errno=$native_code");if uncertain{3}else{1}}}
 }

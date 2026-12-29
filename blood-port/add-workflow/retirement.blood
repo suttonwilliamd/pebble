@@ -1,0 +1,51 @@
+namespace pebble.addworkflow
+// Explicit lab-only retirement policy. This is NOT default GC authority;
+// the caller accepts old-reader advisory pin limits and nonportable receipt.
+priv struct RetentionPolicy {enabled:bool,seal:pebble.retentionreceipt.Fault,compact:pebble.retentioncompact.Fault}
+priv fn retention_default()->RetentionPolicy{RetentionPolicy{enabled:false,seal:pebble.retentionreceipt.no_fault(),compact:pebble.retentioncompact.no_fault()}}
+priv struct RetentionExpected {binding:Binding,directory:std.sys.CStat,source:std.sys.CStat,length:u64,digest:[u8;32]}
+priv fn private_retention_dir(dir:std.os.DirFd) needs {std.os.Libc,Native} fails {PublishError}{
+    let s=dir.borrow().fstat() catch {std.os.Errno{code}=>fail error("intent","directory-stat",false,code)}
+    require((std.sys.stat_mode(s)&4095)==448&&std.sys.stat_uid(s)==Native.euid(),"intent","private-owner-0700-directory-required",false)?
+}
+priv fn retention_expected(dir:std.os.DirFd,b:Binding,s:std.sys.CStat,wire:[u8])->RetentionExpected needs {std.os.Libc,Native} fails {PublishError}{
+    private_retention_dir(dir)?
+    require(ordinary(s)&&std.sys.stat_nlink(s)==1&&(std.sys.stat_mode(s)&63)==0&&std.sys.stat_uid(s)==Native.euid(),"intent","not-private-single-link",false)?
+    let ds=dir.borrow().fstat() catch {std.os.Errno{code}=>fail error("intent","directory-stat",false,code)}
+    RetentionExpected{binding:b,directory:ds,source:s,length:wire.len(),digest:std.crypto.sha256(wire)}
+}
+priv fn private_retention_source(old:Old) needs {Native} fails {PublishError}{
+    let .Some(s)=old.stamp else{fail error("intent","retention-source-missing",false,0)}
+    require(ordinary(s)&&std.sys.stat_nlink(s)==1&&(std.sys.stat_mode(s)&63)==0&&std.sys.stat_uid(s)==Native.euid(),"intent","not-private-single-link",false)?
+}
+priv fn retention_hook(s:str)->bool{s=="before-retention"||s=="after-seal"||s=="after-retention"}
+priv fn expected_from_old(dir:std.os.DirFd,b:Binding,old:Old)->RetentionExpected needs {std.os.Libc,Native} fails {PublishError}{
+    let .Some(s)=old.stamp else{fail error("intent","retention-source-missing",false,0)}
+    retention_expected(dir,b,s,old.bytes.view_of())?
+}
+priv fn exact_retention(a:RetentionExpected,b:RetentionExpected)->bool{
+    a.binding==b.binding&&same_inode(a.directory,b.directory)&&stable(a.source,b.source)&&a.length==b.length&&a.digest==b.digest
+}
+priv fn compact_magic(raw:[u8])->bool{raw.len()>=8&&std.bytes.cmp(raw[..7],"PBCMADD")==.Equal&&raw[7]==0}
+priv fn compact_checked(repo:str,dir:str,want:RetentionExpected,policy:RetentionPolicy)->pebble.retentioncompact.CompactOutcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,pebble.retentioncompact.Native} fails {PublishError}{
+    let b=want.binding
+    let e=pebble.retentioncompact.ExpectedSource{binding:pebble.retentioncompact.Binding{root_dev:b.root_dev,root_ino:b.root_ino,meta_dev:b.meta_dev,meta_ino:b.meta_ino},directory:want.directory,source:want.source,length:want.length,digest:want.digest}
+    pebble.retentioncompact.compact_expected(repo,dir,true,policy.compact,.Some(e)) catch {pebble.retentioncompact.PublishError{stage,reason,uncertain,native_code}=>fail error("retention-compact-$stage",reason,uncertain,native_code)}
+}
+priv fn retire_installed(repo:str,dir:str,want:RetentionExpected,policy:RetentionPolicy,fault:Fault)->pebble.retentioncompact.CompactOutcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,pebble.retentionreceipt.Native,pebble.retentioncompact.Native} fails {PublishError}{
+    let result=try{
+        hook(fault,"before-retention",true)?
+        let b=want.binding
+        let e=pebble.retentionreceipt.ExpectedSource{binding:pebble.retentionreceipt.Binding{root_dev:b.root_dev,root_ino:b.root_ino,meta_dev:b.meta_dev,meta_ino:b.meta_ino},directory:want.directory,source:want.source,length:want.length,digest:want.digest}
+        let _=pebble.retentionreceipt.seal_expected(repo,dir,policy.seal,.Some(e)) catch {pebble.retentionreceipt.PublishError{stage,reason,uncertain,native_code}=>fail error("retention-seal-$stage",reason,uncertain,native_code)}
+        hook(fault,"after-seal",true)?
+        let compact=compact_checked(repo,dir,want,policy)?
+        hook(fault,"after-retention",true)?
+        compact
+    }
+    result? catch {PublishError{stage,reason,native_code,..}=>fail error("retirement-after-staged/$stage",reason,true,native_code)}
+}
+priv fn ack_retention(c:pebble.retentioncompact.CompactOutcome) needs {std.sys.Stdio} fails {PublishError}{
+    require(!c.pending_swap,"retention","pending-swap",true)?
+    std.sys.Stdio.write_out("OK staged retention=compact compact_bytes=${c.compact_bytes} retired_bytes=${c.retired_bytes} reaffirmed=${c.reaffirmed} pending_swap=${c.pending_swap}\n") catch {std.sys.IoError{..}=>fail error("ack","stdout",true,0)}
+}

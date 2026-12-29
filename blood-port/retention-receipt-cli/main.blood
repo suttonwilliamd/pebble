@@ -1,0 +1,7 @@
+namespace pebble.retentionreceiptcli
+
+pub fn main()->u8{
+    provide {pebble.retentionreceipt.Native,std.os.Libc,std.sys.Host}{
+        pebble.retentionreceipt.run_cli(std.os.args())
+    }
+}

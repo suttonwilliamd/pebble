@@ -202,7 +202,18 @@ priv fn basis(path:str,external:str,root:std.os.DirFd,meta:std.os.DirFd,objects:
 }
 @derive(Copy)
 pub struct CompactOutcome {pub retired_bytes:u64,pub compact_bytes:u64,pub reaffirmed:bool,pub pending_swap:bool}
-priv fn locked(path:str,external:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,dir:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,bound:Binding,retire:bool,fault:Fault)->CompactOutcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+// Explicit orchestrated caller's exact, already-observed source. The source
+// must still be the same named private regular file when locks are held.
+pub struct ExpectedSource {pub binding:Binding,pub directory:std.sys.CStat,pub source:std.sys.CStat,pub length:u64,pub digest:[u8;32]}
+priv fn expect_source(dir:std.os.DirFd,bound:Binding,old:Old,expected:Option<ExpectedSource>,uncertain:bool) needs {std.os.Libc,Native} fails {PublishError}{
+    if expected is .Some(want){
+        let ds=dir.borrow().fstat() catch {std.os.Errno{code}=>fail error("intent","directory-stat",uncertain,code)}
+        let .Some(fs)=old.stamp else{fail error("intent","missing",uncertain,0)}
+        require(bound==want.binding&&same_inode(ds,want.directory)&&stable(fs,want.source)&&old.bytes.len()==want.length&&std.crypto.sha256(old.bytes.view_of())==want.digest,"intent","retention-source-replaced",uncertain)?
+        require((std.sys.stat_mode(ds)&4095)==448&&std.sys.stat_uid(ds)==Native.euid()&&std.sys.stat_uid(fs)==Native.euid()&&ordinary(fs)&&std.sys.stat_nlink(fs)==1&&(std.sys.stat_mode(fs)&63)==0,"intent","private-owner-retention-required",uncertain)?
+    }
+}
+priv fn locked(path:str,external:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,dir:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,bound:Binding,retire:bool,fault:Fault,expected:Option<ExpectedSource>)->CompactOutcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
     let caps=guard(meta)?
     require(caps.staging,"guard","staging-enabled-required",false)?
     worktree_pin(meta,worktree,false)?
@@ -213,6 +224,7 @@ priv fn locked(path:str,external:str,root:std.os.DirFd,meta:std.os.DirFd,objects
     private_dir(dir,false)?
     let cur=old_value(dir,BUNDLE_LEAF,MAX_BUNDLE)?
     private_one(cur,false)?
+    expect_source(dir,bound,cur,expected,false)?
     let existing=open_existing(meta,caps)?
     let m=material(cur,bound,meta,dir,existing)?
     require(retire||m.was_compact,"compact","resume-requires-compact-intent",false)?
@@ -323,6 +335,9 @@ priv fn locked(path:str,external:str,root:std.os.DirFd,meta:std.os.DirFd,objects
     result? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
 }
 pub fn compact(path:str,external:str,retire:bool,fault:Fault)->CompactOutcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    compact_expected(path,external,retire,fault,.None)?
+}
+pub fn compact_expected(path:str,external:str,retire:bool,fault:Fault,expected:Option<ExpectedSource>)->CompactOutcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
     let bound=binding(path)?
     let root=open_root(path)?
     defer std.os.DirFd.close_quiet(move root)
@@ -345,7 +360,7 @@ pub fn compact(path:str,external:str,retire:bool,fault:Fault)->CompactOutcome ne
         let writer=acquire(meta,"write.guard")?
         let result=try{
             hook(fault,"writer-locked",false)?
-            locked(path,external,root,meta,objects,refs,dir,worktree,writer,bound,retire,fault)?
+            locked(path,external,root,meta,objects,refs,dir,worktree,writer,bound,retire,fault,expected)?
         }
         let released=try release(move writer)
         let out=result?
@@ -358,20 +373,18 @@ pub fn compact(path:str,external:str,retire:bool,fault:Fault)->CompactOutcome ne
     hook(fault,"release",true)?
     out
 }
-priv fn allowed(s:str)->bool{
+pub fn valid_fault(s:str)->bool{
     s==""||s=="worktree-locked"||s=="writer-locked"||s=="old-file-sync"||s=="packs-barrier"||s=="swap-write"||s=="swap-sync"||s=="swap-close"||s=="swap-before-publish"||s=="swap-visible"||s=="swap-durable"||s=="before-exchange"||s=="exchanged"||s=="exchange-durable"||s=="before-retire"||s=="retired-visible"||s=="retired-durable"||s=="ack"||s=="resume-ack"||s=="release"
 }
 priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
     if args.len()<4||args.len()>5||(args[0]!="compact"&&args[0]!="resume")||args[3]!="--retain-pins-no-gc"{std.sys.Stdio.eprintln("Experimental: pebble-retentioncompact compact|resume <disposable-repo> <external-0700-intent-dir> --retain-pins-no-gc [--fail=stage|--pause=stage]");return 2}
     let fault=no_fault()
     if args.len()==5{let arg=args[4];if arg.starts_with("--fail="){fault.fail_at=arg[7..].clone()}else if arg.starts_with("--pause="){fault.pause_at=arg[8..].clone()}else{fail codec("fault-arg")}}
-    require(allowed(fault.fail_at)&&allowed(fault.pause_at),"args","fault-stage",false)?
+    require(valid_fault(fault.fail_at)&&valid_fault(fault.pause_at),"args","fault-stage",false)?
     let out=compact(args[1],args[2],args[0]=="compact",fault)?
     std.sys.Stdio.write_out("OK compact_bytes=${out.compact_bytes} retired_bytes=${out.retired_bytes} reaffirmed=${out.reaffirmed} pending_swap=${out.pending_swap}\n") catch {std.sys.IoError{..}=>fail error("ack","stdout",true,0)}
     0
 }
-pub fn main()->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,std.sys.Env}{
-    provide {Native}{
-        run(std.os.args()) catch {PublishError{stage,reason,uncertain,native_code}=>{std.sys.Stdio.eprintln("ERROR stage=$stage reason=$reason uncertain=$uncertain errno=$native_code");if uncertain{3}else{1}}}
-    }
+pub fn run_cli(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native}{
+    run(args) catch {PublishError{stage,reason,uncertain,native_code}=>{std.sys.Stdio.eprintln("ERROR stage=$stage reason=$reason uncertain=$uncertain errno=$native_code");if uncertain{3}else{1}}}
 }

@@ -4,7 +4,7 @@ Pin Blood 0.0.26 / Clang 19 on Linux. From this directory:
 
 ```sh
 blood check --all-errors
-blood test pv2 pebble_retentionreceipt pebble_huntgraph pebble_retentioncompact pebble_retirementinspect pebble_retentioninventory pebble_repo pebble_durability pebble_packwriter pebble_refwriter pebble_ingest pebble_stageplan pebble_packappend pebble_packedref pebble_stage_transport pebble_stagewriter pebble_addworkflow pebble_commitintent pebble_commitwriter pebble_inspection pebble_restorepreview pebble_diff_log pebble_singlerestore pebble_nestedrestore pebble_guardedcheckout pebble_commitworkflow pebble_public --engine native
+blood test pv2 pebble_retentionreceipt pebble_huntgraph pebble_retentioncompact pebble_retirementarchive pebble_retentioninventory pebble_repo pebble_durability pebble_packwriter pebble_refwriter pebble_ingest pebble_stageplan pebble_packappend pebble_packedref pebble_stage_transport pebble_stagewriter pebble_addworkflow pebble_commitintent pebble_commitwriter pebble_inspection pebble_restorepreview pebble_diff_log pebble_singlerestore pebble_nestedrestore pebble_guardedcheckout pebble_commitworkflow pebble_public --engine native
 blood lint
 (cd format-cli && blood build --release -o ../format/pv2-codec)
 (cd repo-foundation && blood build --release -o pebble-repo)
@@ -30,9 +30,9 @@ blood lint
 (cd public-cli && blood build --release -o pebble-blood)
 (cd reconcile-preview && blood build --release -o pebble-reconcile-preview)
 (cd planner && blood build --release -o tp01)
-(cd retention-receipt && blood build --release pebble.retentionreceipt.main -o pebble-retentionreceipt)
+(cd retention-receipt-cli && blood build --release pebble.retentionreceiptcli.main -o ../retention-receipt/pebble-retentionreceipt)
 (cd hunt-graph && blood build --release pebble.huntgraph.main -o pebble-hunt-graph)
-(cd retention-compact && blood build --release pebble.retentioncompact.main -o pebble-retentioncompact)
+(cd retention-compact-cli && blood build --release pebble.retentioncompactcli.main -o ../retention-compact/pebble-retentioncompact)
 (cd retirement-inspect && blood build --release pebble.retirementinspect.main -o pebble-retirement-inspect)
 (cd retention-inventory && blood build --release pebble.retentioninventory.main -o pebble-retention-inventory)
 python3 format/check_goldens.py format/pv2-codec
@@ -76,3 +76,9 @@ Previous status-session source-equivalent integration qualification passed all 7
 Standalone [retention-inventory](retention-inventory/README.md) inspects explicitly supplied full or compacted intent evidence and computes bounded live and pinned object closure. It is read-only and always blocks deletion under the advisory legacy protocol. No default route, retention-aware GC, required capability activation or automatic deletion is implemented.
 
 Current combined retention qualification: all 71/71 actual native definitions across 33 members, 29 release roots, 28 test-containing packages, codec 164, init 37, durability 42. New native inventory 27/27, explicit retirement publication 38/38, previous archive inspection 34/34, retained receipt 47/47, compact 50/50, public CLI 44/44 and checkout 46/46 passed. The default eleven-helper public bundle is byte-identical to the previous integrated qualification. Lint advice only (existing reconciliation Copy size, retirement local ID unmarked Copy and adjacent token string roles). Explicit large-fixture qualification uses the separately qualified opt-in large-file fixture writer, not a default-policy change. No production or automatic GC authority.
+
+The separate `retirement-archive` shared library and thin inspector CLI
+support explicit completed nested restore single-copy retirement after
+durable v4 completion. Default behavior remains two-copy; unlike ADD's
+repository-dependent compact intent, restore keeps unique dirty preimage
+bytes even when they are absent from history. See public-cli/README.md.

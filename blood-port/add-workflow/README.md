@@ -182,3 +182,29 @@ native add rejected, intent namespace and binding/no-clobber/symlink/
 tamper, dual guard contention/order and marker CAS tested. This is
 process-fault evidence, not a simulated or actual device power loss
 qualification. No actual user repo mutation or performance claim.
+
+## Explicit experimental completed ADD intent retirement
+
+For an explicitly owner-private 0700 external intent directory, and only when
+using a disposable repository with no GC/pruning or unknown maintenance:
+
+    pebble-blood add <repo> <private-0700-intent-dir> --retire-completed-no-gc --file <path>
+    pebble-blood resume-add <repo> <private-0700-intent-dir> --retire-completed-no-gc
+
+Normal ADD remains exact full PBADD with no compaction. The opt-in command
+stages first, then seals and compacts the exact same source under fresh guarded
+identity, graph, and physical-byte checks. A nonzero retirement-after-staged
+error means ADD acknowledged its stage but retirement was deferred/uncertain;
+explicit resume revalidates actual observed state, never applies a compact
+receipt as a new ADD or recaptures changed bytes. Existing compact-only resume
+requires the opt-in flag and exact installed stage. Stale, superseded or
+ambiguous recovery refuses and retains evidence; no directory sweep.
+
+Compact receipts depend on the repository's advisory retention pins and
+exact physically bound object store and external directory. Old Go v2 readers
+can inspect committed history, but cannot enforce these pins against future GC.
+Old native ADD does not understand PBCMADD. Preserve full independent backups
+for migration; this mode does not authorize GC, default retirement, marker
+changes, pin release, arbitrary repository deletion, or retired worktree archive
+cleanup. Include receipt, pin, compact, pending swap and any restore archive
+bytes in retained storage; count full synchronous stage+retirement in latency.

@@ -139,7 +139,7 @@ exact wire and guards; no shared module source changed.
 blood check pebble_retentioncompact
 blood lint pebble_retentioncompact
 blood test pebble_retentioncompact --engine native
-blood build --release pebble.retentioncompact.main -o retention-compact/pebble-retentioncompact
+blood build --release pebble.retentioncompactcli.main -o retention-compact/pebble-retentioncompact
 python retention-compact/test_integration.py --go /path/to/pinned-go-pebble \
   --add /path/to/qualified-multi-batch-pebble-native-add
 python retention-compact/test_five.py \
@@ -214,3 +214,13 @@ retention promises. Native pins remain advisory; required capability,
 strict pin reader/inventory and GC cooperation, backup/migration policy,
 and fault-qualification for production on independent environments are
 outstanding.
+
+## Explicit native ADD retirement policy
+
+The optional native public ADD mode --retire-completed-no-gc orchestrates these
+standalone checks with the same staged intent identity. Only use disposable,
+explicitly authorized private 0700 external directories; no GC/pruning/pack
+deletion and no portability claim. Normal ADD retains full PBADD. The CLI root
+now resides in the sibling -cli package; output binary path and command options
+remain the same. The historical qualification above described the standalone
+operation prior to this integration; do not infer ordinary default retirement.

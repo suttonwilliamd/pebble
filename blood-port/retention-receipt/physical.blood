@@ -1,6 +1,7 @@
 namespace pebble.retentionreceipt
 
 extern service Native {
+    fn euid()->u32 = "geteuid"
     fn rename_noreplace(from_fd:i32, from:std.ffi.CStr, to_fd:i32, to:std.ffi.CStr, flags:u32) -> i32 fails {std.os.Errno} = "renameat2"
 }
 

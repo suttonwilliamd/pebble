@@ -1,0 +1,7 @@
+namespace pebble.retentioncompactcli
+
+pub fn main()->u8{
+    provide {pebble.retentioncompact.Native,std.os.Libc,std.sys.Host}{
+        pebble.retentioncompact.run_cli(std.os.args())
+    }
+}

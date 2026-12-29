@@ -126,7 +126,7 @@ Blood toolchain. Build/check/test/lint root package:
 blood check pebble_retentionreceipt
 blood lint pebble_retentionreceipt
 blood test pebble_retentionreceipt --engine native
-blood build --release pebble.retentionreceipt.main -o retention-receipt/pebble-retentionreceipt
+blood build --release pebble.retentionreceiptcli.main -o retention-receipt/pebble-retentionreceipt
 python retention-receipt/test_integration.py --go /path/to/pinned-go-pebble \
   --init repo-foundation/pebble-repo --add add-workflow/pebble-native-add \
   --commit commit-workflow/pebble-native-commit
@@ -190,3 +190,13 @@ external copies of the same full bundle may share one immutable pin;
 no future single receipt deletion can safely release it without explicit
 registration/refcount or conservative permanent-root policy. This
 prototype has no release mechanism.
+
+## Explicit native ADD retirement policy
+
+The optional native public ADD mode --retire-completed-no-gc orchestrates these
+standalone checks with the same staged intent identity. Only use disposable,
+explicitly authorized private 0700 external directories; no GC/pruning/pack
+deletion and no portability claim. Normal ADD retains full PBADD. The CLI root
+now resides in the sibling -cli package; output binary path and command options
+remain the same. The historical qualification above described the standalone
+operation prior to this integration; do not infer ordinary default retirement.

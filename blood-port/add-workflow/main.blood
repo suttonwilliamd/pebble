@@ -76,7 +76,7 @@ pub fn decode_bundle(data:[u8])->Bundle fails {PublishError}{
 priv fn intent_absent(dir:std.os.DirFd) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
     require(!old_value(dir,BUNDLE_LEAF,MAX_BUNDLE)?.exists,"intent","intent-already-exists-use-resume",false)?
 }
-priv fn save_bundle(path:str,dir:std.os.DirFd,bundle:Bundle,fault:Fault) needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.sys.Random,Native} fails {PublishError}{
+priv fn save_bundle(path:str,dir:std.os.DirFd,bundle:Bundle,fault:Fault,retire:bool)->Option<RetentionExpected> needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.sys.Random,Native} fails {PublishError}{
     intent_absent(dir)?
     let wire=encode_bundle(bundle)?
     let stage=stage(dir,BUNDLE_LEAF,wire.view_of(),"bundle",fault)?
@@ -91,15 +91,20 @@ priv fn save_bundle(path:str,dir:std.os.DirFd,bundle:Bundle,fault:Fault) needs {
         hook(fault,"bundle-durable",true)?
         assert_visible(dir,stage,stamp)?
         check_intent_dir(path,dir,bundle.binding,true)?
+        let expected:Option<RetentionExpected>=.None
+        if retire{expected=.Some(retention_expected(dir,bundle.binding,stamp,wire.view_of()) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)})}
+        expected
     }
     let cleanup=try cleanup_stage(dir,stage.temp,stage.stamp)
-    result?
+    let out=result?
     cleanup? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+    out
 }
-priv fn read_bundle(path:str,dir:std.os.DirFd,want:Binding)->Old needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+priv fn read_bundle(path:str,dir:std.os.DirFd,want:Binding,retire:bool)->Old needs {std.os.Libc,std.sys.Fs,Native} fails {PublishError}{
     check_intent_dir(path,dir,want,false)?
     let old=old_value(dir,BUNDLE_LEAF,MAX_BUNDLE)?
     require(old.exists,"intent","intent-missing",false)?
+    if retire{private_retention_source(old)?}
     // Fresh durability reaffirmation before relying on a visible bundle
     // following a previous interrupted creation.
     let fd=dir.open_at_bytes(BUNDLE_LEAF,READ_SAFE,0) catch {std.os.Errno{code}=>fail error("intent","bundle-open",false,code)}
@@ -178,11 +183,26 @@ priv fn partitions(batch:[u8], count:u64)->Vec<std.bytes.Bytes> fails {PublishEr
 }
 pub struct WorkflowFault{pub local:Fault,pub pack_fail:str,pub stage_fail:str}
 priv fn defaults()->WorkflowFault{WorkflowFault{local:no_fault(),pack_fail:"",stage_fail:""}}
-pub fn resume(repo:str,dir_path:str,fault:WorkflowFault) needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.packappend.Native,pebble.stagewriter.Native} fails {PublishError}{
+pub fn resume(repo:str,dir_path:str,fault:WorkflowFault) needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.packappend.Native,pebble.stagewriter.Native,pebble.retentionreceipt.Native,pebble.retentioncompact.Native} fails {PublishError}{
+    resume_policy(repo,dir_path,fault,retention_default(),.None)?
+}
+priv fn resume_policy(repo:str,dir_path:str,fault:WorkflowFault,policy:RetentionPolicy,initial:Option<RetentionExpected>) needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.packappend.Native,pebble.stagewriter.Native,pebble.retentionreceipt.Native,pebble.retentioncompact.Native} fails {PublishError}{
     let bound=binding(repo)?
     let dir=external_intent_dir(dir_path,bound)?
     defer std.os.DirFd.close_quiet(move dir)
-    let old=read_bundle(dir_path,dir,bound)?
+    if policy.enabled{private_retention_dir(dir)?}
+    let old=read_bundle(dir_path,dir,bound,policy.enabled)?
+    let expected:Option<RetentionExpected>=.None
+    if policy.enabled{
+        let seen=expected_from_old(dir,bound,old)?
+        if initial is .Some(want){require(exact_retention(want,seen),"retention","initial-intent-replaced",false)?}
+        if compact_magic(old.bytes.view_of()){
+            let c=compact_checked(repo,dir_path,seen,policy)?
+            ack_retention(c)?
+            return
+        }
+        expected=.Some(seen)
+    }
     require(old.exists,"intent","intent-missing",false)?
     let bundle=decode_bundle(old.bytes.view_of())?
     require(bundle.binding==bound,"intent","wrong-repository",false)?
@@ -221,9 +241,17 @@ pub fn resume(repo:str,dir_path:str,fault:WorkflowFault) needs {std.os.Libc,std.
     let staged=pebble.stagewriter.publish_stage(repo,i,bundle.batch.view_of(),f) catch {pebble.stagewriter.PublishError{stage,reason,uncertain,native_code}=>fail error("stage-$stage",reason,uncertain,native_code)}
     hook(fault.local,"after-stage",true)?
     require_binding(repo,bound) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+    if expected is .Some(want){
+        let c=retire_installed(repo,dir_path,want,policy,fault.local)?
+        ack_retention(c)?
+        return
+    }
     std.sys.Stdio.write_out("OK staged reaffirmed=${staged.reaffirmed} file_syncs=${staged.file_syncs} directory_syncs=${staged.directory_syncs}\n") catch {std.sys.IoError{..}=>fail error("ack","stdout",true,0)}
 }
-pub fn add(repo:str,dir_path:str,files:Vec<str>,deletes:Vec<str>,fault:WorkflowFault) needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.packappend.Native,pebble.stagewriter.Native} fails {PublishError}{
+pub fn add(repo:str,dir_path:str,files:Vec<str>,deletes:Vec<str>,fault:WorkflowFault) needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.packappend.Native,pebble.stagewriter.Native,pebble.retentionreceipt.Native,pebble.retentioncompact.Native} fails {PublishError}{
+    add_policy(repo,dir_path,files,deletes,fault,retention_default())?
+}
+priv fn add_policy(repo:str,dir_path:str,files:Vec<str>,deletes:Vec<str>,fault:WorkflowFault,policy:RetentionPolicy) needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.packappend.Native,pebble.stagewriter.Native,pebble.retentionreceipt.Native,pebble.retentioncompact.Native} fails {PublishError}{
     require(files.len()+deletes.len()>0 && files.len()+deletes.len()<=10000,"selection","selection-count",false)?
     let paths=Set.new<str>()
     for f in files{require(pv2.valid_path(f)&&paths.insert(f.clone()),"selection","invalid-selection",false)?}
@@ -231,6 +259,7 @@ pub fn add(repo:str,dir_path:str,files:Vec<str>,deletes:Vec<str>,fault:WorkflowF
     let bound=binding(repo)?
     let dir=external_intent_dir(dir_path,bound)?
     defer std.os.DirFd.close_quiet(move dir)
+    if policy.enabled{private_retention_dir(dir)?}
     intent_absent(dir)?
     let _=enable_staging(repo,fault.local)?
     hook(fault.local,"after-enable",false)?
@@ -238,29 +267,35 @@ pub fn add(repo:str,dir_path:str,files:Vec<str>,deletes:Vec<str>,fault:WorkflowF
     let bundle=capture_bundle(repo,bound,files,deletes,.None)?
     let _=parse_sidecar(bundle)?
     hook(fault.local,"after-transport",false)?
-    save_bundle(dir_path,dir,bundle,fault.local)?
+    let initial=save_bundle(dir_path,dir,bundle,fault.local,policy.enabled)?
     hook(fault.local,"after-bundle",false)?
-    resume(repo,dir_path,fault)?
+    resume_policy(repo,dir_path,fault,policy,initial)?
 }
 priv fn usage()->u8 needs {std.sys.Stdio}{
-    std.sys.Stdio.eprintln("Experimental: pebble-native-add enable <repo> | add <repo> <external-intent-dir> [--file leaf | --delete missing-tracked-leaf]... | resume <repo> <external-intent-dir> [fault-test flags]")
+    std.sys.Stdio.eprintln("Experimental: pebble-native-add enable <repo> | add <repo> <external-intent-dir> [--file leaf | --delete missing-tracked-leaf]... | resume <repo> <external-intent-dir> [--retire-completed-no-gc] [fault-test flags]")
     2
 }
 priv fn valid_local(s:str)->bool{
-    s==""||s=="old-file-sync"||s=="packs-barrier"||s=="neutral-write"||s=="neutral-sync"||s=="neutral-close"||s=="neutral-before-publish"||s=="neutral-visible"||s=="neutral-durable"||s=="marker-write"||s=="marker-sync"||s=="marker-close"||s=="marker-before-publish"||s=="marker-visible"||s=="marker-durable"||s=="after-enable"||s=="after-transport"||s=="bundle-write"||s=="bundle-sync"||s=="bundle-close"||s=="bundle-before-publish"||s=="bundle-visible"||s=="bundle-durable"||s=="after-bundle"||s=="before-pack"||s=="between-packs"||s=="after-pack"||s=="before-stage"||s=="after-stage"
+    s==""||s=="old-file-sync"||s=="packs-barrier"||s=="neutral-write"||s=="neutral-sync"||s=="neutral-close"||s=="neutral-before-publish"||s=="neutral-visible"||s=="neutral-durable"||s=="marker-write"||s=="marker-sync"||s=="marker-close"||s=="marker-before-publish"||s=="marker-visible"||s=="marker-durable"||s=="after-enable"||s=="after-transport"||s=="bundle-write"||s=="bundle-sync"||s=="bundle-close"||s=="bundle-before-publish"||s=="bundle-visible"||s=="bundle-durable"||s=="after-bundle"||s=="before-pack"||s=="between-packs"||s=="after-pack"||s=="before-stage"||s=="after-stage"||s=="before-retention"||s=="after-seal"||s=="after-retention"
 }
 priv fn valid_pack(s:str)->bool{s==""||s=="lock-acquired"||s=="old-file-sync"||s=="pack-write"||s=="pack-sync"||s=="pack-close"||s=="index-write"||s=="index-sync"||s=="index-close"||s=="catalog-write"||s=="catalog-sync"||s=="catalog-close"||s=="before-publish"||s=="pack-visible"||s=="pack-durable"||s=="indexes-visible"||s=="catalog-visible"||s=="metadata-durable"||s=="release"}
 priv fn valid_stage(s:str)->bool{s==""||s=="worktree-locked"||s=="writer-locked"||s=="old-file-sync"||s=="packs-barrier"||s=="metadata-write"||s=="metadata-sync"||s=="metadata-close"||s=="before-publish"||s=="visible"||s=="durable"||s=="retry-reaffirmed"||s=="release"}
-priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.packappend.Native,pebble.stagewriter.Native} fails {PublishError}{
+priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.packappend.Native,pebble.stagewriter.Native,pebble.retentionreceipt.Native,pebble.retentioncompact.Native} fails {PublishError}{
     if args.len()<2{return usage()}
     let fault=defaults()
+    let policy=retention_default()
     let files:Vec<str>=[]
     let deletes:Vec<str>=[]
     let pos:u64=if args[0]=="enable"{2}else{3}
     if args.len()<pos{return usage()}
     while pos<args.len(){
         let a=args[pos]
-        if a.starts_with("--fail="){fault.local.fail_at=a[7..].clone()}
+        if a=="--retire-completed-no-gc"&&args[0]!="enable"&&!policy.enabled{policy.enabled=true}
+        else if a.starts_with("--seal-fail="){policy.seal.fail_at=a[12..].clone()}
+        else if a.starts_with("--seal-pause="){policy.seal.pause_at=a[13..].clone()}
+        else if a.starts_with("--retire-fail="){policy.compact.fail_at=a[14..].clone()}
+        else if a.starts_with("--retire-pause="){policy.compact.pause_at=a[15..].clone()}
+        else if a.starts_with("--fail="){fault.local.fail_at=a[7..].clone()}
         else if a.starts_with("--pause="){fault.local.pause_at=a[8..].clone()}
         else if a.starts_with("--pack-fail="){fault.pack_fail=a[12..].clone()}
         else if a.starts_with("--stage-fail="){fault.stage_fail=a[13..].clone()}
@@ -269,16 +304,18 @@ priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.
         pos+=1
     }
     require(valid_local(fault.local.fail_at)&&valid_local(fault.local.pause_at)&&valid_pack(fault.pack_fail)&&valid_stage(fault.stage_fail),"args","fault-stage",false)?
+    require(pebble.retentionreceipt.valid_fault(policy.seal.fail_at)&&pebble.retentionreceipt.valid_fault(policy.seal.pause_at)&&pebble.retentioncompact.valid_fault(policy.compact.fail_at)&&pebble.retentioncompact.valid_fault(policy.compact.pause_at),"args","retention-fault-stage",false)?
+    require(policy.enabled||(policy.seal.fail_at==""&&policy.seal.pause_at==""&&policy.compact.fail_at==""&&policy.compact.pause_at==""&&!retention_hook(fault.local.fail_at)&&!retention_hook(fault.local.pause_at)),"args","retention-fault-without-opt-in",false)?
     if args[0]=="enable"{
         let changed=enable_staging(args[1],fault.local)?
         std.sys.Stdio.write_out("OK staging_enabled=true changed=$changed\n") catch {std.sys.IoError{..}=>fail error("ack","stdout",true,0)}
-    }else if args[0]=="add"{add(args[1],args[2],files,deletes,fault)?}
-    else if args[0]=="resume"{resume(args[1],args[2],fault)?}
+    }else if args[0]=="add"{add_policy(args[1],args[2],files,deletes,fault,policy)?}
+    else if args[0]=="resume"{resume_policy(args[1],args[2],fault,policy,.None)?}
     else{return usage()}
     0
 }
 pub fn main()->u8{
-    provide {Native,pebble.packappend.Native,pebble.stagewriter.Native,std.os.Libc,std.sys.Host}{
+    provide {Native,pebble.packappend.Native,pebble.stagewriter.Native,pebble.retentionreceipt.Native,pebble.retentioncompact.Native,std.os.Libc,std.sys.Host}{
         run(std.os.args()) catch {PublishError{stage,reason,uncertain,native_code}=>{
             std.sys.Stdio.eprintln("ERROR uncertain=$uncertain stage=$stage reason=$reason errno=$native_code")
             if uncertain{3}else{1}
