@@ -1,0 +1,94 @@
+name: Managed native pilot qualification
+
+# Opt-in experiment only, not a required or default v2 check.
+on:
+  push:
+    branches: [blood-rewrite]
+    paths:
+      - 'experiments/blood-managed-cli-pilot/**'
+      - '.github/workflows/managed-native-pilot.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  managed-pilot-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      BLOOD_VERSION: '0.0.26'
+      BLOOD_ARCHIVE_SHA256: '48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6'
+      BLOOD_INSTALL_COMMIT: '5e39bf1df33b6f948a10ad29dc8060682bf0233d'
+      BLOOD_INSTALL_SHA256: '274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3'
+      BLOOD_TOOLCHAIN: local
+      BLOOD_TOOLCHAIN_AUTO: '0'
+      BLOOD_CALLS: 'off'
+      BLOOD_OFFLINE: '1'
+      BLOOD_NO_VERDICT_CACHE: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.4'
+          cache: true
+      - name: Install Ubuntu Clang 19 and pinned Blood release
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-19
+          clang-19 --version
+          grep -q -w avx2 /proc/cpuinfo
+          grep -q -w bmi2 /proc/cpuinfo
+          dl=$(mktemp -d "$RUNNER_TEMP/blood-download.XXXXXX")
+          blood_home=$(mktemp -d "$RUNNER_TEMP/blood-home.XXXXXX")
+          cache=$(mktemp -d "$RUNNER_TEMP/blood-cache.XXXXXX")
+          asset="blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
+          curl --proto '=https' --proto-redir '=https' --fail --location --silent --show-error \
+            --retry 3 --connect-timeout 20 --max-time 300 \
+            "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/$asset" \
+            -o "$dl/$asset"
+          printf '%s  %s\n' "$BLOOD_ARCHIVE_SHA256" "$asset" > "$dl/SHA256SUMS.txt"
+          (cd "$dl" && sha256sum --check SHA256SUMS.txt)
+          curl --proto '=https' --proto-redir '=https' --fail --location --silent --show-error \
+            --retry 3 --connect-timeout 20 --max-time 60 \
+            "https://raw.githubusercontent.com/anomalyco/blood/$BLOOD_INSTALL_COMMIT/tools/install/install.sh" \
+            -o "$dl/install.sh"
+          printf '%s  %s\n' "$BLOOD_INSTALL_SHA256" "$dl/install.sh" | sha256sum --check
+          # Run only the exact pinned installer with the already checked
+          # local archive + local expected checksum. No shell-piped download.
+          /bin/sh "$dl/install.sh" --version "$BLOOD_VERSION" --repo anomalyco/blood \
+            --root "$blood_home" --archive "$dl/$asset" --checksums "$dl/SHA256SUMS.txt" --no-default
+          bin="$blood_home/toolchains/v$BLOOD_VERSION"
+          test "$(cat "$bin/.archive-sha256")" = "$BLOOD_ARCHIVE_SHA256"
+          test "$(cat "$bin/.source-repo")" = anomalyco/blood
+          version=$("$bin/blood" --version)
+          echo "$version"
+          [[ "$version" == "blood $BLOOD_VERSION ("* ]]
+          printf '%s\n' "$bin" >> "$GITHUB_PATH"
+          printf 'BLOOD_HOME=%s\nXDG_CACHE_HOME=%s\nBLOOD_CC=%s\n' \
+            "$blood_home" "$cache" "$(command -v clang-19)" >> "$GITHUB_ENV"
+      - name: Build and qualify unchanged v2 bundle
+        run: |
+          set -euo pipefail
+          bash blood-port/ci/qualify-native.sh
+          bash blood-port/public-cli/install-bundle.sh "$RUNNER_TEMP/managed-v2-bundle"
+          go mod verify
+          go build -o "$RUNNER_TEMP/managed-go-reference" ./cmd/pebble
+      - name: Build and exercise opt-in native pilot
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd experiments/blood-managed-cli-pilot
+          blood check --offline --all-errors
+          blood build --release --offline -o pebble-managed
+          work=$(mktemp -d /tmp/pebble-managed-pilot-ci.XXXXXX)
+          python3 check_pilot.py ./pebble-managed \
+            --v2-bundle "$RUNNER_TEMP/managed-v2-bundle" \
+            --go-reference "$RUNNER_TEMP/managed-go-reference" \
+            --work "$work" --report "$RUNNER_TEMP/managed-pilot-report.json"
+          cat "$RUNNER_TEMP/managed-pilot-report.json"
