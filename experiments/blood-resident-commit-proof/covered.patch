@@ -1,0 +1,445 @@
+--- a/blood-port/commit-workflow/physical.blood
++++ b/blood-port/commit-workflow/physical.blood
+@@ -357,6 +357,7 @@
+     packs:Vec<ExistingPack>,
+     catalog:Old,
+     objects:Map<pv2.ID,std.bytes.Bytes>,
++    copies:Map<pv2.ID,u64>,
+     physical_count:u64,
+     bytes:u64,
+ }
+@@ -383,7 +384,7 @@
+         previous=move name
+     }
+ }
+-priv fn scan_raw(meta:std.os.DirFd,name:str,mut objects:Map<pv2.ID,std.bytes.Bytes>,mut remaining:u64,caps:pv2.StoreCaps)->ExistingPack needs {std.os.Libc,std.sys.Fs} fails {PublishError} {
++priv fn scan_raw(meta:std.os.DirFd,name:str,mut objects:Map<pv2.ID,std.bytes.Bytes>,mut copies:Map<pv2.ID,u64>,mut remaining:u64,caps:pv2.StoreCaps)->ExistingPack needs {std.os.Libc,std.sys.Fs} fails {PublishError} {
+     let leaf="pack-$name.pack"
+     let pack=old_value(meta,leaf,remaining)?
+     require(pack.exists,"validate","missing-pack",false)?
+@@ -419,6 +420,8 @@
+         if rec.kind==4{for edge in rec.edges{require(edge.mode<2||caps.filesystem,"guard","filesystem-capability",false)?}}
+         require(rec.identity.committer.is_empty()||caps.staging,"guard","staging-capability",false)?
+         let id=pv2.ID{kind:rec.kind,digest}
++        let previous_count=copies.get(id) ?? 0
++        copies.insert(id,previous_count+1)
+         if objects.get_view(id) is .Some(old){
+             require(std.bytes.cmp(old.view_of(),wire)==.Equal,"validate","immutable-conflict",false)?
+         }else{
+@@ -443,17 +446,18 @@
+     require(oldcat.exists==ns.catalog,"guard","catalog-changed",false)?
+     check_catalog(oldcat,ns)?
+     let objects=Map.new<pv2.ID,std.bytes.Bytes>()
++    let copies=Map.new<pv2.ID,u64>()
+     let remaining=MAX_OLD_BYTES
+     let count:u64=0
+     let packs:Vec<ExistingPack>=[]
+     for name in ns.packs{
+-        let p=scan_raw(meta,name,mut objects,mut remaining,caps)?
++        let p=scan_raw(meta,name,mut objects,mut copies,mut remaining,caps)?
+         require(p.index.exists==ns.indexes.contains(name),"guard","index-changed",false)?
+         require(p.count<=pv2.MAX_PACK_OBJECTS-count,"validate","pack-count-limit",false)?
+         count+=p.count
+         packs.push(move p)
+     }
+-    Existing{ns:move ns,packs:move packs,catalog:move oldcat,objects:move objects,physical_count:count,bytes:MAX_OLD_BYTES-remaining}
++    Existing{ns:move ns,packs:move packs,catalog:move oldcat,objects:move objects,copies:move copies,physical_count:count,bytes:MAX_OLD_BYTES-remaining}
+ }
+ priv fn check_old_at(meta:std.os.DirFd,leaf:str,old:Old,uncertain:bool) needs {std.os.Libc} fails {PublishError} {
+     let named=meta.fstatat_bytes(leaf,NOFOLLOW) catch {std.os.Errno{code}=>{
+--- a/blood-port/commit-workflow/main.blood
++++ b/blood-port/commit-workflow/main.blood
+@@ -157,20 +157,27 @@
+     // Exact single prospective branch: the individual commit proof and
+     // prospective catalogue proof have the same canonical root and limits;
+     // branch entries have no tag binding. Use the anchored catalogue proof
+-    // once. Both original raw physical equality checkpoints stay below.
++    // once. Both full raw checks bracket the resident proof.
+     // Preserve independent semantic verification for every other shape.
+     let shared=prospective.len()==1&&prospective[0].name==plan.head&&prospective[0].id==plan.id&&plan.id.kind==5
++    let roots:Vec<pv2.ID>=[plan.id,plan.tree]
++    if plan.base!=pebble.staging.zero(){roots.push(plan.base)}
++    for entry in p.refs{roots.push(entry.id)}
++    let resident_covered=false
+     if shared{
+-        pv2.verify_ref_entries_at(meta,objects,prospective,caps) catch {pv2.CodecError{rule}=>fail codec(rule)}
++        check_exact_physical(meta,objects,e,caps,false)?
++        resident_covered=resident_verify(e,plan.id,roots.view_of(),caps)?
+     }else{
+         let _=pv2.verify_loose_graph(path,plan.id) catch {pv2.CodecError{rule}=>fail codec(rule)}
+     }
+-    let roots:Vec<pv2.ID>=[plan.id,plan.tree]
+-    if plan.base!=pebble.staging.zero(){roots.push(plan.base)}
+-    for entry in p.refs{roots.push(entry.id)}
+-    pin_closure(e,roots)?
+-    check_exact_physical(meta,objects,e,caps,false)?
+-    if !shared{pv2.verify_ref_entries_at(meta,objects,prospective,caps) catch {pv2.CodecError{rule}=>fail codec(rule)}}
++    if !resident_covered{pin_closure(e,roots)?}
++    // For shared packed-only proof the first full byte checkpoint moved
++    // immediately before the resident traversal; second remains after it.
++    // Other shapes preserve the original physical and semantic ordering.
++    if !shared{
++        check_exact_physical(meta,objects,e,caps,false)?
++        pv2.verify_ref_entries_at(meta,objects,prospective,caps) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    }
+     check_exact_physical(meta,objects,e,caps,false)?
+     // Reaffirm all physical pack/index/catalog, plus currently pinned local
+     // metadata; visible previous bytes alone never establish durability.
+--- a/blood-port/commit-workflow/resident.blood
++++ b/blood-port/commit-workflow/resident.blood
+@@ -0,0 +1,117 @@
++namespace pebble.commitworkflow
++
++// Resident semantic proof is private to the strict packed-only publisher.
++// open_existing has already verified every physical record, raw SHA, exact
++// duplicate bytes, framing and canonical index. The caller establishes full
++// byte equality immediately before proof and after closure pins; both full
++// raw pre-publication checks are preserved. No persistent authority or stamp-only trust.
++priv fn resident_charge(e:Existing,id:pv2.ID,mut budget:u64)->u64 fails {PublishError}{
++    let .Some(wire)=e.objects.get_view(id) else{fail codec("missing")}
++    let .Some(count)=e.copies.get_view(id) else{fail codec("missing")}
++    require(count>0&&wire.len()>0&&count<=budget/wire.len(),"graph","graph-limit",false)?
++    budget-=wire.len()*count
++    // The original loader also attempts the missing loose path and insists
++    // on having at least one envelope worth of budget before that check.
++    require(budget>=pv2.HEADER_SIZE,"graph","graph-limit",false)?
++    wire.len()
++}
++
++priv fn resident_node(e:Existing,id:pv2.ID,mut budget:u64)->pv2.GraphNode fails {PublishError}{
++    let size=resident_charge(e,id,mut budget)?
++    // The raw chunk was decoded and checked during scan_raw; its payload
++    // length and zero/default metadata can be reconstructed without copying.
++    if id.kind==1{
++        require(size>=pv2.HEADER_SIZE,"graph","length",false)?
++        let n=size-pv2.HEADER_SIZE
++        return pv2.GraphNode{kind:1,size:n,total:n,checksum:[0;32],edges:[],committer:false,tag_name:"",state:1}
++    }
++    let rec=read_record(e,id)?
++    let edges:Vec<pv2.GraphEdge>=[]
++    for edge in rec.edges{edges.push(pv2.GraphEdge{id:edge.id,length:edge.length,mode:edge.mode})}
++    pv2.GraphNode{kind:rec.kind,size:size-pv2.HEADER_SIZE,total:rec.total,checksum:rec.checksum,edges:move edges,committer:!rec.identity.committer.is_empty(),tag_name:rec.tag_name.clone(),state:1}
++}
++priv fn resident_index(index:Map<pv2.ID,u64>,id:pv2.ID)->u64 fails {PublishError}{
++    let .Some(n)=index.get_view(id) else{fail codec("missing")}
++    n
++}
++priv fn resident_manifest(e:Existing,nodes:Vec<pv2.GraphNode>,index:Map<pv2.ID,u64>,idx:u64,link:bool,mut budget:u64) fails {PublishError}{
++    let n=nodes[idx]
++    require(n.kind==3,"graph","id-type",false)?
++    if link{require(n.total>0&&n.total<=65535,"graph","link-target",false)?}
++    let digest=std.crypto.Sha256.new()
++    for i in 0..n.edges.len(){
++        let page=nodes[resident_index(index,n.edges[i].id)?]
++        require(page.kind==2,"graph","id-type",false)?
++        require(page.total==n.edges[i].length,"graph","length",false)?
++        require(i==n.edges.len()-1||page.edges.len()==pv2.PAGE_ENTRIES,"graph","partition",false)?
++        for chunk in page.edges{
++            let size=resident_charge(e,chunk.id,mut budget)?
++            let .Some(wire)=e.objects.get_view(chunk.id) else{fail codec("missing")}
++            // Exact wire already decoded, hashed, and pinned as a valid chunk.
++            require(chunk.id.kind==1,"graph","id-type",false)?
++            require(size>=pv2.HEADER_SIZE&&size-pv2.HEADER_SIZE==chunk.length,"graph","length",false)?
++            let raw=wire.view_of()[pv2.HEADER_SIZE..]
++            if link{require(std.bytes.find_byte(raw,0,raw.len(),0)==raw.len(),"graph","link-target",false)?}
++            digest.update(raw)
++        }
++    }
++    require(digest.finish()==n.checksum,"graph","checksum",false)?
++}
++priv fn resident_semantic(e:Existing,nodes:Vec<pv2.GraphNode>,index:Map<pv2.ID,u64>,idx:u64,caps:pv2.StoreCaps,mut budget:u64) fails {PublishError}{
++    let n=nodes[idx]
++    if n.committer{require(caps.staging,"graph","staging-capability",false)?}
++    if n.kind==2{
++        for edge in n.edges{
++            let child=nodes[resident_index(index,edge.id)?]
++            require(child.kind==1&&child.size==edge.length,"graph","length",false)?
++        }
++    }else if n.kind==3{resident_manifest(e,nodes,index,idx,false,mut budget)?}
++    else if n.kind==4{
++        for edge in n.edges{
++            if edge.mode>=2{require(caps.filesystem,"graph","filesystem-capability",false)?;resident_manifest(e,nodes,index,resident_index(index,edge.id)?,true,mut budget)?}
++        }
++    }
++}
++@derive(Copy)
++priv struct ResidentFrame{id:pv2.ID,next:u64}
++priv fn resident_pop(mut stack:Vec<ResidentFrame>) fails {PublishError}{
++    let _=stack.pop() catch {std.NotFound=>fail codec("internal-graph-stack")}
++}
++priv fn resident_verify(e:Existing,root:pv2.ID,required_roots:[pv2.ID],caps:pv2.StoreCaps) -> bool fails {PublishError}{
++    let nodes:Vec<pv2.GraphNode>=[]
++    let index=Map.new<pv2.ID,u64>()
++    let metadata:u64=0
++    let edges:u64=0
++    let budget=pv2.MAX_GRAPH_READ
++    let stack:Vec<ResidentFrame>=[ResidentFrame{id:root,next:0}]
++    while !stack.is_empty(){
++        let top=stack.len()-1
++        let frame=stack[top]
++        if !index.contains(frame.id){
++            require(nodes.len()<pv2.MAX_GRAPH_OBJECTS&&stack.len()<=pv2.MAX_GRAPH_DEPTH,"graph","graph-limit",false)?
++            let n=resident_node(e,frame.id,mut budget)?
++            let weight=128+n.edges.len()*48+(if n.kind==1{0}else{n.size})
++            require(weight<=pv2.MAX_GRAPH_METADATA-metadata&&n.edges.len()<=pv2.MAX_GRAPH_EDGES-edges,"graph","graph-limit",false)?
++            metadata+=weight;edges+=n.edges.len()
++            index.insert(frame.id,nodes.len());nodes.push(move n)
++        }
++        let idx=resident_index(index,frame.id)?
++        if nodes[idx].state==2{resident_pop(mut stack)?;continue}
++        if frame.next<nodes[idx].edges.len(){
++            let child=nodes[idx].edges[frame.next].id
++            stack[top].next+=1
++            if index.contains(child){
++                require(nodes[resident_index(index,child)?].state!=1,"graph","cycle",false)?
++            }else{stack.push(ResidentFrame{id:child,next:0})}
++            continue
++        }
++        resident_semantic(e,nodes,index,idx,caps,mut budget)?
++        nodes[idx].state=2
++        resident_pop(mut stack)?
++    }
++    // If every former pin_closure root belongs to this fully verified
++    // resident graph, its complete transitive closure is already pinned.
++    // Otherwise caller retains independent pin_closure.
++    for id in required_roots{if !index.contains(id){return false}}
++    true
++}
+--- a/blood-port/commit-workflow/resident_tests.blood
++++ b/blood-port/commit-workflow/resident_tests.blood
+@@ -0,0 +1,235 @@
++namespace pebble.commitworkflow
++priv fn resident_fixture()->Existing{
++    Existing{ns:Names{packs:[],indexes:[],catalog:false},packs:[],catalog:Old{exists:false,bytes:std.bytes.Bytes.new(),stamp:.None},objects:Map.new<pv2.ID,std.bytes.Bytes>(),copies:Map.new<pv2.ID,u64>(),physical_count:0,bytes:0}
++}
++priv fn resident_add_fixture(mut e:Existing,wire:[u8],copies:u64) -> pv2.ID fails {pv2.CodecError}{
++    let id=pv2.object_id(wire)?
++    let w=std.bytes.Bytes.with_capacity(wire.len());w.push_bytes(wire)
++    e.objects.insert(id,move w);e.copies.insert(id,copies)
++    id
++}
++
++test "resident golden chunk-empty" {
++    let e=resident_fixture()
++    let id0=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8],2)?
++    assert resident_verify(e,id0,[],pv2.StoreCaps{filesystem:true,staging:true})?
++}
++test "resident golden chunk-binary" {
++    let e=resident_fixture()
++    let id0=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,5u8,0u8,255u8,10u8,13u8,128u8],2)?
++    assert resident_verify(e,id0,[],pv2.StoreCaps{filesystem:true,staging:true})?
++}
++test "resident golden manifest-old" {
++    let e=resident_fixture()
++    let id0=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,65u8],2)?
++    let id1=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,2u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,45u8,0u8,0u8,0u8,1u8,1u8,94u8,96u8,23u8,251u8,63u8,12u8,212u8,185u8,209u8,99u8,66u8,189u8,40u8,77u8,44u8,213u8,134u8,71u8,1u8,201u8,94u8,189u8,170u8,226u8,129u8,153u8,207u8,207u8,219u8,203u8,33u8,110u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8],2)?
++    let id2=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,3u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,85u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,85u8,154u8,234u8,208u8,130u8,100u8,213u8,121u8,93u8,57u8,9u8,113u8,140u8,221u8,5u8,171u8,212u8,149u8,114u8,232u8,79u8,229u8,85u8,144u8,238u8,243u8,26u8,136u8,160u8,143u8,223u8,253u8,0u8,0u8,0u8,1u8,2u8,248u8,237u8,116u8,156u8,108u8,34u8,173u8,90u8,54u8,39u8,41u8,47u8,5u8,145u8,221u8,14u8,203u8,145u8,224u8,12u8,88u8,157u8,46u8,69u8,213u8,24u8,141u8,62u8,243u8,42u8,238u8,97u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8],2)?
++    assert resident_verify(e,id2,[],pv2.StoreCaps{filesystem:true,staging:true})?
++}
++test "resident golden manifest-new" {
++    let e=resident_fixture()
++    let id0=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,5u8,0u8,255u8,10u8,13u8,128u8],2)?
++    let id1=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,2u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,45u8,0u8,0u8,0u8,1u8,1u8,96u8,104u8,87u8,94u8,73u8,30u8,112u8,231u8,91u8,170u8,191u8,234u8,7u8,89u8,255u8,210u8,75u8,229u8,222u8,54u8,98u8,0u8,83u8,26u8,102u8,200u8,228u8,159u8,162u8,206u8,96u8,163u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,5u8],2)?
++    let id2=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,3u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,85u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,5u8,137u8,106u8,66u8,93u8,31u8,173u8,230u8,78u8,54u8,140u8,204u8,166u8,16u8,3u8,24u8,33u8,56u8,229u8,155u8,112u8,80u8,188u8,169u8,167u8,236u8,143u8,76u8,169u8,150u8,70u8,249u8,251u8,0u8,0u8,0u8,1u8,2u8,112u8,48u8,149u8,247u8,175u8,20u8,35u8,162u8,212u8,234u8,219u8,228u8,44u8,180u8,244u8,131u8,197u8,148u8,255u8,54u8,41u8,99u8,124u8,11u8,181u8,238u8,144u8,124u8,104u8,70u8,65u8,65u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,5u8],2)?
++    assert resident_verify(e,id2,[],pv2.StoreCaps{filesystem:true,staging:true})?
++}
++test "resident golden manifest-empty" {
++    let e=resident_fixture()
++    let id0=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,3u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,44u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,227u8,176u8,196u8,66u8,152u8,252u8,28u8,20u8,154u8,251u8,244u8,200u8,153u8,111u8,185u8,36u8,39u8,174u8,65u8,228u8,100u8,155u8,147u8,76u8,164u8,149u8,153u8,27u8,120u8,82u8,184u8,85u8,0u8,0u8,0u8,0u8],2)?
++    assert resident_verify(e,id0,[],pv2.StoreCaps{filesystem:true,staging:true})?
++}
++test "resident golden tree-unicode" {
++    let e=resident_fixture()
++    let id0=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,65u8],2)?
++    let id1=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,2u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,45u8,0u8,0u8,0u8,1u8,1u8,94u8,96u8,23u8,251u8,63u8,12u8,212u8,185u8,209u8,99u8,66u8,189u8,40u8,77u8,44u8,213u8,134u8,71u8,1u8,201u8,94u8,189u8,170u8,226u8,129u8,153u8,207u8,207u8,219u8,203u8,33u8,110u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8],2)?
++    let id2=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,3u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,85u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,85u8,154u8,234u8,208u8,130u8,100u8,213u8,121u8,93u8,57u8,9u8,113u8,140u8,221u8,5u8,171u8,212u8,149u8,114u8,232u8,79u8,229u8,85u8,144u8,238u8,243u8,26u8,136u8,160u8,143u8,223u8,253u8,0u8,0u8,0u8,1u8,2u8,248u8,237u8,116u8,156u8,108u8,34u8,173u8,90u8,54u8,39u8,41u8,47u8,5u8,145u8,221u8,14u8,203u8,145u8,224u8,12u8,88u8,157u8,46u8,69u8,213u8,24u8,141u8,62u8,243u8,42u8,238u8,97u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8],2)?
++    let id3=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,3u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,44u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,227u8,176u8,196u8,66u8,152u8,252u8,28u8,20u8,154u8,251u8,244u8,200u8,153u8,111u8,185u8,36u8,39u8,174u8,65u8,228u8,100u8,155u8,147u8,76u8,164u8,149u8,153u8,27u8,120u8,82u8,184u8,85u8,0u8,0u8,0u8,0u8],2)?
++    let id4=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,4u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,93u8,0u8,0u8,0u8,2u8,0u8,0u8,0u8,7u8,98u8,105u8,110u8,47u8,114u8,117u8,110u8,1u8,3u8,180u8,99u8,191u8,224u8,157u8,166u8,127u8,198u8,88u8,156u8,75u8,21u8,115u8,24u8,6u8,148u8,140u8,245u8,96u8,45u8,192u8,2u8,146u8,27u8,182u8,101u8,188u8,194u8,202u8,176u8,222u8,89u8,0u8,0u8,0u8,6u8,195u8,169u8,46u8,116u8,120u8,116u8,0u8,3u8,126u8,175u8,71u8,64u8,110u8,250u8,85u8,105u8,164u8,191u8,37u8,245u8,34u8,254u8,27u8,135u8,26u8,26u8,125u8,228u8,2u8,240u8,128u8,89u8,57u8,98u8,11u8,0u8,174u8,73u8,146u8,37u8],2)?
++    assert resident_verify(e,id4,[],pv2.StoreCaps{filesystem:true,staging:true})?
++}
++test "resident golden commit-new" {
++    let e=resident_fixture()
++    let id0=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,5u8,0u8,255u8,10u8,13u8,128u8],2)?
++    let id1=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,2u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,45u8,0u8,0u8,0u8,1u8,1u8,96u8,104u8,87u8,94u8,73u8,30u8,112u8,231u8,91u8,170u8,191u8,234u8,7u8,89u8,255u8,210u8,75u8,229u8,222u8,54u8,98u8,0u8,83u8,26u8,102u8,200u8,228u8,159u8,162u8,206u8,96u8,163u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,5u8],2)?
++    let id2=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,3u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,85u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,5u8,137u8,106u8,66u8,93u8,31u8,173u8,230u8,78u8,54u8,140u8,204u8,166u8,16u8,3u8,24u8,33u8,56u8,229u8,155u8,112u8,80u8,188u8,169u8,167u8,236u8,143u8,76u8,169u8,150u8,70u8,249u8,251u8,0u8,0u8,0u8,1u8,2u8,112u8,48u8,149u8,247u8,175u8,20u8,35u8,162u8,212u8,234u8,219u8,228u8,44u8,180u8,244u8,131u8,197u8,148u8,255u8,54u8,41u8,99u8,124u8,11u8,181u8,238u8,144u8,124u8,104u8,70u8,65u8,65u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,5u8],2)?
++    let id3=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,4u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,51u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,9u8,97u8,115u8,115u8,101u8,116u8,46u8,98u8,105u8,110u8,0u8,3u8,47u8,242u8,84u8,117u8,48u8,49u8,165u8,60u8,6u8,126u8,55u8,111u8,101u8,132u8,124u8,149u8,221u8,52u8,110u8,82u8,94u8,177u8,224u8,250u8,119u8,107u8,8u8,151u8,17u8,190u8,159u8,121u8],2)?
++    let id4=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,65u8],2)?
++    let id5=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,2u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,45u8,0u8,0u8,0u8,1u8,1u8,94u8,96u8,23u8,251u8,63u8,12u8,212u8,185u8,209u8,99u8,66u8,189u8,40u8,77u8,44u8,213u8,134u8,71u8,1u8,201u8,94u8,189u8,170u8,226u8,129u8,153u8,207u8,207u8,219u8,203u8,33u8,110u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8],2)?
++    let id6=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,3u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,85u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,85u8,154u8,234u8,208u8,130u8,100u8,213u8,121u8,93u8,57u8,9u8,113u8,140u8,221u8,5u8,171u8,212u8,149u8,114u8,232u8,79u8,229u8,85u8,144u8,238u8,243u8,26u8,136u8,160u8,143u8,223u8,253u8,0u8,0u8,0u8,1u8,2u8,248u8,237u8,116u8,156u8,108u8,34u8,173u8,90u8,54u8,39u8,41u8,47u8,5u8,145u8,221u8,14u8,203u8,145u8,224u8,12u8,88u8,157u8,46u8,69u8,213u8,24u8,141u8,62u8,243u8,42u8,238u8,97u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8],2)?
++    let id7=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,4u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,51u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,9u8,97u8,115u8,115u8,101u8,116u8,46u8,98u8,105u8,110u8,0u8,3u8,180u8,99u8,191u8,224u8,157u8,166u8,127u8,198u8,88u8,156u8,75u8,21u8,115u8,24u8,6u8,148u8,140u8,245u8,96u8,45u8,192u8,2u8,146u8,27u8,182u8,101u8,188u8,194u8,202u8,176u8,222u8,89u8],2)?
++    let id8=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,4u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,4u8,0u8,0u8,0u8,0u8],2)?
++    let id9=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,5u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,103u8,4u8,43u8,225u8,24u8,49u8,240u8,64u8,169u8,232u8,3u8,18u8,182u8,178u8,68u8,68u8,129u8,209u8,93u8,164u8,88u8,157u8,242u8,230u8,131u8,238u8,166u8,51u8,209u8,117u8,22u8,171u8,144u8,141u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,14u8,70u8,105u8,120u8,116u8,117u8,114u8,101u8,32u8,65u8,117u8,116u8,104u8,111u8,114u8,0u8,0u8,0u8,23u8,102u8,105u8,120u8,116u8,117u8,114u8,101u8,64u8,101u8,120u8,97u8,109u8,112u8,108u8,101u8,46u8,105u8,110u8,118u8,97u8,108u8,105u8,100u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,43u8,48u8,48u8,48u8,48u8,0u8,0u8,0u8,0u8],2)?
++    let id10=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,5u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,139u8,4u8,92u8,62u8,250u8,4u8,191u8,118u8,3u8,72u8,5u8,229u8,49u8,6u8,251u8,129u8,155u8,52u8,241u8,246u8,2u8,103u8,243u8,156u8,55u8,102u8,211u8,16u8,244u8,143u8,31u8,8u8,245u8,79u8,0u8,0u8,0u8,1u8,5u8,171u8,35u8,40u8,109u8,11u8,116u8,223u8,116u8,152u8,163u8,54u8,245u8,69u8,199u8,160u8,143u8,84u8,46u8,40u8,248u8,44u8,253u8,236u8,99u8,186u8,95u8,33u8,231u8,75u8,131u8,100u8,130u8,0u8,0u8,0u8,14u8,70u8,105u8,120u8,116u8,117u8,114u8,101u8,32u8,65u8,117u8,116u8,104u8,111u8,114u8,0u8,0u8,0u8,23u8,102u8,105u8,120u8,116u8,117u8,114u8,101u8,64u8,101u8,120u8,97u8,109u8,112u8,108u8,101u8,46u8,105u8,110u8,118u8,97u8,108u8,105u8,100u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,43u8,48u8,48u8,48u8,48u8,0u8,0u8,0u8,3u8,111u8,108u8,100u8],2)?
++    let id11=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,5u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,149u8,4u8,131u8,203u8,200u8,68u8,88u8,37u8,229u8,175u8,209u8,62u8,180u8,227u8,236u8,55u8,22u8,156u8,128u8,38u8,84u8,131u8,113u8,214u8,208u8,249u8,216u8,213u8,178u8,179u8,248u8,200u8,220u8,195u8,0u8,0u8,0u8,1u8,5u8,55u8,198u8,90u8,1u8,229u8,106u8,219u8,140u8,82u8,118u8,17u8,43u8,38u8,80u8,111u8,226u8,221u8,46u8,137u8,130u8,219u8,192u8,254u8,104u8,126u8,114u8,189u8,14u8,162u8,64u8,71u8,89u8,0u8,0u8,0u8,14u8,70u8,105u8,120u8,116u8,117u8,114u8,101u8,32u8,65u8,117u8,116u8,104u8,111u8,114u8,0u8,0u8,0u8,23u8,102u8,105u8,120u8,116u8,117u8,114u8,101u8,64u8,101u8,120u8,97u8,109u8,112u8,108u8,101u8,46u8,105u8,110u8,118u8,97u8,108u8,105u8,100u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,0u8,43u8,48u8,48u8,48u8,48u8,0u8,0u8,0u8,13u8,110u8,101u8,119u8,10u8,98u8,121u8,116u8,101u8,115u8,9u8,226u8,156u8,147u8],2)?
++    assert resident_verify(e,id11,[],pv2.StoreCaps{filesystem:true,staging:true})?
++}
++test "resident golden commit-merge" {
++    let e=resident_fixture()
++    let id0=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,5u8,0u8,255u8,10u8,13u8,128u8],2)?
++    let id1=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,2u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,45u8,0u8,0u8,0u8,1u8,1u8,96u8,104u8,87u8,94u8,73u8,30u8,112u8,231u8,91u8,170u8,191u8,234u8,7u8,89u8,255u8,210u8,75u8,229u8,222u8,54u8,98u8,0u8,83u8,26u8,102u8,200u8,228u8,159u8,162u8,206u8,96u8,163u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,5u8],2)?
++    let id2=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,3u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,85u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,5u8,137u8,106u8,66u8,93u8,31u8,173u8,230u8,78u8,54u8,140u8,204u8,166u8,16u8,3u8,24u8,33u8,56u8,229u8,155u8,112u8,80u8,188u8,169u8,167u8,236u8,143u8,76u8,169u8,150u8,70u8,249u8,251u8,0u8,0u8,0u8,1u8,2u8,112u8,48u8,149u8,247u8,175u8,20u8,35u8,162u8,212u8,234u8,219u8,228u8,44u8,180u8,244u8,131u8,197u8,148u8,255u8,54u8,41u8,99u8,124u8,11u8,181u8,238u8,144u8,124u8,104u8,70u8,65u8,65u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,5u8],2)?
++    let id3=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,4u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,51u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,9u8,97u8,115u8,115u8,101u8,116u8,46u8,98u8,105u8,110u8,0u8,3u8,47u8,242u8,84u8,117u8,48u8,49u8,165u8,60u8,6u8,126u8,55u8,111u8,101u8,132u8,124u8,149u8,221u8,52u8,110u8,82u8,94u8,177u8,224u8,250u8,119u8,107u8,8u8,151u8,17u8,190u8,159u8,121u8],2)?
++    let id4=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,65u8],2)?
++    let id5=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,2u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,45u8,0u8,0u8,0u8,1u8,1u8,94u8,96u8,23u8,251u8,63u8,12u8,212u8,185u8,209u8,99u8,66u8,189u8,40u8,77u8,44u8,213u8,134u8,71u8,1u8,201u8,94u8,189u8,170u8,226u8,129u8,153u8,207u8,207u8,219u8,203u8,33u8,110u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8],2)?
++    let id6=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,3u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,85u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,85u8,154u8,234u8,208u8,130u8,100u8,213u8,121u8,93u8,57u8,9u8,113u8,140u8,221u8,5u8,171u8,212u8,149u8,114u8,232u8,79u8,229u8,85u8,144u8,238u8,243u8,26u8,136u8,160u8,143u8,223u8,253u8,0u8,0u8,0u8,1u8,2u8,248u8,237u8,116u8,156u8,108u8,34u8,173u8,90u8,54u8,39u8,41u8,47u8,5u8,145u8,221u8,14u8,203u8,145u8,224u8,12u8,88u8,157u8,46u8,69u8,213u8,24u8,141u8,62u8,243u8,42u8,238u8,97u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8],2)?
++    let id7=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,4u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,51u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,9u8,97u8,115u8,115u8,101u8,116u8,46u8,98u8,105u8,110u8,0u8,3u8,180u8,99u8,191u8,224u8,157u8,166u8,127u8,198u8,88u8,156u8,75u8,21u8,115u8,24u8,6u8,148u8,140u8,245u8,96u8,45u8,192u8,2u8,146u8,27u8,182u8,101u8,188u8,194u8,202u8,176u8,222u8,89u8],2)?
++    let id8=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,4u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,4u8,0u8,0u8,0u8,0u8],2)?
++    let id9=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,5u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,103u8,4u8,43u8,225u8,24u8,49u8,240u8,64u8,169u8,232u8,3u8,18u8,182u8,178u8,68u8,68u8,129u8,209u8,93u8,164u8,88u8,157u8,242u8,230u8,131u8,238u8,166u8,51u8,209u8,117u8,22u8,171u8,144u8,141u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,14u8,70u8,105u8,120u8,116u8,117u8,114u8,101u8,32u8,65u8,117u8,116u8,104u8,111u8,114u8,0u8,0u8,0u8,23u8,102u8,105u8,120u8,116u8,117u8,114u8,101u8,64u8,101u8,120u8,97u8,109u8,112u8,108u8,101u8,46u8,105u8,110u8,118u8,97u8,108u8,105u8,100u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,43u8,48u8,48u8,48u8,48u8,0u8,0u8,0u8,0u8],2)?
++    let id10=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,5u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,139u8,4u8,92u8,62u8,250u8,4u8,191u8,118u8,3u8,72u8,5u8,229u8,49u8,6u8,251u8,129u8,155u8,52u8,241u8,246u8,2u8,103u8,243u8,156u8,55u8,102u8,211u8,16u8,244u8,143u8,31u8,8u8,245u8,79u8,0u8,0u8,0u8,1u8,5u8,171u8,35u8,40u8,109u8,11u8,116u8,223u8,116u8,152u8,163u8,54u8,245u8,69u8,199u8,160u8,143u8,84u8,46u8,40u8,248u8,44u8,253u8,236u8,99u8,186u8,95u8,33u8,231u8,75u8,131u8,100u8,130u8,0u8,0u8,0u8,14u8,70u8,105u8,120u8,116u8,117u8,114u8,101u8,32u8,65u8,117u8,116u8,104u8,111u8,114u8,0u8,0u8,0u8,23u8,102u8,105u8,120u8,116u8,117u8,114u8,101u8,64u8,101u8,120u8,97u8,109u8,112u8,108u8,101u8,46u8,105u8,110u8,118u8,97u8,108u8,105u8,100u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,43u8,48u8,48u8,48u8,48u8,0u8,0u8,0u8,3u8,111u8,108u8,100u8],2)?
++    let id11=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,5u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,149u8,4u8,131u8,203u8,200u8,68u8,88u8,37u8,229u8,175u8,209u8,62u8,180u8,227u8,236u8,55u8,22u8,156u8,128u8,38u8,84u8,131u8,113u8,214u8,208u8,249u8,216u8,213u8,178u8,179u8,248u8,200u8,220u8,195u8,0u8,0u8,0u8,1u8,5u8,55u8,198u8,90u8,1u8,229u8,106u8,219u8,140u8,82u8,118u8,17u8,43u8,38u8,80u8,111u8,226u8,221u8,46u8,137u8,130u8,219u8,192u8,254u8,104u8,126u8,114u8,189u8,14u8,162u8,64u8,71u8,89u8,0u8,0u8,0u8,14u8,70u8,105u8,120u8,116u8,117u8,114u8,101u8,32u8,65u8,117u8,116u8,104u8,111u8,114u8,0u8,0u8,0u8,23u8,102u8,105u8,120u8,116u8,117u8,114u8,101u8,64u8,101u8,120u8,97u8,109u8,112u8,108u8,101u8,46u8,105u8,110u8,118u8,97u8,108u8,105u8,100u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,0u8,43u8,48u8,48u8,48u8,48u8,0u8,0u8,0u8,13u8,110u8,101u8,119u8,10u8,98u8,121u8,116u8,101u8,115u8,9u8,226u8,156u8,147u8],2)?
++    let id12=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,3u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,44u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,227u8,176u8,196u8,66u8,152u8,252u8,28u8,20u8,154u8,251u8,244u8,200u8,153u8,111u8,185u8,36u8,39u8,174u8,65u8,228u8,100u8,155u8,147u8,76u8,164u8,149u8,153u8,27u8,120u8,82u8,184u8,85u8,0u8,0u8,0u8,0u8],2)?
++    let id13=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,4u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,93u8,0u8,0u8,0u8,2u8,0u8,0u8,0u8,7u8,98u8,105u8,110u8,47u8,114u8,117u8,110u8,1u8,3u8,180u8,99u8,191u8,224u8,157u8,166u8,127u8,198u8,88u8,156u8,75u8,21u8,115u8,24u8,6u8,148u8,140u8,245u8,96u8,45u8,192u8,2u8,146u8,27u8,182u8,101u8,188u8,194u8,202u8,176u8,222u8,89u8,0u8,0u8,0u8,6u8,195u8,169u8,46u8,116u8,120u8,116u8,0u8,3u8,126u8,175u8,71u8,64u8,110u8,250u8,85u8,105u8,164u8,191u8,37u8,245u8,34u8,254u8,27u8,135u8,26u8,26u8,125u8,228u8,2u8,240u8,128u8,89u8,57u8,98u8,11u8,0u8,174u8,73u8,146u8,37u8],2)?
++    let id14=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,5u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,140u8,4u8,188u8,80u8,150u8,211u8,235u8,127u8,119u8,234u8,70u8,198u8,14u8,154u8,247u8,113u8,30u8,160u8,124u8,88u8,210u8,83u8,144u8,116u8,94u8,93u8,199u8,62u8,131u8,186u8,228u8,231u8,148u8,170u8,0u8,0u8,0u8,1u8,5u8,171u8,35u8,40u8,109u8,11u8,116u8,223u8,116u8,152u8,163u8,54u8,245u8,69u8,199u8,160u8,143u8,84u8,46u8,40u8,248u8,44u8,253u8,236u8,99u8,186u8,95u8,33u8,231u8,75u8,131u8,100u8,130u8,0u8,0u8,0u8,14u8,70u8,105u8,120u8,116u8,117u8,114u8,101u8,32u8,65u8,117u8,116u8,104u8,111u8,114u8,0u8,0u8,0u8,23u8,102u8,105u8,120u8,116u8,117u8,114u8,101u8,64u8,101u8,120u8,97u8,109u8,112u8,108u8,101u8,46u8,105u8,110u8,118u8,97u8,108u8,105u8,100u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,43u8,48u8,48u8,48u8,48u8,0u8,0u8,0u8,4u8,115u8,105u8,100u8,101u8],2)?
++    let id15=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,5u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,174u8,4u8,131u8,203u8,200u8,68u8,88u8,37u8,229u8,175u8,209u8,62u8,180u8,227u8,236u8,55u8,22u8,156u8,128u8,38u8,84u8,131u8,113u8,214u8,208u8,249u8,216u8,213u8,178u8,179u8,248u8,200u8,220u8,195u8,0u8,0u8,0u8,2u8,5u8,158u8,194u8,231u8,29u8,160u8,99u8,198u8,97u8,235u8,165u8,243u8,112u8,36u8,10u8,14u8,194u8,179u8,169u8,226u8,79u8,225u8,81u8,162u8,172u8,23u8,85u8,180u8,228u8,189u8,169u8,209u8,125u8,5u8,80u8,179u8,163u8,69u8,175u8,85u8,185u8,246u8,28u8,43u8,40u8,194u8,225u8,91u8,38u8,198u8,164u8,163u8,187u8,148u8,241u8,245u8,97u8,211u8,117u8,236u8,51u8,77u8,101u8,179u8,50u8,3u8,0u8,0u8,0u8,14u8,70u8,105u8,120u8,116u8,117u8,114u8,101u8,32u8,65u8,117u8,116u8,104u8,111u8,114u8,0u8,0u8,0u8,23u8,102u8,105u8,120u8,116u8,117u8,114u8,101u8,64u8,101u8,120u8,97u8,109u8,112u8,108u8,101u8,46u8,105u8,110u8,118u8,97u8,108u8,105u8,100u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,43u8,48u8,48u8,48u8,48u8,0u8,0u8,0u8,5u8,109u8,101u8,114u8,103u8,101u8],2)?
++    assert resident_verify(e,id15,[],pv2.StoreCaps{filesystem:true,staging:true})?
++}
++test "resident golden commit-merge-reversed" {
++    let e=resident_fixture()
++    let id0=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,5u8,0u8,255u8,10u8,13u8,128u8],2)?
++    let id1=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,2u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,45u8,0u8,0u8,0u8,1u8,1u8,96u8,104u8,87u8,94u8,73u8,30u8,112u8,231u8,91u8,170u8,191u8,234u8,7u8,89u8,255u8,210u8,75u8,229u8,222u8,54u8,98u8,0u8,83u8,26u8,102u8,200u8,228u8,159u8,162u8,206u8,96u8,163u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,5u8],2)?
++    let id2=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,3u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,85u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,5u8,137u8,106u8,66u8,93u8,31u8,173u8,230u8,78u8,54u8,140u8,204u8,166u8,16u8,3u8,24u8,33u8,56u8,229u8,155u8,112u8,80u8,188u8,169u8,167u8,236u8,143u8,76u8,169u8,150u8,70u8,249u8,251u8,0u8,0u8,0u8,1u8,2u8,112u8,48u8,149u8,247u8,175u8,20u8,35u8,162u8,212u8,234u8,219u8,228u8,44u8,180u8,244u8,131u8,197u8,148u8,255u8,54u8,41u8,99u8,124u8,11u8,181u8,238u8,144u8,124u8,104u8,70u8,65u8,65u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,5u8],2)?
++    let id3=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,4u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,51u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,9u8,97u8,115u8,115u8,101u8,116u8,46u8,98u8,105u8,110u8,0u8,3u8,47u8,242u8,84u8,117u8,48u8,49u8,165u8,60u8,6u8,126u8,55u8,111u8,101u8,132u8,124u8,149u8,221u8,52u8,110u8,82u8,94u8,177u8,224u8,250u8,119u8,107u8,8u8,151u8,17u8,190u8,159u8,121u8],2)?
++    let id4=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,65u8],2)?
++    let id5=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,2u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,45u8,0u8,0u8,0u8,1u8,1u8,94u8,96u8,23u8,251u8,63u8,12u8,212u8,185u8,209u8,99u8,66u8,189u8,40u8,77u8,44u8,213u8,134u8,71u8,1u8,201u8,94u8,189u8,170u8,226u8,129u8,153u8,207u8,207u8,219u8,203u8,33u8,110u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8],2)?
++    let id6=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,3u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,85u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,85u8,154u8,234u8,208u8,130u8,100u8,213u8,121u8,93u8,57u8,9u8,113u8,140u8,221u8,5u8,171u8,212u8,149u8,114u8,232u8,79u8,229u8,85u8,144u8,238u8,243u8,26u8,136u8,160u8,143u8,223u8,253u8,0u8,0u8,0u8,1u8,2u8,248u8,237u8,116u8,156u8,108u8,34u8,173u8,90u8,54u8,39u8,41u8,47u8,5u8,145u8,221u8,14u8,203u8,145u8,224u8,12u8,88u8,157u8,46u8,69u8,213u8,24u8,141u8,62u8,243u8,42u8,238u8,97u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8],2)?
++    let id7=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,3u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,44u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,227u8,176u8,196u8,66u8,152u8,252u8,28u8,20u8,154u8,251u8,244u8,200u8,153u8,111u8,185u8,36u8,39u8,174u8,65u8,228u8,100u8,155u8,147u8,76u8,164u8,149u8,153u8,27u8,120u8,82u8,184u8,85u8,0u8,0u8,0u8,0u8],2)?
++    let id8=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,4u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,93u8,0u8,0u8,0u8,2u8,0u8,0u8,0u8,7u8,98u8,105u8,110u8,47u8,114u8,117u8,110u8,1u8,3u8,180u8,99u8,191u8,224u8,157u8,166u8,127u8,198u8,88u8,156u8,75u8,21u8,115u8,24u8,6u8,148u8,140u8,245u8,96u8,45u8,192u8,2u8,146u8,27u8,182u8,101u8,188u8,194u8,202u8,176u8,222u8,89u8,0u8,0u8,0u8,6u8,195u8,169u8,46u8,116u8,120u8,116u8,0u8,3u8,126u8,175u8,71u8,64u8,110u8,250u8,85u8,105u8,164u8,191u8,37u8,245u8,34u8,254u8,27u8,135u8,26u8,26u8,125u8,228u8,2u8,240u8,128u8,89u8,57u8,98u8,11u8,0u8,174u8,73u8,146u8,37u8],2)?
++    let id9=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,4u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,4u8,0u8,0u8,0u8,0u8],2)?
++    let id10=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,5u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,103u8,4u8,43u8,225u8,24u8,49u8,240u8,64u8,169u8,232u8,3u8,18u8,182u8,178u8,68u8,68u8,129u8,209u8,93u8,164u8,88u8,157u8,242u8,230u8,131u8,238u8,166u8,51u8,209u8,117u8,22u8,171u8,144u8,141u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,14u8,70u8,105u8,120u8,116u8,117u8,114u8,101u8,32u8,65u8,117u8,116u8,104u8,111u8,114u8,0u8,0u8,0u8,23u8,102u8,105u8,120u8,116u8,117u8,114u8,101u8,64u8,101u8,120u8,97u8,109u8,112u8,108u8,101u8,46u8,105u8,110u8,118u8,97u8,108u8,105u8,100u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,43u8,48u8,48u8,48u8,48u8,0u8,0u8,0u8,0u8],2)?
++    let id11=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,5u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,140u8,4u8,188u8,80u8,150u8,211u8,235u8,127u8,119u8,234u8,70u8,198u8,14u8,154u8,247u8,113u8,30u8,160u8,124u8,88u8,210u8,83u8,144u8,116u8,94u8,93u8,199u8,62u8,131u8,186u8,228u8,231u8,148u8,170u8,0u8,0u8,0u8,1u8,5u8,171u8,35u8,40u8,109u8,11u8,116u8,223u8,116u8,152u8,163u8,54u8,245u8,69u8,199u8,160u8,143u8,84u8,46u8,40u8,248u8,44u8,253u8,236u8,99u8,186u8,95u8,33u8,231u8,75u8,131u8,100u8,130u8,0u8,0u8,0u8,14u8,70u8,105u8,120u8,116u8,117u8,114u8,101u8,32u8,65u8,117u8,116u8,104u8,111u8,114u8,0u8,0u8,0u8,23u8,102u8,105u8,120u8,116u8,117u8,114u8,101u8,64u8,101u8,120u8,97u8,109u8,112u8,108u8,101u8,46u8,105u8,110u8,118u8,97u8,108u8,105u8,100u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,43u8,48u8,48u8,48u8,48u8,0u8,0u8,0u8,4u8,115u8,105u8,100u8,101u8],2)?
++    let id12=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,4u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,51u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,9u8,97u8,115u8,115u8,101u8,116u8,46u8,98u8,105u8,110u8,0u8,3u8,180u8,99u8,191u8,224u8,157u8,166u8,127u8,198u8,88u8,156u8,75u8,21u8,115u8,24u8,6u8,148u8,140u8,245u8,96u8,45u8,192u8,2u8,146u8,27u8,182u8,101u8,188u8,194u8,202u8,176u8,222u8,89u8],2)?
++    let id13=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,5u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,139u8,4u8,92u8,62u8,250u8,4u8,191u8,118u8,3u8,72u8,5u8,229u8,49u8,6u8,251u8,129u8,155u8,52u8,241u8,246u8,2u8,103u8,243u8,156u8,55u8,102u8,211u8,16u8,244u8,143u8,31u8,8u8,245u8,79u8,0u8,0u8,0u8,1u8,5u8,171u8,35u8,40u8,109u8,11u8,116u8,223u8,116u8,152u8,163u8,54u8,245u8,69u8,199u8,160u8,143u8,84u8,46u8,40u8,248u8,44u8,253u8,236u8,99u8,186u8,95u8,33u8,231u8,75u8,131u8,100u8,130u8,0u8,0u8,0u8,14u8,70u8,105u8,120u8,116u8,117u8,114u8,101u8,32u8,65u8,117u8,116u8,104u8,111u8,114u8,0u8,0u8,0u8,23u8,102u8,105u8,120u8,116u8,117u8,114u8,101u8,64u8,101u8,120u8,97u8,109u8,112u8,108u8,101u8,46u8,105u8,110u8,118u8,97u8,108u8,105u8,100u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,43u8,48u8,48u8,48u8,48u8,0u8,0u8,0u8,3u8,111u8,108u8,100u8],2)?
++    let id14=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,5u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,149u8,4u8,131u8,203u8,200u8,68u8,88u8,37u8,229u8,175u8,209u8,62u8,180u8,227u8,236u8,55u8,22u8,156u8,128u8,38u8,84u8,131u8,113u8,214u8,208u8,249u8,216u8,213u8,178u8,179u8,248u8,200u8,220u8,195u8,0u8,0u8,0u8,1u8,5u8,55u8,198u8,90u8,1u8,229u8,106u8,219u8,140u8,82u8,118u8,17u8,43u8,38u8,80u8,111u8,226u8,221u8,46u8,137u8,130u8,219u8,192u8,254u8,104u8,126u8,114u8,189u8,14u8,162u8,64u8,71u8,89u8,0u8,0u8,0u8,14u8,70u8,105u8,120u8,116u8,117u8,114u8,101u8,32u8,65u8,117u8,116u8,104u8,111u8,114u8,0u8,0u8,0u8,23u8,102u8,105u8,120u8,116u8,117u8,114u8,101u8,64u8,101u8,120u8,97u8,109u8,112u8,108u8,101u8,46u8,105u8,110u8,118u8,97u8,108u8,105u8,100u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,0u8,43u8,48u8,48u8,48u8,48u8,0u8,0u8,0u8,13u8,110u8,101u8,119u8,10u8,98u8,121u8,116u8,101u8,115u8,9u8,226u8,156u8,147u8],2)?
++    let id15=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,5u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,174u8,4u8,131u8,203u8,200u8,68u8,88u8,37u8,229u8,175u8,209u8,62u8,180u8,227u8,236u8,55u8,22u8,156u8,128u8,38u8,84u8,131u8,113u8,214u8,208u8,249u8,216u8,213u8,178u8,179u8,248u8,200u8,220u8,195u8,0u8,0u8,0u8,2u8,5u8,80u8,179u8,163u8,69u8,175u8,85u8,185u8,246u8,28u8,43u8,40u8,194u8,225u8,91u8,38u8,198u8,164u8,163u8,187u8,148u8,241u8,245u8,97u8,211u8,117u8,236u8,51u8,77u8,101u8,179u8,50u8,3u8,5u8,158u8,194u8,231u8,29u8,160u8,99u8,198u8,97u8,235u8,165u8,243u8,112u8,36u8,10u8,14u8,194u8,179u8,169u8,226u8,79u8,225u8,81u8,162u8,172u8,23u8,85u8,180u8,228u8,189u8,169u8,209u8,125u8,0u8,0u8,0u8,14u8,70u8,105u8,120u8,116u8,117u8,114u8,101u8,32u8,65u8,117u8,116u8,104u8,111u8,114u8,0u8,0u8,0u8,23u8,102u8,105u8,120u8,116u8,117u8,114u8,101u8,64u8,101u8,120u8,97u8,109u8,112u8,108u8,101u8,46u8,105u8,110u8,118u8,97u8,108u8,105u8,100u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,43u8,48u8,48u8,48u8,48u8,0u8,0u8,0u8,5u8,109u8,101u8,114u8,103u8,101u8],2)?
++    assert resident_verify(e,id15,[],pv2.StoreCaps{filesystem:true,staging:true})?
++}
++test "resident golden tag-nested" {
++    let e=resident_fixture()
++    let id0=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,65u8],2)?
++    let id1=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,2u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,45u8,0u8,0u8,0u8,1u8,1u8,94u8,96u8,23u8,251u8,63u8,12u8,212u8,185u8,209u8,99u8,66u8,189u8,40u8,77u8,44u8,213u8,134u8,71u8,1u8,201u8,94u8,189u8,170u8,226u8,129u8,153u8,207u8,207u8,219u8,203u8,33u8,110u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8],2)?
++    let id2=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,3u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,85u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,85u8,154u8,234u8,208u8,130u8,100u8,213u8,121u8,93u8,57u8,9u8,113u8,140u8,221u8,5u8,171u8,212u8,149u8,114u8,232u8,79u8,229u8,85u8,144u8,238u8,243u8,26u8,136u8,160u8,143u8,223u8,253u8,0u8,0u8,0u8,1u8,2u8,248u8,237u8,116u8,156u8,108u8,34u8,173u8,90u8,54u8,39u8,41u8,47u8,5u8,145u8,221u8,14u8,203u8,145u8,224u8,12u8,88u8,157u8,46u8,69u8,213u8,24u8,141u8,62u8,243u8,42u8,238u8,97u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8],2)?
++    let id3=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,4u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,51u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,9u8,97u8,115u8,115u8,101u8,116u8,46u8,98u8,105u8,110u8,0u8,3u8,180u8,99u8,191u8,224u8,157u8,166u8,127u8,198u8,88u8,156u8,75u8,21u8,115u8,24u8,6u8,148u8,140u8,245u8,96u8,45u8,192u8,2u8,146u8,27u8,182u8,101u8,188u8,194u8,202u8,176u8,222u8,89u8],2)?
++    let id4=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,4u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,4u8,0u8,0u8,0u8,0u8],2)?
++    let id5=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,5u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,103u8,4u8,43u8,225u8,24u8,49u8,240u8,64u8,169u8,232u8,3u8,18u8,182u8,178u8,68u8,68u8,129u8,209u8,93u8,164u8,88u8,157u8,242u8,230u8,131u8,238u8,166u8,51u8,209u8,117u8,22u8,171u8,144u8,141u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,14u8,70u8,105u8,120u8,116u8,117u8,114u8,101u8,32u8,65u8,117u8,116u8,104u8,111u8,114u8,0u8,0u8,0u8,23u8,102u8,105u8,120u8,116u8,117u8,114u8,101u8,64u8,101u8,120u8,97u8,109u8,112u8,108u8,101u8,46u8,105u8,110u8,118u8,97u8,108u8,105u8,100u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,43u8,48u8,48u8,48u8,48u8,0u8,0u8,0u8,0u8],2)?
++    let id6=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,5u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,139u8,4u8,92u8,62u8,250u8,4u8,191u8,118u8,3u8,72u8,5u8,229u8,49u8,6u8,251u8,129u8,155u8,52u8,241u8,246u8,2u8,103u8,243u8,156u8,55u8,102u8,211u8,16u8,244u8,143u8,31u8,8u8,245u8,79u8,0u8,0u8,0u8,1u8,5u8,171u8,35u8,40u8,109u8,11u8,116u8,223u8,116u8,152u8,163u8,54u8,245u8,69u8,199u8,160u8,143u8,84u8,46u8,40u8,248u8,44u8,253u8,236u8,99u8,186u8,95u8,33u8,231u8,75u8,131u8,100u8,130u8,0u8,0u8,0u8,14u8,70u8,105u8,120u8,116u8,117u8,114u8,101u8,32u8,65u8,117u8,116u8,104u8,111u8,114u8,0u8,0u8,0u8,23u8,102u8,105u8,120u8,116u8,117u8,114u8,101u8,64u8,101u8,120u8,97u8,109u8,112u8,108u8,101u8,46u8,105u8,110u8,118u8,97u8,108u8,105u8,100u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,43u8,48u8,48u8,48u8,48u8,0u8,0u8,0u8,3u8,111u8,108u8,100u8],2)?
++    let id7=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,6u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,128u8,0u8,0u8,0u8,4u8,118u8,50u8,46u8,48u8,5u8,55u8,198u8,90u8,1u8,229u8,106u8,219u8,140u8,82u8,118u8,17u8,43u8,38u8,80u8,111u8,226u8,221u8,46u8,137u8,130u8,219u8,192u8,254u8,104u8,126u8,114u8,189u8,14u8,162u8,64u8,71u8,89u8,0u8,0u8,0u8,14u8,70u8,105u8,120u8,116u8,117u8,114u8,101u8,32u8,84u8,97u8,103u8,103u8,101u8,114u8,0u8,0u8,0u8,22u8,116u8,97u8,103u8,103u8,101u8,114u8,64u8,101u8,120u8,97u8,109u8,112u8,108u8,101u8,46u8,105u8,110u8,118u8,97u8,108u8,105u8,100u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,0u8,43u8,48u8,48u8,48u8,48u8,0u8,0u8,0u8,22u8,114u8,101u8,108u8,101u8,97u8,115u8,101u8,10u8,97u8,110u8,110u8,111u8,116u8,97u8,116u8,105u8,111u8,110u8,9u8,226u8,156u8,147u8],2)?
++    let id8=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,6u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,128u8,0u8,0u8,0u8,4u8,118u8,50u8,46u8,48u8,6u8,78u8,142u8,44u8,236u8,21u8,147u8,32u8,128u8,35u8,60u8,17u8,249u8,178u8,195u8,184u8,115u8,196u8,82u8,141u8,26u8,85u8,181u8,142u8,103u8,150u8,204u8,169u8,42u8,19u8,219u8,178u8,83u8,0u8,0u8,0u8,14u8,70u8,105u8,120u8,116u8,117u8,114u8,101u8,32u8,84u8,97u8,103u8,103u8,101u8,114u8,0u8,0u8,0u8,22u8,116u8,97u8,103u8,103u8,101u8,114u8,64u8,101u8,120u8,97u8,109u8,112u8,108u8,101u8,46u8,105u8,110u8,118u8,97u8,108u8,105u8,100u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,0u8,43u8,48u8,48u8,48u8,48u8,0u8,0u8,0u8,22u8,114u8,101u8,108u8,101u8,97u8,115u8,101u8,10u8,97u8,110u8,110u8,111u8,116u8,97u8,116u8,105u8,111u8,110u8,9u8,226u8,156u8,147u8],2)?
++    assert resident_verify(e,id8,[],pv2.StoreCaps{filesystem:true,staging:true})?
++}
++test "resident golden tree-symlink" {
++    let e=resident_fixture()
++    let id0=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,65u8],2)?
++    let id1=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,2u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,45u8,0u8,0u8,0u8,1u8,1u8,94u8,96u8,23u8,251u8,63u8,12u8,212u8,185u8,209u8,99u8,66u8,189u8,40u8,77u8,44u8,213u8,134u8,71u8,1u8,201u8,94u8,189u8,170u8,226u8,129u8,153u8,207u8,207u8,219u8,203u8,33u8,110u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8],2)?
++    let id2=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,3u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,85u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,85u8,154u8,234u8,208u8,130u8,100u8,213u8,121u8,93u8,57u8,9u8,113u8,140u8,221u8,5u8,171u8,212u8,149u8,114u8,232u8,79u8,229u8,85u8,144u8,238u8,243u8,26u8,136u8,160u8,143u8,223u8,253u8,0u8,0u8,0u8,1u8,2u8,248u8,237u8,116u8,156u8,108u8,34u8,173u8,90u8,54u8,39u8,41u8,47u8,5u8,145u8,221u8,14u8,203u8,145u8,224u8,12u8,88u8,157u8,46u8,69u8,213u8,24u8,141u8,62u8,243u8,42u8,238u8,97u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8],2)?
++    let id3=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,4u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,43u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,1u8,97u8,2u8,3u8,180u8,99u8,191u8,224u8,157u8,166u8,127u8,198u8,88u8,156u8,75u8,21u8,115u8,24u8,6u8,148u8,140u8,245u8,96u8,45u8,192u8,2u8,146u8,27u8,182u8,101u8,188u8,194u8,202u8,176u8,222u8,89u8],2)?
++    assert resident_verify(e,id3,[],pv2.StoreCaps{filesystem:true,staging:true})?
++}
++test "resident golden tree-directory-link" {
++    let e=resident_fixture()
++    let id0=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,65u8],2)?
++    let id1=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,2u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,45u8,0u8,0u8,0u8,1u8,1u8,94u8,96u8,23u8,251u8,63u8,12u8,212u8,185u8,209u8,99u8,66u8,189u8,40u8,77u8,44u8,213u8,134u8,71u8,1u8,201u8,94u8,189u8,170u8,226u8,129u8,153u8,207u8,207u8,219u8,203u8,33u8,110u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8],2)?
++    let id2=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,3u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,85u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,85u8,154u8,234u8,208u8,130u8,100u8,213u8,121u8,93u8,57u8,9u8,113u8,140u8,221u8,5u8,171u8,212u8,149u8,114u8,232u8,79u8,229u8,85u8,144u8,238u8,243u8,26u8,136u8,160u8,143u8,223u8,253u8,0u8,0u8,0u8,1u8,2u8,248u8,237u8,116u8,156u8,108u8,34u8,173u8,90u8,54u8,39u8,41u8,47u8,5u8,145u8,221u8,14u8,203u8,145u8,224u8,12u8,88u8,157u8,46u8,69u8,213u8,24u8,141u8,62u8,243u8,42u8,238u8,97u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8],2)?
++    let id3=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,4u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,43u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,1u8,97u8,3u8,3u8,180u8,99u8,191u8,224u8,157u8,166u8,127u8,198u8,88u8,156u8,75u8,21u8,115u8,24u8,6u8,148u8,140u8,245u8,96u8,45u8,192u8,2u8,146u8,27u8,182u8,101u8,188u8,194u8,202u8,176u8,222u8,89u8],2)?
++    assert resident_verify(e,id3,[],pv2.StoreCaps{filesystem:true,staging:true})?
++}
++test "resident golden page-chunk-size-mismatch" {
++    let e=resident_fixture()
++    let id0=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,65u8],2)?
++    let id1=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,2u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,45u8,0u8,0u8,0u8,1u8,1u8,94u8,96u8,23u8,251u8,63u8,12u8,212u8,185u8,209u8,99u8,66u8,189u8,40u8,77u8,44u8,213u8,134u8,71u8,1u8,201u8,94u8,189u8,170u8,226u8,129u8,153u8,207u8,207u8,219u8,203u8,33u8,110u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,2u8],2)?
++    let result=try resident_verify(e,id1,[],pv2.StoreCaps{filesystem:true,staging:true})
++    match result {.Err(err)=>assert err.reason=="length", _=>assert false}
++}
++test "resident golden manifest-wrong-page-length" {
++    let e=resident_fixture()
++    let id0=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,65u8],2)?
++    let id1=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,2u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,45u8,0u8,0u8,0u8,1u8,1u8,94u8,96u8,23u8,251u8,63u8,12u8,212u8,185u8,209u8,99u8,66u8,189u8,40u8,77u8,44u8,213u8,134u8,71u8,1u8,201u8,94u8,189u8,170u8,226u8,129u8,153u8,207u8,207u8,219u8,203u8,33u8,110u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8],2)?
++    let id2=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,3u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,85u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,2u8,88u8,187u8,17u8,156u8,53u8,81u8,58u8,69u8,29u8,36u8,220u8,32u8,239u8,14u8,144u8,49u8,236u8,133u8,179u8,91u8,252u8,145u8,157u8,38u8,62u8,126u8,93u8,152u8,104u8,144u8,156u8,181u8,0u8,0u8,0u8,1u8,2u8,248u8,237u8,116u8,156u8,108u8,34u8,173u8,90u8,54u8,39u8,41u8,47u8,5u8,145u8,221u8,14u8,203u8,145u8,224u8,12u8,88u8,157u8,46u8,69u8,213u8,24u8,141u8,62u8,243u8,42u8,238u8,97u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,2u8],2)?
++    let result=try resident_verify(e,id2,[],pv2.StoreCaps{filesystem:true,staging:true})
++    match result {.Err(err)=>assert err.reason=="length", _=>assert false}
++}
++test "resident golden manifest-wrong-checksum" {
++    let e=resident_fixture()
++    let id0=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,65u8],2)?
++    let id1=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,2u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,45u8,0u8,0u8,0u8,1u8,1u8,94u8,96u8,23u8,251u8,63u8,12u8,212u8,185u8,209u8,99u8,66u8,189u8,40u8,77u8,44u8,213u8,134u8,71u8,1u8,201u8,94u8,189u8,170u8,226u8,129u8,153u8,207u8,207u8,219u8,203u8,33u8,110u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8],2)?
++    let id2=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,3u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,85u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,223u8,126u8,112u8,229u8,2u8,21u8,68u8,244u8,131u8,75u8,190u8,230u8,74u8,158u8,55u8,137u8,254u8,188u8,75u8,232u8,20u8,112u8,223u8,98u8,156u8,173u8,109u8,219u8,3u8,50u8,10u8,92u8,0u8,0u8,0u8,1u8,2u8,248u8,237u8,116u8,156u8,108u8,34u8,173u8,90u8,54u8,39u8,41u8,47u8,5u8,145u8,221u8,14u8,203u8,145u8,224u8,12u8,88u8,157u8,46u8,69u8,213u8,24u8,141u8,62u8,243u8,42u8,238u8,97u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8],2)?
++    let result=try resident_verify(e,id2,[],pv2.StoreCaps{filesystem:true,staging:true})
++    match result {.Err(err)=>assert err.reason=="checksum", _=>assert false}
++}
++test "resident golden manifest-partial-nonfinal" {
++    let e=resident_fixture()
++    let id0=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,65u8],2)?
++    let id1=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,2u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,45u8,0u8,0u8,0u8,1u8,1u8,94u8,96u8,23u8,251u8,63u8,12u8,212u8,185u8,209u8,99u8,66u8,189u8,40u8,77u8,44u8,213u8,134u8,71u8,1u8,201u8,94u8,189u8,170u8,226u8,129u8,153u8,207u8,207u8,219u8,203u8,33u8,110u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8],2)?
++    let id2=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,3u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,126u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,2u8,88u8,187u8,17u8,156u8,53u8,81u8,58u8,69u8,29u8,36u8,220u8,32u8,239u8,14u8,144u8,49u8,236u8,133u8,179u8,91u8,252u8,145u8,157u8,38u8,62u8,126u8,93u8,152u8,104u8,144u8,156u8,181u8,0u8,0u8,0u8,2u8,2u8,248u8,237u8,116u8,156u8,108u8,34u8,173u8,90u8,54u8,39u8,41u8,47u8,5u8,145u8,221u8,14u8,203u8,145u8,224u8,12u8,88u8,157u8,46u8,69u8,213u8,24u8,141u8,62u8,243u8,42u8,238u8,97u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,2u8,248u8,237u8,116u8,156u8,108u8,34u8,173u8,90u8,54u8,39u8,41u8,47u8,5u8,145u8,221u8,14u8,203u8,145u8,224u8,12u8,88u8,157u8,46u8,69u8,213u8,24u8,141u8,62u8,243u8,42u8,238u8,97u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8],2)?
++    let result=try resident_verify(e,id2,[],pv2.StoreCaps{filesystem:true,staging:true})
++    match result {.Err(err)=>assert err.reason=="partition", _=>assert false}
++}
++test "resident golden manifest-missing-page" {
++    let e=resident_fixture()
++    let id0=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,3u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,85u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,85u8,154u8,234u8,208u8,130u8,100u8,213u8,121u8,93u8,57u8,9u8,113u8,140u8,221u8,5u8,171u8,212u8,149u8,114u8,232u8,79u8,229u8,85u8,144u8,238u8,243u8,26u8,136u8,160u8,143u8,223u8,253u8,0u8,0u8,0u8,1u8,2u8,248u8,237u8,116u8,156u8,108u8,34u8,173u8,90u8,54u8,39u8,41u8,47u8,5u8,145u8,221u8,14u8,203u8,145u8,224u8,12u8,88u8,157u8,46u8,69u8,213u8,24u8,141u8,62u8,243u8,42u8,238u8,97u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8],2)?
++    let result=try resident_verify(e,id0,[],pv2.StoreCaps{filesystem:true,staging:true})
++    match result {.Err(err)=>assert err.reason=="missing", _=>assert false}
++}
++test "resident golden commit-missing-parent" {
++    let e=resident_fixture()
++    let id0=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,65u8],2)?
++    let id1=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,2u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,45u8,0u8,0u8,0u8,1u8,1u8,94u8,96u8,23u8,251u8,63u8,12u8,212u8,185u8,209u8,99u8,66u8,189u8,40u8,77u8,44u8,213u8,134u8,71u8,1u8,201u8,94u8,189u8,170u8,226u8,129u8,153u8,207u8,207u8,219u8,203u8,33u8,110u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8],2)?
++    let id2=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,3u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,85u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,85u8,154u8,234u8,208u8,130u8,100u8,213u8,121u8,93u8,57u8,9u8,113u8,140u8,221u8,5u8,171u8,212u8,149u8,114u8,232u8,79u8,229u8,85u8,144u8,238u8,243u8,26u8,136u8,160u8,143u8,223u8,253u8,0u8,0u8,0u8,1u8,2u8,248u8,237u8,116u8,156u8,108u8,34u8,173u8,90u8,54u8,39u8,41u8,47u8,5u8,145u8,221u8,14u8,203u8,145u8,224u8,12u8,88u8,157u8,46u8,69u8,213u8,24u8,141u8,62u8,243u8,42u8,238u8,97u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8],2)?
++    let id3=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,4u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,51u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,9u8,97u8,115u8,115u8,101u8,116u8,46u8,98u8,105u8,110u8,0u8,3u8,180u8,99u8,191u8,224u8,157u8,166u8,127u8,198u8,88u8,156u8,75u8,21u8,115u8,24u8,6u8,148u8,140u8,245u8,96u8,45u8,192u8,2u8,146u8,27u8,182u8,101u8,188u8,194u8,202u8,176u8,222u8,89u8],2)?
++    let id4=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,5u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,139u8,4u8,92u8,62u8,250u8,4u8,191u8,118u8,3u8,72u8,5u8,229u8,49u8,6u8,251u8,129u8,155u8,52u8,241u8,246u8,2u8,103u8,243u8,156u8,55u8,102u8,211u8,16u8,244u8,143u8,31u8,8u8,245u8,79u8,0u8,0u8,0u8,1u8,5u8,171u8,35u8,40u8,109u8,11u8,116u8,223u8,116u8,152u8,163u8,54u8,245u8,69u8,199u8,160u8,143u8,84u8,46u8,40u8,248u8,44u8,253u8,236u8,99u8,186u8,95u8,33u8,231u8,75u8,131u8,100u8,130u8,0u8,0u8,0u8,14u8,70u8,105u8,120u8,116u8,117u8,114u8,101u8,32u8,65u8,117u8,116u8,104u8,111u8,114u8,0u8,0u8,0u8,23u8,102u8,105u8,120u8,116u8,117u8,114u8,101u8,64u8,101u8,120u8,97u8,109u8,112u8,108u8,101u8,46u8,105u8,110u8,118u8,97u8,108u8,105u8,100u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,43u8,48u8,48u8,48u8,48u8,0u8,0u8,0u8,3u8,111u8,108u8,100u8],2)?
++    let result=try resident_verify(e,id4,[],pv2.StoreCaps{filesystem:true,staging:true})
++    match result {.Err(err)=>assert err.reason=="missing", _=>assert false}
++}
++test "resident golden tree-link-empty-target" {
++    let e=resident_fixture()
++    let id0=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,3u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,44u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,227u8,176u8,196u8,66u8,152u8,252u8,28u8,20u8,154u8,251u8,244u8,200u8,153u8,111u8,185u8,36u8,39u8,174u8,65u8,228u8,100u8,155u8,147u8,76u8,164u8,149u8,153u8,27u8,120u8,82u8,184u8,85u8,0u8,0u8,0u8,0u8],2)?
++    let id1=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,4u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,43u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,1u8,97u8,2u8,3u8,126u8,175u8,71u8,64u8,110u8,250u8,85u8,105u8,164u8,191u8,37u8,245u8,34u8,254u8,27u8,135u8,26u8,26u8,125u8,228u8,2u8,240u8,128u8,89u8,57u8,98u8,11u8,0u8,174u8,73u8,146u8,37u8],2)?
++    let result=try resident_verify(e,id1,[],pv2.StoreCaps{filesystem:true,staging:true})
++    match result {.Err(err)=>assert err.reason=="link-target", _=>assert false}
++}
++test "resident golden tree-link-nul-target" {
++    let e=resident_fixture()
++    let id0=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,5u8,0u8,255u8,10u8,13u8,128u8],2)?
++    let id1=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,2u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,45u8,0u8,0u8,0u8,1u8,1u8,96u8,104u8,87u8,94u8,73u8,30u8,112u8,231u8,91u8,170u8,191u8,234u8,7u8,89u8,255u8,210u8,75u8,229u8,222u8,54u8,98u8,0u8,83u8,26u8,102u8,200u8,228u8,159u8,162u8,206u8,96u8,163u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,5u8],2)?
++    let id2=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,3u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,85u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,5u8,137u8,106u8,66u8,93u8,31u8,173u8,230u8,78u8,54u8,140u8,204u8,166u8,16u8,3u8,24u8,33u8,56u8,229u8,155u8,112u8,80u8,188u8,169u8,167u8,236u8,143u8,76u8,169u8,150u8,70u8,249u8,251u8,0u8,0u8,0u8,1u8,2u8,112u8,48u8,149u8,247u8,175u8,20u8,35u8,162u8,212u8,234u8,219u8,228u8,44u8,180u8,244u8,131u8,197u8,148u8,255u8,54u8,41u8,99u8,124u8,11u8,181u8,238u8,144u8,124u8,104u8,70u8,65u8,65u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,5u8],2)?
++    let id3=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,4u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,43u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,1u8,97u8,2u8,3u8,47u8,242u8,84u8,117u8,48u8,49u8,165u8,60u8,6u8,126u8,55u8,111u8,101u8,132u8,124u8,149u8,221u8,52u8,110u8,82u8,94u8,177u8,224u8,250u8,119u8,107u8,8u8,151u8,17u8,190u8,159u8,121u8],2)?
++    let result=try resident_verify(e,id3,[],pv2.StoreCaps{filesystem:true,staging:true})
++    match result {.Err(err)=>assert err.reason=="link-target", _=>assert false}
++}
++test "resident golden manifest-repeated-page" {
++    let e=resident_fixture()
++    let id0=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,65u8],2)?
++    let page=pv2.empty_record(2)
++    page.total=1024
++    let child=pv2.parse_id("pv2:chunk:sha256:5e6017fb3f0cd4b9d16342bd284d2cd5864701c95ebdaae28199cfcfdbcb216e")?
++    for i in 0..1024{page.edges.push(pv2.Edge{id:child,length:1,mode:0,path:""})}
++    let full=pv2.encode(page)?
++    let id1=resident_add_fixture(mut e,full.view_of(),2)?
++    assert pv2.id_text(id1)?=="pv2:manifest-page:sha256:1847883697a43f9684d7c329abd85e748155a7b1df2347f465d853679d24fca7"
++    let id2=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,2u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,45u8,0u8,0u8,0u8,1u8,1u8,94u8,96u8,23u8,251u8,63u8,12u8,212u8,185u8,209u8,99u8,66u8,189u8,40u8,77u8,44u8,213u8,134u8,71u8,1u8,201u8,94u8,189u8,170u8,226u8,129u8,153u8,207u8,207u8,219u8,203u8,33u8,110u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8],2)?
++    let id3=resident_add_fixture(mut e,[80u8,66u8,50u8,0u8,3u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,167u8,0u8,0u8,0u8,0u8,0u8,0u8,8u8,1u8,131u8,156u8,107u8,134u8,87u8,27u8,178u8,94u8,177u8,27u8,163u8,200u8,185u8,111u8,159u8,47u8,110u8,249u8,242u8,179u8,150u8,16u8,65u8,224u8,246u8,138u8,117u8,126u8,221u8,62u8,10u8,188u8,0u8,0u8,0u8,3u8,2u8,24u8,71u8,136u8,54u8,151u8,164u8,63u8,150u8,132u8,215u8,195u8,41u8,171u8,216u8,94u8,116u8,129u8,85u8,167u8,177u8,223u8,35u8,71u8,244u8,101u8,216u8,83u8,103u8,157u8,36u8,252u8,167u8,0u8,0u8,0u8,0u8,0u8,0u8,4u8,0u8,2u8,24u8,71u8,136u8,54u8,151u8,164u8,63u8,150u8,132u8,215u8,195u8,41u8,171u8,216u8,94u8,116u8,129u8,85u8,167u8,177u8,223u8,35u8,71u8,244u8,101u8,216u8,83u8,103u8,157u8,36u8,252u8,167u8,0u8,0u8,0u8,0u8,0u8,0u8,4u8,0u8,2u8,248u8,237u8,116u8,156u8,108u8,34u8,173u8,90u8,54u8,39u8,41u8,47u8,5u8,145u8,221u8,14u8,203u8,145u8,224u8,12u8,88u8,157u8,46u8,69u8,213u8,24u8,141u8,62u8,243u8,42u8,238u8,97u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8],2)?
++    assert resident_verify(e,id3,[],pv2.StoreCaps{filesystem:true,staging:true})?
++}
++test "resident charges every physical copy on every load" {
++    let e=resident_fixture()
++    let raw=pv2.empty_record(1);raw.chunk.push_str("a")
++    let wire=pv2.encode(raw)?
++    let id=resident_add_fixture(mut e,wire.view_of(),3)?
++    let budget=wire.len()*6+pv2.HEADER_SIZE
++    assert resident_charge(e,id,mut budget)?==wire.len()
++    assert budget==wire.len()*3+pv2.HEADER_SIZE
++    let _=resident_charge(e,id,mut budget)?
++    assert budget==pv2.HEADER_SIZE
++    let denied=try resident_charge(e,id,mut budget)
++    match denied {.Err(err)=>assert err.reason=="graph-limit",_=>assert false}
++}
++
++
++test "resident verifies explicit coverage and rejects a noncovered root" {
++    let e=resident_fixture()
++    let raw=pv2.empty_record(1);raw.chunk.push_str("a")
++    let wire=pv2.encode(raw)?
++    let id=resident_add_fixture(mut e,wire.view_of(),1)?
++    let missing=pv2.ID{kind:1,digest:[0;32]}
++    assert resident_verify(e,id,[id],pv2.StoreCaps{filesystem:true,staging:true})?
++    assert !resident_verify(e,id,[missing],pv2.StoreCaps{filesystem:true,staging:true})?
++}
