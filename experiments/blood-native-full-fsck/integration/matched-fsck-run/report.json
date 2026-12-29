@@ -1,0 +1,388 @@
+{
+  "conditions": {
+    "trials": 3,
+    "order": "fixed-seed randomized serialized interleaved three tool trials within each cohort",
+    "cache": "warm filesystem, no cache eviction or CPU pinning",
+    "timing": "actual complete full CLI fsck including process launch; cloning, SHA/digest verification, inventory proof excluded",
+    "native_base": "f0560f189c93876256f3fd608f11a82c601b1056",
+    "native_base_tree": "6ac079e262185ee5a6fa77e5ed6ffb3547c4c954",
+    "native_full_fsck_patch_sha256": "24bf122520fd719f3c1278276984bf0d7ac648e6f65f1e7566cf06bc5b3d939c",
+    "native_bundle_sha256": {
+      "pebble-singlerestore": "650d69993bf323d446481e0f4e18573d86c4c63f419a755632190780e517dadc",
+      "pv2-codec": "badbd93d2bfbfb4453ed2ca36f7d2219d878eb5277c6d3b0b28f6631effe2cae",
+      "pebble-native-commit": "7f7d11a1ab51e4f652135713ac3e3e67d750880d8158becef3cb06a92ba52612",
+      "pebble-blood": "d7617104897653cace5b1f0f5dfee262020197dbc2236e1198d4633299daefc5",
+      "pebble-guardedcheckout": "10c96411c3c51f25470c225b06ffa11125d3371259854e59e9070b1cb442ed83",
+      "pebble-inspect": "2ce621c9a611fbbcfb823313b77bdea25821b2db1fc7198079c00641e8552545",
+      "pebble-packedref": "27369733068120e3c9eedab14baa70a3bac6ca747bc8a03ec7fd8c8665d62a00",
+      "pebble-native-add": "32e32348b380916754e822d5dc4f943d366706259ca9f204c4f660125a5f46f8",
+      "pebble-diff-log": "73d6fe385b36adaaa50992c401c21ee4890f230235cc8396945d63a650a3dec0",
+      "pebble-nestedrestore": "a2ffc7a87e4df67a82dff514a1ee72b21c69a6a11bb77da3b507189a83f85abc",
+      "pebble-repo": "33cc7061a64092dcca08f6758c2e14cb8aa4eb4da93e011f3ef29f56093d8b60"
+    },
+    "go_source": "23f47b5f6d09a8f87269a2e0e76fe79ccc5b32a0",
+    "go_sha256": "436fe2bc2593242fcc23900170c9e8acbc86dee25ba534a3b90ef181e0b8d0bb",
+    "git_sha256": "97544cf49c1d8cd7e4963e396bea2b7a54c408992c7afbea6ecee013fe51a755",
+    "git_version": "git version 2.56.1",
+    "scope": "Blood and Go verify byte-identical raw packed Pebble physical store copies in each paired trial; Git verifies equivalent logical five-revision history in its own default-GC packed format. Git object/connectivity integrity and Pebble typed physical copies/manifest raw hashes/refs/index differ in semantics. No arbitrary dirty file verification, no actual user repositories. Experimental large-Rock policy history is separate from original policy."
+  },
+  "cohorts": {
+    "original-rock-4295": {
+      "expected_pebble_typed_objects": 4295,
+      "source_fixture_report_sha256": "c30981fe0b069e9d3e20dc522cf1d07c09b4feae4ab7adc7540063030765f1a9",
+      "git_source_fixture_report_sha256": "c30981fe0b069e9d3e20dc522cf1d07c09b4feae4ab7adc7540063030765f1a9",
+      "preflight": [
+        {
+          "trial": 1,
+          "pebble_clone_digest": "3728bb0abfeabfd02e3446ce7f149582de9bfc3d19ad42bd33459047cd36e553",
+          "git_clone_digest": "266bab061da1a5662734589d4e8c9a0bed4b32cc4d17736c90e87555bdbdf8b1",
+          "selected_66_file_images_equal": true,
+          "expected_inventory_count": 4295,
+          "exact_native_go_physical_copy": true
+        },
+        {
+          "trial": 2,
+          "pebble_clone_digest": "cfee5d5dc6aad07cc38969a9bef381d3815cc1c85d6699692f6c9da4f67de354",
+          "git_clone_digest": "033ee48fb95238151fb9d259e0ff0fde5aed6e49f5d8b857f27de7c1554b5a8d",
+          "selected_66_file_images_equal": true,
+          "expected_inventory_count": 4295,
+          "exact_native_go_physical_copy": true
+        },
+        {
+          "trial": 3,
+          "pebble_clone_digest": "e3a647c2d2890ee100f4282b14ddf6e1d83c2be82340913e5549ae357f8396cd",
+          "git_clone_digest": "903eb5dd9b5397da49f7833e17a0dc6eda399b89bddf7621da393ce5b741d2bd",
+          "selected_66_file_images_equal": true,
+          "expected_inventory_count": 4295,
+          "exact_native_go_physical_copy": true
+        }
+      ],
+      "verification": [
+        {
+          "trial": 1,
+          "clone_metadata_worktree_unchanged": true,
+          "same_66_selected_file_images": true,
+          "exact_native_typed_inventory_oracle": true,
+          "typed_records": 4295,
+          "git_objects": 94,
+          "git_commits": 5
+        },
+        {
+          "trial": 2,
+          "clone_metadata_worktree_unchanged": true,
+          "same_66_selected_file_images": true,
+          "exact_native_typed_inventory_oracle": true,
+          "typed_records": 4295,
+          "git_objects": 94,
+          "git_commits": 5
+        },
+        {
+          "trial": 3,
+          "clone_metadata_worktree_unchanged": true,
+          "same_66_selected_file_images": true,
+          "exact_native_typed_inventory_oracle": true,
+          "typed_records": 4295,
+          "git_objects": 94,
+          "git_commits": 5
+        }
+      ],
+      "summary": {
+        "git": {
+          "n": 3,
+          "samples_s": [
+            0.490432526,
+            0.580493629,
+            0.668730092
+          ],
+          "median_s": 0.580493629,
+          "min_s": 0.490432526,
+          "max_s": 0.668730092
+        },
+        "go": {
+          "n": 3,
+          "samples_s": [
+            3.049185067,
+            2.716825235,
+            2.657575684
+          ],
+          "median_s": 2.716825235,
+          "min_s": 2.657575684,
+          "max_s": 3.049185067
+        },
+        "blood": {
+          "n": 3,
+          "samples_s": [
+            0.38346037,
+            0.391210438,
+            0.380645759
+          ],
+          "median_s": 0.38346037,
+          "min_s": 0.380645759,
+          "max_s": 0.391210438
+        }
+      }
+    },
+    "experimental-large-rock-437": {
+      "expected_pebble_typed_objects": 437,
+      "source_fixture_report_sha256": "76d5da3ef25768c3165f931b31e56ba5cd1176cc4724a9dfb9783f8904fd57c6",
+      "git_source_fixture_report_sha256": "c30981fe0b069e9d3e20dc522cf1d07c09b4feae4ab7adc7540063030765f1a9",
+      "preflight": [
+        {
+          "trial": 1,
+          "pebble_clone_digest": "3c2d8ac61023fb53df50cbd32f8394d1b51119436ddb804c04719819dbcbf5c2",
+          "git_clone_digest": "266bab061da1a5662734589d4e8c9a0bed4b32cc4d17736c90e87555bdbdf8b1",
+          "selected_66_file_images_equal": true,
+          "expected_inventory_count": 437,
+          "exact_native_go_physical_copy": true
+        },
+        {
+          "trial": 2,
+          "pebble_clone_digest": "9b398987bc618963cf3bf4f7d12291a91476165d94ac0bc0e483178c4b0b100d",
+          "git_clone_digest": "033ee48fb95238151fb9d259e0ff0fde5aed6e49f5d8b857f27de7c1554b5a8d",
+          "selected_66_file_images_equal": true,
+          "expected_inventory_count": 437,
+          "exact_native_go_physical_copy": true
+        },
+        {
+          "trial": 3,
+          "pebble_clone_digest": "20fe318eaaebdbdf5c36842860d8ed9d17f90ec97a63fb04238c8ae9da0aa7f4",
+          "git_clone_digest": "903eb5dd9b5397da49f7833e17a0dc6eda399b89bddf7621da393ce5b741d2bd",
+          "selected_66_file_images_equal": true,
+          "expected_inventory_count": 437,
+          "exact_native_go_physical_copy": true
+        }
+      ],
+      "verification": [
+        {
+          "trial": 1,
+          "clone_metadata_worktree_unchanged": true,
+          "same_66_selected_file_images": true,
+          "exact_native_typed_inventory_oracle": true,
+          "typed_records": 437,
+          "git_objects": 94,
+          "git_commits": 5
+        },
+        {
+          "trial": 2,
+          "clone_metadata_worktree_unchanged": true,
+          "same_66_selected_file_images": true,
+          "exact_native_typed_inventory_oracle": true,
+          "typed_records": 437,
+          "git_objects": 94,
+          "git_commits": 5
+        },
+        {
+          "trial": 3,
+          "clone_metadata_worktree_unchanged": true,
+          "same_66_selected_file_images": true,
+          "exact_native_typed_inventory_oracle": true,
+          "typed_records": 437,
+          "git_objects": 94,
+          "git_commits": 5
+        }
+      ],
+      "summary": {
+        "git": {
+          "n": 3,
+          "samples_s": [
+            0.375898145,
+            0.431920607,
+            0.410578195
+          ],
+          "median_s": 0.410578195,
+          "min_s": 0.375898145,
+          "max_s": 0.431920607
+        },
+        "go": {
+          "n": 3,
+          "samples_s": [
+            1.102685385,
+            1.214477926,
+            1.000825668
+          ],
+          "median_s": 1.102685385,
+          "min_s": 1.000825668,
+          "max_s": 1.214477926
+        },
+        "blood": {
+          "n": 3,
+          "samples_s": [
+            0.200875463,
+            0.180103231,
+            0.223285232
+          ],
+          "median_s": 0.200875463,
+          "min_s": 0.180103231,
+          "max_s": 0.223285232
+        }
+      }
+    }
+  },
+  "samples": [
+    {
+      "cohort": "original-rock-4295",
+      "trial": 1,
+      "tool": "git",
+      "elapsed_s": 0.490432526,
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "cohort": "original-rock-4295",
+      "trial": 1,
+      "tool": "blood",
+      "elapsed_s": 0.38346037,
+      "returncode": 0,
+      "stdout": "Verified 4295 stored objects and all references\n",
+      "stderr": ""
+    },
+    {
+      "cohort": "original-rock-4295",
+      "trial": 1,
+      "tool": "go",
+      "elapsed_s": 3.049185067,
+      "returncode": 0,
+      "stdout": "Verified 4295 stored objects and all references\n",
+      "stderr": ""
+    },
+    {
+      "cohort": "original-rock-4295",
+      "trial": 2,
+      "tool": "go",
+      "elapsed_s": 2.716825235,
+      "returncode": 0,
+      "stdout": "Verified 4295 stored objects and all references\n",
+      "stderr": ""
+    },
+    {
+      "cohort": "original-rock-4295",
+      "trial": 2,
+      "tool": "git",
+      "elapsed_s": 0.580493629,
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "cohort": "original-rock-4295",
+      "trial": 2,
+      "tool": "blood",
+      "elapsed_s": 0.391210438,
+      "returncode": 0,
+      "stdout": "Verified 4295 stored objects and all references\n",
+      "stderr": ""
+    },
+    {
+      "cohort": "original-rock-4295",
+      "trial": 3,
+      "tool": "git",
+      "elapsed_s": 0.668730092,
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "cohort": "original-rock-4295",
+      "trial": 3,
+      "tool": "go",
+      "elapsed_s": 2.657575684,
+      "returncode": 0,
+      "stdout": "Verified 4295 stored objects and all references\n",
+      "stderr": ""
+    },
+    {
+      "cohort": "original-rock-4295",
+      "trial": 3,
+      "tool": "blood",
+      "elapsed_s": 0.380645759,
+      "returncode": 0,
+      "stdout": "Verified 4295 stored objects and all references\n",
+      "stderr": ""
+    },
+    {
+      "cohort": "experimental-large-rock-437",
+      "trial": 1,
+      "tool": "git",
+      "elapsed_s": 0.375898145,
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "cohort": "experimental-large-rock-437",
+      "trial": 1,
+      "tool": "go",
+      "elapsed_s": 1.102685385,
+      "returncode": 0,
+      "stdout": "Verified 437 stored objects and all references\n",
+      "stderr": ""
+    },
+    {
+      "cohort": "experimental-large-rock-437",
+      "trial": 1,
+      "tool": "blood",
+      "elapsed_s": 0.200875463,
+      "returncode": 0,
+      "stdout": "Verified 437 stored objects and all references\n",
+      "stderr": ""
+    },
+    {
+      "cohort": "experimental-large-rock-437",
+      "trial": 2,
+      "tool": "blood",
+      "elapsed_s": 0.180103231,
+      "returncode": 0,
+      "stdout": "Verified 437 stored objects and all references\n",
+      "stderr": ""
+    },
+    {
+      "cohort": "experimental-large-rock-437",
+      "trial": 2,
+      "tool": "git",
+      "elapsed_s": 0.431920607,
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "cohort": "experimental-large-rock-437",
+      "trial": 2,
+      "tool": "go",
+      "elapsed_s": 1.214477926,
+      "returncode": 0,
+      "stdout": "Verified 437 stored objects and all references\n",
+      "stderr": ""
+    },
+    {
+      "cohort": "experimental-large-rock-437",
+      "trial": 3,
+      "tool": "go",
+      "elapsed_s": 1.000825668,
+      "returncode": 0,
+      "stdout": "Verified 437 stored objects and all references\n",
+      "stderr": ""
+    },
+    {
+      "cohort": "experimental-large-rock-437",
+      "trial": 3,
+      "tool": "blood",
+      "elapsed_s": 0.223285232,
+      "returncode": 0,
+      "stdout": "Verified 437 stored objects and all references\n",
+      "stderr": ""
+    },
+    {
+      "cohort": "experimental-large-rock-437",
+      "trial": 3,
+      "tool": "git",
+      "elapsed_s": 0.410578195,
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    }
+  ],
+  "verified": true,
+  "timing_complete": true,
+  "discarded_verified_disposable_clones": true
+}
