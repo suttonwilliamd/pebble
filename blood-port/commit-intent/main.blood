@@ -36,10 +36,10 @@ priv fn validate_snapshot_index(snapshot:pebble.staging.Snapshot,state:pebble.st
     let canonical=pebble.staging.encode_index(.Some(pebble.staging.IndexState{head:state.head.clone(),base:state.base,tree:state.tree,next:state.next}))?
     pv2.require(std.enc.hex_32(std.crypto.sha256(canonical.view_of()))==snapshot.metadata.fingerprint,"index-fingerprint")?
 }
-priv fn unchanged(root:str,old:pebble.staging.Snapshot) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+priv fn unchanged(root:str,old:pebble.staging.Snapshot,cached:bool) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
     // Compare a second logical snapshot; no guarantee against hostile ABA.
     // Later writer must pin exact bytes and descriptors inside writer guards.
-    let current=pebble.staging.inspect(root)?
+    let current=if cached{pebble.staging.inspect_for_commit(root)?}else{pebble.staging.inspect(root)?}
     pv2.require(old.head==current.head&&old.current==current.current&&old.tree==current.tree&&old.state==current.state&&old.metadata.fingerprint==current.metadata.fingerprint&&old.metadata.caps.staging==current.metadata.caps.staging&&old.metadata.caps.filesystem==current.metadata.caps.filesystem,"state-changed")?
 }
 priv fn changed_tree(root:str,state:pebble.staging.IndexState) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
@@ -61,6 +61,16 @@ pub fn plan(root:str,identity:pv2.Identity)->CommitPlan needs {std.os.Libc,std.s
 // Canonical index binding and the original independent final reinspection
 // prevent caller-supplied inconsistent snapshot fields from becoming authority.
 pub fn plan_from_inspection(root:str,identity:pv2.Identity,snapshot:pebble.staging.Snapshot)->CommitPlan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+    plan_from_inspection_mode(root,identity,snapshot,false)?
+}
+pub fn plan_for_commit(root:str,identity:pv2.Identity)->CommitPlan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let snapshot=pebble.staging.inspect_for_commit(root)?
+    plan_from_inspection_mode(root,identity,snapshot,true)?
+}
+pub fn plan_for_commit_from_inspection(root:str,identity:pv2.Identity,snapshot:pebble.staging.Snapshot)->CommitPlan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    plan_from_inspection_mode(root,identity,snapshot,true)?
+}
+priv fn plan_from_inspection_mode(root:str,identity:pv2.Identity,snapshot:pebble.staging.Snapshot,cached:bool)->CommitPlan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
     let state=check_state(snapshot)?
     validate_snapshot_index(snapshot,state)?
     pv2.require(snapshot.state!="consumed","already-consumed")?
@@ -72,7 +82,7 @@ pub fn plan_from_inspection(root:str,identity:pv2.Identity,snapshot:pebble.stagi
         let next=pv2.read_loose(root,state.next)?
         pv2.require(std.bytes.cmp(next.wire.view_of(),wire.view_of())==.Equal,"divergent-prepared-intent")?
     }
-    unchanged(root,snapshot)?
+    unchanged(root,snapshot,cached)?
     make_plan(snapshot,state,id,move wire,if snapshot.state=="prepared"{"resume"}else{"new"})?
 }
 
@@ -81,6 +91,16 @@ pub fn resume(root:str)->CommitPlan needs {std.os.Libc,std.sys.Fs} fails {pv2.Co
     resume_from_inspection(root,snapshot)?
 }
 pub fn resume_from_inspection(root:str,snapshot:pebble.staging.Snapshot)->CommitPlan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+    resume_from_inspection_mode(root,snapshot,false)?
+}
+pub fn resume_for_commit(root:str)->CommitPlan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let snapshot=pebble.staging.inspect_for_commit(root)?
+    resume_from_inspection_mode(root,snapshot,true)?
+}
+pub fn resume_for_commit_from_inspection(root:str,snapshot:pebble.staging.Snapshot)->CommitPlan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    resume_from_inspection_mode(root,snapshot,true)?
+}
+priv fn resume_from_inspection_mode(root:str,snapshot:pebble.staging.Snapshot,cached:bool)->CommitPlan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
     let state=check_state(snapshot)?
     validate_snapshot_index(snapshot,state)?
     pv2.require(state.next!=zero(),"not-prepared")?
@@ -90,7 +110,7 @@ pub fn resume_from_inspection(root:str,snapshot:pebble.staging.Snapshot)->Commit
     let wire=construct(state.tree,state.base,next.record.identity)?
     pv2.require(pv2.object_id(wire.view_of())?==state.next&&std.bytes.cmp(wire.view_of(),next.wire.view_of())==.Equal,"prepared-commit")?
     if snapshot.state!="consumed"{changed_tree(root,state)?}
-    unchanged(root,snapshot)?
+    unchanged(root,snapshot,cached)?
     make_plan(snapshot,state,state.next,move wire,if snapshot.state=="consumed"{"consumed"}else{"resume"})?
 }
 

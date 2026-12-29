@@ -40,7 +40,10 @@ priv fn tree_at(root:str,commit:pv2.ID)->Vec<pv2.Edge> needs {std.os.Libc,std.sy
     move t.edges
 }
 priv fn state_unchanged(root:str,previous:pebble.staging.Snapshot) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
-    let after=pebble.staging.inspect(root)?
+    state_unchanged_mode(root,previous,false)?
+}
+priv fn state_unchanged_mode(root:str,previous:pebble.staging.Snapshot,status_cache:bool) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let after=if status_cache{pebble.staging.inspect_after_status(root)?}else{pebble.staging.inspect(root)?}
     pv2.require(previous.head==after.head&&previous.current==after.current&&previous.tree==after.tree&&previous.metadata.fingerprint==after.metadata.fingerprint&&previous.metadata.caps.staging==after.metadata.caps.staging&&previous.metadata.caps.filesystem==after.metadata.caps.filesystem,"metadata-changed")?
 }
 priv fn entry_map(entries:Vec<pv2.Edge>)->Map<str,u64>{
@@ -94,7 +97,7 @@ priv fn status_unlocked(root:str,filter:str)->str needs {std.os.Libc,std.sys.Fs}
             codes.insert(e.path.clone(),"${x}D")
         }
     }
-    state_unchanged(root,state)?
+    state_unchanged_mode(root,state,true)?
     let names:Vec<str>=[]
     for n in codes.keys_view(){names.push(n.clone())}
     names.sort()

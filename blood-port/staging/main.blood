@@ -168,12 +168,20 @@ priv fn inspect_strict(root:str)->Snapshot needs {std.os.Libc,std.sys.Fs} fails 
 // original independent reader without relaxing any canonical checks.
 pub struct StatusSnapshot {pub snapshot:Snapshot,pub facts:Option<pv2.StageStatusFacts>}
 pub fn inspect(root:str)->Snapshot needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
-    inspect_with_status(root,false)?.snapshot
+    inspect_with_status(root,false,false)?.snapshot
 }
 pub fn inspect_for_status(root:str)->StatusSnapshot needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
-    inspect_with_status(root,true)?
+    inspect_with_status(root,true,true)?
 }
-priv fn inspect_with_status(root:str,want_status:bool)->StatusSnapshot needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+pub fn inspect_after_status(root:str)->Snapshot needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    inspect_with_status(root,false,true)?.snapshot
+}
+// Commit uses the same bounded, freshly bracketed graph checkpoint; no cache
+// survives an inspection or crosses publication phases.
+pub fn inspect_for_commit(root:str)->Snapshot needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    inspect_with_status(root,false,true)?.snapshot
+}
+priv fn inspect_with_status(root:str,want_status:bool,status_cache:bool)->StatusSnapshot needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
     let metadata=read_index_metadata(root)?
     let name:Option<str>=.None
     let tree:Option<pv2.ID>=.None
@@ -185,7 +193,7 @@ priv fn inspect_with_status(root:str,want_status:bool)->StatusSnapshot needs {st
         if s.base!=zero(){base=.Some(s.base)}
         if s.next!=zero(){next=.Some(s.next)}
     }
-    let .Some(result)=pv2.stage_session_with_status(root,metadata.caps,metadata.fingerprint,name,tree,base,next,want_status)? else{return StatusSnapshot{snapshot:inspect_strict(root)?,facts:.None}}
+    let .Some(result)=pv2.stage_session_status_mode(root,metadata.caps,metadata.fingerprint,name,tree,base,next,want_status,status_cache)? else{return StatusSnapshot{snapshot:inspect_strict(root)?,facts:.None}}
     let current=if result.head.target is .Some(id){id}else{zero()}
     let state="neutral"
     if metadata.state is .Some(s){

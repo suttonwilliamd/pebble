@@ -433,6 +433,20 @@ priv fn select(path:str,s:Snapshot,source:pv2.ID,leaf:str)->Selection needs {std
     require(tracked||target is .Some(_),"source","path-absent",false)?
     Selection{tracked,target}
 }
+// A fresh HEAD selection session is safe only for the neutral packed,
+// single-branch shape whose physical proof is already enabled. Every other
+// revision/index/namespace uses the original independent routines.
+priv fn current_selection(path:str,meta:std.os.DirFd,s:Snapshot,leaf:str,want_data:bool)->pv2.RestoreSelectionSession needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    require(safe_nested(leaf)&&s.current.kind==5&&s.index is .None&&s.physical is .Some(_),"source","nested-regular-path-only",false)?
+    let shared=pv2.restore_current_selection_session(path,meta,s.marker.bytes.view_of(),s.head_raw.bytes.view_of(),s.index_raw.bytes.view_of(),leaf,want_data) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let .Some(result)=shared else{fail codec("selection-shape-changed")}
+    require(result.state.name==s.head&&result.state.current==s.current&&equal_catalog(result.state.refs,s.refs),"pins","repository-state-changed",false)?
+    check_entries(result.entries) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let entry=single_entry(result.entries,leaf)?
+    require(entry is .Some(_)&&result.target is .Some(_),"source","path-absent",false)?
+    if result.target is .Some(t){require(t.mode<2,"source","regular-target-required",false)?}
+    result
+}
 priv struct Target{data:std.bytes.Bytes,mode:u8}
 priv fn target_bytes(path:str,e:pv2.Edge)->Target needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
     let b=pv2.materialize_manifest(path,e.id,LIMIT) catch {pv2.CodecError{rule}=>fail codec(rule)}
@@ -472,15 +486,24 @@ priv fn write_file(dir:std.os.DirFd,name:str,data:[u8],mode:u32,symlink:bool)->F
     require(stable(stamp,live.stat)&&std.bytes.cmp(live.data.view_of(),data)==.Equal&&live.info.symlink==symlink,"stage","slot-content-or-identity",false)?
     live.info.clone()
 }
-priv fn verify_journal(path:str,root:std.os.DirFd,s:Snapshot,j:Journal) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+priv fn verify_journal(path:str,root:std.os.DirFd,meta:std.os.DirFd,s:Snapshot,j:Journal) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
     require(safe_nested(j.path)&&j.recovery.starts_with("worktree-stage-")&&!j.recovery.contains("/")&&!j.recovery.contains("\\")&&j.root_id==identity(stat_dir(root)?),"journal","root-or-path",true)?
     require(j.head==s.head&&j.current==s.current&&j.index==s.index,"journal","history-or-index-changed",true)?
-    let selection=select(path,s,j.source,j.path) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
-    if selection.target is .Some(e){
-        let t=target_bytes(path,e)?
+    let tracked=if j.source==s.current&&s.physical is .Some(_)&&s.index is .None{
+        let selected=current_selection(path,meta,s,j.path,false) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+        let .Some(t)=selected.target else{fail error("journal","missing-target",true,0)}
         let .Some(target)=j.target else{fail error("journal","missing-target",true,0)}
-        require(target_matches(target,t),"journal","target-content",true)?
-    }else{require(j.target is .None,"journal","unexpected-target",true)?}
+        require(target.size==t.size&&target.sum==t.checksum&&!target.symlink&&target.executable==(t.mode==1),"journal","target-content",true)?
+        true
+    }else{
+        let selection=select(path,s,j.source,j.path) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+        if selection.target is .Some(e){
+            let t=target_bytes(path,e)?
+            let .Some(target)=j.target else{fail error("journal","missing-target",true,0)}
+            require(target_matches(target,t),"journal","target-content",true)?
+        }else{require(j.target is .None,"journal","unexpected-target",true)?}
+        selection.tracked
+    }
     let parent=pinned_parent(root,j.path,j.dirs)?
     std.os.DirFd.close_quiet(move parent)
     if j.original is .Some(o){require(!o.symlink,"journal","regular-original-required",true)?}
@@ -489,7 +512,7 @@ priv fn verify_journal(path:str,root:std.os.DirFd,s:Snapshot,j:Journal) needs {s
     if j.keep{
         require(same(j.original,j.target)&&j.original is .Some(_)&&j.backup is .None,"journal","keep-inconsistent",true)?
     }else if j.original is .Some(o){
-        require(selection.tracked,"journal","untracked-overwrite",true)?
+        require(tracked,"journal","untracked-overwrite",true)?
         let .Some(backup)=j.backup else{fail error("journal","backup-required",true,0)}
         require(content(o,backup),"journal","backup-content",true)?
     }else{require(j.backup is .None,"journal","unexpected-backup",true)?}
@@ -557,7 +580,7 @@ priv fn pin_intent(stage_dir:std.os.DirFd,old:Old) needs {std.os.Libc,std.sys.Fs
     require(same_old(old,old_value(stage_dir,"intent.json",LIMIT)?),"journal","intent-changed",true)?
 }
 priv fn finish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,s:Snapshot,stage:std.os.DirFd,j:Journal,fault:Fault) needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
-    verify_journal(path,root,s,j)?
+    verify_journal(path,root,meta,s,j)?
     let parent=pinned_parent(root,j.path,j.dirs)?
     defer std.os.DirFd.close_quiet(move parent)
     let leaf=parent_leaf(j.path)
@@ -649,18 +672,31 @@ priv fn reaffirm_head(meta:std.os.DirFd,old:Old) needs {std.os.Libc,std.sys.Fs} 
 }
 priv fn start(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,s:Snapshot,revision:str,leaf:str,fault:Fault) needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
     require(absent(meta,JOURNAL)?,"journal","recovery-required",false)?
-    let source=pv2.resolve_revision(path,revision) catch {pv2.CodecError{rule}=>fail codec(rule)}
-    let selection=select(path,s,source,leaf)?
+    let source=s.current
+    let tracked=false
+    let target:Option<Target>=.None
+    let pending:Option<pv2.Edge>=.None
+    if revision=="HEAD"&&s.physical is .Some(_)&&s.index is .None{
+        let selected=current_selection(path,meta,s,leaf,true)?
+        let .Some(t)=selected.target else{fail codec("missing-selected-target")}
+        tracked=true
+        target=.Some(Target{data:move t.data,mode:t.mode})
+    }else{
+        source=pv2.resolve_revision(path,revision) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        let selection=select(path,s,source,leaf)?
+        tracked=selection.tracked
+        pending=selection.target
+    }
     let dirs:Vec<DirectoryPin>=[]
     let parent=open_parent(root,leaf,.None,mut dirs)?
     defer std.os.DirFd.close_quiet(move parent)
     let name=parent_leaf(leaf)
     let live=read_live(parent,name)?
     if live is .Some(l){require(!l.info.symlink,"source","regular-original-required",false)?}
-    let target:Option<Target>=if selection.target is .Some(e){.Some(target_bytes(path,e)?)}else{.None}
+    if pending is .Some(e){target=.Some(target_bytes(path,e)?)}
     let keep=false
     if live is .Some(l){
-        if !selection.tracked{
+        if !tracked{
             let .Some(t)=target else{fail error("source","untracked",false,0)}
             require(target_matches(l.info,t),"source","untracked-overwrite",false)?
             keep=true

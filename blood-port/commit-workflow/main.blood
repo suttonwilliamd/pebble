@@ -110,11 +110,11 @@ priv fn locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd
     // No independent locking wrappers: this API only constructs/reads
     // immutable plan bytes under caller's already acquired guards.
     let plan=match i{
-        .New{identity}=>pebble.commitintent.plan(path,identity) catch {pv2.CodecError{rule}=>fail codec(rule)},
-        .Resume=>pebble.commitintent.resume(path) catch {pv2.CodecError{rule}=>fail codec(rule)},
+        .New{identity}=>pebble.commitintent.plan_for_commit(path,identity) catch {pv2.CodecError{rule}=>fail codec(rule)},
+        .Resume=>pebble.commitintent.resume_for_commit(path) catch {pv2.CodecError{rule}=>fail codec(rule)},
         .Exact{bundle}=>{
             require(bound_dirs(root,meta)?==bundle.binding,"intent","wrong-repository",false)?
-            let snap=pebble.staging.inspect(path) catch {pv2.CodecError{rule}=>fail codec(rule)}
+            let snap=pebble.staging.inspect_for_commit(path) catch {pv2.CodecError{rule}=>fail codec(rule)}
             if snap.state=="neutral"{
                 require(snap.head==bundle.head&&snap.current==bundle.id,"intent","stale-or-already-cleaned",false)?
                 let .Some(stored)=e.objects.get_view(bundle.id) else{fail codec("commit-object-not-published")}

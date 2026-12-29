@@ -154,14 +154,28 @@ priv struct Frame {pub id: ID,pub next: u64}
 @derive(Copy)
 pub struct GraphResult {pub objects: u64,pub edges: u64,pub metadata: u64,pub read_bytes: u64}
 
-priv fn load_node(meta: std.os.DirFd,objects: std.os.DirFd,packs: Vec<PackInfo>,id: ID,mut budget: u64) -> GraphNode needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+// Only opted-in pack-only checkpoints may keep verified chunk bytes. The
+// caller must bracket the graph with fresh exact authenticated physical pack
+// scans, namespace/metadata and named-path binding proofs. Each checkpoint
+// receives its own empty cache. Never trust cached bytes across proof epochs.
+priv const STAGE_STATUS_CACHE_BYTES:u64=33554432
+priv const STAGE_STATUS_CACHE_OBJECTS:u64=4096
+priv struct ProofChunk {bytes:std.bytes.Bytes,charge:u64}
+priv fn load_node(meta: std.os.DirFd,objects: std.os.DirFd,packs: Vec<PackInfo>,id: ID,mut budget: u64,use_cache:bool,mut cache:Map<ID,ProofChunk>,mut cached_bytes:u64) -> GraphNode needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    let before=budget
     let obj = load_object(meta,objects,packs,id,mut budget)?
     let edges: Vec<GraphEdge> = []
     for edge in obj.record.edges {edges.push(GraphEdge{id:edge.id,length:edge.length,mode:edge.mode})}
-    // Retain only bounded metadata. Chunk bodies are not cached and are
-    // revalidated each time encountered during manifest reconstruction.
-    GraphNode{kind:obj.record.kind,size:obj.wire.len()-HEADER_SIZE,total:obj.record.total,checksum:obj.record.checksum,
+    let node=GraphNode{kind:obj.record.kind,size:obj.wire.len()-HEADER_SIZE,total:obj.record.total,checksum:obj.record.checksum,
         edges:move edges,committer:!obj.record.identity.committer.is_empty(),tag_name:obj.record.tag_name.clone(),state:1}
+    if use_cache&&id.kind==1&&cache.len()<STAGE_STATUS_CACHE_OBJECTS&&obj.record.chunk.len()<=STAGE_STATUS_CACHE_BYTES-cached_bytes {
+        // load_object checked every matching packed duplicate, genuine
+        // loose absence, decoded kind/address and exact header/stamp.
+        // Preserve *all* old virtual budget charges on subsequent reuse.
+        cached_bytes+=obj.record.chunk.len()
+        cache.insert(id,ProofChunk{bytes:move obj.record.chunk,charge:before-budget})
+    }
+    move node
 }
 
 priv fn node_index(index: Map<ID,u64>,id: ID) -> u64 fails {CodecError} {
@@ -169,7 +183,7 @@ priv fn node_index(index: Map<ID,u64>,id: ID) -> u64 fails {CodecError} {
     n
 }
 
-priv fn verify_manifest(meta: std.os.DirFd,objects: std.os.DirFd,packs: Vec<PackInfo>,nodes: Vec<GraphNode>,index: Map<ID,u64>,manifest_idx: u64,link_target: bool,mut budget: u64) needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+priv fn verify_manifest(meta: std.os.DirFd,objects: std.os.DirFd,packs: Vec<PackInfo>,nodes: Vec<GraphNode>,index: Map<ID,u64>,manifest_idx: u64,link_target: bool,mut budget: u64,cache:Map<ID,ProofChunk>) needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
     let n = nodes[manifest_idx]
     require(n.kind == 3,"id-type")?
     if link_target {require(n.total > 0 && n.total <= 65535,"link-target")?}
@@ -180,19 +194,30 @@ priv fn verify_manifest(meta: std.os.DirFd,objects: std.os.DirFd,packs: Vec<Pack
         require(page.total == n.edges[i].length,"length")?
         require(i == n.edges.len()-1 || page.edges.len() == PAGE_ENTRIES,"partition")?
         for chunk in page.edges {
-            let obj = load_object(meta,objects,packs,chunk.id,mut budget)?
-            require(obj.record.kind == 1,"id-type")?
-            require(obj.record.chunk.len() == chunk.length,"length")?
-            if link_target {
-                require(std.bytes.find_byte(obj.record.chunk.view_of(),0,obj.record.chunk.len(),0) == obj.record.chunk.len(),"link-target")?
+            // The old packed-only load first charges each matching copy,
+            // then checks that a HEADER_SIZE budget remains for its loose
+            // absence probe. Near the cap retain the exact original path.
+            if cache.get_view(chunk.id) is .Some(hit)&&hit.charge<=budget&&HEADER_SIZE<=budget-hit.charge {
+                require(chunk.id.kind==1,"id-type")?
+                budget-=hit.charge
+                require(hit.bytes.len()==chunk.length,"length")?
+                if link_target {require(std.bytes.find_byte(hit.bytes.view_of(),0,hit.bytes.len(),0)==hit.bytes.len(),"link-target")?}
+                digest.update(hit.bytes.view_of())
+            }else{
+                let obj = load_object(meta,objects,packs,chunk.id,mut budget)?
+                require(obj.record.kind == 1,"id-type")?
+                require(obj.record.chunk.len() == chunk.length,"length")?
+                if link_target {
+                    require(std.bytes.find_byte(obj.record.chunk.view_of(),0,obj.record.chunk.len(),0) == obj.record.chunk.len(),"link-target")?
+                }
+                digest.update(obj.record.chunk.view_of())
             }
-            digest.update(obj.record.chunk.view_of())
         }
     }
     require(digest.finish() == n.checksum,"checksum")?
 }
 
-priv fn semantic(meta: std.os.DirFd,objects: std.os.DirFd,packs: Vec<PackInfo>,nodes: Vec<GraphNode>,index: Map<ID,u64>,idx: u64,caps: StoreCaps,mut budget: u64) needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+priv fn semantic(meta: std.os.DirFd,objects: std.os.DirFd,packs: Vec<PackInfo>,nodes: Vec<GraphNode>,index: Map<ID,u64>,idx: u64,caps: StoreCaps,mut budget: u64,cache:Map<ID,ProofChunk>) needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
     let n = nodes[idx]
     if n.committer {require(caps.staging,"staging-capability")?}
     if n.kind == 2 {
@@ -201,12 +226,12 @@ priv fn semantic(meta: std.os.DirFd,objects: std.os.DirFd,packs: Vec<PackInfo>,n
             require(child.kind == 1 && child.size == edge.length,"length")?
         }
     } else if n.kind == 3 {
-        verify_manifest(meta,objects,packs,nodes,index,idx,false,mut budget)?
+        verify_manifest(meta,objects,packs,nodes,index,idx,false,mut budget,cache)?
     } else if n.kind == 4 {
         for edge in n.edges {
             if edge.mode >= 2 {
                 require(caps.filesystem,"filesystem-capability")?
-                verify_manifest(meta,objects,packs,nodes,index,node_index(index,edge.id)?,true,mut budget)?
+                verify_manifest(meta,objects,packs,nodes,index,node_index(index,edge.id)?,true,mut budget,cache)?
             }
         }
     }
@@ -227,6 +252,11 @@ priv struct VerifiedGraph {
 }
 
 priv fn verify_roots(meta:std.os.DirFd,objects:std.os.DirFd,packs:Vec<PackInfo>,roots:[ID],caps:StoreCaps) -> VerifiedGraph needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    verify_roots_chunk_mode(meta,objects,packs,roots,caps,false)?
+}
+priv fn verify_roots_chunk_mode(meta:std.os.DirFd,objects:std.os.DirFd,packs:Vec<PackInfo>,roots:[ID],caps:StoreCaps,use_cache:bool) -> VerifiedGraph needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    let chunk_cache=Map.new<ID,ProofChunk>()
+    let cached_bytes:u64=0
     let nodes: Vec<GraphNode> = []
     let index = Map.new<ID,u64>()
     let metadata: u64 = 0
@@ -239,7 +269,7 @@ priv fn verify_roots(meta:std.os.DirFd,objects:std.os.DirFd,packs:Vec<PackInfo>,
             let frame = stack[top]
             if !index.contains(frame.id) {
                 require(nodes.len() < MAX_GRAPH_OBJECTS && stack.len() <= MAX_GRAPH_DEPTH,"graph-limit")?
-                let n = load_node(meta,objects,packs,frame.id,mut budget)?
+                let n = load_node(meta,objects,packs,frame.id,mut budget,use_cache,mut chunk_cache,mut cached_bytes)?
                 let weight = 128+n.edges.len()*48+(if n.kind == 1 {0} else {n.size})
                 require(weight <= MAX_GRAPH_METADATA-metadata && n.edges.len() <= MAX_GRAPH_EDGES-edges,"graph-limit")?
                 metadata += weight
@@ -257,7 +287,7 @@ priv fn verify_roots(meta:std.os.DirFd,objects:std.os.DirFd,packs:Vec<PackInfo>,
                 } else {stack.push(Frame{id:child,next:0})}
                 continue
             }
-            semantic(meta,objects,packs,nodes,index,idx,caps,mut budget)?
+            semantic(meta,objects,packs,nodes,index,idx,caps,mut budget,chunk_cache)?
             nodes[idx].state = 2
             pop_frame(mut stack)?
         }

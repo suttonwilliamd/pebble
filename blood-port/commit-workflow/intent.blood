@@ -128,7 +128,7 @@ priv fn original_fingerprint(p:pebble.commitintent.CommitPlan)->str fails {Publi
 }
 priv fn current_plan(path:str,b:CommitBundle,snap:pebble.staging.Snapshot)->pebble.commitintent.CommitPlan needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
     let decoded=pv2.decode(b.wire.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
-    let p=if snap.state=="consumed"{pebble.commitintent.resume_from_inspection(path,snap) catch {pv2.CodecError{rule}=>fail codec(rule)}}else{pebble.commitintent.plan_from_inspection(path,decoded.identity,snap) catch {pv2.CodecError{rule}=>fail codec(rule)}}
+    let p=if snap.state=="consumed"{pebble.commitintent.resume_for_commit_from_inspection(path,snap) catch {pv2.CodecError{rule}=>fail codec(rule)}}else{pebble.commitintent.plan_for_commit_from_inspection(path,decoded.identity,snap) catch {pv2.CodecError{rule}=>fail codec(rule)}}
     require(p.head==b.head&&p.id==b.id&&std.bytes.cmp(p.wire.view_of(),b.wire.view_of())==.Equal&&original_fingerprint(p)?==b.fingerprint,"intent","stale-index-or-commit-intent",false)?
     if p.mode=="new"{require(p.fingerprint==b.fingerprint,"intent","stale-index",false)?}
     move p
@@ -143,7 +143,7 @@ priv fn resume_exact(repo:str,dirpath:str,local:Fault,pack_fault:str,commit_faul
     let old=read_bundle(dirpath,dir,bound)?
     let b=decode_commit_bundle(old.bytes.view_of())?
     require(b.binding==bound,"intent","wrong-repository",false)?
-    let snap=pebble.staging.inspect(repo) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let snap=pebble.staging.inspect_for_commit(repo) catch {pv2.CodecError{rule}=>fail codec(rule)}
     if snap.state!="neutral"{
         let plan=current_plan(repo,b,snap)?
         if plan.mode=="new"{
@@ -168,7 +168,7 @@ priv fn begin_exact(repo:str,dirpath:str,identity:pv2.Identity,local:Fault,pack_
     let dir=external_intent_dir(dirpath,bound)?
     defer std.os.DirFd.close_quiet(move dir)
     intent_absent(dir)?
-    let p=pebble.commitintent.plan(repo,identity) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let p=pebble.commitintent.plan_for_commit(repo,identity) catch {pv2.CodecError{rule}=>fail codec(rule)}
     require(p.mode=="new","intent","existing-prepared-use-resume-prepared",false)?
     require_binding(repo,bound)?
     let b=CommitBundle{binding:bound,head:p.head.clone(),fingerprint:p.fingerprint.clone(),id:p.id,wire:move p.wire}

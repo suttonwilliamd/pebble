@@ -12,7 +12,13 @@ priv fn restore_exact_metadata(meta:std.os.DirFd,marker:[u8],head:[u8],index:[u8
     require(std.bytes.cmp(head,read_at(meta,"HEAD",4102,4102,"missing-head")?.view_of())==.Equal,"metadata-changed")?
     require(std.bytes.cmp(index,read_at(meta,"index",8192,8192,"missing-index")?.view_of())==.Equal,"metadata-changed")?
 }
-pub fn restore_single_root_session(root_path:str,caller_meta:std.os.DirFd,marker:[u8],head_wire:[u8],index:[u8])->Option<RestoreSession> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+pub struct RestoreTarget {pub size:u64,pub checksum:[u8;32],pub mode:u8,pub data:std.bytes.Bytes}
+pub struct RestoreSelectionSession {pub state:RestoreSession,pub entries:Vec<Edge>,pub target:Option<RestoreTarget>}
+// When selection is requested, materialize the selected target using the
+// same freshly verified closure/catalog. No proof crosses a transaction seam.
+// The summary-only path is for journal verification: the graph proof has
+// already reconstructed the complete manifest checksum over its raw chunks.
+priv fn restore_one_root(root_path:str,caller_meta:std.os.DirFd,marker:[u8],head_wire:[u8],index:[u8],leaf:Option<str>,want_data:bool)->Option<RestoreSelectionSession> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
     if std.bytes.cmp(index,"pebble-index 1\nempty\n")!=.Equal{return .None}
     let caps=marker_caps(marker)?
     require(caps.staging,"staging-capability")?
@@ -39,6 +45,40 @@ pub fn restore_single_root_session(root_path:str,caller_meta:std.os.DirFd,marker
     let packs=scan_packs(meta)?
     let graph=verify_roots(meta,objects,packs,[exact.id],caps)?
     tag_binding(entries[0],graph)?
+    let tree_entries:Vec<Edge>=[]
+    let target:Option<RestoreTarget>=.None
+    if leaf is .Some(selected){
+        let budget=graph.budget
+        let commit=load_object(meta,objects,packs,exact.id,mut budget)?
+        require(commit.record.kind==5&&commit.record.edges.len()>0,"not-commit-revision")?
+        let tree=load_object(meta,objects,packs,commit.record.edges[0].id,mut budget)?
+        require(tree.record.kind==4,"tree-kind")?
+        for edge in tree.record.edges{
+            tree_entries.push(edge.clone())
+            if edge.path!=selected{continue}
+            let node=graph.nodes[node_index(graph.index,edge.id)?]
+            require(node.kind==3&&node.total<=67108864,"manifest-limit")?
+            let data=if want_data{std.bytes.Bytes.with_capacity(node.total)}else{std.bytes.Bytes.new()}
+            if want_data{
+                let m=load_object(meta,objects,packs,edge.id,mut budget)?
+                require(m.record.kind==3&&m.record.total==node.total&&m.record.checksum==node.checksum,"manifest-digest")?
+                for i in 0..m.record.edges.len(){
+                    let page=m.record.edges[i]
+                    let p=load_object(meta,objects,packs,page.id,mut budget)?
+                    require(p.record.kind==2&&(i==m.record.edges.len()-1||p.record.edges.len()==PAGE_ENTRIES),"partition")?
+                    let len:u64=0
+                    for chunk_edge in p.record.edges{
+                        let chunk=load_object(meta,objects,packs,chunk_edge.id,mut budget)?
+                        require(chunk.record.kind==1&&chunk.record.chunk.len()==chunk_edge.length&&chunk_edge.length<=node.total-data.len(),"chunk-length")?
+                        data.push_bytes(chunk.record.chunk.view_of());len+=chunk_edge.length
+                    }
+                    require(len==page.length,"page-length")?
+                }
+                require(data.len()==node.total&&std.crypto.sha256(data.view_of())==node.checksum,"manifest-digest")?
+            }
+            target=.Some(RestoreTarget{size:node.total,checksum:node.checksum,mode:edge.mode,data:move data})
+        }
+    }
     // Full second framing/namespace proof, fresh exact metadata and ref bytes,
     // same anchored directory identities. Per-object checks in verify_roots
     // are unchanged. No stat-only cross-checkpoint validation.
@@ -62,5 +102,12 @@ pub fn restore_single_root_session(root_path:str,caller_meta:std.os.DirFd,marker
     require(std.bytes.cmp(before.view_of(),after.view_of())==.Equal,"ref-changed")?
     require(same_stage_meta(pins,stage_meta_pins(named_meta,named_refs,name)?),"metadata-changed")?
     restore_exact_metadata(named_meta,marker,head_wire,index)?
-    .Some(RestoreSession{name:move name,current:exact.id,refs:move entries})
+    .Some(RestoreSelectionSession{state:RestoreSession{name:move name,current:exact.id,refs:move entries},entries:move tree_entries,target:move target})
+}
+pub fn restore_single_root_session(root_path:str,caller_meta:std.os.DirFd,marker:[u8],head_wire:[u8],index:[u8])->Option<RestoreSession> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let result=restore_one_root(root_path,caller_meta,marker,head_wire,index,.None,false)?
+    if result is .Some(r){.Some(move r.state)}else{.None}
+}
+pub fn restore_current_selection_session(root_path:str,caller_meta:std.os.DirFd,marker:[u8],head_wire:[u8],index:[u8],leaf:str,want_data:bool)->Option<RestoreSelectionSession> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    restore_one_root(root_path,caller_meta,marker,head_wire,index,.Some(leaf.clone()),want_data)?
 }

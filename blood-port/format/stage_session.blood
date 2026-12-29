@@ -4,6 +4,8 @@ namespace pv2
 // store. No persistent or cross-checkpoint cache; mixed stores use the prior
 // strict inspection. Every graph object still uses the unchanged load_object
 // (all packed duplicates, loose absence, exact per-object digest/header/stamp).
+// Status may reuse a chunk only after that object-level proof, for subsequent
+// ordered manifest reconstruction within this bracketed checkpoint.
 // Full anchored physical pack checksum + namespace proof brackets the union
 // graph. This is not a lock or a hostile filesystem snapshot guarantee.
 @derive(Copy)
@@ -120,6 +122,11 @@ pub fn stage_inspect_session(root_path:str,caps:StoreCaps,index_fingerprint:str,
     stage_session_with_status(root_path,caps,index_fingerprint,index_head,index_tree,base,next,false)?
 }
 pub fn stage_session_with_status(root_path:str,caps:StoreCaps,index_fingerprint:str,index_head:Option<str>,index_tree:Option<ID>,base:Option<ID>,next:Option<ID>,want_status:bool)->Option<StageSessionResult> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    stage_session_status_mode(root_path,caps,index_fingerprint,index_head,index_tree,base,next,want_status,false)?
+}
+// Status only: the bounded chunk cache lives for this exact sealed graph,
+// never the worktree scan or a later metadata checkpoint.
+pub fn stage_session_status_mode(root_path:str,caps:StoreCaps,index_fingerprint:str,index_head:Option<str>,index_tree:Option<ID>,base:Option<ID>,next:Option<ID>,want_status:bool,status_cache:bool)->Option<StageSessionResult> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
     stage_root_binding(caps,index_fingerprint,index_head,index_tree,base,next)?
     let root=open_root(root_path)?
     defer std.os.DirFd.close_quiet(move root)
@@ -143,7 +150,7 @@ pub fn stage_session_with_status(root_path:str,caps:StoreCaps,index_fingerprint:
     if next is .Some(id){roots.push(id)}
     // The existing graph walker deduplicates shared roots and manifests;
     // exact root kinds, semantic closure and graph limits remain unchanged.
-    let graph=verify_roots(meta,objects,packs,roots,caps)?
+    let graph=verify_roots_chunk_mode(meta,objects,packs,roots,caps,status_cache)?
     let budget=graph.budget
     if next is .Some(id){
         let c=load_object(meta,objects,packs,id,mut budget)?.record
