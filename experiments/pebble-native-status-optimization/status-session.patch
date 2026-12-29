@@ -1,0 +1,133 @@
+--- a/format/stage_session.blood
++++ b/format/stage_session.blood
+@@ -6,7 +6,10 @@
+ // (all packed duplicates, loose absence, exact per-object digest/header/stamp).
+ // Full anchored physical pack checksum + namespace proof brackets the union
+ // graph. This is not a lock or a hostile filesystem snapshot guarantee.
+-pub struct StageSessionResult {pub head:HeadState,pub tree:ID,pub entries:Vec<Edge>}
++@derive(Copy)
++pub struct StageFileInfo {pub size:u64,pub sum:[u8;32]}
++pub struct StageStatusFacts {pub head_entries:Vec<Edge>,pub files:Map<ID,StageFileInfo>}
++pub struct StageSessionResult {pub head:HeadState,pub tree:ID,pub entries:Vec<Edge>,pub status:Option<StageStatusFacts>}
+ priv struct StagePackName {name:str,stamp:std.sys.Stat}
+ 
+ priv fn stage_empty_loose(objects:std.os.DirFd)->bool needs {std.os.Libc} fails {CodecError}{
+@@ -114,6 +117,9 @@
+     require(std.enc.hex_32(std.crypto.sha256(b.view_of()))==fp,"index-fingerprint")?
+ }
+ pub fn stage_inspect_session(root_path:str,caps:StoreCaps,index_fingerprint:str,index_head:Option<str>,index_tree:Option<ID>,base:Option<ID>,next:Option<ID>)->Option<StageSessionResult> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    stage_session_with_status(root_path,caps,index_fingerprint,index_head,index_tree,base,next,false)?
++}
++pub fn stage_session_with_status(root_path:str,caps:StoreCaps,index_fingerprint:str,index_head:Option<str>,index_tree:Option<ID>,base:Option<ID>,next:Option<ID>,want_status:bool)->Option<StageSessionResult> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+     stage_root_binding(caps,index_fingerprint,index_head,index_tree,base,next)?
+     let root=open_root(root_path)?
+     defer std.os.DirFd.close_quiet(move root)
+@@ -155,6 +161,34 @@
+         require(t.kind==4,"id-type")?
+         entries=move t.edges
+     }
++    // Status-only facts are extracted inside the verified closure before its
++    // end-of-checkpoint physical/metadata proof. No additional graph roots,
++    // independent cache or previous invocation's facts are trusted.
++    let facts:Option<StageStatusFacts>=.None
++    if want_status{
++        let head_entries:Vec<Edge>=[]
++        if head.target is .Some(current){
++            let c=graph.nodes[node_index(graph.index,current)?]
++            require(c.kind==5&&c.edges.len()>0,"id-type")?
++            let head_tree=c.edges[0].id
++            if head_tree==tree{
++                for e in entries{head_entries.push(Edge{id:e.id,length:e.length,mode:e.mode,path:e.path.clone()})}
++            }else{
++                let t=load_object(meta,objects,packs,head_tree,mut budget)?.record
++                require(t.kind==4,"id-type")?
++                head_entries=move t.edges
++            }
++        }
++        let files=Map.new<ID,StageFileInfo>()
++        for e in entries{
++            if !files.contains(e.id){
++                let n=graph.nodes[node_index(graph.index,e.id)?]
++                require(n.kind==3&&n.state==2,"manifest-type")?
++                files.insert(e.id,StageFileInfo{size:n.total,sum:n.checksum})
++            }
++        }
++        facts=.Some(StageStatusFacts{head_entries:move head_entries,files:move files})
++    }
+     // Re-anchor everything and freshly hash complete pack framing. Exact
+     // unchanged content-addressed pack names bind the semantic proof;
+     // per-object reads already checked loose duplicates and typed SHA.
+@@ -194,7 +228,7 @@
+     let last_head=stage_head_at(last_meta,last_objects,last_refs,again,caps)?
+     require(head.name==last_head.name&&head.target==last_head.target&&same_stage_meta(pins,stage_meta_pins(last_meta,last_refs,head.name)?),"metadata-changed")?
+     require(stage_empty_loose(last_objects)?&&same_stage_namespace(ns,stage_pack_namespace(last_meta)?),"store-changed")?
+-    .Some(StageSessionResult{head:move head,tree,entries:move entries})
++    .Some(StageSessionResult{head:move head,tree,entries:move entries,status:move facts})
+ }
+ 
+ test "checkpoint roots exactly bind canonical index before storage access"{
+--- a/staging/main.blood
++++ b/staging/main.blood
+@@ -166,7 +166,14 @@
+ }
+ // Packed-only exact checkpoint proof. Mixed/loose store falls back to the
+ // original independent reader without relaxing any canonical checks.
++pub struct StatusSnapshot {pub snapshot:Snapshot,pub facts:Option<pv2.StageStatusFacts>}
+ pub fn inspect(root:str)->Snapshot needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
++    inspect_with_status(root,false)?.snapshot
++}
++pub fn inspect_for_status(root:str)->StatusSnapshot needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
++    inspect_with_status(root,true)?
++}
++priv fn inspect_with_status(root:str,want_status:bool)->StatusSnapshot needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+     let metadata=read_index_metadata(root)?
+     let name:Option<str>=.None
+     let tree:Option<pv2.ID>=.None
+@@ -178,7 +185,7 @@
+         if s.base!=zero(){base=.Some(s.base)}
+         if s.next!=zero(){next=.Some(s.next)}
+     }
+-    let .Some(result)=pv2.stage_inspect_session(root,metadata.caps,metadata.fingerprint,name,tree,base,next)? else{return inspect_strict(root)?}
++    let .Some(result)=pv2.stage_session_with_status(root,metadata.caps,metadata.fingerprint,name,tree,base,next,want_status)? else{return StatusSnapshot{snapshot:inspect_strict(root)?,facts:.None}}
+     let current=if result.head.target is .Some(id){id}else{zero()}
+     let state="neutral"
+     if metadata.state is .Some(s){
+@@ -186,7 +193,8 @@
+         state=if s.next==zero(){"staged"}else{if current==s.next{"consumed"}else{"prepared"}}
+     }
+     check_entries(result.entries)?
+-    Snapshot{head:move result.head.name,current,tree:result.tree,state:move state,entries:move result.entries,metadata:move metadata}
++    if result.status is .Some(facts){check_entries(facts.head_entries)?}
++    StatusSnapshot{snapshot:Snapshot{head:move result.head.name,current,tree:result.tree,state:move state,entries:move result.entries,metadata:move metadata},facts:move result.status}
+ }
+ // Missing leaf detection without following symlink or file ancestors.
+ // Raw scan avoids filesystem aliases being silently treated as deleted.
+--- a/inspection/main.blood
++++ b/inspection/main.blood
+@@ -50,8 +50,16 @@
+ }
+ priv fn status_unlocked(root:str,filter:str)->str needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+     pv2.require(filter==""||filter=="--staged"||filter=="--unstaged","usage")?
+-    let state=pebble.staging.inspect(root)?
+-    let head=tree_at(root,state.current)?
++    let proof=pebble.staging.inspect_for_status(root)?
++    let state=move proof.snapshot
++    let info=Map.new<pv2.ID,FileInfo>()
++    let head=if proof.facts is .Some(facts){
++        for id in facts.files.keys_view(){
++            let .Some(f)=facts.files.get_cloned(id) else{fail pv2.CodecError{rule:"manifest-type"}}
++            info.insert(id,FileInfo{size:f.size,sum:f.sum})
++        }
++        move facts.head_entries
++    }else{tree_at(root,state.current)?}
+     let staged=entry_map(state.entries)
+     let old=entry_map(head)
+     let codes=Map.new<str,str>()
+@@ -62,7 +70,6 @@
+     }
+     for e in head{if !staged.contains(e.path){codes.insert(e.path.clone(),"D ")}}
+     let live=scan(root,state.entries)?
+-    let info=Map.new<pv2.ID,FileInfo>()
+     for path in live.keys_view(){
+         let .Some(f)=live.get_view(path) else{fail pv2.CodecError{rule:"worktree-scan"}}
+         if staged.get_cloned(path) is .Some(j){
