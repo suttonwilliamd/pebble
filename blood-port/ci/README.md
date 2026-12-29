@@ -147,3 +147,7 @@ its actual download, apt installation and complete job still need remote
 verification. The exact pinned official installer was verified separately
 for source bytes, syntax and documented options, not reinstalled here.
 No native benchmark timings or cross-platform qualification claimed.
+
+The explicit experimental retention-compact and read-only retirement-inspect roots are included in the dynamic workspace/build/test inventory. Neither is installed in the default public helper bundle or invoked by existing add/commit/restore. Their external fault/Go/reference-oracle suites use explicitly disposable fixtures and are integrated qualification steps, not production retention/GC authorization.
+
+Latest isolated integration with the two explicit experimental roots: 32 members, 28 executable roots, 27 test-containing packages, 70 actual definitions passed; full offline local qualification script and all declared release roots completed with no failures. The existing public bundle remains exactly eleven source-identical executables; experimental helper tests are separately executed on disposable repositories. This is a local qualification, not a hosted CI verdict.

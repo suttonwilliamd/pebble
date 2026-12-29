@@ -1,0 +1,114 @@
+namespace pebble.retirementinspect
+
+priv struct ID {kind:u8,digest:[u8;32]}
+pub struct PublishError {
+    pub stage:str,
+    pub reason:str,
+    pub uncertain:bool,
+    pub native_code:i32,
+}
+
+
+priv fn error(stage:str,reason:str,uncertain:bool,code:i32) -> PublishError {
+    PublishError{stage:stage.clone(),reason:reason.clone(),uncertain,native_code:code}
+}
+
+priv fn require(ok:bool,stage:str,reason:str,uncertain:bool) fails {PublishError} {
+    if !ok {fail error(stage,reason,uncertain,0)}
+}
+
+
+priv fn hexnum(x:u64)->str{
+    let result=""
+    let started=false
+    for i in 0..16{
+        let nib=(x>>((15-i)*4))&15
+        if nib!=0||started||i==15{
+            let digit="0123456789abcdef"
+            result.push(digit[nib..nib+1]);started=true
+        }
+    }
+    result
+}
+priv fn identity(st:std.sys.CStat)->str{
+    "${hexnum(std.sys.stat_dev(st))}:${hexnum(std.sys.stat_ino(st))}"
+}
+
+priv struct DirectoryPin{path:str,identity:str}
+
+priv struct FileImage{
+    identity:str,
+    size:u64,
+    sum:[u8;32],
+    executable:bool,
+    symlink:bool,
+    modified:i64,
+}
+
+priv fn image_json(opt:Option<FileImage>)->str{
+    let .Some(i)=opt else{return "null"}
+    "{\"Identity\":\"${i.identity}\",\"Size\":${i.size},\"Sum\":${digest_json(i.sum)},\"Executable\":${i.executable},\"Symlink\":${i.symlink},\"DirectoryLink\":false,\"Modified\":${i.modified}}"
+}
+priv fn digest_json(d:[u8;32])->str{
+    let s="["
+    for i in 0..32{if i!=0{s.push(",")};s.push("${d[i]}")}
+    s.push("]");s
+}
+priv fn id_json(id:ID)->str{"{\"Kind\":${id.kind},\"Digest\":${digest_json(id.digest)}}"}
+priv struct Journal{
+    recovery:str,root_id:str,head:str,current:ID,source:ID,index:Option<ID>,path:str,
+    original:Option<FileImage>,target:Option<FileImage>,backup:Option<FileImage>,keep:bool,
+    dirs:Vec<DirectoryPin>,
+}
+priv fn journal_json(j:Journal)->str{
+    let f="{\"Path\":\"${j.path}\",\"Original\":${image_json(j.original)},\"Target\":${image_json(j.target)}"
+    if j.backup is .Some(_){f.push(",\"Backup\":");f.push(image_json(j.backup))}
+    f.push(",\"Keep\":${j.keep}}")
+    let dirs="["
+    for i in 0..j.dirs.len(){
+        let d=j.dirs[i]
+        if i!=0{dirs.push(",")}
+        dirs.push("{\"Path\":\"${d.path}\",\"Identity\":\"${d.identity}\",\"Staged\":false,\"Remove\":false}")
+    }
+    dirs.push("]")
+    let s="{\"RecoveryID\":\"${j.recovery}\",\"RootIdentity\":\"${j.root_id}\",\"Kind\":\"restore\",\"RestorePath\":\"${j.path}\",\"BeforeHead\":\"${j.head}\",\"AfterHead\":\"${j.head}\",\"BeforeID\":${id_json(j.current)},\"AfterID\":${id_json(j.current)},\"Files\":[$f],\"Directories\":$dirs,\"RestoreSource\":${id_json(j.source)}"
+    if j.index is .Some(id){s.push(",\"RestoreIndex\":");s.push(id_json(id))}
+    s.push("}");s
+}
+priv fn envelope_json(version:u64,intent:str)->str{
+    "{\"Version\":$version,\"Intent\":$intent,\"SHA256\":\"${std.enc.hex_32(std.crypto.sha256(intent))}\"}"
+}
+priv fn parse_digest(c:std.json.Cursor)->[u8;32] fails {std.json.Bad}{
+    let result:[u8;32]=[0;32]
+    for i in 0..32{result[i]=c.index(i)?.as_u64()?.to_u8()}
+    result
+}
+priv fn parse_id(c:std.json.Cursor)->ID fails {std.json.Bad}{
+    ID{kind:c.field("Kind")?.as_u64()?.to_u8(),digest:parse_digest(c.field("Digest")?)?}
+}
+priv fn parse_image(c:std.json.Cursor)->Option<FileImage> fails {std.json.Bad}{
+    if c.kind()? is .Null{return .None}
+    .Some(FileImage{identity:c.field("Identity")?.as_str()?,size:c.field("Size")?.as_u64()?,sum:parse_digest(c.field("Sum")?)?,executable:c.field("Executable")?.as_bool()?,symlink:c.field("Symlink")?.as_bool()?,modified:c.field("Modified")?.as_i64()?})
+}
+priv fn read_record(raw:[u8])->Journal fails {PublishError}{
+    let j=try{
+        let e=std.json.Cursor.new(raw)
+        let c=e.field("Intent")?
+        let file=c.field("Files")?.index(0)?
+        let b=if file.get_field("Backup")? is .Some(i){parse_image(i)?}else{Option<FileImage>.None}
+        let index:Option<ID>=if c.get_field("RestoreIndex")? is .Some(i){.Some(parse_id(i)?)}else{Option<ID>.None}
+        let dirs:Vec<DirectoryPin>=[]
+        let cursor=c.field("Directories")?
+        loop {
+            let .Some(d)=cursor.next_elem() ? else{break}
+            dirs.push(DirectoryPin{path:d.field("Path")?.as_str()?,identity:d.field("Identity")?.as_str()?})
+        }
+        Journal{recovery:c.field("RecoveryID")?.as_str()?,root_id:c.field("RootIdentity")?.as_str()?,head:c.field("BeforeHead")?.as_str()?,current:parse_id(c.field("BeforeID")?)?,source:parse_id(c.field("RestoreSource")?)?,index,path:c.field("RestorePath")?.as_str()?,original:parse_image(file.field("Original")?)?,target:parse_image(file.field("Target")?)?,backup:b,keep:file.field("Keep")?.as_bool()?,dirs:move dirs}
+    }
+    let out=j? catch {std.json.Bad{..}=>fail error("journal","invalid-json",true,0)}
+    // Canonical byte equality checks exact Go field order, version, checksum,
+    // all fields, no unknown/duplicate members and narrow slot grammar.
+    require(std.bytes.cmp(raw,envelope_json(4,journal_json(out)))==.Equal,"journal","unsupported-or-corrupt-record",true)?
+    out
+}
+

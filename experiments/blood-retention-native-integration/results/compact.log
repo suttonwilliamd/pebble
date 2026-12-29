@@ -1,0 +1,51 @@
+PASS explicit opt-in required
+PASS resume refuses full source without changing it
+PASS actual compact retires exact payload, independent original reconstructed
+PASS old native add resume refuses distinct compact magic, no stage mutation
+PASS exact compact resume/repeat no rewrite or recapture
+PASS original Go staged fsck accepts advisory pin
+PASS actual native commit after compact, old Go fsck/history exact
+PASS stale completed compact refuses resume after commit, no rollback
+PASS unsealed full intent retains payload, no retirement
+PASS nonprivate directory refuses
+PASS hardlinked original refuses
+PASS symlink external dir refuses
+PASS wrong repo binding refuses
+PASS missing receipt refuses full retirement
+PASS corrupt pin refuses full retirement
+PASS corrupt receipt refuses full retirement
+PASS missing pinned physical objects refuse full retirement
+PASS missing physical objects after compaction fail closed, no invented reconstruction
+PASS copied compact to other external inode refuses
+PASS fault swap-write exact continuation
+PASS fault swap-sync exact continuation
+PASS fault swap-close exact continuation
+PASS fault swap-before-publish exact continuation
+PASS fault swap-visible exact continuation
+PASS fault swap-durable exact continuation
+PASS fault before-exchange exact continuation
+PASS fault exchanged exact continuation
+PASS fault exchange-durable exact continuation
+PASS fault before-retire exact continuation
+PASS fault retired-visible exact continuation
+PASS fault retired-durable exact continuation
+PASS fault ack exact continuation
+PASS process SIGKILL swap-visible exact continuation
+PASS process SIGKILL exchanged exact continuation
+PASS process SIGKILL before-retire exact continuation
+PASS process SIGKILL retired-visible exact continuation
+PASS resume verifies pending compact but does not retire full swap
+PASS explicit compact resumes full swap retirement
+PASS foreign staged swap path never clobbered
+PASS same-byte new original inode before exchange refuses
+PASS same-byte foreign full swap inode never retired even after restart
+PASS same-byte pin inode substitution before exchange refuses
+PASS same-byte receipt inode substitution before retirement refuses
+PASS external HEAD mutation refuses exchange, original full retained
+PASS external directory replacement refuses exchange in both locations
+PASS pack mutation after exchange refuses full retirement
+PASS hardlink full swap refuses retirement, preserves original
+PASS private owner-only directory requirement rechecked before retirement
+PASS existing locks serialize competing native add
+PASS old outstanding pending compact cannot retire after superseding stage; new intent independently compacted
+50/50 passed

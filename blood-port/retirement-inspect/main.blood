@@ -1,0 +1,284 @@
+namespace pebble.retirementinspect
+
+extern service InspectNative {
+    fn xattr_count(fd:i32,mut buf:[u8])->i64 fails {std.os.Errno} = "flistxattr"
+    fn euid()->u32 = "geteuid"
+    fn egid()->u32 = "getegid"
+}
+priv const READ_SAFE:i32=657408
+priv const NOFOLLOW:i32=256
+priv const LIMIT:u64=67108864
+priv const OLD:str="old-000000"
+priv const BEFORE:str="before-000000"
+priv const PENDING:str="duplicate-backup-pending-v1"
+priv const RECIPE:str="duplicate-backup-recipe-v1.json"
+priv const INTENT:str="intent.json"
+priv const TICKET:str="move-install-000000.json"
+
+priv fn need(ok:bool,reason:str) fails {PublishError}{require(ok,"retirement",reason,false)?}
+priv fn inode(a:std.sys.CStat,b:std.sys.CStat)->bool{std.sys.stat_dev(a)==std.sys.stat_dev(b)&&std.sys.stat_ino(a)==std.sys.stat_ino(b)}
+priv fn stable(a:std.sys.CStat,b:std.sys.CStat)->bool{
+    inode(a,b)&&std.sys.stat_size(a)==std.sys.stat_size(b)&&std.sys.stat_mode(a)==std.sys.stat_mode(b)&&std.sys.stat_nlink(a)==std.sys.stat_nlink(b)&&std.sys.stat_uid(a)==std.sys.stat_uid(b)&&std.sys.stat_gid(a)==std.sys.stat_gid(b)&&std.sys.stat_meta(a).modified.ns==std.sys.stat_meta(b).modified.ns&&std.sys.stat_meta(a).changed.ns==std.sys.stat_meta(b).changed.ns
+}
+priv fn dir_stat(d:std.os.DirFd)->std.sys.CStat needs {std.os.Libc} fails {PublishError}{
+    d.borrow().fstat() catch {std.os.Errno{code}=>fail error("retirement","directory-stat",false,code)}
+}
+priv fn fd_stat(f:std.os.Fd)->std.sys.CStat needs {std.os.Libc} fails {PublishError}{
+    f.fstat() catch {std.os.Errno{code}=>fail error("retirement","file-stat",false,code)}
+}
+priv fn entry_stat(d:std.os.DirFd,n:str)->std.sys.CStat needs {std.os.Libc} fails {PublishError}{
+    d.fstatat_bytes(n,NOFOLLOW) catch {std.os.Errno{code}=>fail error("retirement","entry-stat",false,code)}
+}
+priv fn open_child(d:std.os.DirFd,n:str)->std.os.DirFd from {} needs {std.os.Libc} fails {PublishError}{
+    d.open_dir_at_nofollow(n) catch {std.os.Errno{code}=>fail error("retirement","directory-open",false,code)}
+}
+priv fn root_open(path:str)->std.os.DirFd from {} needs {std.os.Libc} fails {PublishError}{
+    need(std.os.target() is .Linux&&path.starts_with("/")&&path!="/"&&!path.ends_with("/"),"linux-absolute-root-required")?
+    let current=std.os.DirFd.open_dir_nofollow("/") catch {std.os.Errno{code}=>fail error("retirement","root-open",false,code)}
+    let result=try{
+        let parts=path.split("/")
+        for i in 1..parts.len(){
+            let p=parts[i]
+            need(!p.is_empty()&&p!="."&&p!=".."&&!p.contains("\\")&&std.bytes.find_byte(p,0,p.len(),0)==p.len(),"root-alias")?
+            let next=open_child(current,p)?
+            std.os.DirFd.close_quiet(move current);current=move next
+        }
+    }
+    result? catch {PublishError{stage,reason,uncertain,native_code}=>{std.os.DirFd.close_quiet(move current);fail error(stage,reason,uncertain,native_code)}}
+    move current
+}
+priv fn valid_hex(t:str,n:u64)->bool{
+    if t.len()!=n{return false}
+    for c in t.chars(){if !((c>=48&&c<=57)||(c>=97&&c<=102)){return false}}
+    true
+}
+priv fn valid_archive(t:str)->bool{t.starts_with("worktree-completed-")&&valid_hex(t[19..],32)}
+priv fn valid_recovery(t:str)->bool{t.starts_with("worktree-stage-")&&valid_hex(t[15..],32)}
+priv fn valid_identity(t:str)->bool{
+    let parts=t.split(":");if parts.len()!=2{return false}
+    for p in parts{if p.len()==0||p.len()>16||(p.len()>1&&p.starts_with("0"))||!valid_hex(p,p.len()){return false}}
+    true
+}
+priv fn plain(t:str)->bool{
+    if t.is_empty(){return false}
+    for c in t.chars(){if !((c>=65&&c<=90)||(c>=97&&c<=122)||(c>=48&&c<=57)||c==45||c==46||c==95||c==47){return false}}
+    true
+}
+priv fn nested(t:str)->bool{
+    if !plain(t)||!t.contains("/")||t.len()>4096{return false}
+    let parts=t.split("/");if parts.len()>64{return false}
+    for p in parts{
+        if p.is_empty()||p=="."||p==".."||p.starts_with(".pebble-")||p.ends_with("."){return false}
+        let base=std.text.upper(p.split(".")[0])
+        for reserved in ["CON","PRN","AUX","NUL","CLOCK$","CONIN$","CONOUT$"]{if base==reserved{return false}}
+        for prefix in ["COM","LPT"]{if base.starts_with(prefix){for digit in ["1","2","3","4","5","6","7","8","9"]{if base[3..]==digit{return false}}}}
+    }
+    true
+}
+priv fn absent(d:std.os.DirFd,n:str)->bool needs {std.os.Libc} fails {PublishError}{
+    let _=d.fstatat_bytes(n,NOFOLLOW) catch {std.os.Errno{code}=>{if code==2{return true};fail error("retirement","entry-stat",false,code)}}
+    false
+}
+priv fn private_dir(s:std.sys.CStat)->bool needs {InspectNative}{
+    (std.sys.stat_mode(s)&61440)==16384&&(std.sys.stat_mode(s)&63)==0&&std.sys.stat_uid(s)==InspectNative.euid()
+}
+priv fn ordinary(s:std.sys.CStat)->bool{
+    (std.sys.stat_mode(s)&61440)==32768&&std.sys.stat_nlink(s)==1&&std.sys.stat_size(s)>=0
+}
+priv fn read_open(d:std.os.DirFd,n:str)->std.os.Fd from {} needs {std.os.Libc} fails {PublishError}{
+    let f=d.open_at_bytes(n,READ_SAFE,0) catch {std.os.Errno{code}=>fail error("retirement","file-open",false,code)}
+    let result=try{let s=fd_stat(f)?;need(ordinary(s)&&stable(s,entry_stat(d,n)?),"unsafe-file")?}
+    result? catch {PublishError{stage,reason,uncertain,native_code}=>{std.os.close_quiet(move f);fail error(stage,reason,uncertain,native_code)}}
+    move f
+}
+priv fn lock_existing(d:std.os.DirFd,n:str)->std.os.Fd from {} needs {std.os.Libc} fails {PublishError}{
+    let f=read_open(d,n)?
+    let checked=try{let _=std.os.Libc.flock(f.borrow().raw_fd(),6) catch {std.os.Errno{code}=>fail error("retirement","guard-busy",false,code)};need(stable(fd_stat(f)?,entry_stat(d,n)?),"guard-changed")?}
+    checked? catch {PublishError{stage,reason,uncertain,native_code}=>{std.os.close_quiet(move f);fail error(stage,reason,uncertain,native_code)}}
+    move f
+}
+priv struct Stored{data:std.bytes.Bytes,stamp:std.sys.CStat}
+priv fn read(d:std.os.DirFd,n:str,max:u64)->Stored needs {std.os.Libc,std.sys.Fs,InspectNative} fails {PublishError}{
+    let f=read_open(d,n)?;defer std.os.close_quiet(move f)
+    let s=fd_stat(f)?
+    let probe:[u8;1]=[0;1]
+    let count=InspectNative.xattr_count(f.borrow().raw_fd(),mut probe) catch {std.os.Errno{code}=>fail error("retirement","xattr-query",false,code)}
+    need(count==0&&std.sys.stat_size(s).to_u64()<=max,"unsupported-file-metadata")?
+    let b=std.sys.Fs.read_regular_bounded_fd(f,max) catch {std.sys.IoError{..}=>fail error("retirement","file-read",false,0)}
+    need(b.len()==std.sys.stat_size(s).to_u64()&&stable(s,fd_stat(f)?)&&stable(s,entry_stat(d,n)?),"file-changed")?
+    Stored{data:move b,stamp:s}
+}
+priv fn namespace_entries(d:std.os.DirFd)->Vec<str> needs {std.os.Libc} fails {PublishError}{
+    let scan=open_child(d,".")?;defer std.os.DirFd.close_quiet(move scan)
+    let cursor=std.os.DirCursor.new();let b=std.bytes.Bytes.new();let out:Vec<str>=[]
+    loop{
+        let result=cursor.next(scan,mut b,32768) catch {std.os.Errno{code}=>fail error("retirement","archive-list",false,code)}
+        let .Some(e)=result else{break}
+        need(e.name_off<=b.len()&&e.name_len<=b.len()-e.name_off&&out.len()<16,"archive-entry-limit")?
+        let name=std.text.from_utf8_slice(b.view_of()[e.name_off..e.name_off+e.name_len]) catch {std.Malformed=>fail error("retirement","archive-entry-utf8",false,0)}
+        if name=="."||name==".."{continue}
+        need(name==OLD||name==BEFORE||name==PENDING||name==RECIPE||name==INTENT||name==TICKET,"unexpected-archive-entry")?
+        need(!out.contains(name),"duplicate-archive-entry")?;out.push(name)
+    }
+    out.sort();out
+}
+priv fn record_image(s:Stored)->FileImage{
+    FileImage{identity:identity(s.stamp),size:s.data.len(),sum:std.crypto.sha256(s.data.view_of()),executable:(std.sys.stat_mode(s.stamp)&73)!=0,symlink:false,modified:std.sys.stat_meta(s.stamp).modified.ns}
+}
+priv fn image_equal(a:FileImage,b:FileImage)->bool{
+    a.identity==b.identity&&a.size==b.size&&a.sum==b.sum&&a.executable==b.executable&&a.symlink==b.symlink&&a.modified==b.modified
+}
+priv fn valid_record(j:Journal,root_id:str) fails {PublishError}{
+    need(valid_recovery(j.recovery)&&j.root_id==root_id&&nested(j.path)&&plain(j.head)&&j.head.starts_with("heads/")&&j.current.kind==5&&j.source.kind==5&&!j.keep,"unsupported-restore-record")?
+    if j.index is .Some(i){need(i.kind==4,"index-kind")?}
+    let .Some(old)=j.original else{fail error("retirement","original-required",false,0)}
+    let .Some(b)=j.backup else{fail error("retirement","backup-required",false,0)}
+    let .Some(t)=j.target else{fail error("retirement","target-required",false,0)}
+    for v in [old.clone(),b.clone(),t.clone()]{need(valid_identity(v.identity)&&!v.symlink&&v.size<=LIMIT,"unsupported-image")?}
+    need(old.identity!=b.identity&&old.identity!=t.identity&&b.identity!=t.identity&&old.size==b.size&&old.sum==b.sum&&old.executable==b.executable,"record-image-mismatch")?
+    let parts=j.path.split("/");need(j.dirs.len()==parts.len()-1,"directory-pins")?
+    let prefix=""
+    for i in 0..j.dirs.len(){if i>0{prefix.push("/")};prefix.push(parts[i]);need(j.dirs[i].path==prefix&&valid_identity(j.dirs[i].identity),"directory-pins")?}
+}
+priv fn ticket_data(j:Journal)->str fails {PublishError}{
+    let .Some(t)=j.target else{fail error("retirement","target-required",false,0)}
+    let i="{\"IntentSHA256\":\"${std.enc.hex_32(std.crypto.sha256(journal_json(j)))}\",\"Stage\":\"install\",\"Index\":0,\"Identity\":\"${t.identity}\"}"
+    envelope_json(3,i)
+}
+priv struct MetaImage{mode:u64,uid:u64,gid:u64,mtime:i64,size:u64,id:str}
+priv fn meta_image(s:std.sys.CStat)->MetaImage{
+    MetaImage{mode:(std.sys.stat_mode(s)&4095).to_u64(),uid:std.sys.stat_uid(s).to_u64(),gid:std.sys.stat_gid(s).to_u64(),mtime:std.sys.stat_meta(s).modified.ns,size:std.sys.stat_size(s).to_u64(),id:identity(s)}
+}
+priv fn meta_json(m:MetaImage)->str{
+    "{\"mode\":${m.mode},\"uid\":${m.uid},\"gid\":${m.gid},\"mtime_ns\":${m.mtime},\"size\":${m.size},\"identity\":\"${m.id}\"}"
+}
+priv fn meta_parse(c:std.json.Cursor)->MetaImage fails {std.json.Bad}{
+    MetaImage{mode:c.field("mode")?.as_u64()?,uid:c.field("uid")?.as_u64()?,gid:c.field("gid")?.as_u64()?,mtime:c.field("mtime_ns")?.as_i64()?,size:c.field("size")?.as_u64()?,id:c.field("identity")?.as_str()?}
+}
+priv struct Receipt{archive:str,intent:str,retained:MetaImage,backup:MetaImage,sum:str}
+priv fn receipt_json(r:Receipt)->str{
+    "{\"archive\":\"${r.archive}\",\"intent_sha256\":\"${r.intent}\",\"retained\":${meta_json(r.retained)},\"backup\":${meta_json(r.backup)},\"content_sha256\":\"${r.sum}\",\"policy\":\"retain-original-inode; backup-bytes-reconstructible-from-old; dirty-unique-content-not-deleted\"}"
+}
+priv fn parse_receipt(raw:[u8])->Receipt fails {PublishError}{
+    let result=try{
+        let c=std.json.Cursor.new(raw).field("Intent")?
+        Receipt{archive:c.field("archive")?.as_str()?,intent:c.field("intent_sha256")?.as_str()?,retained:meta_parse(c.field("retained")?)?,backup:meta_parse(c.field("backup")?)?,sum:c.field("content_sha256")?.as_str()?}
+    }
+    let r=result? catch {std.json.Bad{..}=>fail error("retirement","invalid-recipe",false,0)}
+    need(std.bytes.cmp(raw,envelope_json(1,receipt_json(r)))==.Equal,"invalid-recipe-envelope")?
+    r
+}
+priv fn validate_receipt(r:Receipt,archive:str,raw:Stored,old:Stored,want:FileImage,back:Option<Stored>) needs {InspectNative} fails {PublishError}{
+    need(r.archive==archive&&r.intent==std.enc.hex_32(std.crypto.sha256(raw.data.view_of()))&&r.sum==std.enc.hex_32(std.crypto.sha256(old.data.view_of()))&&meta_json(r.retained)==meta_json(meta_image(old.stamp)),"recipe-binding")?
+    need(r.backup.id==want.identity&&r.backup.size==want.size&&r.backup.mtime==want.modified&&r.backup.mode<=4095&&(r.backup.mode&73!=0)==want.executable&&r.backup.uid==InspectNative.euid().to_u64()&&r.backup.gid==InspectNative.egid().to_u64(),"recipe-backup-metadata")?
+    if back is .Some(b){need(meta_json(r.backup)==meta_json(meta_image(b.stamp)),"recipe-backup-changed")?}
+}
+priv fn root_pin(path:str,root:std.os.DirFd,meta:std.os.DirFd,archive:str,d:std.os.DirFd,wt:std.os.Fd,wr:std.os.Fd) needs {std.os.Libc,InspectNative} fails {PublishError}{
+    need(private_dir(dir_stat(meta)?)&&private_dir(dir_stat(d)?),"namespace-permissions-changed")?
+    let fresh=root_open(path)?;defer std.os.DirFd.close_quiet(move fresh)
+    need(inode(dir_stat(fresh)?,dir_stat(root)?)&&inode(entry_stat(root,".pebble")?,dir_stat(meta)?)&&inode(entry_stat(meta,archive)?,dir_stat(d)?),"namespace-changed")?
+    need(stable(fd_stat(wt)?,entry_stat(meta,"worktree.guard")?)&&stable(fd_stat(wr)?,entry_stat(meta,"write.guard")?),"guard-changed")?
+    need(absent(meta,"worktree-journal")?&&absent(meta,"worktree.lock")?&&absent(meta,"write.lock")?,"active-or-legacy-transaction")?
+}
+priv fn check_stored(d:std.os.DirFd,n:str,s:Stored) needs {std.os.Libc} fails {PublishError}{
+    need(stable(s.stamp,entry_stat(d,n)?),"archive-content-changed")?
+}
+priv fn inspect(path:str,archive:str,pause:bool)->str needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,InspectNative} fails {PublishError}{
+    need(valid_archive(archive),"archive-id")?
+    let root=root_open(path)?;defer std.os.DirFd.close_quiet(move root)
+    let meta=open_child(root,".pebble")?;defer std.os.DirFd.close_quiet(move meta)
+    need(private_dir(dir_stat(meta)?),"metadata-not-private")?
+    let wt=lock_existing(meta,"worktree.guard")?;defer std.os.close_quiet(move wt)
+    let wr=lock_existing(meta,"write.guard")?;defer std.os.close_quiet(move wr)
+    let d=open_child(meta,archive)?;defer std.os.DirFd.close_quiet(move d)
+    need(private_dir(dir_stat(d)?),"archive-not-private")?
+    root_pin(path,root,meta,archive,d,wt,wr)?
+    let entries=namespace_entries(d)?
+    need(entries.contains(OLD)&&entries.contains(INTENT)&&entries.contains(TICKET)&&!(entries.contains(BEFORE)&&entries.contains(PENDING)),"archive-state")?
+    let raw=read(d,INTENT,1048576)?
+    let j=read_record(raw.data.view_of())?
+    valid_record(j,identity(dir_stat(root)?))?
+    let ticket=read(d,TICKET,8192)?
+    need(std.bytes.cmp(ticket.data.view_of(),ticket_data(j)?)==.Equal,"ticket-binding")?
+    let .Some(want)=j.original else{fail error("retirement","original-required",false,0)}
+    let .Some(wantback)=j.backup else{fail error("retirement","backup-required",false,0)}
+    let .Some(target)=j.target else{fail error("retirement","target-required",false,0)}
+    let old=read(d,OLD,LIMIT)?
+    need(image_equal(record_image(old),want),"original-image-mismatch")?
+    let source=if entries.contains(BEFORE){BEFORE}else if entries.contains(PENDING){PENDING}else{""}
+    let back:Option<Stored>=if source!=""{
+        let b=read(d,source,LIMIT)?
+        need(image_equal(record_image(b),wantback)&&!inode(old.stamp,b.stamp)&&std.bytes.cmp(old.data.view_of(),b.data.view_of())==.Equal&&std.sys.stat_uid(b.stamp)==InspectNative.euid()&&std.sys.stat_gid(b.stamp)==InspectNative.egid(),"backup-image-mismatch")?
+        .Some(move b)
+    }else{.None}
+    let recipe:Option<Stored>=if entries.contains(RECIPE){
+        let v=read(d,RECIPE,8192)?
+        let r=parse_receipt(v.data.view_of())?
+        validate_receipt(r,archive,raw,old,wantback,back)?
+        .Some(move v)
+    }else{need(source==BEFORE,"missing-recipe")?;.None}
+    if pause{
+        std.sys.Stdio.eprintln("PAUSED before-final-pin")
+        let byte=std.bytes.Bytes.new()
+        let count=std.sys.Stdio.read_in_max(mut byte,1) catch {std.sys.IoError{..}=>fail error("retirement","pause-input",false,0)}
+        need(count==1,"pause-input")?
+    }
+    root_pin(path,root,meta,archive,d,wt,wr)?
+    need(namespace_entries(d)?==entries,"archive-namespace-changed")?
+    check_stored(d,INTENT,raw)?;check_stored(d,TICKET,ticket)?;check_stored(d,OLD,old)?
+    if back is .Some(b){check_stored(d,source,b)?}
+    if recipe is .Some(r){check_stored(d,RECIPE,r)?}
+    let state=if source==""{"compacted"}else if source==PENDING{"quarantined"}else if recipe is .Some(_){"recipe-published"}else{"duplicate-present"}
+    let intent_sha=std.enc.hex_32(std.crypto.sha256(raw.data.view_of()))
+    let ticket_sha=std.enc.hex_32(std.crypto.sha256(ticket.data.view_of()))
+    let content_sha=std.enc.hex_32(want.sum)
+    let recipe_sha=if recipe is .Some(r){std.enc.hex_32(std.crypto.sha256(r.data.view_of()))}else{""}
+    let logical=if back is .Some(b){b.data.len()}else{0}
+    let alloc=if back is .Some(b){std.sys.stat_blocks(b.stamp)*512}else{0}
+    need(alloc>=0,"negative-allocation")?
+    let differs=want.sum!=target.sum||want.size!=target.size||want.executable!=target.executable
+    let archive_id=identity(dir_stat(d)?)
+    let token_material="pebble-retirement-preview-v1\n$archive\n${j.root_id}\n${identity(dir_stat(meta)?)}\n$archive_id\n${identity(fd_stat(wt)?)}\n${identity(fd_stat(wr)?)}\n$intent_sha\n$ticket_sha\n$state\n$recipe_sha\n$source\n${meta_json(meta_image(old.stamp))}\n"
+    if back is .Some(b){token_material.push(meta_json(meta_image(b.stamp)))}
+    let token=std.enc.hex_32(std.crypto.sha256(token_material))
+    "{\"schema\":1,\"archive\":\"$archive\",\"state\":\"$state\",\"expected_sha256\":\"$token\",\"intent_sha256\":\"$intent_sha\",\"ticket_sha256\":\"$ticket_sha\",\"preimage_sha256\":\"$content_sha\",\"preimage_identity\":\"${want.identity}\",\"preimage_bytes\":${want.size},\"preimage_differs_from_restore_target\":$differs,\"preimage_retained\":true,\"history_equivalence_established\":false,\"duplicate_logical_bytes\":$logical,\"duplicate_allocated_bytes\":$alloc}\n"
+}
+priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,InspectNative} fails {PublishError,std.sys.IoError}{
+    need((args.len()==3||args.len()==4)&&args[0]=="inspect"&&(args.len()==3||args[3]=="--pause-before-final-pin"),"usage: inspect ABS_ROOT ARCHIVE [--pause-before-final-pin]")?
+    let result=inspect(args[1],args[2],args.len()==4)?
+    std.sys.Stdio.write_out(result)?
+    0
+}
+pub fn main()->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.sys.Env} fails {std.sys.IoError}{
+    for a in std.os.args_bytes(){if !std.bytes.is_valid_utf8(a.view_of()){std.sys.Stdio.eprintln("invalid-utf8-argument");return 1}}
+    provide {InspectNative}{run(std.os.args()) catch {PublishError{reason,..}=>{std.sys.Stdio.eprintln(reason);1},_=>?}}
+}
+
+test "retirement archive names are explicit canonical lowercase identifiers"{
+    assert valid_archive("worktree-completed-0123456789abcdef0123456789abcdef")
+    assert !valid_archive("worktree-stage-0123456789abcdef0123456789abcdef")
+    assert !valid_archive("worktree-completed-0123456789abcdef0123456789abcdeF")
+    assert !valid_archive("worktree-completed-../0123456789abcdef0123456789abcdef")
+    assert !valid_archive("worktree-completed-")
+    assert valid_recovery("worktree-stage-0123456789abcdef0123456789abcdef")
+}
+test "retirement identity and nested path bounds"{
+    assert valid_identity("feed:012")==false
+    assert valid_identity("feed:12")
+    assert !valid_identity("feed:12:33")
+    assert !valid_identity("FEED:12")
+    assert nested("assets/scene.bin")
+    assert !nested("a/../b")
+    assert !nested("a//b")
+    assert !nested("a/.pebble-guard")
+    assert !nested("a/\"escape")
+}
+test "reference receipt serialization matches exact canonical JSON"{
+    let m=MetaImage{mode:420,uid:1000,gid:1000,mtime:123,size:4,id:"fe:3"}
+    let b=MetaImage{mode:420,uid:1000,gid:1000,mtime:124,size:4,id:"fe:4"}
+    let r=Receipt{archive:"worktree-completed-0123456789abcdef0123456789abcdef",intent:"123",retained:m,backup:b,sum:"456"}
+    let expected="{\"archive\":\"worktree-completed-0123456789abcdef0123456789abcdef\",\"intent_sha256\":\"123\",\"retained\":{\"mode\":420,\"uid\":1000,\"gid\":1000,\"mtime_ns\":123,\"size\":4,\"identity\":\"fe:3\"},\"backup\":{\"mode\":420,\"uid\":1000,\"gid\":1000,\"mtime_ns\":124,\"size\":4,\"identity\":\"fe:4\"},\"content_sha256\":\"456\",\"policy\":\"retain-original-inode; backup-bytes-reconstructible-from-old; dirty-unique-content-not-deleted\"}"
+    assert receipt_json(r)==expected
+    let parsed=parse_receipt(envelope_json(1,expected))?
+    assert receipt_json(parsed)==expected
+}

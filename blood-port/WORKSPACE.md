@@ -4,7 +4,7 @@ Pin Blood 0.0.26 / Clang 19 on Linux. From this directory:
 
 ```sh
 blood check --all-errors
-blood test pv2 pebble_retentionreceipt pebble_huntgraph pebble_repo pebble_durability pebble_packwriter pebble_refwriter pebble_ingest pebble_stageplan pebble_packappend pebble_packedref pebble_stage_transport pebble_stagewriter pebble_addworkflow pebble_commitintent pebble_commitwriter pebble_inspection pebble_restorepreview pebble_diff_log pebble_singlerestore pebble_nestedrestore pebble_guardedcheckout pebble_commitworkflow pebble_public --engine native
+blood test pv2 pebble_retentionreceipt pebble_huntgraph pebble_retentioncompact pebble_retirementinspect pebble_repo pebble_durability pebble_packwriter pebble_refwriter pebble_ingest pebble_stageplan pebble_packappend pebble_packedref pebble_stage_transport pebble_stagewriter pebble_addworkflow pebble_commitintent pebble_commitwriter pebble_inspection pebble_restorepreview pebble_diff_log pebble_singlerestore pebble_nestedrestore pebble_guardedcheckout pebble_commitworkflow pebble_public --engine native
 blood lint
 (cd format-cli && blood build --release -o ../format/pv2-codec)
 (cd repo-foundation && blood build --release -o pebble-repo)
@@ -32,6 +32,8 @@ blood lint
 (cd planner && blood build --release -o tp01)
 (cd retention-receipt && blood build --release pebble.retentionreceipt.main -o pebble-retentionreceipt)
 (cd hunt-graph && blood build --release pebble.huntgraph.main -o pebble-hunt-graph)
+(cd retention-compact && blood build --release pebble.retentioncompact.main -o pebble-retentioncompact)
+(cd retirement-inspect && blood build --release pebble.retirementinspect.main -o pebble-retirement-inspect)
 python3 format/check_goldens.py format/pv2-codec
 python3 repo-foundation/test_integration.py --blood repo-foundation/pebble-repo
 python3 durability/test_integration.py --blood durability/pebble-durability --init repo-foundation/pebble-repo
@@ -65,3 +67,7 @@ Native historical [status capture](../experiments/native-status-snapshot/REPORT.
 Qualified [operation-local staging checkpoint proof](../experiments/blood-native-16m-benchmark/diagnostic-repeat/PAIRED_REPORT.md) reduces the matched sixth-revision 16 MiB add+commit median 17.104 to 13.900 seconds without changing canonical object/pack/intent bytes (except physical repository binding). All transaction checks retained; no across-checkpoint cache. The combined historical-status capture regression passed 38 capture, 2 observed-race and 51 ordinary inspection cases. The separate earlier five-revision benchmark remains unchanged.
 
 Standalone [retention-receipt](retention-receipt/README.md) seals an already-installed add intent into an advisory immutable receipt and pin, never deleting or compacting data. It is not a GC capability or public add/commit routing. Standalone [hunt-graph](hunt-graph/README.md) exports a verified bounded parent graph for data-only regression-hunt planning, without checkout, runner or public routing. Both are experimental helpers. The canonical CI inventory dynamically checks all workspace members, discovered test definitions and executable roots; use `bash ci/qualify-native.sh` for explicit complete qualification.
+
+Standalone [retention-compact](retention-compact/README.md) explicitly continues a sealed exact installed add intent in disposable owner-private directories, with immutable advisory pins, durable atomic exchange and exact original swap retirement. It is not default routing, repository object GC, required capability, or production compaction. Standalone [retirement-inspect](retirement-inspect/README.md) proves duplicate bytes in a single explicitly named completed nested-restore archive under existing guards; read-only, no deletion, no claim that dirty bytes exist in history. Both roots are included in the dynamic native CI inventory.
+
+Current isolated source-equivalent integration qualification passed all 70/70 actual native definitions across 32 members, 28 explicit release roots, 27 test-containing packages, codec 164, init 37 and durability 42 disposable fixtures. Advice-only lint findings are existing reconciliation Copy size and retirement inspector local Copy declaration. Focused current integrated experimental compact 50/50 and read-only retired archive inspection 34/34 passed, plus unchanged eleven-helper public CLI 44/44 and checkout 46/46 with pinned Go oracles. Both experimental executables and all existing public helper binaries match previously qualified SHA256s exactly. No default or production retention adoption.

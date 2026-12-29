@@ -35,7 +35,7 @@ Goal: make Pebble a genuinely better version-control system for source and large
 - [Native historical status capture](../experiments/native-status-snapshot/REPORT.md): exact historical capture, 38 cross-language cases and two observed races; ordinary status remains unchanged.
 - [Intent retention design and read-only preview](intent-retention/README.md): potentially redundant object payload in a completed intent, no bytes reclaimed; safe compaction requires durable retention proof.
 - [Native CI qualification](ci/README.md): pinned toolchain, full source checks and explicit executable roots; local full qualifier passed, hosted run is separate.
-- [Integrated workspace](WORKSPACE.md): 28 packages, 58 native test definitions, one documented reconciliation preview lint advisory and 24 native release roots.
+- [Integrated workspace](WORKSPACE.md): current qualified 32 packages, 70 native test definitions, 28 native release roots and two documented advice-only lint findings.
 
 The first bounded native init/add/commit prototype is operational. It is not yet a full command-compatible replacement for Go or Git.
 
@@ -51,6 +51,8 @@ Qualified [operation-local staging checkpoint proof](../experiments/blood-native
 
 - [MR-02a immutable reconciliation receipts](../experiments/blood-mr02a/REPORT.md): local external create/inspect/reaffirm of pinned MR-01 evidence; no resolution, merge, application or branch publication.
 - [Native retention receipt and pin](retention-receipt/README.md): advisory seal of the currently installed exact staged intent, without deletion, compaction or effective GC capability.
+- [Explicit native completed-add compact continuation](retention-compact/README.md): sealed exact current installed stage only, opt-in disposable private directory and advisory no-GC pin protocol; actual full-bundle reconstruction and guarded exchange/retirement. No production or default compaction.
+- [Read-only retired nested-restore archive inspection](retirement-inspect/README.md): explicit archive duplicate verification, original dirty preimage retained, no archive mutation or deletion.
 - [Native regression-hunt graph exporter](hunt-graph/README.md): verified bounded immutable commit-parent graph for offline data-only planning, not a bisect runner or checkout.
 
 These stand-alone helpers are not wired into the public CLI, its add/commit path, or any active policy.
