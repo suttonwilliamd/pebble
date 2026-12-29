@@ -1,0 +1,41 @@
+"use strict";
+const assert=require("node:assert/strict"),{execFileSync}=require("node:child_process"),hash=require("node:crypto"),P=require("./web/plan.js"),C=require("./web/coverage.js");
+const o=JSON.parse(execFileSync("python3",["-B","-c","import json,native_resolution as n,candidate_oracle as c;h,e=n.facts();a=n.artifact(n.COMPLETE);print(json.dumps({'header':h,'entries':e,'choices':n.COMPLETE,'candidate':c.candidate(a)[0]}))"],{cwd:__dirname,encoding:"utf8"}));
+let n=0;const check=x=>{assert(x);n++},eq=(a,b)=>{assert.deepEqual(a,b);n++},reject=async fn=>{await assert.rejects(fn);n++},throws=fn=>{assert.throws(fn);n++};
+const resign=x=>{delete x.digest_sha256;return JSON.stringify({...x,digest_sha256:hash.createHash("sha256").update(JSON.stringify(x)).digest("hex")})+"\n";};
+(async()=>{const t=Object.fromEntries(["base","left","right"].map(k=>[k,o.header[k]])),f=await P.collect(t,async(t,start,limit)=>({...o.header,strategy:"path-three-way-v1",base_policy:"verified-unique-maximal-common-ancestor",start,count:o.entries.length,next:null,entries:o.entries})),choices=new Map(Object.entries(o.choices)),c=await P.candidate(f,choices);eq(c,o.candidate);
+ const eligible=c.entries.filter(e=>C.changed(e)),unchanged=c.entries.find(e=>!C.changed(e)),deleted=c.entries.find(e=>e.path==="deleted.txt");check(deleted.chosen===null&&C.changed(deleted));check(unchanged!==undefined);
+ const chosen=new Set([eligible[eligible.length-1].path,deleted.path]),v=C.view(c,chosen);eq(v.changed,eligible.length);eq(v.inspected,chosen.size);eq(v.remaining,eligible.length-chosen.size);eq(v.rows,c.entries);
+ for(const [mode,pred] of [["changed",C.changed],["left",e=>e.left_delta!=="unchanged"],["right",e=>e.right_delta!=="unchanged"],["both",e=>e.left_delta!=="unchanged"&&e.right_delta!=="unchanged"],["removed",e=>e.left_delta==="removed"||e.right_delta==="removed"],["uninspected",e=>C.changed(e)&&!chosen.has(e.path)]])eq(C.view(c,chosen,mode).rows,c.entries.filter(pred));
+ eq(C.view(c,chosen,"all","DELETED").rows,[deleted]);eq(C.view(c,chosen,"all","nonexistent").rows,[]);eq(C.view(c,chosen,"all","nonexistent").pages,1);
+ // A large candidate stays bounded to 24 rendered cards per page. Synthetic
+ // row expansion here tests UI pagination only, not canonical candidate proof.
+ const large={...c,entries:Array.from({length:130},(_,i)=>({...eligible[0],path:"p"+String(i).padStart(3,"0")}))};let a=C.view(large,new Set(),"all","",0),z=C.view(large,new Set(),"all","",99);eq(a.rows.length,24);eq(z.page,5);eq(z.rows.length,10);eq(a.pages,6);eq(C.view(large,new Set(),"all","p012",99).page,0);
+ throws(()=>C.view(c,new Set([unchanged.path])));throws(()=>C.view(c,new Set(["../unknown"])));throws(()=>C.view(c,new Set(),"bad"));throws(()=>C.view(c,new Set(),"all","",-1));throws(()=>C.view(c,new Set(),"all","💥".repeat(4096)));throws(()=>C.view({...c,entries:[...c.entries,c.entries[0]]},new Set()));
+ const raw=await C.serialize(c,f,chosen);eq(raw,await C.serialize(c,f,new Set([...chosen].reverse())));eq(await C.reopen(raw,c,f),chosen);eq(await C.reopen(await C.serialize(c,f,new Set()),c,f),new Set());check(!raw.includes("raw_hex")&&!raw.includes("token")&&!raw.includes("repository_root"));
+ const artifact=JSON.parse(raw);for(const change of [x=>x.base=t.left,x=>x.left=t.right,x=>x.plan_digest="0".repeat(64),x=>x.facts_sha256="0".repeat(64),x=>x.candidate_tree="pv2:tree:sha256:"+"0".repeat(64),x=>x.inspected_paths.push("../unknown"),x=>x.inspected_paths.push(unchanged.path),x=>x.inspected_paths.push(x.inspected_paths[0]),x=>x.unknown="x",x=>x.inspected_paths=[7],x=>x.inspected_paths.reverse()]){const x=structuredClone(artifact);change(x);if(JSON.stringify(x)!==JSON.stringify(artifact))await reject(()=>C.reopen(resign(x),c,f));}
+ await reject(()=>C.reopen(raw.trim(),c,f));await reject(()=>C.reopen(raw.replace('{"schema":','{"schema":"duplicate","schema":'),c,f));await reject(()=>C.reopen("x".repeat(C.MAX_BYTES+1),c,f));await reject(()=>C.reopen(raw.replace(artifact.digest_sha256,"0".repeat(64)),c,f));await reject(()=>C.reopen(raw,{...c,plan_digest:"0".repeat(64)},f));await reject(()=>C.reopen(raw,c,{...f,header:{...f.header,left:t.right}}));
+ // Accepted portable facts at maximum 1,024×4,096-byte ASCII path bound.
+ // All selected paths are absent, so candidate tree is tiny even though the
+ // union/checklist is larger than old 1MiB; native-shaped pure fixture only.
+ const side=o.entries.find(e=>e.base&&e.left&&e.right).base;
+ const longRows=Array.from({length:1024},(_,j)=>({path:"p"+String(j).padStart(4,"0")+"a".repeat(4091),decision:"take-target",base:side,left:null,right:side,candidate:null}));
+ const longFacts=await P.collect(t,async(_t,start,limit)=>({...o.header,strategy:"path-three-way-v1",base_policy:"verified-unique-maximal-common-ancestor",total:longRows.length,conflicts:0,namespace_conflicts:0,unchanged:0,collision_groups:0,start,count:Math.min(limit,longRows.length-start),next:start+limit<longRows.length?start+limit:null,entries:longRows.slice(start,start+limit)}));
+ const longCandidate=await P.candidate(longFacts,new Map());eq(longCandidate.paths,1024);eq(longCandidate.leaves,0);eq(longCandidate.wire_bytes,17);check(longCandidate.entries.every(e=>e.path.length===4096&&e.left_delta==="unchanged"&&e.right_delta==="removed"));
+ const longMarks=new Set(longRows.map(e=>e.path)),longRaw=await C.serialize(longCandidate,longFacts,longMarks);check(Buffer.byteLength(longRaw)>4*1024*1024&&Buffer.byteLength(longRaw)<C.MAX_BYTES);eq(await C.reopen(longRaw,longCandidate,longFacts),longMarks);eq(await C.serialize(longCandidate,longFacts,new Set([...longMarks].reverse())),longRaw);await reject(()=>C.reopen("x".repeat(C.MAX_BYTES+1),longCandidate,longFacts));
+ // Base-only path absent from both parents is intentionally not a removal
+ // relative to either parent, and cannot be personally marked in this queue.
+ const absentRows=[{path:"base-only",decision:"same-change",base:side,left:null,right:null,candidate:null}];
+ const absentFacts=await P.collect(t,async()=>({...o.header,strategy:"path-three-way-v1",base_policy:"verified-unique-maximal-common-ancestor",total:1,conflicts:0,namespace_conflicts:0,unchanged:0,collision_groups:0,start:0,count:1,next:null,entries:absentRows}));
+ const absent=await P.candidate(absentFacts,new Map());eq(C.view(absent,new Set(),"removed").rows,[]);eq(C.view(absent,new Set()).changed,0);throws(()=>C.view(absent,new Set(["base-only"])));
+ const many={...c,entries:Array.from({length:25},(_,i)=>({...eligible[0],path:"p"+String(i).padStart(2,"0")}))};eq(C.view(many,new Set(),"uninspected","",1).rows.length,1);const afterLast=C.view(many,new Set(["p24"]),"uninspected","",1);eq(afterLast.page,0);eq(afterLast.rows.length,24);
+ // Distinct accepted complete portable plans selecting the identical exact
+ // variant in two explicit namespace choices produce SAME tree but DIFFERENT
+ // plan digest. Synthetic native-shaped fact model, not actual native proof.
+ const equalChoicesRows=[{path:"Folder",decision:"namespace-conflict",base:side,left:side,right:side,candidate:null},{path:"folder/child",decision:"namespace-conflict",base:null,left:null,right:side,candidate:null}];
+ const ef=await P.collect(t,async()=>({...o.header,strategy:"path-three-way-v1",base_policy:"verified-unique-maximal-common-ancestor",total:2,conflicts:0,namespace_conflicts:2,unchanged:0,collision_groups:1,start:0,count:2,next:null,entries:equalChoicesRows}));
+ const ep=new Map([["Folder","base"],["folder/child","delete"]]),eqp=new Map([["Folder","left"],["folder/child","delete"]]);const ec=await P.candidate(ef,ep),eqc=await P.candidate(ef,eqp);eq(ec.candidate_tree,eqc.candidate_tree);check(ec.plan_digest!==eqc.plan_digest);await reject(async()=>C.reopen(await C.serialize(ec,ef,new Set(["folder/child"])),eqc,ef));
+ // This is *personal self-report*, a valid deliberately reauthored set of
+ // known changed paths with fresh digest is accepted, not a signature.
+ const altered={...artifact,inspected_paths:eligible.slice(0,1).map(e=>e.path)};eq(await C.reopen(resign(altered),c,f),new Set(altered.inspected_paths));
+ console.log("PASS "+n+" review coverage checks (pure JS, independent synthetic canonical candidate; no native/HTTP/browser).");})().catch(e=>{console.error(e);process.exitCode=1;});

@@ -1,0 +1,73 @@
+--- a/web/app.js
++++ b/web/app.js
+@@ -204,14 +204,14 @@
+   if(ReviewCoverage.changed(e)){const inspected=coverageMarks.has(e.path),b=add(actions,"button",inspected?"Inspected ✓ (undo)":"Mark personally inspected");b.type="button";b.setAttribute("aria-pressed",String(inspected));b.setAttribute("aria-label",(inspected?"Unmark personally inspected: ":"Mark personally inspected: ")+e.path);b.addEventListener("click",()=>{if(coverageMarks.has(e.path))coverageMarks.delete(e.path);else coverageMarks.add(e.path);coveragePending=null;$("coverage-status").textContent="Updated local checkmarks. Download the checklist to retain them.";drawCoverage(e.path);});if(e.path===focusPath)restoreFocus=b;}
+   else add(actions,"small","Unchanged from both parents; no checklist mark needed.");
+   if(e.chosen){const b=add(actions,"button","Open note anchor");b.type="button";b.setAttribute("aria-label","Open note anchor for "+e.path);b.addEventListener("click",()=>{if(!noteCandidate||!noteCandidate.entries.some(x=>x.path===e.path&&x.chosen))return;$("note-path").value=e.path;$("note-path").dispatchEvent(new Event("change"));$("note-path").focus();});}
+-  else add(actions,"small","Absent in proposal; inspection mark covers recorded variants, no selected file to annotate.");}
++  else add(actions,"small","Absent in proposal; parent-relative removal only if that parent had the path. No selected file to annotate.");}
+  if(v.filtered===0)add(container,"p","No paths match this view.");updateCoverageControls();if(focusPath)(restoreFocus||$("coverage-filter")).focus();}
+ async function freshCoverage(){if(!coverageCandidate||!planFacts)throw new Error("Compute a complete candidate first.");const fresh=await readFacts(currentTriple());if(fresh.facts_sha256!==planFacts.facts_sha256)throw new Error("Exact review facts changed; recompute the candidate.");const c=await ResolutionPlan.candidate(fresh,planChoices);if(JSON.stringify(ReviewCoverage.identity(c,fresh))!==JSON.stringify(ReviewCoverage.identity(coverageCandidate,coverageFacts)))throw new Error("Exact candidate changed; recompute first.");return {c,fresh};}
+ async function coverageAction(run){if(busy||planBusy||!coverageCandidate||$("candidate-result").hidden)return;await withPlan(async()=>{try{await run();}catch(e){$("coverage-status").textContent="Checklist refused: "+e.message;}finally{updateCoverageControls();}});}
+ for(const id of ["coverage-filter","coverage-query"])$(id).addEventListener(id==="coverage-query"?"input":"change",()=>{coveragePage=0;drawCoverage();});
+ $("coverage-prev").addEventListener("click",()=>{coveragePage=Math.max(0,coveragePage-1);drawCoverage();});$("coverage-next").addEventListener("click",()=>{coveragePage++;drawCoverage();});
+ $("coverage-export").addEventListener("click",()=>coverageAction(async()=>{const {c,fresh}=await freshCoverage();const raw=await ReviewCoverage.serialize(c,fresh,coverageMarks);const url=URL.createObjectURL(new Blob([raw],{type:"application/json"}));try{const a=document.createElement("a");a.href=url;a.download="pebble-personal-review-checklist.json";a.click();}finally{setTimeout(()=>URL.revokeObjectURL(url),1000);}$("coverage-status").textContent="Downloaded personal checklist for this exact candidate. This is not approval.";}));
+-$("coverage-import").addEventListener("change",()=>{const f=$("coverage-import").files[0];$("coverage-import").value="";if(!f)return;coverageAction(async()=>{coveragePending=null;if(f.size>ReviewCoverage.MAX_BYTES)throw new Error("Checklist exceeds 1 MiB.");const raw=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(await f.arrayBuffer()),{c,fresh}=await freshCoverage(),marks=await ReviewCoverage.reopen(raw,c,fresh);coveragePending=raw;$("coverage-status").textContent="Exact candidate matches; "+marks.size+" personal checkmarks in file. Current marks unchanged. Replace explicitly to reopen.";});});
++$("coverage-import").addEventListener("change",()=>{const f=$("coverage-import").files[0];$("coverage-import").value="";if(!f)return;coverageAction(async()=>{coveragePending=null;if(f.size>ReviewCoverage.MAX_BYTES)throw new Error("Checklist exceeds 8 MiB.");const raw=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(await f.arrayBuffer()),{c,fresh}=await freshCoverage(),marks=await ReviewCoverage.reopen(raw,c,fresh);coveragePending=raw;$("coverage-status").textContent="Exact candidate matches; "+marks.size+" personal checkmarks in file. Current marks unchanged. Replace explicitly to reopen.";});});
+ $("coverage-apply").addEventListener("click",()=>coverageAction(async()=>{const raw=coveragePending;coveragePending=null;if(!raw)throw new Error("Inspect a checklist first.");const {c,fresh}=await freshCoverage(),marks=await ReviewCoverage.reopen(raw,c,fresh);coverageMarks=marks;coveragePage=0;drawCoverage();$("coverage-status").textContent="Reopened "+marks.size+" personal checkmarks only. Plan, notes and repository unchanged.";}));
+ function renderCandidate(c,fresh){$("candidate-id").textContent=c.candidate_tree;$("candidate-counts").textContent=c.leaves+" selected leaves · "+c.paths+" union paths · "+c.left_changed+" exact changes vs left · "+c.right_changed+" exact changes vs right · "+c.wire_bytes+" canonical bytes";
+  $("candidate-status").textContent="Browser-computed candidate only; not stored, not executed, not native verified here.";$("review-directory-command").textContent="pebble-reconcile-preview materialize-review <absolute-repository> "+fresh.header.base+" "+fresh.header.left+" "+fresh.header.right+" <plan.json> <absolute-private-parent> <new-directory-name>";$("candidate-result").hidden=false;startNotes(c);startCoverage(c,fresh);}
+--- a/web/index.html
++++ b/web/index.html
+@@ -30,10 +30,10 @@
+ <p id="plan-status" role="status" aria-live="polite">No plan loaded.</p><div id="plan-choices"></div><div id="plan-locks"></div>
+ <h3>Preview the proposed canonical tree</h3><p>For a complete proposal only, compute the exact tree identifier in your browser. No object or merge is written. Native CLI can independently preview the exact saved plan.</p>
+ <button id="candidate-preview" type="button" disabled>Compute candidate tree</button><p id="candidate-status" role="status" aria-live="polite">No candidate.</p><div id="candidate-result" hidden><code id="candidate-id"></code><p id="candidate-counts"></p><section id="coverage-panel" aria-labelledby="coverage-title"><h3 id="coverage-title">Review impact and personal checklist</h3>
+-<p>Filter changes against either parent, inspect deleted or binary path facts, and track your own progress. A checkmark is self-reported, not approval or native verification.</p>
++<p>Filter exact changes against either parent, inspect parent-relative removals or binary path facts, and track personal progress. A removed path existed in at least one parent but is absent in the proposal; a path absent from both parents is unchanged for this checklist even if the common base contained it. A checkmark is self-reported, not approval or native verification. Recomputing the same candidate retains checkmarks; loading or changing a plan, reloading, or reopening a handoff clears unsaved checkmarks. Download the checklist first.</p>
+ <p id="coverage-progress" role="status" aria-live="polite"></p><div class="coverage-filters"><div><label for="coverage-filter">Show paths</label><select id="coverage-filter"><option value="all">All union paths</option><option value="changed">Changed from either parent</option><option value="left">Changed from left</option><option value="right">Changed from right</option><option value="both">Changed from both</option><option value="removed">Removed from either parent</option><option value="uninspected">Uninspected changed paths</option></select></div><div><label for="coverage-query">Find a path</label><input type="search" id="coverage-query" maxlength="1024" placeholder="e.g. assets/ or README"></div></div>
+ <div class="buttons"><button id="coverage-prev" type="button">Previous paths</button><button id="coverage-next" type="button">Next paths</button></div><p id="coverage-page" aria-live="polite"></p>
+-<div class="buttons"><button id="coverage-export" type="button">Download personal checklist</button><button id="coverage-apply" type="button" disabled>Replace local checkmarks</button></div><label for="coverage-import">Inspect checklist JSON (local file)</label><input id="coverage-import" type="file" accept=".json,application/json"><p id="coverage-status" role="status" aria-live="polite">Checklist is local and separate from plan and notes. Download it to retain your marks.</p>
++<div class="buttons"><button id="coverage-export" type="button">Download personal checklist</button><button id="coverage-apply" type="button" disabled>Replace local checkmarks</button></div><label for="coverage-import">Inspect checklist JSON (local file, up to 8 MiB)</label><input id="coverage-import" type="file" accept=".json,application/json"><p id="coverage-status" role="status" aria-live="polite">Checklist is local and separate from plan and notes. Download it to retain your marks.</p>
+ </section><div id="candidate-rows"></div></div><code id="candidate-native-command">Load verified plan facts for the exact CLI template.</code>
+ <section id="handoff-panel" aria-labelledby="handoff-title"><h3 id="handoff-title">Hand off a complete review session</h3>
+ <p>One local artifact bundles the exact plan and review notes. Native previews reverify the proposal and line anchors; no repository root, session token, or raw file bytes are exported. Complete plans only, at most 64 conflicts; unavailable native text proof means use separate exports.</p>
+--- a/studio.py
++++ b/studio.py
+@@ -29,11 +29,11 @@
+     'review.py': '8bb400159f05f2d5232ca79cdbcbbcb2016262a7a548052e210efb9732255d6b',
+     'server.py': '0e8d7f4846616cac79ef55fcc3466e3e816c16aff3692bbb475ef0a92758c93e',
+     'structured.py': '0bd233bafed215935a12a9f3a1454741c6d3b92f3a83dc6dbdc05d64690f9e69',
+-    'web/app.js': '4774eee8acebc95ab08924fb5f1f29e902371a78f8201110a3045f59bfe1c677',
++    'web/app.js': 'a28d6e49f3950e30dcec41c0e399b12f0c0ecd6cb580549538bde250ccbd9cf5',
+     'web/favicon.svg': '07dc46ce65b742608470c076ae68b413edc8a4796b3d7b7e1fcd5246972d8e88',
+-    'web/coverage.js': '75b7179d6ec8ab78aaf35a48552c7a0d2e8d9bf4632175930e146bf8c525844e',
++    'web/coverage.js': '10170a2904a66dedc6363975d2b5c88769899683a40c2d56aa2dba1e649fb952',
+     'web/handoff.js': '4bdd6d3f2cdb6f5d3846385222554dbca0bd8e9ff8ee1671dc1302cd0526f80f',
+-    'web/index.html': 'e206159f66a85bcf161c4626bbd2f9057e5df8816ae291ae2670c912cc7565a0',
++    'web/index.html': '82ea1a43bbe17747a28d5be4a4ec5990f19fe9c03d56e03aab824544990e7bf3',
+     'web/notes.js': 'd2fa9a59db1fa69c01cc71495615a0c1ce37a76318b54d0acaebf8d11decaacd',
+     'web/plan.js': 'd672836fee2d4b765aa2ed0ae26532297865da141b7f24862439c25850244025',
+     'web/styles.css': 'ac2d17cdcdd7c60621857842dc3f745bb0585982650a18992cf20cad0f8d924f',
+--- a/web/coverage.js
++++ b/web/coverage.js
+@@ -3,7 +3,7 @@
+ // self-reported review progress, not native verification, authorship,
+ // approval, a signature, or permission to apply anything.
+ const ReviewCoverage=(()=>{
+- const MAX_BYTES=1024*1024,MAX_PATHS=1024,PAGE_SIZE=24,enc=new TextEncoder();
++ const MAX_BYTES=8*1024*1024,MAX_PATHS=1024,PAGE_SIZE=24,enc=new TextEncoder();
+  const need=(value,message="Invalid review checklist.")=>{if(!value)throw new Error(message);};
+  const json=JSON.stringify,sha=async text=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(text))),x=>x.toString(16).padStart(2,"0")).join("");
+  const hash=x=>typeof x==="string"&&/^[0-9a-f]{64}$/.test(x),typed=(x,k)=>typeof x==="string"&&new RegExp("^pv2:"+k+":sha256:[0-9a-f]{64}$").test(x);
+@@ -20,8 +20,8 @@
+   const filtered=all.filter(e=>passes(e)&&e.path.toLowerCase().includes(q)),pages=Math.max(1,Math.ceil(filtered.length/PAGE_SIZE)),p=Math.min(page,pages-1);
+   return {changed:elig.length,inspected:verified.size,remaining:elig.length-verified.size,filtered:filtered.length,page:p,pages,rows:filtered.slice(p*PAGE_SIZE,(p+1)*PAGE_SIZE)};
+  }
+- async function serialize(c,f,items){const payload={schema:"pebble-studio-personal-review-checklist-v1",...identity(c,f),inspected_paths:marks(c,items)};const raw=json({...payload,digest_sha256:await sha(json(payload))})+"\n";need(enc.encode(raw).length<=MAX_BYTES,"Checklist export exceeds 1 MiB.");return raw;}
+- async function reopen(raw,c,f){need(typeof raw==="string"&&raw.length<=MAX_BYTES&&enc.encode(raw).length<=MAX_BYTES,"Checklist exceeds 1 MiB.");let data;try{data=JSON.parse(raw);}catch{throw new Error("Malformed review checklist.");}
++ async function serialize(c,f,items){const payload={schema:"pebble-studio-personal-review-checklist-v1",...identity(c,f),inspected_paths:marks(c,items)};const raw=json({...payload,digest_sha256:await sha(json(payload))})+"\n";need(enc.encode(raw).length<=MAX_BYTES,"Checklist export exceeds 8 MiB.");return raw;}
++ async function reopen(raw,c,f){need(typeof raw==="string"&&raw.length<=MAX_BYTES&&enc.encode(raw).length<=MAX_BYTES,"Checklist exceeds 8 MiB.");let data;try{data=JSON.parse(raw);}catch{throw new Error("Malformed review checklist.");}
+   const keys=["schema","base","left","right","plan_digest","facts_sha256","candidate_tree","inspected_paths","digest_sha256"],id=identity(c,f);need(data&&typeof data==="object"&&!Array.isArray(data)&&Object.keys(data).length===keys.length&&keys.every(k=>Object.hasOwn(data,k))&&data.schema==="pebble-studio-personal-review-checklist-v1","Unknown or malformed checklist fields.");need(Object.entries(id).every(([k,v])=>data[k]===v),"Checklist belongs to a different exact candidate or revision triple.");need(Array.isArray(data.inspected_paths)&&data.inspected_paths.length<=MAX_PATHS&&data.inspected_paths.every(p=>typeof p==="string")&&hash(data.digest_sha256),"Invalid checklist paths.");const items=new Set(data.inspected_paths);need(items.size===data.inspected_paths.length,"Duplicate checklist path.");need(raw===await serialize(c,f,items),"Noncanonical or altered checklist.");return items;
+  }
+  return Object.freeze({MAX_BYTES,PAGE_SIZE,changed,identity,view,serialize,reopen});
