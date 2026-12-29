@@ -1,0 +1,151 @@
+namespace pebble.integritycodec
+
+// PCS01B captured-byte projection. This command never takes a caller's
+// prior object root as authority. Native append verification is NOT in this
+// first slice; independent test harness compares successive observations.
+pub const PACKED_POLICY:u32=1346589442
+pub const PACKED_OUTPUT:u64=16777216
+pub fn packed_policy()->[u8;32]{std.crypto.sha256("PCS01b-v2-packed-observation-v1")}
+priv struct PackedMap{root:Address,nodes:Map<Address,std.bytes.Bytes>}
+priv fn packed_map()->PackedMap{PackedMap{root:empty(),nodes:Map.new<Address,std.bytes.Bytes>()}}
+priv fn packed_proof(m:PackedMap,l:Leaf)->Vec<std.bytes.Bytes> fails {Error}{
+    let out:Vec<std.bytes.Bytes>=[];let at=m.root;let key=key_digest(l)?
+    while at!=empty(){
+        need(out.len()<MAX_NODES,"packed-proof-limit")?
+        let .Some(w)=m.nodes.get_view(at) else{fail Error{rule:"packed-map-node"}}
+        need(address(w.view_of())?==at,"packed-map-address")?
+        let owned=std.bytes.Bytes.new();owned.push_bytes(w.view_of());out.push(move owned)
+        let r=decode(w.view_of())?
+        if r is .Leaf{v}{let _=v;break}
+        if r is .Branch{v}{
+            let n=v.prefix_bits.to_u64()
+            if prefix(key,n)!=v.prefix{break}
+            at=if bit(key,n)==0{v.left}else{v.right}
+        }else{fail Error{rule:"packed-map-kind"}}
+    }
+    out
+}
+priv fn packed_insert(mut m:PackedMap,l:Leaf) fails {Error}{
+    let proof=packed_proof(m,l)?
+    need(!prove(m.root,l,proof)?,"packed-map-duplicate")?
+    let u=update(m.root,l,proof)?
+    for w in u.wires{let a=address(w.view_of())?;m.nodes.insert(a,w.clone())}
+    m.root=u.root
+}
+priv fn packed_proof_wire(nodes:Vec<std.bytes.Bytes>)->std.bytes.Bytes{
+    let b=std.bytes.Bytes.new();b.push_str("PBIP");b.push_byte(1);b.push_u32_be(nodes.len().to_u32())
+    for w in nodes{bytes_w(mut b,w.view_of())};b
+}
+priv fn packed_pin(mut b:std.bytes.Bytes,p:pv2.PcsPin){
+    b.push_u64_be(p.dev);b.push_u64_be(p.ino);b.push_u64_be(p.mode);b.push_u64_be(p.uid);b.push_u64_be(p.gid);b.push_u64_be(p.nlink);b.push_u64_be(p.size);b.push_u64_be(p.modified);b.push_u64_be(p.changed)
+}
+priv fn packed_blob(mut b:std.bytes.Bytes,data:[u8]) fails {Error}{
+    need(b.len()<=PACKED_OUTPUT&&data.len()+4<=PACKED_OUTPUT-b.len(),"packed-output-limit")?
+    bytes_w(mut b,data)
+}
+priv fn packed_file(mut b:std.bytes.Bytes,f:pv2.PcsFile) fails {Error}{
+    packed_blob(mut b,f.name)?;packed_pin(mut b,f.pin);packed_blob(mut b,f.data.view_of())?
+}
+priv struct PackedFacts{id:pv2.ID,total:u64,edges:Vec<pv2.Edge>,segment:Address,range:Range,range_addr:Address,range_proof:Vec<std.bytes.Bytes>,descriptor:Segment}
+priv fn packed_summary(f:PackedFacts)->[u8;32]{
+    let b=std.bytes.Bytes.new();typed_w(mut b,f.id);b.push_u64_be(f.total);b.push_u32_be(f.edges.len().to_u32())
+    for e in f.edges{typed_w(mut b,e.id);b.push_u64_be(e.length)}
+    hash("PCS01b-semantic-v1\0",b.view_of())
+}
+priv fn packed_decode(raw:[u8],id:pv2.ID)->pv2.Record fails {Error}{
+    let r=pv2.decode(raw) catch {pv2.CodecError{rule}=>fail Error{rule:"packed-v2-${rule}"}}
+    let w=pv2.encode(r) catch {pv2.CodecError{rule}=>fail Error{rule:"packed-v2-${rule}"}}
+    need(r.kind==id.kind&&std.crypto.sha256(raw)==id.digest&&std.bytes.cmp(raw,w.view_of())==.Equal,"packed-record")?
+    r
+}
+priv struct PackedRangeFact{r:Range,total:u64,edges:Vec<pv2.Edge>}
+priv fn packed_ranges(p:pv2.PcsPack)->Vec<PackedRangeFact> fails {Error}{
+    let raw=p.pack.data.view_of()
+    need(raw.len()>=44&&std.bytes.cmp(raw[..6],"PBPACK")==.Equal&&raw[6]==0&&raw[7]==1,"packed-header")?
+    let end=raw.len()-32;let body=std.crypto.sha256(raw[..end])
+    need(std.bytes.cmp(body,raw[end..])==.Equal&&std.enc.hex_32(body)==p.name,"packed-body-name")?
+    let cr=std.bytes.Reader.new(raw[8..12]);need(u32r(mut cr)?.to_u64()==p.entries.len(),"packed-count")?
+    let ix=std.bytes.Bytes.new();ix.push_str("PBINDX");ix.push_byte(0);ix.push_byte(1);ix.push_u32_be(p.entries.len().to_u32());ix.push_bytes(body)
+    let at:u64=12;let previous=zero_id();let out:Vec<PackedRangeFact>=[]
+    for e in p.entries{
+        need(at<=end&&50<=end-at&&e.offset==at+50&&e.stored_size<=end-e.offset&&e.codec==0&&e.raw_size==e.stored_size,"packed-range")?
+        need(previous==zero_id()||typed_less(previous,e.id),"packed-order")?;previous=e.id
+        let header=std.bytes.Bytes.new();typed_w(mut header,e.id);header.push_byte(0);header.push_u64_be(e.raw_size);header.push_u64_be(e.stored_size)
+        need(std.bytes.cmp(header.view_of(),raw[at..e.offset])==.Equal,"packed-exact-header")?
+        let wire=raw[e.offset..e.offset+e.stored_size]
+        let rec=packed_decode(wire,e.id)?
+        let r=Range{object:e.id,offset:e.offset,stored:e.stored_size,raw:e.raw_size,codec:0,stored_sha:std.crypto.sha256(wire)}
+        out.push(PackedRangeFact{r,total:rec.total,edges:move rec.edges})
+        ix.push_bytes(header.view_of());ix.push_u64_be(e.offset);at=e.offset+e.stored_size
+    }
+    need(at==end,"packed-trailing")?
+    let sum=std.crypto.sha256(ix.view_of());ix.push_bytes(sum)
+    need(std.bytes.cmp(ix.view_of(),p.index.data.view_of())==.Equal,"packed-index")?
+    out
+}
+// PBPO v1 observation: actual capture identities and raw metadata; physical
+// descriptors+range proof for every object; projected chunk/page receipts and
+// authenticated roots. Whole pack digest includes footer, name is body hash.
+// Not a persistent epoch, authorization or current post-release claim.
+pub fn packed_observation(c:pv2.PcsCapture)->std.bytes.Bytes fails {Error}{
+    let b=std.bytes.Bytes.new();b.push_str("PBPO");b.push_byte(1);b.push_bytes(packed_policy())
+    need(c.dirs.len()==4&&c.guards.len()==2,"packed-capture-pins")?
+    for p in c.dirs{packed_pin(mut b,p)}
+    for p in c.guards{packed_pin(mut b,p)}
+    packed_blob(mut b,c.index_state)?
+    b.push_u32_be(c.metadata.len().to_u32());for f in c.metadata{packed_file(mut b,f)?}
+    b.push_u32_be(c.refs.len().to_u32());for f in c.refs{packed_file(mut b,f)?}
+    b.push_u32_be(c.packs.len().to_u32())
+    let sm=packed_map();let om=packed_map();let facts:Vec<PackedFacts>=[];let seen=Set.new<pv2.ID>()
+    for p in c.packs{
+        packed_blob(mut b,p.name)?;packed_pin(mut b,p.pack.pin);packed_pin(mut b,p.index.pin)
+        let whole=std.crypto.sha256(p.pack.data.view_of());b.push_bytes(whole);b.push_bytes(std.crypto.sha256(p.index.data.view_of()))
+        let rs=packed_ranges(p)?;let inv=packed_map()
+        for f in rs{
+            let a=address(encode(Record.Range{v:f.r.clone()})?.view_of())?
+            packed_insert(mut inv,frontier_typed_leaf(5,f.r.object,a))?
+        }
+        let descriptor=Segment{digest:whole,length:p.pack.data.len(),count:rs.len().to_u32(),inventory:inv.root,seal_kind:0,seal:[0;32],validator:PACKED_POLICY}
+        let sw=encode(Record.Segment{v:descriptor.clone()})?;let sa=address(sw.view_of())?
+        packed_insert(mut sm,frontier_segment_leaf(descriptor,sa))?
+        packed_blob(mut b,sw.view_of())?;b.push_u32_be(rs.len().to_u32())
+        for f in rs{
+            need(seen.insert(f.r.object),"packed-duplicate-representation")?
+            let rw=encode(Record.Range{v:f.r.clone()})?;let ra=address(rw.view_of())?
+            let l=frontier_typed_leaf(5,f.r.object,ra);let proof=packed_proof(inv,l)?
+            need(prove_value(inv.root,l,proof)?,"packed-range-proof")?
+            packed_blob(mut b,rw.view_of())?;packed_blob(mut b,packed_proof_wire(proof).view_of())?
+            if f.r.object.kind==1||f.r.object.kind==2{
+                facts.push(PackedFacts{id:f.r.object,total:f.total,edges:f.edges.clone(),segment:sa,range:f.r.clone(),range_addr:ra,range_proof:proof.clone(),descriptor:descriptor.clone()})
+            }
+        }
+    }
+    need(seen.len()==c.ids.len(),"packed-inventory")?
+    for id in c.ids{need(seen.contains(id),"packed-inventory")?}
+    facts.sort_by{a,b=>if a.id==b.id{.Equal}else if typed_less(a.id,b.id){.Less}else{.Greater}}
+    let lens=Map.new<pv2.ID,u64>()
+    let receipts:Vec<std.bytes.Bytes>=[]
+    for f in facts{
+        let deps:Vec<pv2.ID>=[];let used=Set.new<pv2.ID>()
+        if f.id.kind==1{
+            need(f.edges.is_empty()&&f.total==f.range.raw-pv2.HEADER_SIZE,"packed-chunk-semantics")?
+            lens.insert(f.id,f.total)
+        }else{
+            for e in f.edges{
+                let .Some(n)=lens.get_view(e.id) else{fail Error{rule:"packed-child-missing"}}
+                need(e.id.kind==1&&n==e.length,"packed-child-length")?
+                if used.insert(e.id){deps.push(e.id)}
+            }
+            deps.sort_by{a,b=>if a==b{.Equal}else if typed_less(a,b){.Less}else{.Greater}}
+        }
+        let x=Receipt{object:f.id,segment:f.segment,range:f.range_addr,offset:f.range.offset,stored:f.range.stored,raw:f.range.raw,codec:0,validator:PACKED_POLICY,summary:packed_summary(f),dependencies:move deps}
+        bind(f.descriptor,f.range,x,f.range_proof)?
+        let wire=encode(Record.Receipt{v:x})?;let a=address(wire.view_of())?
+        packed_insert(mut om,frontier_typed_leaf(1,f.id,a))?
+        receipts.push(move wire)
+    }
+    addr_w(mut b,om.root);addr_w(mut b,sm.root);b.push_u32_be(receipts.len().to_u32())
+    for w in receipts{packed_blob(mut b,w.view_of())?}
+    need(b.len()+32<=PACKED_OUTPUT,"packed-output-limit")?
+    let digest=hash("PBPO-observation-v1\0",b.view_of());b.push_bytes(digest);b
+}

@@ -1,0 +1,202 @@
+namespace pv2
+
+// PCS01B experimental observed capture only. No persistent trust, no writer
+// authority. Same cooperative held v2 guards and complete strict fsck.
+pub const PCS_CAPTURE_BYTES:u64=67108864
+pub const PCS_CAPTURE_PACKS:u64=64
+pub const PCS_CAPTURE_OBJECTS:u64=4096
+@derive(Copy,Eq)
+pub struct PcsPin{
+    pub dev:u64,pub ino:u64,pub mode:u64,pub uid:u64,pub gid:u64,
+    pub nlink:u64,pub size:u64,pub modified:u64,pub changed:u64
+}
+pub struct PcsFile{pub name:str,pub data:std.bytes.Bytes,pub pin:PcsPin,pub stamp:std.sys.Stat}
+pub struct PcsPack{pub name:str,pub pack:PcsFile,pub index:PcsFile,pub entries:Vec<PackEntry>}
+pub struct PcsCapture{
+    pub dirs:Vec<PcsPin>,pub guards:Vec<PcsPin>,pub metadata:Vec<PcsFile>,pub refs:Vec<PcsFile>,
+    pub packs:Vec<PcsPack>,pub ids:Vec<ID>,pub index_state:str
+}
+priv fn pcs_pin(st:std.sys.CStat)->PcsPin fails {CodecError}{
+    require(std.sys.stat_size(st)>=0,"pcs-stat")?
+    let m=std.sys.stat_meta(st)
+    PcsPin{dev:std.sys.stat_dev(st),ino:std.sys.stat_ino(st),mode:std.sys.stat_mode(st).to_u64(),
+      uid:std.sys.stat_uid(st).to_u64(),gid:std.sys.stat_gid(st).to_u64(),nlink:std.sys.stat_nlink(st),
+      size:std.sys.stat_size(st).to_u64(),modified:m.modified.ns.to_u64(),changed:m.changed.ns.to_u64()}
+}
+priv fn pcs_dir(dir:std.os.DirFd)->PcsPin needs {std.os.Libc} fails {CodecError}{
+    let st=dir.borrow().fstat() catch {std.os.Errno{..}=>fail CodecError{rule:"pcs-dir-stat"}}
+    let p=pcs_pin(st)?
+    require((p.mode&61440)==16384&&(p.mode&63)==0,"pcs-private-directory")?
+    p
+}
+priv fn pcs_ordinary(p:PcsPin,owner:u64) fails {CodecError}{
+    require((p.mode&61440)==32768&&p.nlink==1&&p.uid==owner&&(p.mode&63)==0,"pcs-private-ordinary")?
+}
+priv fn pcs_named(dir:std.os.DirFd,name:str)->PcsPin needs {std.os.Libc} fails {CodecError}{
+    let st=dir.fstatat_bytes(name,256) catch {std.os.Errno{..}=>fail CodecError{rule:"pcs-name-stat"}}
+    pcs_pin(st)?
+}
+priv fn pcs_fd(fd:std.os.Fd)->PcsPin needs {std.os.Libc} fails {CodecError}{
+    let st=fd.fstat() catch {std.os.Errno{..}=>fail CodecError{rule:"pcs-file-stat"}}
+    pcs_pin(st)?
+}
+priv fn pcs_names(dir:std.os.DirFd)->Vec<str> needs {std.os.Libc} fails {CodecError}{
+    let scan=open_child(dir,".")?;defer std.os.DirFd.close_quiet(move scan)
+    let cursor=std.os.DirCursor.new();let b=std.bytes.Bytes.new();let out:Vec<str>=[]
+    loop{
+        let next=cursor.next(scan,mut b,32768) catch {std.os.Errno{..}=>fail CodecError{rule:"pcs-directory-read"}}
+        let .Some(e)=next else{break}
+        require(e.name_off<=b.len()&&e.name_len<=b.len()-e.name_off,"pcs-dirent")?
+        let raw=b.view_of()[e.name_off..e.name_off+e.name_len]
+        if std.bytes.cmp(raw,".")==.Equal||std.bytes.cmp(raw,"..")==.Equal{continue}
+        require(out.len()<PCS_CAPTURE_OBJECTS*2+256,"pcs-namespace-limit")?
+        let name=std.text.from_utf8_slice(raw) catch {std.Malformed{..}=>fail CodecError{rule:"pcs-name"}}
+        require(!name.is_empty(),"pcs-name")?;out.push(name)
+    }
+    out.sort_by{a,b=>std.bytes.cmp(a,b)}
+    for i in 1..out.len(){require(std.bytes.cmp(out[i-1],out[i])==.Less,"pcs-name-duplicate")?}
+    out
+}
+priv fn pcs_read(dir:std.os.DirFd,name:str,limit:u64,owner:u64)->PcsFile needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let fd=dir.open_at_bytes(name,READ_SAFE,0) catch {std.os.Errno{..}=>fail CodecError{rule:"pcs-open"}}
+    let result=try{
+        let before=pcs_fd(fd)?;pcs_ordinary(before,owner)?
+        require(before.size<=limit&&pcs_named(dir,name)?==before,"pcs-file-bound")?
+        let stamp=regular_pack_stamp(fd)?
+        let data=std.sys.Fs.read_regular_bounded_fd(fd,limit) catch {std.sys.IoError{..}=>fail CodecError{rule:"pcs-read"}}
+        require(data.len()==before.size&&pcs_fd(fd)?==before&&pcs_named(dir,name)?==before,"pcs-file-changed")?
+        PcsFile{name:name.clone(),data:move data,pin:before,stamp}
+    }
+    let closed=try std.os.close(move fd)
+    let out=result?
+    closed? catch {std.os.Errno{..}=>fail CodecError{rule:"pcs-close"}}
+    out
+}
+priv fn pcs_same_file(dir:std.os.DirFd,f:PcsFile,owner:u64) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let actual=pcs_read(dir,f.name,f.pin.size,owner)?
+    require(actual.pin==f.pin&&std.bytes.cmp(actual.data.view_of(),f.data.view_of())==.Equal,"pcs-physical-changed")?
+}
+priv fn pcs_lock(meta:std.os.DirFd,name:str,owner:u64)->std.os.Fd from {} needs {std.os.Libc} fails {CodecError}{
+    let fd=meta.open_at_bytes(name,READ_SAFE,0) catch {std.os.Errno{..}=>fail CodecError{rule:"pcs-guard-required"}}
+    let checked=try{
+        let p=pcs_fd(fd)?;pcs_ordinary(p,owner)?
+        require(pcs_named(meta,name)?==p,"pcs-guard-rebound")?
+        let _=fsck_lock(meta,name,fd)?
+        require(pcs_fd(fd)?==p&&pcs_named(meta,name)?==p,"pcs-guard-rebound")?
+    }
+    checked? catch {CodecError{rule}=>{std.os.close_quiet(move fd);fail CodecError{rule:move rule}}}
+    move fd
+}
+priv fn pcs_release(move fd:std.os.Fd) needs {std.os.Libc} fails {CodecError}{
+    let unlocked=try std.os.Libc.flock(fd.borrow().raw_fd(),8)
+    let closed=try std.os.close(move fd)
+    unlocked? catch {std.os.Errno{..}=>fail CodecError{rule:"pcs-unlock"}}
+    closed? catch {std.os.Errno{..}=>fail CodecError{rule:"pcs-guard-close"}}
+}
+priv fn pcs_hook(point:str,pause:str,fail_at:str) needs {std.sys.Stdio} fails {CodecError}{
+    if point==fail_at{fail CodecError{rule:"pcs-injected-${point}"}}
+    if point==pause{
+        std.sys.Stdio.eprintln("PAUSED $point")
+        let data=std.bytes.Bytes.new();let n=std.sys.Stdio.read_in_max(mut data,1) catch {std.sys.IoError{..}=>fail CodecError{rule:"pcs-hook-read"}};require(n==1,"pcs-hook-eof")?
+    }
+}
+pub fn pcs_valid_hook(s:str)->bool{s==""||s=="locked"||s=="before-fsck"||s=="after-fsck"||s=="repinned"||s=="released"}
+priv fn pcs_core(path:str,root:std.os.DirFd,meta:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,pause:str,fail_at:str)->PcsCapture needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {CodecError}{
+    let objects=open_child(meta,"objects")?;defer std.os.DirFd.close_quiet(move objects)
+    let refs=open_child(meta,"refs")?;defer std.os.DirFd.close_quiet(move refs)
+    let dirs:Vec<PcsPin>=[pcs_dir(root)?,pcs_dir(meta)?,pcs_dir(objects)?,pcs_dir(refs)?]
+    let owner=dirs[0].uid
+    for p in dirs{require(p.uid==owner,"pcs-owner")?}
+    let guards:Vec<PcsPin>=[pcs_fd(worktree)?,pcs_fd(writer)?]
+    require(pcs_named(meta,"worktree.guard")?==guards[0]&&pcs_named(meta,"write.guard")?==guards[1],"pcs-guard-rebound")?
+    pcs_hook("locked",pause,fail_at)?
+    require(pcs_names(objects)?.is_empty(),"pcs-loose-unsupported")?
+    let names=pcs_names(meta)?;let ref_names=pcs_names(refs)?
+    let pack_names:Vec<str>=[];let index_names:Vec<str>=[]
+    for name in names{
+        if name=="HEAD"||name=="format"||name=="index"||name=="objects"||name=="refs"||name=="worktree.guard"||name=="write.guard"||name=="pack-catalog"{continue}
+        require(name.len()==73||name.len()==74,"pcs-unknown-metadata")?
+        require(name.starts_with("pack-")&&std.enc.is_lower_hex(name[5..69]),"pcs-unknown-metadata")?
+        if name[69..]==".pack"{pack_names.push(name[5..69].clone())}
+        else if name[69..]==".idx"{index_names.push(name[5..69].clone())}
+        else{fail CodecError{rule:"pcs-unknown-metadata"}}
+    }
+    require(pack_names.len()>0&&pack_names.len()<=PCS_CAPTURE_PACKS&&pack_names==index_names,"pcs-pack-set")?
+    require(names.contains("format")&&names.contains("HEAD")&&names.contains("pack-catalog"),"pcs-required-metadata")?
+    let metadata:Vec<PcsFile>=[]
+    metadata.push(pcs_read(meta,"format",128,owner)?);metadata.push(pcs_read(meta,"HEAD",4102,owner)?)
+    if names.contains("index"){metadata.push(pcs_read(meta,"index",8192,owner)?)}
+    let cat=pcs_read(meta,"pack-catalog",44+32*PCS_CAPTURE_PACKS,owner)?
+    validate_catalog(meta,pack_names)?
+    // Exact complete canonical catalogue, not a partial derived cache.
+    let cb=std.bytes.Bytes.new();cb.push_str("PBCATL");cb.push_byte(0);cb.push_byte(1);cb.push_u32_be(pack_names.len().to_u32())
+    for name in pack_names{
+        let dig=std.enc.hex_decode_vec(name) catch {std.Malformed{..}=>fail CodecError{rule:"pcs-pack-name"}}
+        require(dig.len()==32,"pcs-pack-name")?;let decoded=std.bytes.Bytes.from_vec(move dig);cb.push_bytes(decoded.view_of())
+    }
+    let cs=std.crypto.sha256(cb.view_of());cb.push_bytes(cs)
+    require(std.bytes.cmp(cb.view_of(),cat.data.view_of())==.Equal,"pcs-catalog-incomplete")?
+    metadata.push(move cat)
+    let ref_files:Vec<PcsFile>=[];let remaining=PCS_CAPTURE_BYTES
+    for name in ref_names{
+        require(!name.starts_with(".pebble-tmp-"),"pcs-ref-temp")?
+        let f=pcs_read(refs,name,std.num.min(8192,remaining),owner)?
+        remaining-=f.data.len();ref_files.push(move f)
+    }
+    let packs:Vec<PcsPack>=[];let ids:Vec<ID>=[];let seen=Set.new<ID>()
+    for name in pack_names{
+        let p=pcs_read(meta,"pack-${name}.pack",remaining,owner)?;remaining-=p.data.len()
+        let info=scan_pack(meta,name)?
+        require(info.stamp==p.stamp&&info.entries.len()<=PCS_CAPTURE_OBJECTS-ids.len(),"pcs-packed-count")?
+        let ix=pcs_read(meta,"pack-${name}.idx",std.num.min(remaining,76+58*info.entries.len()),owner)?;remaining-=ix.data.len()
+        require(matches_index(info,ix.data.view_of())?,"pcs-index-conflict")?
+        for e in info.entries{
+            require(e.codec==0&&e.raw_size==e.stored_size&&e.offset<=p.data.len()&&e.stored_size<=p.data.len()-e.offset,"pcs-raw-only")?
+            let raw=p.data.view_of()[e.offset..e.offset+e.stored_size]
+            verify_id(raw,e.id)?
+            require(seen.insert(e.id),"pcs-duplicate-representation")?;ids.push(e.id)
+        }
+        packs.push(PcsPack{name:name.clone(),pack:move p,index:move ix,entries:move info.entries})
+    }
+    ids.sort_by{a,b=>if a==b{.Equal}else if id_less(a,b){.Less}else{.Greater}}
+    pcs_hook("before-fsck",pause,fail_at)?
+    let full=fsck_core(path,root,meta)?
+    require(full.ids==ids&&full.loose_copies==0&&full.packed_copies==ids.len()&&full.packs==packs.len()&&full.missing_indexes==0&&full.invalid_indexes==0&&full.catalog=="complete","pcs-fsck-inventory")?
+    require(full.index_state=="neutral"||full.index_state=="staged","pcs-recovery-required")?
+    pcs_hook("after-fsck",pause,fail_at)?
+    // Fresh exact retained raw images + names and pins, under same guards.
+    fsck_same_dirs(path,root,meta,objects,refs)?;fsck_forbid(meta)?
+    require(pcs_names(meta)?==names&&pcs_names(refs)?==ref_names&&pcs_names(objects)?.is_empty(),"pcs-namespace-changed")?
+    for f in metadata{pcs_same_file(meta,f,owner)?}
+    for f in ref_files{pcs_same_file(refs,f,owner)?}
+    for p in packs{pcs_same_file(meta,p.pack,owner)?;pcs_same_file(meta,p.index,owner)?}
+    pcs_hook("repinned",pause,fail_at)?
+    fsck_same_dirs(path,root,meta,objects,refs)?;fsck_forbid(meta)?
+    let final_dirs:Vec<PcsPin>=[pcs_dir(root)?,pcs_dir(meta)?,pcs_dir(objects)?,pcs_dir(refs)?];require(final_dirs==dirs,"pcs-dir-changed")?
+    require(pcs_names(meta)?==names&&pcs_names(refs)?==ref_names&&pcs_names(objects)?.is_empty(),"pcs-namespace-changed")?
+    for f in metadata{require(pcs_named(meta,f.name)?==f.pin,"pcs-file-rebound")?}
+    for f in ref_files{require(pcs_named(refs,f.name)?==f.pin,"pcs-ref-rebound")?}
+    for p in packs{require(pcs_named(meta,p.pack.name)?==p.pack.pin&&pcs_named(meta,p.index.name)?==p.index.pin,"pcs-pack-rebound")?}
+    require(pcs_fd(worktree)?==guards[0]&&pcs_fd(writer)?==guards[1]&&pcs_named(meta,"worktree.guard")?==guards[0]&&pcs_named(meta,"write.guard")?==guards[1],"pcs-guard-rebound")?
+    PcsCapture{dirs:move dirs,guards:move guards,metadata:move metadata,refs:move ref_files,packs:move packs,ids:move ids,index_state:move full.index_state}
+}
+pub fn pcs_capture(path:str,pause:str,fail_at:str)->PcsCapture needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {CodecError}{
+    require(path.starts_with("/")&&path.len()>1&&pcs_valid_hook(pause)&&pcs_valid_hook(fail_at),"pcs-argument")?
+    let components=path.split("/")
+    for i in 1..components.len(){require(!components[i].is_empty()&&components[i]!="."&&components[i]!="..","pcs-absolute-nonalias")?}
+    let root=open_root(path)?;defer std.os.DirFd.close_quiet(move root)
+    let meta=open_child(root,".pebble")?;defer std.os.DirFd.close_quiet(move meta)
+    let rp=pcs_dir(root)?;let mp=pcs_dir(meta)?;require(rp.uid==mp.uid,"pcs-owner")?
+    fsck_forbid(meta)?
+    let worktree=pcs_lock(meta,"worktree.guard",rp.uid)?
+    let result=try{
+        let writer=pcs_lock(meta,"write.guard",rp.uid)?
+        let result=try pcs_core(path,root,meta,worktree,writer,pause,fail_at)
+        let released=try pcs_release(move writer)
+        let out=result?;released?;out
+    }
+    let released=try pcs_release(move worktree)
+    let out=result?;released?
+    pcs_hook("released",pause,fail_at)?
+    out
+}

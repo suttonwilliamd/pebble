@@ -95,3 +95,58 @@ IV01 external checks. Separate strict graph correspondence confirmed
 that old off-path disk corruption is detected by strict full verification,
 not by a conditional prior-root receipt. This is isolated data-only
 qualification, not a production capability or performance claim.
+
+## PCS01B actual guarded packed observation (source-only prototype)
+
+The isolated follow-on command is:
+
+    pebble-integrity-codec inspect-packed-observation <absolute-private-disposable-v2-repo>
+
+Native source captures actual bounded raw v2 PBPACK/PBINDX/PBCATL, metadata
+and ref bytes under already-existing worktree.guard then write.guard, with
+no lock creation. The ordinary strict fsck_core is executed under those
+same guards, then every retained raw file and identity/namespace rechecked.
+Only raw, packed, complete-derivation, unique physical IDs, <=64MiB pack+
+index+ref bytes, <=64 packs and4096 records, private same-owner ordinary
+files and directories; unsupported loose, compressed, duplicate, pin,
+journal, legacy lock, completed-restore, temporary or foreign metadata
+refuses. No old marker, default, authority, or writer changes. Checked
+guard release, then project ONLY immutable captured resident bytes; no
+post-unlock source reopen or current-state assertion. Read-only and full
+strict work paid, not an optimization. Root/admin simultaneous malicious
+mutation and restoration outside the cooperative guard contract is not
+claimed prevented.
+
+PBPO v1 output is magic/version, policy SHA256 of ASCII
+PCS01b-v2-packed-observation-v1, four directory pins and two guard pins
+(each nine BE u64: dev,ino,mode,uid,gid,nlink,size,mtime-ns,ctime-ns),
+length-framed index-state, metadata count and name/pin/value frames, ref
+count and corresponding raw frames, pack count and each ordered name,
+pack/index pin, whole physical pack SHA (includes footer), exact index SHA,
+canonical IV01 Segment, range count and canonical Range/PBIP proof for
+every actual physical record. The Segment's digest is WHOLE physical pack,
+not the pack filename/body SHA. Segment inventory authenticates exact byte
+offset/length and stored hash. Last object and segment Patricia roots,
+sorted receipt list and checksum SHA256(domain PBPO-observation-v1 NUL
++ exact prefix). Output bounded16MiB. Receipts are a **projected** typed
+chunk/page semantic object map; all six actual object kinds contribute to
+physical segment inventory and ordinary strict graph verification, but
+manifest/tree/commit/tag receive no new semantic receipt. Whole v2 stream
+checksum remains strict. Distinct validator0x50435302. Byte-exact checksum
+is a historical observation token, not a durable writer epoch or authority.
+
+Current native scope is capture only; no native previous-root input or
+append command. Independent check_packed_observation.py plans actual
+existing native init/add/commit→new edit/add→commit, compares full native
+output and actual raw bytes/pins/roots with independently regenerated
+Patricia maps, reconstructs prior projected roots from physically retained
+old pack subset at successive observations, and exercises explicit existing
+native recovery, corruption/refusal, guard/race/SIGKILL cuts. That external
+append comparison is an observational test only, not a writer authorization.
+No legacy reader is blocked by this sidecar; future protected epoch
+authority/capability must use isolated new storage and old reader refusal.
+Isolated reduced closure actual native qualification passed (29/29 native
+definitions, 24 real packed observation/recovery cases and 15 additional
+guard/ref/namespace/historical-release cases, 1009 positive and 27 negative
+PCS01A regression and unchanged 1204 IV01 oracle cases). No protected
+epoch, production capability, native append verification or speed claim.

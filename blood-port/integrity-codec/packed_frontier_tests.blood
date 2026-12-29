@@ -1,0 +1,20 @@
+namespace pebble.integritycodec
+
+test "PCS01B constructed physical range inventory proof stays exact" {
+    let a=pv2.ID{kind:1,digest:[1;32]}
+    let b=pv2.ID{kind:2,digest:[2;32]}
+    let ra=Range{object:a,offset:62,stored:17,raw:17,codec:0,stored_sha:[3;32]}
+    let rb=Range{object:b,offset:129,stored:58,raw:58,codec:0,stored_sha:[4;32]}
+    let la=frontier_typed_leaf(5,a,address(encode(Record.Range{v:ra})?.view_of())?)
+    let lb=frontier_typed_leaf(5,b,address(encode(Record.Range{v:rb})?.view_of())?)
+    let m=packed_map();packed_insert(mut m,la)?;packed_insert(mut m,lb)?
+    assert prove_value(m.root,la,packed_proof(m,la)?)?
+    assert prove_value(m.root,lb,packed_proof(m,lb)?)?
+    let rev=packed_map();packed_insert(mut rev,lb)?;packed_insert(mut rev,la)?
+    assert m.root==rev.root
+    let duplicate=try packed_insert(mut m,la);assert duplicate is .Err(_)
+}
+test "PCS01B packed policy distinct from conditional singleton frontier" {
+    assert PACKED_POLICY!=FRONTIER_VALIDATOR
+    assert packed_policy()!=frontier_policy()
+}
