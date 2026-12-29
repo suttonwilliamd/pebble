@@ -1,0 +1,170 @@
+diff --git a/blood-port/nested-restore/main.blood b/blood-port/nested-restore/main.blood
+index 1f4579b..a81a5eb 100644
+--- a/blood-port/nested-restore/main.blood
++++ b/blood-port/nested-restore/main.blood
+@@ -244,7 +244,100 @@ priv fn read_record(raw:[u8])->Journal fails {PublishError}{
+     out
+ }
+ 
+-priv struct Snapshot {head:str,current:pv2.ID,index:Option<pv2.ID>,head_raw:Old,index_raw:Old,marker:Old,refs:Vec<pv2.RefEntry>}
++// Optional bounded exact physical proof for a neutral, packed-only
++// single-root transaction. No persisted cache or stat-only shortcut. The
++// original full semantic snapshot is always established once; unsupported
++// shapes use the old complete independent snapshot at every checkpoint.
++priv struct PhysicalLeaf {name:str,wire:Old}
++priv fn no_loose_entries(objects:std.os.DirFd)->bool needs {std.os.Libc} fails {PublishError}{
++    let dir=open_child(objects,".")?
++    defer std.os.DirFd.close_quiet(move dir)
++    let cursor=std.os.DirCursor.new()
++    let buffer=std.bytes.Bytes.new()
++    loop{
++        let next=cursor.next(dir,mut buffer,32768) catch {std.os.Errno{code}=>fail error("pins","objects-scan",false,code)}
++        let .Some(e)=next else{break}
++        require(e.name_off<=buffer.len()&&e.name_len<=buffer.len()-e.name_off,"pins","objects-dirent",false)?
++        let raw=buffer.view_of()[e.name_off..e.name_off+e.name_len]
++        if std.bytes.cmp(raw,".")!=.Equal&&std.bytes.cmp(raw,"..")!=.Equal{return false}
++    }
++    true
++}
++priv fn physical_names(meta:std.os.DirFd)->Vec<str> needs {std.os.Libc} fails {PublishError}{
++    let dir=open_child(meta,".")?
++    defer std.os.DirFd.close_quiet(move dir)
++    let cursor=std.os.DirCursor.new()
++    let buffer=std.bytes.Bytes.new()
++    let out:Vec<str>=[]
++    let count:u64=0
++    loop{
++        let next=cursor.next(dir,mut buffer,32768) catch {std.os.Errno{code}=>fail error("pins","pack-scan",false,code)}
++        let .Some(e)=next else{break}
++        count+=1
++        require(count<=100000&&e.name_off<=buffer.len()&&e.name_len<=buffer.len()-e.name_off,"pins","pack-dirent",false)?
++        let raw=buffer.view_of()[e.name_off..e.name_off+e.name_len]
++        if raw.len()>=5&&std.bytes.cmp(raw[..5],"pack-")==.Equal{
++            let name=std.text.from_utf8_slice(raw) catch {std.Malformed{..}=>fail codec("pack-filename")}
++            out.push(move name)
++        }
++    }
++    out.sort_by{a,b=>std.bytes.cmp(a,b)}
++    out
++}
++priv fn capture_physical(meta:std.os.DirFd,objects:std.os.DirFd)->Option<Vec<PhysicalLeaf>> needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++    let idx=old_value(meta,"index",8192)?
++    if !idx.exists||std.bytes.cmp(idx.bytes.view_of(),pebble.staging.NEUTRAL)!=.Equal||!no_loose_entries(objects)?{return .None}
++    let names=physical_names(meta)?
++    if names.len()<2||names.len()>512||!names.contains("pack-catalog"){return .None}
++    let remaining:u64=33554432
++    let result:Vec<PhysicalLeaf>=[]
++    for name in names{
++        let st=meta.fstatat_bytes(name,NOFOLLOW) catch {std.os.Errno{code}=>fail error("pins","physical-stat",false,code)}
++        let size=std.sys.stat_size(st)
++        if !ordinary(st)||size<0||size.to_u64()>remaining{return .None}
++        let raw=old_value(meta,name,remaining)?
++        require(raw.exists&&raw.stamp is .Some(_),"pins","physical-missing",false)?
++        require(raw.bytes.len()==size.to_u64(),"pins","physical-size-changed",false)?
++        remaining-=raw.bytes.len()
++        result.push(PhysicalLeaf{name:name.clone(),wire:move raw})
++    }
++    .Some(move result)
++}
++priv fn compare_physical_file(meta:std.os.DirFd,p:PhysicalLeaf) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++    let .Some(stamp)=p.wire.stamp else{fail codec("physical-missing")}
++    let fd=meta.open_at_bytes(p.name,READ_SAFE,0) catch {std.os.Errno{code}=>fail error("pins","physical-open",false,code)}
++    let result=try{
++        let pre=fd.fstat() catch {std.os.Errno{code}=>fail error("pins","physical-stat",false,code)}
++        require(ordinary(pre)&&stable(stamp,pre),"pins","physical-changed",false)?
++        let buf=std.bytes.Bytes.with_capacity(1048576)
++        let offset:u64=0
++        while offset<p.wire.bytes.len(){
++            let n=if p.wire.bytes.len()-offset>1048576{1048576u64}else{p.wire.bytes.len()-offset}
++            buf.clear()
++            let got=std.sys.Fs.read_at(fd,offset,n,mut buf) catch {std.sys.IoError{..}=>fail codec("physical-read")}
++            require(got==n&&buf.len()==n&&std.bytes.cmp(buf.view_of(),p.wire.bytes.view_of()[offset..offset+n])==.Equal,"pins","physical-bytes-changed",false)?
++            offset+=n
++        }
++        let post=fd.fstat() catch {std.os.Errno{code}=>fail error("pins","physical-stat",false,code)}
++        let named=meta.fstatat_bytes(p.name,NOFOLLOW) catch {std.os.Errno{code}=>fail error("pins","physical-stat",false,code)}
++        require(ordinary(post)&&ordinary(named)&&stable(stamp,post)&&stable(stamp,named),"pins","physical-changed",false)?
++    }
++    let closed=try std.os.close(move fd)
++    result?
++    closed? catch {std.os.Errno{code}=>fail error("pins","physical-close",false,code)}
++}
++priv fn compare_physical(meta:std.os.DirFd,objects:std.os.DirFd,p:Vec<PhysicalLeaf>) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++    require(no_loose_entries(objects)?,"pins","loose-namespace-changed",false)?
++    let names=physical_names(meta)?
++    require(names.len()==p.len(),"pins","pack-namespace-changed",false)?
++    for i in 0..names.len(){require(names[i]==p[i].name,"pins","pack-namespace-changed",false)?;compare_physical_file(meta,p[i])?}
++    require(no_loose_entries(objects)?,"pins","loose-namespace-changed",false)?
++    let after=physical_names(meta)?
++    require(after.len()==names.len(),"pins","pack-namespace-changed",false)?
++    for i in 0..names.len(){require(after[i]==names[i],"pins","pack-namespace-changed",false)?}
++}
++
++priv struct Snapshot {head:str,current:pv2.ID,index:Option<pv2.ID>,head_raw:Old,index_raw:Old,marker:Old,refs:Vec<pv2.RefEntry>,physical:Option<Vec<PhysicalLeaf>>,branch_raw:Option<Old>}
+ priv fn snapshot(path:str,meta:std.os.DirFd)->Snapshot needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+     let caps=guard(meta)?
+     require(caps.staging,"guard","staging-enabled-required",false)?
+@@ -259,7 +352,7 @@ priv fn snapshot(path:str,meta:std.os.DirFd)->Snapshot needs {std.os.Libc,std.sy
+         let shared=pv2.restore_single_root_session(path,meta,marker.bytes.view_of(),h.bytes.view_of(),idx.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+         if shared is .Some(s){
+             require(same_old(marker,old_value(meta,"format",128)?)&&same_old(h,old_value(meta,"HEAD",4102)?)&&same_old(idx,old_value(meta,"index",8192)?),"guard","metadata-changed",false)?
+-            return Snapshot{head:move s.name,current:s.current,index:.None,head_raw:move h,index_raw:move idx,marker:move marker,refs:move s.refs}
++            return Snapshot{head:move s.name,current:s.current,index:.None,head_raw:move h,index_raw:move idx,marker:move marker,refs:move s.refs,physical:.None,branch_raw:.None}
+         }
+     }
+     let head=pv2.read_head(path) catch {pv2.CodecError{rule}=>fail codec(rule)}
+@@ -281,12 +374,31 @@ priv fn snapshot(path:str,meta:std.os.DirFd)->Snapshot needs {std.os.Libc,std.sy
+     }else{.None}
+     let entries=catalog(path)?
+     require(find(entries,name)==.Some(current),"guard","head-ref-changed",false)?
+-    Snapshot{head:move name,current,index,head_raw:move h,index_raw:move idx,marker:move marker,refs:move entries}
++    Snapshot{head:move name,current,index,head_raw:move h,index_raw:move idx,marker:move marker,refs:move entries,physical:.None,branch_raw:.None}
+ }
+ priv fn pins(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,s:Snapshot,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+     worktree_pin(meta,wt,uncertain)?
+     check_pins(path,root,meta,objects,writer,uncertain)?
+     refs_pin(meta,refs,uncertain)?
++    if s.physical is .Some(proof){
++        let checked=try{
++            let caps=guard(meta)?
++            require(caps.staging&&same_old(s.head_raw,old_value(meta,"HEAD",4102)?)&&same_old(s.index_raw,old_value(meta,"index",8192)?)&&same_old(s.marker,old_value(meta,"format",128)?),"pins","repository-state-changed",false)?
++            let .Some(branch)=s.branch_raw else{fail codec("missing-branch-proof")}
++            let leaf=pv2.ref_filename(s.head) catch {pv2.CodecError{rule}=>fail codec(rule)}
++            require(same_old(branch,old_value(refs,leaf,pv2.MAX_REF_BYTES)?),"pins","branch-changed",false)?
++            compare_physical(meta,objects,proof)?
++            pv2.require_ref_catalog_at(refs,s.refs) catch {pv2.CodecError{rule}=>fail codec(rule)}
++            compare_physical(meta,objects,proof)?
++            require(same_old(branch,old_value(refs,leaf,pv2.MAX_REF_BYTES)?),"pins","branch-changed",false)?
++            worktree_pin(meta,wt,uncertain)?
++            check_pins(path,root,meta,objects,writer,uncertain)?
++            refs_pin(meta,refs,uncertain)?
++            require(same_old(s.head_raw,old_value(meta,"HEAD",4102)?)&&same_old(s.index_raw,old_value(meta,"index",8192)?)&&same_old(s.marker,old_value(meta,"format",128)?),"pins","repository-state-changed",false)?
++        }
++        checked? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
++        return
++    }
+     let current=snapshot(path,meta) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+     require(current.head==s.head&&current.current==s.current&&current.index==s.index&&same_old(current.head_raw,s.head_raw)&&same_old(current.index_raw,s.index_raw)&&same_old(current.marker,s.marker)&&equal_catalog(current.refs,s.refs),"pins","repository-state-changed",uncertain)?
+ }
+@@ -619,7 +731,21 @@ pub fn execute(path:str,revision:str,leaf:str,recover:bool,fault:Fault) needs {s
+         let result=try{
+             check_pins(path,root,meta,objects,writer,false)?
+             refs_pin(meta,refs,false)?
++            let physical=capture_physical(meta,objects)?
+             let s=snapshot(path,meta)?
++            if physical is .Some(proof){
++                if s.index is .None&&s.refs.len()==1&&s.refs[0].name==s.head&&std.bytes.cmp(s.index_raw.bytes.view_of(),pebble.staging.NEUTRAL)==.Equal{
++                    compare_physical(meta,objects,proof)?
++                    pv2.require_ref_catalog_at(refs,s.refs) catch {pv2.CodecError{rule}=>fail codec(rule)}
++                    let leaf=pv2.ref_filename(s.head) catch {pv2.CodecError{rule}=>fail codec(rule)}
++                    let branch=old_value(refs,leaf,pv2.MAX_REF_BYTES)?
++                    require(branch.exists,"pins","branch-missing",false)?
++                    let r=pv2.parse_ref(branch.bytes.view_of(),leaf) catch {pv2.CodecError{rule}=>fail codec(rule)}
++                    require(r.name==s.head&&r.id==s.current,"pins","branch-changed",false)?
++                    s.branch_raw=.Some(move branch)
++                    s.physical=.Some(move proof)
++                }
++            }
+             if recover{
+                 let stage=open_child(meta,JOURNAL)?
+                 defer std.os.DirFd.close_quiet(move stage)
