@@ -166,7 +166,14 @@ priv fn inspect_strict(root:str)->Snapshot needs {std.os.Libc,std.sys.Fs} fails 
 }
 // Packed-only exact checkpoint proof. Mixed/loose store falls back to the
 // original independent reader without relaxing any canonical checks.
+pub struct StatusSnapshot {pub snapshot:Snapshot,pub facts:Option<pv2.StageStatusFacts>}
 pub fn inspect(root:str)->Snapshot needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+    inspect_with_status(root,false)?.snapshot
+}
+pub fn inspect_for_status(root:str)->StatusSnapshot needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+    inspect_with_status(root,true)?
+}
+priv fn inspect_with_status(root:str,want_status:bool)->StatusSnapshot needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
     let metadata=read_index_metadata(root)?
     let name:Option<str>=.None
     let tree:Option<pv2.ID>=.None
@@ -178,7 +185,7 @@ pub fn inspect(root:str)->Snapshot needs {std.os.Libc,std.sys.Fs} fails {pv2.Cod
         if s.base!=zero(){base=.Some(s.base)}
         if s.next!=zero(){next=.Some(s.next)}
     }
-    let .Some(result)=pv2.stage_inspect_session(root,metadata.caps,metadata.fingerprint,name,tree,base,next)? else{return inspect_strict(root)?}
+    let .Some(result)=pv2.stage_session_with_status(root,metadata.caps,metadata.fingerprint,name,tree,base,next,want_status)? else{return StatusSnapshot{snapshot:inspect_strict(root)?,facts:.None}}
     let current=if result.head.target is .Some(id){id}else{zero()}
     let state="neutral"
     if metadata.state is .Some(s){
@@ -186,7 +193,8 @@ pub fn inspect(root:str)->Snapshot needs {std.os.Libc,std.sys.Fs} fails {pv2.Cod
         state=if s.next==zero(){"staged"}else{if current==s.next{"consumed"}else{"prepared"}}
     }
     check_entries(result.entries)?
-    Snapshot{head:move result.head.name,current,tree:result.tree,state:move state,entries:move result.entries,metadata:move metadata}
+    if result.status is .Some(facts){check_entries(facts.head_entries)?}
+    StatusSnapshot{snapshot:Snapshot{head:move result.head.name,current,tree:result.tree,state:move state,entries:move result.entries,metadata:move metadata},facts:move result.status}
 }
 // Missing leaf detection without following symlink or file ancestors.
 // Raw scan avoids filesystem aliases being silently treated as deleted.

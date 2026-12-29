@@ -50,8 +50,16 @@ priv fn entry_map(entries:Vec<pv2.Edge>)->Map<str,u64>{
 }
 priv fn status_unlocked(root:str,filter:str)->str needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
     pv2.require(filter==""||filter=="--staged"||filter=="--unstaged","usage")?
-    let state=pebble.staging.inspect(root)?
-    let head=tree_at(root,state.current)?
+    let proof=pebble.staging.inspect_for_status(root)?
+    let state=move proof.snapshot
+    let info=Map.new<pv2.ID,FileInfo>()
+    let head=if proof.facts is .Some(facts){
+        for id in facts.files.keys_view(){
+            let .Some(f)=facts.files.get_cloned(id) else{fail pv2.CodecError{rule:"manifest-type"}}
+            info.insert(id,FileInfo{size:f.size,sum:f.sum})
+        }
+        move facts.head_entries
+    }else{tree_at(root,state.current)?}
     let staged=entry_map(state.entries)
     let old=entry_map(head)
     let codes=Map.new<str,str>()
@@ -62,7 +70,6 @@ priv fn status_unlocked(root:str,filter:str)->str needs {std.os.Libc,std.sys.Fs}
     }
     for e in head{if !staged.contains(e.path){codes.insert(e.path.clone(),"D ")}}
     let live=scan(root,state.entries)?
-    let info=Map.new<pv2.ID,FileInfo>()
     for path in live.keys_view(){
         let .Some(f)=live.get_view(path) else{fail pv2.CodecError{rule:"worktree-scan"}}
         if staged.get_cloned(path) is .Some(j){

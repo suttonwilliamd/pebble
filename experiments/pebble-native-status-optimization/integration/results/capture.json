@@ -1,0 +1,207 @@
+{
+  "pass": 34,
+  "cases": [
+    {
+      "case": "unborn with absent guard",
+      "parity": true,
+      "exact_pin_tree_working_comparison": true,
+      "filters": 3,
+      "readonly_capture": true
+    },
+    {
+      "case": "untracked",
+      "parity": true,
+      "exact_pin_tree_working_comparison": true,
+      "filters": 3,
+      "readonly_capture": true
+    },
+    {
+      "case": "staged addition",
+      "parity": true,
+      "exact_pin_tree_working_comparison": true,
+      "filters": 3,
+      "readonly_capture": true
+    },
+    {
+      "case": "clean committed",
+      "parity": true,
+      "exact_pin_tree_working_comparison": true,
+      "filters": 3,
+      "readonly_capture": true
+    },
+    {
+      "case": "same-size same-mtime edit",
+      "parity": true,
+      "exact_pin_tree_working_comparison": true,
+      "filters": 3,
+      "readonly_capture": true
+    },
+    {
+      "case": "historical capture remains historical after live edit",
+      "pass": true
+    },
+    {
+      "case": "staged then modified",
+      "parity": true,
+      "exact_pin_tree_working_comparison": true,
+      "filters": 3,
+      "readonly_capture": true
+    },
+    {
+      "case": "postcommit still modified",
+      "parity": true,
+      "exact_pin_tree_working_comparison": true,
+      "filters": 3,
+      "readonly_capture": true
+    },
+    {
+      "case": "restore clean",
+      "parity": true,
+      "exact_pin_tree_working_comparison": true,
+      "filters": 3,
+      "readonly_capture": true
+    },
+    {
+      "case": "staged delete then untracked recreation",
+      "parity": true,
+      "exact_pin_tree_working_comparison": true,
+      "filters": 3,
+      "readonly_capture": true
+    },
+    {
+      "case": "untracked after delete commit",
+      "parity": true,
+      "exact_pin_tree_working_comparison": true,
+      "filters": 3,
+      "readonly_capture": true
+    },
+    {
+      "case": "ignore precedence and untracked",
+      "parity": true,
+      "exact_pin_tree_working_comparison": true,
+      "filters": 3,
+      "readonly_capture": true
+    },
+    {
+      "case": "executable mode edit",
+      "parity": true,
+      "exact_pin_tree_working_comparison": true,
+      "filters": 3,
+      "readonly_capture": true
+    },
+    {
+      "case": "regular to literal symlink",
+      "parity": true,
+      "exact_pin_tree_working_comparison": true,
+      "filters": 3,
+      "readonly_capture": true
+    },
+    {
+      "case": "known valid historical envelope",
+      "parity": true,
+      "exact_pin_tree_working_comparison": true,
+      "filters": 3,
+      "readonly_capture": true
+    },
+    {
+      "case": "wrong caller-retained digest",
+      "rejected": true
+    },
+    {
+      "case": "tampered body",
+      "rejected": true
+    },
+    {
+      "case": "truncated envelope",
+      "rejected": true
+    },
+    {
+      "case": "trailing envelope",
+      "rejected": true
+    },
+    {
+      "case": "bad version with rehash",
+      "rejected": true
+    },
+    {
+      "case": "trailing field with rehash",
+      "rejected": true
+    },
+    {
+      "case": "forged commit wire with rehash",
+      "rejected": true
+    },
+    {
+      "case": "case collision",
+      "capture_rejected": true,
+      "ordinary_oracle_rejected": true,
+      "readonly_capture": true
+    },
+    {
+      "case": "reserved path",
+      "capture_rejected": true,
+      "ordinary_oracle_rejected": true,
+      "readonly_capture": true
+    },
+    {
+      "case": "prefix alias",
+      "capture_rejected": true,
+      "ordinary_oracle_rejected": true,
+      "readonly_capture": true
+    },
+    {
+      "case": "corrupt index",
+      "capture_rejected": true,
+      "ordinary_oracle_rejected": true,
+      "readonly_capture": true
+    },
+    {
+      "case": "corrupt HEAD",
+      "capture_rejected": true,
+      "ordinary_oracle_rejected": true,
+      "readonly_capture": true
+    },
+    {
+      "case": "corrupt marker",
+      "capture_rejected": true,
+      "ordinary_oracle_rejected": true,
+      "readonly_capture": true
+    },
+    {
+      "case": "corrupt current ref",
+      "capture_rejected": true,
+      "ordinary_oracle_rejected": true,
+      "readonly_capture": true
+    },
+    {
+      "case": "pending recovery",
+      "capture_rejected": true,
+      "ordinary_oracle_rejected": true,
+      "readonly_capture": true
+    },
+    {
+      "case": "legacy lock",
+      "capture_rejected": true,
+      "ordinary_oracle_rejected": true,
+      "readonly_capture": true
+    },
+    {
+      "case": "symlink guard",
+      "capture_rejected": true,
+      "ordinary_oracle_rejected": false,
+      "readonly_capture": true
+    },
+    {
+      "case": "corrupt commit object",
+      "capture_rejected": true,
+      "ordinary_oracle_rejected": true,
+      "readonly_capture": true
+    },
+    {
+      "case": "held guard",
+      "rejected": true
+    }
+  ],
+  "native_actual_capture": true,
+  "reference_decoder_only": true
+}

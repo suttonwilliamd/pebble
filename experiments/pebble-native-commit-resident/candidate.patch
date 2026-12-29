@@ -1,0 +1,296 @@
+--- a/format/store.blood
++++ b/format/store.blood
+@@ -95,6 +95,32 @@
+     pub wire: std.bytes.Bytes,
+ }
+ 
++// Private-to-native caller contract: a complete bounded, raw packed-only
++// physical scan validates each representation and builds these exact bytes
++// and multiplicity. This type itself makes NO claim about a live filesystem;
++// commit guards establish fresh ordinary-fd byte equality before and after
++// every independent checkpoint using it. Generic readers never use it.
++pub struct ResidentGraph {pub objects:Map<ID,std.bytes.Bytes>,pub copies:Map<ID,u64>}
++priv fn load_resident(resident:ResidentGraph,id:ID,mut budget:u64)->LooseObject fails {CodecError}{
++    require(native_kind(id.kind),"id-type")?
++    let .Some(bytes)=resident.objects.get_view(id) else{
++        require(budget>=HEADER_SIZE,"graph-limit")?
++        fail CodecError{rule:"missing"}
++    }
++    let .Some(copies)=resident.copies.get_view(id) else{fail CodecError{rule:"resident-multiplicity"}}
++    require(copies>0&&bytes.len()>=HEADER_SIZE&&copies<=budget/bytes.len(),"graph-limit")?
++    budget-=copies*bytes.len()
++    // Match load_object's attempted loose lookup after every physical copy,
++    // even when guarded packed-only proof showed the namespace empty.
++    require(budget>=HEADER_SIZE,"graph-limit")?
++    let record=decode(bytes.view_of())?
++    require(record.kind==id.kind,"id-type")?
++    require(std.crypto.sha256(bytes.view_of())==id.digest,"address")?
++    let wire=std.bytes.Bytes.with_capacity(bytes.len())
++    wire.push_bytes(bytes.view_of())
++    LooseObject{record:move record,wire:move wire}
++}
++
+ priv fn load_loose(objects: std.os.DirFd,id: ID,mut budget: u64) -> LooseObject needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+     require(native_kind(id.kind),"id-type")?
+     let limit = (if id.kind == 1 { MAX_CHUNK } else { MAX_META })+HEADER_SIZE
+@@ -121,6 +147,11 @@
+     }
+ }
+ 
++priv fn graph_object(meta:std.os.DirFd,objects:std.os.DirFd,packs:Vec<PackInfo>,id:ID,mut budget:u64,resident:Option<ResidentGraph>)->LooseObject needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    if resident is .Some(r){return load_resident(r,id,mut budget)?}
++    load_object(meta,objects,packs,id,mut budget)?
++}
++
+ pub fn read_loose(root_path: str,id: ID) -> LooseObject needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+     let root = open_root(root_path)?
+     defer std.os.DirFd.close_quiet(move root)
+@@ -154,8 +185,8 @@
+ @derive(Copy)
+ pub struct GraphResult {pub objects: u64,pub edges: u64,pub metadata: u64,pub read_bytes: u64}
+ 
+-priv fn load_node(meta: std.os.DirFd,objects: std.os.DirFd,packs: Vec<PackInfo>,id: ID,mut budget: u64) -> GraphNode needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+-    let obj = load_object(meta,objects,packs,id,mut budget)?
++priv fn load_node(meta: std.os.DirFd,objects: std.os.DirFd,packs: Vec<PackInfo>,id: ID,mut budget: u64,resident:Option<ResidentGraph>) -> GraphNode needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
++    let obj = graph_object(meta,objects,packs,id,mut budget,resident)?
+     let edges: Vec<GraphEdge> = []
+     for edge in obj.record.edges {edges.push(GraphEdge{id:edge.id,length:edge.length,mode:edge.mode})}
+     // Retain only bounded metadata. Chunk bodies are not cached and are
+@@ -169,7 +200,7 @@
+     n
+ }
+ 
+-priv fn verify_manifest(meta: std.os.DirFd,objects: std.os.DirFd,packs: Vec<PackInfo>,nodes: Vec<GraphNode>,index: Map<ID,u64>,manifest_idx: u64,link_target: bool,mut budget: u64) needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
++priv fn verify_manifest(meta: std.os.DirFd,objects: std.os.DirFd,packs: Vec<PackInfo>,nodes: Vec<GraphNode>,index: Map<ID,u64>,manifest_idx: u64,link_target: bool,mut budget: u64,resident:Option<ResidentGraph>) needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+     let n = nodes[manifest_idx]
+     require(n.kind == 3,"id-type")?
+     if link_target {require(n.total > 0 && n.total <= 65535,"link-target")?}
+@@ -180,7 +211,7 @@
+         require(page.total == n.edges[i].length,"length")?
+         require(i == n.edges.len()-1 || page.edges.len() == PAGE_ENTRIES,"partition")?
+         for chunk in page.edges {
+-            let obj = load_object(meta,objects,packs,chunk.id,mut budget)?
++            let obj = graph_object(meta,objects,packs,chunk.id,mut budget,resident)?
+             require(obj.record.kind == 1,"id-type")?
+             require(obj.record.chunk.len() == chunk.length,"length")?
+             if link_target {
+@@ -192,7 +223,7 @@
+     require(digest.finish() == n.checksum,"checksum")?
+ }
+ 
+-priv fn semantic(meta: std.os.DirFd,objects: std.os.DirFd,packs: Vec<PackInfo>,nodes: Vec<GraphNode>,index: Map<ID,u64>,idx: u64,caps: StoreCaps,mut budget: u64) needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
++priv fn semantic(meta: std.os.DirFd,objects: std.os.DirFd,packs: Vec<PackInfo>,nodes: Vec<GraphNode>,index: Map<ID,u64>,idx: u64,caps: StoreCaps,mut budget: u64,resident:Option<ResidentGraph>) needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+     let n = nodes[idx]
+     if n.committer {require(caps.staging,"staging-capability")?}
+     if n.kind == 2 {
+@@ -201,12 +232,12 @@
+             require(child.kind == 1 && child.size == edge.length,"length")?
+         }
+     } else if n.kind == 3 {
+-        verify_manifest(meta,objects,packs,nodes,index,idx,false,mut budget)?
++        verify_manifest(meta,objects,packs,nodes,index,idx,false,mut budget,resident)?
+     } else if n.kind == 4 {
+         for edge in n.edges {
+             if edge.mode >= 2 {
+                 require(caps.filesystem,"filesystem-capability")?
+-                verify_manifest(meta,objects,packs,nodes,index,node_index(index,edge.id)?,true,mut budget)?
++                verify_manifest(meta,objects,packs,nodes,index,node_index(index,edge.id)?,true,mut budget,resident)?
+             }
+         }
+     }
+@@ -226,7 +257,7 @@
+     pub budget: u64,
+ }
+ 
+-priv fn verify_roots(meta:std.os.DirFd,objects:std.os.DirFd,packs:Vec<PackInfo>,roots:[ID],caps:StoreCaps) -> VerifiedGraph needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
++priv fn verify_roots_with(meta:std.os.DirFd,objects:std.os.DirFd,packs:Vec<PackInfo>,roots:[ID],caps:StoreCaps,resident:Option<ResidentGraph>) -> VerifiedGraph needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+     let nodes: Vec<GraphNode> = []
+     let index = Map.new<ID,u64>()
+     let metadata: u64 = 0
+@@ -239,7 +270,7 @@
+             let frame = stack[top]
+             if !index.contains(frame.id) {
+                 require(nodes.len() < MAX_GRAPH_OBJECTS && stack.len() <= MAX_GRAPH_DEPTH,"graph-limit")?
+-                let n = load_node(meta,objects,packs,frame.id,mut budget)?
++                let n = load_node(meta,objects,packs,frame.id,mut budget,resident)?
+                 let weight = 128+n.edges.len()*48+(if n.kind == 1 {0} else {n.size})
+                 require(weight <= MAX_GRAPH_METADATA-metadata && n.edges.len() <= MAX_GRAPH_EDGES-edges,"graph-limit")?
+                 metadata += weight
+@@ -257,7 +288,7 @@
+                 } else {stack.push(Frame{id:child,next:0})}
+                 continue
+             }
+-            semantic(meta,objects,packs,nodes,index,idx,caps,mut budget)?
++            semantic(meta,objects,packs,nodes,index,idx,caps,mut budget,resident)?
+             nodes[idx].state = 2
+             pop_frame(mut stack)?
+         }
+@@ -265,6 +296,9 @@
+     VerifiedGraph{nodes:move nodes,index:move index,metadata,edges,budget}
+ }
+ 
++priv fn verify_roots(meta:std.os.DirFd,objects:std.os.DirFd,packs:Vec<PackInfo>,roots:[ID],caps:StoreCaps)->VerifiedGraph needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    verify_roots_with(meta,objects,packs,roots,caps,.None)?
++}
+ pub fn verify_loose_graph(root_path: str,id: ID) -> GraphResult needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+     let root = open_root(root_path)?
+     defer std.os.DirFd.close_quiet(move root)
+--- a/format/refs.blood
++++ b/format/refs.blood
+@@ -114,6 +114,26 @@
+     VerifiedCatalog{refs:move entries,graph:move graph}
+ }
+ 
++// Semantic catalog over a fresh caller-verified raw resident snapshot. Not
++// a general filesystem API: native commit independently validates and binds
++// every physical byte/representation and reanchors before and after this call.
++// Same root order, walker bounds, raw manifest hashes and tag bindings as
++// verified_catalog. Canonical ref enumeration stays live at both ends.
++pub fn verify_resident_catalog(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,move resident:ResidentGraph,caps:StoreCaps)->Vec<RefEntry> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    require(stage_empty_loose(objects)?,"store-changed")?
++    let entries=ref_catalog_raw(refs)?
++    let roots:Vec<ID>=[]
++    for entry in entries{roots.push(entry.id)}
++    let packs:Vec<PackInfo>=[]
++    let graph=verify_roots_with(meta,objects,packs,roots,caps,.Some(move resident))?
++    for entry in entries{tag_binding(entry,graph)?}
++    let after=ref_catalog_raw(refs)?
++    require(entries.len()==after.len(),"ref-catalog-changed")?
++    for i in 0..entries.len(){require(entries[i].name==after[i].name&&entries[i].id==after[i].id,"ref-catalog-changed")?}
++    require(stage_empty_loose(objects)?,"store-changed")?
++    entries
++}
++
+ pub fn list_refs(root_path:str) -> Vec<RefEntry> needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+     let root=open_root(root_path)?
+     defer std.os.DirFd.close_quiet(move root)
+--- a/format/store_tests.blood
++++ b/format/store_tests.blood
+@@ -15,3 +15,24 @@
+     assert !c.filesystem && c.staging
+     assert d.filesystem && d.staging
+ }
++
++// Resident loader must account for every validated physical duplicate copy,
++// plus the original loose lookup residual budget, not just unique records.
++test "resident graph exact duplicate budget and wire identity" {
++    let rec=empty_record(1)
++    rec.chunk.push_str("resident bytes")
++    let wire=encode(rec)?
++    let id=object_id(wire.view_of())?
++    let len=wire.len()
++    let map=Map.new<ID,std.bytes.Bytes>()
++    map.insert(id,move wire)
++    let counts=Map.new<ID,u64>()
++    counts.insert(id,2)
++    let resident=ResidentGraph{objects:move map,copies:move counts}
++    let budget=2*len+HEADER_SIZE
++    let v=load_resident(resident,id,mut budget)?
++    assert v.record.chunk.len()==14 && budget==HEADER_SIZE
++    let too_small=2*len+HEADER_SIZE-1
++    let rejected=try load_resident(resident,id,mut too_small)
++    assert rejected is .Err(_)
++}
+--- a/commit-workflow/physical.blood
++++ b/commit-workflow/physical.blood
+@@ -357,6 +357,7 @@
+     packs:Vec<ExistingPack>,
+     catalog:Old,
+     objects:Map<pv2.ID,std.bytes.Bytes>,
++    copies:Map<pv2.ID,u64>,
+     physical_count:u64,
+     bytes:u64,
+ }
+@@ -383,7 +384,7 @@
+         previous=move name
+     }
+ }
+-priv fn scan_raw(meta:std.os.DirFd,name:str,mut objects:Map<pv2.ID,std.bytes.Bytes>,mut remaining:u64,caps:pv2.StoreCaps)->ExistingPack needs {std.os.Libc,std.sys.Fs} fails {PublishError} {
++priv fn scan_raw(meta:std.os.DirFd,name:str,mut objects:Map<pv2.ID,std.bytes.Bytes>,mut copies:Map<pv2.ID,u64>,mut remaining:u64,caps:pv2.StoreCaps)->ExistingPack needs {std.os.Libc,std.sys.Fs} fails {PublishError} {
+     let leaf="pack-$name.pack"
+     let pack=old_value(meta,leaf,remaining)?
+     require(pack.exists,"validate","missing-pack",false)?
+@@ -419,6 +420,7 @@
+         if rec.kind==4{for edge in rec.edges{require(edge.mode<2||caps.filesystem,"guard","filesystem-capability",false)?}}
+         require(rec.identity.committer.is_empty()||caps.staging,"guard","staging-capability",false)?
+         let id=pv2.ID{kind:rec.kind,digest}
++        if copies.get_view(id) is .Some(c){copies.insert(id,c+1)}else{copies.insert(id,1)}
+         if objects.get_view(id) is .Some(old){
+             require(std.bytes.cmp(old.view_of(),wire)==.Equal,"validate","immutable-conflict",false)?
+         }else{
+@@ -443,17 +445,18 @@
+     require(oldcat.exists==ns.catalog,"guard","catalog-changed",false)?
+     check_catalog(oldcat,ns)?
+     let objects=Map.new<pv2.ID,std.bytes.Bytes>()
++    let copies=Map.new<pv2.ID,u64>()
+     let remaining=MAX_OLD_BYTES
+     let count:u64=0
+     let packs:Vec<ExistingPack>=[]
+     for name in ns.packs{
+-        let p=scan_raw(meta,name,mut objects,mut remaining,caps)?
++        let p=scan_raw(meta,name,mut objects,mut copies,mut remaining,caps)?
+         require(p.index.exists==ns.indexes.contains(name),"guard","index-changed",false)?
+         require(p.count<=pv2.MAX_PACK_OBJECTS-count,"validate","pack-count-limit",false)?
+         count+=p.count
+         packs.push(move p)
+     }
+-    Existing{ns:move ns,packs:move packs,catalog:move oldcat,objects:move objects,physical_count:count,bytes:MAX_OLD_BYTES-remaining}
++    Existing{ns:move ns,packs:move packs,catalog:move oldcat,objects:move objects,copies:move copies,physical_count:count,bytes:MAX_OLD_BYTES-remaining}
+ }
+ priv fn check_old_at(meta:std.os.DirFd,leaf:str,old:Old,uncertain:bool) needs {std.os.Libc} fails {PublishError} {
+     let named=meta.fstatat_bytes(leaf,NOFOLLOW) catch {std.os.Errno{code}=>{
+@@ -530,6 +533,34 @@
+     require(names_equal(e.ns,current),"pins","pack-namespace-changed",uncertain)?
+     validate_existing(meta,e,uncertain)?
+ }
++// Every checkpoint reopens/reads all exact raw pack/index/catalog bytes,
++// revalidates every physical wire/typed digest/duplicate and compares to the
++// prior guarded immutable snapshot. No prior stat/cache substitutes for the
++// fresh bytes. A final full equality read brackets the semantic catalog.
++priv fn compare_physical_bytes(meta:std.os.DirFd,e:Existing,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++    for p in e.packs{
++        require(same_old(p.pack,old_value(meta,"pack-${p.name}.pack",p.pack.bytes.len())?),"pins","pack-bytes-changed",uncertain)?
++        require(same_old(p.index,old_value(meta,"pack-${p.name}.idx",p.index.bytes.len())?),"pins","index-bytes-changed",uncertain)?
++    }
++    require(same_old(e.catalog,old_value(meta,"pack-catalog",e.catalog.bytes.len())?),"pins","catalog-bytes-changed",uncertain)?
++}
++priv fn fresh_resident_catalog(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,e:Existing,caps:pv2.StoreCaps,uncertain:bool)->Vec<pv2.RefEntry> needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++    let result=try{
++        let fresh=open_existing(meta,caps)?
++        require(names_equal(e.ns,fresh.ns)&&e.physical_count==fresh.physical_count&&e.bytes==fresh.bytes&&e.packs.len()==fresh.packs.len()&&same_old(e.catalog,fresh.catalog),"pins","physical-changed",false)?
++        for i in 0..e.packs.len(){
++            require(e.packs[i].name==fresh.packs[i].name&&same_old(e.packs[i].pack,fresh.packs[i].pack)&&same_old(e.packs[i].index,fresh.packs[i].index),"pins","physical-bytes-changed",false)?
++        }
++        let resident=pv2.ResidentGraph{objects:move fresh.objects,copies:move fresh.copies}
++        let actual=pv2.verify_resident_catalog(meta,objects,refs,move resident,caps) catch {pv2.CodecError{rule}=>fail codec(rule)}
++        check_physical(meta,objects,e,caps,false)?
++        compare_physical_bytes(meta,e,false)?
++        check_physical(meta,objects,e,caps,false)?
++        actual
++    }
++    result? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
++}
++
+ priv fn write_metadata(dir:std.os.DirFd,s:Stage,old:Old)->std.sys.CStat needs {std.os.Libc,Native} fails {PublishError} {
+     let current=dir.fstatat_bytes(s.temp,NOFOLLOW) catch {std.os.Errno{code}=>fail error("publish","stage-stat",false,code)}
+     require(ordinary(current)&&stable(s.stamp,current),"publish","stage-changed",false)?
+--- a/commit-workflow/main.blood
++++ b/commit-workflow/main.blood
+@@ -54,8 +54,16 @@
+     refs_pin(meta,refs,uncertain)?
+     pin_meta(meta,refs,p,uncertain)?
+     check_physical(meta,objects,e,caps,uncertain)?
+-    let actual=catalog(path) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
++    // Bound peak resident data to a modest fraction of the existing 64MiB
++    // physical writer ceiling. Larger valid stores keep the exact original
++    // streaming catalog path and all existing pre/post checkpoint proofs.
++    let actual=if e.bytes<=33554432{fresh_resident_catalog(meta,objects,refs,e,caps,uncertain)?}else{catalog(path) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}}
+     require(equal_catalog(p.refs,actual),"cas","ref-catalog-changed",uncertain)?
++    // Fresh anchored namespace/guard/metadata proof remains mandatory before
++    // returning to the individual publication boundary.
++    worktree_pin(meta,wt,uncertain)?
++    check_pins(path,root,meta,objects,writer,uncertain)?
++    refs_pin(meta,refs,uncertain)?
+     pin_meta(meta,refs,p,uncertain)?
+ }
+ priv fn branch_wire(name:str,id:pv2.ID)->std.bytes.Bytes{

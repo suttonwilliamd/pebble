@@ -1,0 +1,926 @@
+{
+  "scope": "diagnostic wrapped libc counts only; exact identical previous 16 MiB five-revision large-policy history, sixth deterministic 4096-byte edit and source append; same baseline public add untimed, whole public commit instrumented, exact Go compatibility and independent raw audit afterwards; no uninstrumented timing claims",
+  "trials": {
+    "base": {
+      "commit_stdout": "OK mode=new commit=pv2:commit:sha256:7f1a3bdfc75087a82a2176e0fa567e8c1d86254b9f259674130d4eb029deadf8 file_syncs=32 directory_syncs=6\n",
+      "counts": {
+        "open/directory": {
+          "calls": 78,
+          "bytes": 0,
+          "ns": 238724,
+          "errors": 0
+        },
+        "openat/directory": {
+          "calls": 874,
+          "bytes": 0,
+          "ns": 1099556,
+          "errors": 0
+        },
+        "openat/pack_data": {
+          "calls": 32395,
+          "bytes": 0,
+          "ns": 45958267,
+          "errors": 0
+        },
+        "openat/pack_index": {
+          "calls": 416,
+          "bytes": 0,
+          "ns": 1227147,
+          "errors": 0
+        },
+        "openat/pack_catalog": {
+          "calls": 36,
+          "bytes": 0,
+          "ns": 45409,
+          "errors": 0
+        },
+        "openat/loose_object": {
+          "calls": 31979,
+          "bytes": 0,
+          "ns": 74684234,
+          "errors": 31979
+        },
+        "openat/ref": {
+          "calls": 55,
+          "bytes": 0,
+          "ns": 101793,
+          "errors": 0
+        },
+        "openat/metadata": {
+          "calls": 205,
+          "bytes": 0,
+          "ns": 463096,
+          "errors": 0
+        },
+        "openat/guard": {
+          "calls": 3,
+          "bytes": 0,
+          "ns": 5840,
+          "errors": 0
+        },
+        "openat/working_file": {
+          "calls": 7,
+          "bytes": 0,
+          "ns": 20973,
+          "errors": 3
+        },
+        "openat/temporary": {
+          "calls": 10,
+          "bytes": 0,
+          "ns": 446714,
+          "errors": 0
+        },
+        "pread/pack_data": {
+          "calls": 107820,
+          "bytes": 2763513530,
+          "ns": 554382592,
+          "errors": 0
+        },
+        "pread/pack_index": {
+          "calls": 786,
+          "bytes": 906538,
+          "ns": 719378,
+          "errors": 0
+        },
+        "pread/pack_catalog": {
+          "calls": 70,
+          "bytes": 14468,
+          "ns": 60638,
+          "errors": 0
+        },
+        "pread/ref": {
+          "calls": 108,
+          "bytes": 2538,
+          "ns": 63555,
+          "errors": 0
+        },
+        "pread/metadata": {
+          "calls": 404,
+          "bytes": 16333,
+          "ns": 239325,
+          "errors": 0
+        },
+        "pread/working_file": {
+          "calls": 6,
+          "bytes": 1071,
+          "ns": 12076,
+          "errors": 0
+        },
+        "pread/temporary": {
+          "calls": 6,
+          "bytes": 228,
+          "ns": 42205,
+          "errors": 0
+        },
+        "write/temporary": {
+          "calls": 7,
+          "bytes": 1436,
+          "ns": 152311,
+          "errors": 0
+        },
+        "write/stdio": {
+          "calls": 1,
+          "bytes": 134,
+          "ns": 13260,
+          "errors": 0
+        },
+        "fstat/directory": {
+          "calls": 336,
+          "bytes": 0,
+          "ns": 131920,
+          "errors": 0
+        },
+        "fstat/pack_data": {
+          "calls": 64769,
+          "bytes": 0,
+          "ns": 23396770,
+          "errors": 0
+        },
+        "fstat/pack_index": {
+          "calls": 809,
+          "bytes": 0,
+          "ns": 229055,
+          "errors": 0
+        },
+        "fstat/pack_catalog": {
+          "calls": 71,
+          "bytes": 0,
+          "ns": 16472,
+          "errors": 0
+        },
+        "fstat/ref": {
+          "calls": 109,
+          "bytes": 0,
+          "ns": 26235,
+          "errors": 0
+        },
+        "fstat/metadata": {
+          "calls": 407,
+          "bytes": 0,
+          "ns": 107237,
+          "errors": 0
+        },
+        "fstat/guard": {
+          "calls": 24,
+          "bytes": 0,
+          "ns": 24698,
+          "errors": 0
+        },
+        "fstat/working_file": {
+          "calls": 7,
+          "bytes": 0,
+          "ns": 1651,
+          "errors": 0
+        },
+        "fstat/temporary": {
+          "calls": 27,
+          "bytes": 0,
+          "ns": 25578,
+          "errors": 0
+        },
+        "fstatat/other": {
+          "calls": 92,
+          "bytes": 0,
+          "ns": 122323,
+          "errors": 60
+        },
+        "fstatat/pack_data": {
+          "calls": 1122,
+          "bytes": 0,
+          "ns": 1002003,
+          "errors": 0
+        },
+        "fstatat/pack_index": {
+          "calls": 1121,
+          "bytes": 0,
+          "ns": 1092127,
+          "errors": 0
+        },
+        "fstatat/pack_catalog": {
+          "calls": 98,
+          "bytes": 0,
+          "ns": 141081,
+          "errors": 0
+        },
+        "fstatat/ref": {
+          "calls": 57,
+          "bytes": 0,
+          "ns": 60634,
+          "errors": 0
+        },
+        "fstatat/metadata": {
+          "calls": 177,
+          "bytes": 0,
+          "ns": 172534,
+          "errors": 0
+        },
+        "fstatat/guard": {
+          "calls": 153,
+          "bytes": 0,
+          "ns": 114410,
+          "errors": 126
+        },
+        "fstatat/working_file": {
+          "calls": 6,
+          "bytes": 0,
+          "ns": 10576,
+          "errors": 0
+        },
+        "fstatat/temporary": {
+          "calls": 18,
+          "bytes": 0,
+          "ns": 48122,
+          "errors": 7
+        },
+        "fsync/directory": {
+          "calls": 10,
+          "bytes": 0,
+          "ns": 19986006,
+          "errors": 0
+        },
+        "fsync/pack_data": {
+          "calls": 23,
+          "bytes": 0,
+          "ns": 8717987,
+          "errors": 0
+        },
+        "fsync/pack_index": {
+          "calls": 23,
+          "bytes": 0,
+          "ns": 2420647,
+          "errors": 0
+        },
+        "fsync/pack_catalog": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 231790,
+          "errors": 0
+        },
+        "fsync/ref": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 339553,
+          "errors": 0
+        },
+        "fsync/metadata": {
+          "calls": 3,
+          "bytes": 0,
+          "ns": 632174,
+          "errors": 0
+        },
+        "fsync/working_file": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 471743,
+          "errors": 0
+        },
+        "fsync/temporary": {
+          "calls": 7,
+          "bytes": 0,
+          "ns": 14160506,
+          "errors": 0
+        },
+        "close/directory": {
+          "calls": 952,
+          "bytes": 0,
+          "ns": 911638,
+          "errors": 0
+        },
+        "close/pack_data": {
+          "calls": 32395,
+          "bytes": 0,
+          "ns": 32246487,
+          "errors": 0
+        },
+        "close/pack_index": {
+          "calls": 416,
+          "bytes": 0,
+          "ns": 229189,
+          "errors": 0
+        },
+        "close/pack_catalog": {
+          "calls": 36,
+          "bytes": 0,
+          "ns": 12894,
+          "errors": 0
+        },
+        "close/ref": {
+          "calls": 55,
+          "bytes": 0,
+          "ns": 16569,
+          "errors": 0
+        },
+        "close/metadata": {
+          "calls": 205,
+          "bytes": 0,
+          "ns": 69039,
+          "errors": 0
+        },
+        "close/guard": {
+          "calls": 3,
+          "bytes": 0,
+          "ns": 4096,
+          "errors": 0
+        },
+        "close/working_file": {
+          "calls": 4,
+          "bytes": 0,
+          "ns": 2053,
+          "errors": 0
+        },
+        "close/temporary": {
+          "calls": 10,
+          "bytes": 0,
+          "ns": 29595,
+          "errors": 0
+        },
+        "renameat2/pack_data": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 17136,
+          "errors": 0
+        },
+        "renameat2/pack_index": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 15544,
+          "errors": 0
+        },
+        "renameat2/pack_catalog": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 33110,
+          "errors": 0
+        },
+        "renameat2/ref": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 69745,
+          "errors": 0
+        },
+        "renameat2/metadata": {
+          "calls": 2,
+          "bytes": 0,
+          "ns": 2398643,
+          "errors": 0
+        },
+        "renameat2/working_file": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 15964,
+          "errors": 0
+        },
+        "flock/guard": {
+          "calls": 6,
+          "bytes": 0,
+          "ns": 12589,
+          "errors": 0
+        }
+      },
+      "rss_kib_instrumented": 38360,
+      "pack_bytes": 2763513530,
+      "pack_preads": 107820,
+      "pack_reads": 0,
+      "pack_opens": 32395,
+      "fsync_calls": 69,
+      "go_fsck": "Verified 445 stored objects and all references\n",
+      "raw_history": {
+        "verified": true,
+        "scope": "synthetic native raw-pack fixture only; independent physical/typed graph/ordered historical file reconstruction, not a general fsck",
+        "partial_state_audit": false,
+        "active_journal": false,
+        "index_neutral": true,
+        "final_worktree_verified": true,
+        "typed_records": 445,
+        "ref_reachable": 445,
+        "ref_and_index_reachable": 445,
+        "verified_orphans": 0,
+        "physical_packs": 12,
+        "records_per_pack": [
+          1,
+          1,
+          402,
+          1,
+          8,
+          7,
+          7,
+          1,
+          7,
+          8,
+          1,
+          1
+        ],
+        "physical_pack_bytes": 17608951,
+        "historical_file_hash_checks": 396,
+        "staged_file_hash_checks": 0,
+        "native_commit_ids_newest_first": [
+          "pv2:commit:sha256:7f1a3bdfc75087a82a2176e0fa567e8c1d86254b9f259674130d4eb029deadf8",
+          "pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f",
+          "pv2:commit:sha256:02e06040d3f7a3014ff92d09a7c1b05f91e8a54eaa7ce59e57c9880893a43e4e",
+          "pv2:commit:sha256:8112fffb66784abcd588904ffb1c0b2dc20babd75fdd3b2f9f46a7d423bfd8a0",
+          "pv2:commit:sha256:1ebd04baf2acd7c8a5486226bba5f1b80150aa530e2e5fe2790bd8784688bab8",
+          "pv2:commit:sha256:98907b2ac56d161c2870dde3bb2b54f094cb66e4b6c2e6962cb79d0497841e80"
+        ],
+        "history_oldest_first": [
+          {
+            "revision": 0,
+            "commit": "pv2:commit:sha256:98907b2ac56d161c2870dde3bb2b54f094cb66e4b6c2e6962cb79d0497841e80",
+            "historical_files": 66,
+            "asset_sha256": "7308d10c21d77e99446deae2aec2b7a174b7bb38587916c0a94051a2b8c12993"
+          },
+          {
+            "revision": 1,
+            "commit": "pv2:commit:sha256:1ebd04baf2acd7c8a5486226bba5f1b80150aa530e2e5fe2790bd8784688bab8",
+            "historical_files": 66,
+            "asset_sha256": "c670c17d82281245fab0f8d3460cb96627a58becd0f653b14edbd3d432c6ad40"
+          },
+          {
+            "revision": 2,
+            "commit": "pv2:commit:sha256:8112fffb66784abcd588904ffb1c0b2dc20babd75fdd3b2f9f46a7d423bfd8a0",
+            "historical_files": 66,
+            "asset_sha256": "503756f6c793fc0f8e7f449985a2ce296745e29fd59e275ea601d52a2302bf1c"
+          },
+          {
+            "revision": 3,
+            "commit": "pv2:commit:sha256:02e06040d3f7a3014ff92d09a7c1b05f91e8a54eaa7ce59e57c9880893a43e4e",
+            "historical_files": 66,
+            "asset_sha256": "bfd0b04cda7fe4b1ef06a22e753523d56c3685b60c61a8669f190e32556cbbe7"
+          },
+          {
+            "revision": 4,
+            "commit": "pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f",
+            "historical_files": 66,
+            "asset_sha256": "dafa01f55442753f7790648453cf6b55741b0161af3b36401329b150e1050ef5"
+          },
+          {
+            "revision": 5,
+            "commit": "pv2:commit:sha256:7f1a3bdfc75087a82a2176e0fa567e8c1d86254b9f259674130d4eb029deadf8",
+            "historical_files": 66,
+            "asset_sha256": "3e0a566ccfed5f6a4042d7871a4898b97921863bcf7b5ba7d58f92787989a63f"
+          }
+        ]
+      }
+    },
+    "candidate": {
+      "commit_stdout": "OK mode=new commit=pv2:commit:sha256:7f1a3bdfc75087a82a2176e0fa567e8c1d86254b9f259674130d4eb029deadf8 file_syncs=32 directory_syncs=6\n",
+      "counts": {
+        "open/directory": {
+          "calls": 78,
+          "bytes": 0,
+          "ns": 828483,
+          "errors": 0
+        },
+        "openat/directory": {
+          "calls": 909,
+          "bytes": 0,
+          "ns": 2879472,
+          "errors": 0
+        },
+        "openat/pack_data": {
+          "calls": 21158,
+          "bytes": 0,
+          "ns": 44245922,
+          "errors": 0
+        },
+        "openat/pack_index": {
+          "calls": 500,
+          "bytes": 0,
+          "ns": 1849352,
+          "errors": 0
+        },
+        "openat/pack_catalog": {
+          "calls": 43,
+          "bytes": 0,
+          "ns": 83444,
+          "errors": 0
+        },
+        "openat/loose_object": {
+          "calls": 20658,
+          "bytes": 0,
+          "ns": 72822910,
+          "errors": 20658
+        },
+        "openat/ref": {
+          "calls": 62,
+          "bytes": 0,
+          "ns": 759691,
+          "errors": 0
+        },
+        "openat/metadata": {
+          "calls": 212,
+          "bytes": 0,
+          "ns": 343894,
+          "errors": 0
+        },
+        "openat/guard": {
+          "calls": 3,
+          "bytes": 0,
+          "ns": 5037,
+          "errors": 0
+        },
+        "openat/working_file": {
+          "calls": 7,
+          "bytes": 0,
+          "ns": 23004,
+          "errors": 3
+        },
+        "openat/temporary": {
+          "calls": 10,
+          "bytes": 0,
+          "ns": 4228905,
+          "errors": 0
+        },
+        "pread/pack_data": {
+          "calls": 75917,
+          "bytes": 2125760970,
+          "ns": 477475451,
+          "errors": 0
+        },
+        "pread/pack_index": {
+          "calls": 954,
+          "bytes": 1093592,
+          "ns": 3241057,
+          "errors": 0
+        },
+        "pread/pack_catalog": {
+          "calls": 84,
+          "bytes": 17464,
+          "ns": 192804,
+          "errors": 0
+        },
+        "pread/ref": {
+          "calls": 122,
+          "bytes": 2867,
+          "ns": 119470,
+          "errors": 0
+        },
+        "pread/metadata": {
+          "calls": 418,
+          "bytes": 16746,
+          "ns": 1121831,
+          "errors": 0
+        },
+        "pread/working_file": {
+          "calls": 6,
+          "bytes": 1071,
+          "ns": 21131,
+          "errors": 0
+        },
+        "pread/temporary": {
+          "calls": 6,
+          "bytes": 228,
+          "ns": 32478,
+          "errors": 0
+        },
+        "write/temporary": {
+          "calls": 7,
+          "bytes": 1436,
+          "ns": 168915,
+          "errors": 0
+        },
+        "write/stdio": {
+          "calls": 1,
+          "bytes": 134,
+          "ns": 21583,
+          "errors": 0
+        },
+        "fstat/directory": {
+          "calls": 371,
+          "bytes": 0,
+          "ns": 131658,
+          "errors": 0
+        },
+        "fstat/pack_data": {
+          "calls": 42309,
+          "bytes": 0,
+          "ns": 15351986,
+          "errors": 0
+        },
+        "fstat/pack_index": {
+          "calls": 977,
+          "bytes": 0,
+          "ns": 354144,
+          "errors": 0
+        },
+        "fstat/pack_catalog": {
+          "calls": 85,
+          "bytes": 0,
+          "ns": 21365,
+          "errors": 0
+        },
+        "fstat/ref": {
+          "calls": 123,
+          "bytes": 0,
+          "ns": 38720,
+          "errors": 0
+        },
+        "fstat/metadata": {
+          "calls": 421,
+          "bytes": 0,
+          "ns": 115868,
+          "errors": 0
+        },
+        "fstat/guard": {
+          "calls": 38,
+          "bytes": 0,
+          "ns": 28245,
+          "errors": 0
+        },
+        "fstat/working_file": {
+          "calls": 7,
+          "bytes": 0,
+          "ns": 1752,
+          "errors": 0
+        },
+        "fstat/temporary": {
+          "calls": 27,
+          "bytes": 0,
+          "ns": 43816,
+          "errors": 0
+        },
+        "fstatat/other": {
+          "calls": 120,
+          "bytes": 0,
+          "ns": 109885,
+          "errors": 67
+        },
+        "fstatat/pack_data": {
+          "calls": 1626,
+          "bytes": 0,
+          "ns": 1628981,
+          "errors": 0
+        },
+        "fstatat/pack_index": {
+          "calls": 1625,
+          "bytes": 0,
+          "ns": 1541114,
+          "errors": 0
+        },
+        "fstatat/pack_catalog": {
+          "calls": 140,
+          "bytes": 0,
+          "ns": 180339,
+          "errors": 0
+        },
+        "fstatat/ref": {
+          "calls": 64,
+          "bytes": 0,
+          "ns": 105492,
+          "errors": 0
+        },
+        "fstatat/metadata": {
+          "calls": 191,
+          "bytes": 0,
+          "ns": 185743,
+          "errors": 0
+        },
+        "fstatat/guard": {
+          "calls": 188,
+          "bytes": 0,
+          "ns": 182836,
+          "errors": 147
+        },
+        "fstatat/working_file": {
+          "calls": 6,
+          "bytes": 0,
+          "ns": 25628,
+          "errors": 0
+        },
+        "fstatat/temporary": {
+          "calls": 19,
+          "bytes": 0,
+          "ns": 47783,
+          "errors": 7
+        },
+        "fsync/directory": {
+          "calls": 10,
+          "bytes": 0,
+          "ns": 12313643,
+          "errors": 0
+        },
+        "fsync/pack_data": {
+          "calls": 23,
+          "bytes": 0,
+          "ns": 11664983,
+          "errors": 0
+        },
+        "fsync/pack_index": {
+          "calls": 23,
+          "bytes": 0,
+          "ns": 3609092,
+          "errors": 0
+        },
+        "fsync/pack_catalog": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 111538,
+          "errors": 0
+        },
+        "fsync/ref": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 212251,
+          "errors": 0
+        },
+        "fsync/metadata": {
+          "calls": 3,
+          "bytes": 0,
+          "ns": 340775,
+          "errors": 0
+        },
+        "fsync/working_file": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 1096465,
+          "errors": 0
+        },
+        "fsync/temporary": {
+          "calls": 7,
+          "bytes": 0,
+          "ns": 30918354,
+          "errors": 0
+        },
+        "close/directory": {
+          "calls": 987,
+          "bytes": 0,
+          "ns": 1194849,
+          "errors": 0
+        },
+        "close/pack_data": {
+          "calls": 21158,
+          "bytes": 0,
+          "ns": 20135155,
+          "errors": 0
+        },
+        "close/pack_index": {
+          "calls": 500,
+          "bytes": 0,
+          "ns": 217946,
+          "errors": 0
+        },
+        "close/pack_catalog": {
+          "calls": 43,
+          "bytes": 0,
+          "ns": 17500,
+          "errors": 0
+        },
+        "close/ref": {
+          "calls": 62,
+          "bytes": 0,
+          "ns": 35918,
+          "errors": 0
+        },
+        "close/metadata": {
+          "calls": 212,
+          "bytes": 0,
+          "ns": 79624,
+          "errors": 0
+        },
+        "close/guard": {
+          "calls": 3,
+          "bytes": 0,
+          "ns": 4927,
+          "errors": 0
+        },
+        "close/working_file": {
+          "calls": 4,
+          "bytes": 0,
+          "ns": 2754,
+          "errors": 0
+        },
+        "close/temporary": {
+          "calls": 10,
+          "bytes": 0,
+          "ns": 45788,
+          "errors": 0
+        },
+        "renameat2/pack_data": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 16175,
+          "errors": 0
+        },
+        "renameat2/pack_index": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 16795,
+          "errors": 0
+        },
+        "renameat2/pack_catalog": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 35724,
+          "errors": 0
+        },
+        "renameat2/ref": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 60772,
+          "errors": 0
+        },
+        "renameat2/metadata": {
+          "calls": 2,
+          "bytes": 0,
+          "ns": 271920,
+          "errors": 0
+        },
+        "renameat2/working_file": {
+          "calls": 1,
+          "bytes": 0,
+          "ns": 48704,
+          "errors": 0
+        },
+        "flock/guard": {
+          "calls": 6,
+          "bytes": 0,
+          "ns": 10926,
+          "errors": 0
+        }
+      },
+      "rss_kib_instrumented": 81924,
+      "pack_bytes": 2125760970,
+      "pack_preads": 75917,
+      "pack_reads": 0,
+      "pack_opens": 21158,
+      "fsync_calls": 69,
+      "go_fsck": "Verified 445 stored objects and all references\n",
+      "raw_history": {
+        "verified": true,
+        "scope": "synthetic native raw-pack fixture only; independent physical/typed graph/ordered historical file reconstruction, not a general fsck",
+        "partial_state_audit": false,
+        "active_journal": false,
+        "index_neutral": true,
+        "final_worktree_verified": true,
+        "typed_records": 445,
+        "ref_reachable": 445,
+        "ref_and_index_reachable": 445,
+        "verified_orphans": 0,
+        "physical_packs": 12,
+        "records_per_pack": [
+          1,
+          1,
+          402,
+          1,
+          8,
+          7,
+          7,
+          1,
+          7,
+          8,
+          1,
+          1
+        ],
+        "physical_pack_bytes": 17608951,
+        "historical_file_hash_checks": 396,
+        "staged_file_hash_checks": 0,
+        "native_commit_ids_newest_first": [
+          "pv2:commit:sha256:7f1a3bdfc75087a82a2176e0fa567e8c1d86254b9f259674130d4eb029deadf8",
+          "pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f",
+          "pv2:commit:sha256:02e06040d3f7a3014ff92d09a7c1b05f91e8a54eaa7ce59e57c9880893a43e4e",
+          "pv2:commit:sha256:8112fffb66784abcd588904ffb1c0b2dc20babd75fdd3b2f9f46a7d423bfd8a0",
+          "pv2:commit:sha256:1ebd04baf2acd7c8a5486226bba5f1b80150aa530e2e5fe2790bd8784688bab8",
+          "pv2:commit:sha256:98907b2ac56d161c2870dde3bb2b54f094cb66e4b6c2e6962cb79d0497841e80"
+        ],
+        "history_oldest_first": [
+          {
+            "revision": 0,
+            "commit": "pv2:commit:sha256:98907b2ac56d161c2870dde3bb2b54f094cb66e4b6c2e6962cb79d0497841e80",
+            "historical_files": 66,
+            "asset_sha256": "7308d10c21d77e99446deae2aec2b7a174b7bb38587916c0a94051a2b8c12993"
+          },
+          {
+            "revision": 1,
+            "commit": "pv2:commit:sha256:1ebd04baf2acd7c8a5486226bba5f1b80150aa530e2e5fe2790bd8784688bab8",
+            "historical_files": 66,
+            "asset_sha256": "c670c17d82281245fab0f8d3460cb96627a58becd0f653b14edbd3d432c6ad40"
+          },
+          {
+            "revision": 2,
+            "commit": "pv2:commit:sha256:8112fffb66784abcd588904ffb1c0b2dc20babd75fdd3b2f9f46a7d423bfd8a0",
+            "historical_files": 66,
+            "asset_sha256": "503756f6c793fc0f8e7f449985a2ce296745e29fd59e275ea601d52a2302bf1c"
+          },
+          {
+            "revision": 3,
+            "commit": "pv2:commit:sha256:02e06040d3f7a3014ff92d09a7c1b05f91e8a54eaa7ce59e57c9880893a43e4e",
+            "historical_files": 66,
+            "asset_sha256": "bfd0b04cda7fe4b1ef06a22e753523d56c3685b60c61a8669f190e32556cbbe7"
+          },
+          {
+            "revision": 4,
+            "commit": "pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f",
+            "historical_files": 66,
+            "asset_sha256": "dafa01f55442753f7790648453cf6b55741b0161af3b36401329b150e1050ef5"
+          },
+          {
+            "revision": 5,
+            "commit": "pv2:commit:sha256:7f1a3bdfc75087a82a2176e0fa567e8c1d86254b9f259674130d4eb029deadf8",
+            "historical_files": 66,
+            "asset_sha256": "3e0a566ccfed5f6a4042d7871a4898b97921863bcf7b5ba7d58f92787989a63f"
+          }
+        ]
+      }
+    }
+  },
+  "verified": true
+}

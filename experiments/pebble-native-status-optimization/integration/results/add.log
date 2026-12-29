@@ -1,0 +1,81 @@
+PASS actual native init to add exact Go marker and staged index OK staged reaffirmed=false file_syncs=7 directory_syncs=4
+pack new=13 reused=0
+PASS Go staged status exact, untracked omitted 
+PASS Go fsck verifies raw packed-only store 
+PASS already enabled marker/index byte and inode unchanged OK staging_enabled=true changed=false
+PASS exact external intent retry preserves staged A and working B OK staged reaffirmed=true file_syncs=6 directory_syncs=3
+PASS second native explicit stage merge/deletion exact Go OK staged reaffirmed=false file_syncs=9 directory_syncs=4
+pack new=4 reused=0
+PASS old Go commit consumes Blood index; A/B stage independent of C 
+PASS capability crash boundary neutral-write ERROR uncertain=false stage=neutral-write reason=injected-failure errno=0
+PASS capability crash boundary neutral-sync ERROR uncertain=false stage=neutral-sync reason=injected-failure errno=0
+PASS capability crash boundary neutral-close ERROR uncertain=false stage=neutral-close reason=injected-failure errno=0
+PASS capability crash boundary neutral-before-publish ERROR uncertain=false stage=neutral-before-publish reason=injected-failure errno=0
+PASS capability crash boundary neutral-visible ERROR uncertain=true stage=neutral-visible reason=injected-failure errno=0
+PASS capability crash boundary neutral-durable ERROR uncertain=true stage=neutral-durable reason=injected-failure errno=0
+PASS capability crash boundary marker-write ERROR uncertain=true stage=marker-write reason=injected-failure errno=0
+PASS capability crash boundary marker-sync ERROR uncertain=true stage=marker-sync reason=injected-failure errno=0
+PASS capability crash boundary marker-close ERROR uncertain=true stage=marker-close reason=injected-failure errno=0
+PASS capability crash boundary marker-before-publish ERROR uncertain=true stage=marker-before-publish reason=injected-failure errno=0
+PASS capability crash boundary marker-visible ERROR uncertain=true stage=marker-visible reason=injected-failure errno=0
+PASS capability crash boundary marker-durable ERROR uncertain=true stage=marker-durable reason=injected-failure errno=0
+PASS capability SIGKILL neutral-visible 
+PASS capability SIGKILL marker-visible 
+PASS capability SIGKILL marker-durable 
+PASS unadvertised nonneutral index preserved ERROR uncertain=false stage=capability reason=unexpected-nonneutral-index errno=0
+PASS enabled but missing index is not recreated ERROR uncertain=false stage=capability reason=missing-index errno=0
+PASS interrupted neutral-only marker retry retains same neutral inode 
+PASS enable on existing raw valid inventory preserves packs 
+PASS invalid unreachable raw graph blocks capability enablement ERROR uncertain=false stage=validate reason=missing errno=0
+PASS pre-intent failure can retry fresh after-enable ERROR uncertain=false stage=after-enable reason=injected-failure errno=0
+PASS pre-intent failure can retry fresh after-transport ERROR uncertain=false stage=after-transport reason=injected-failure errno=0
+PASS pre-intent failure can retry fresh bundle-write ERROR uncertain=false stage=bundle-write reason=injected-failure errno=0
+PASS pre-intent failure can retry fresh bundle-sync ERROR uncertain=false stage=bundle-sync reason=injected-failure errno=0
+PASS pre-intent failure can retry fresh bundle-close ERROR uncertain=false stage=bundle-close reason=injected-failure errno=0
+PASS pre-intent failure can retry fresh bundle-before-publish ERROR uncertain=false stage=bundle-before-publish reason=injected-failure errno=0
+PASS durable exact intent resume bundle-visible ERROR uncertain=true stage=bundle-visible reason=injected-failure errno=0
+OK staged reaffirmed=false file_syncs=7 directory_syncs=4
+PASS durable exact intent resume bundle-durable ERROR uncertain=true stage=bundle-durable reason=injected-failure errno=0
+OK staged reaffirmed=false file_syncs=7 directory_syncs=4
+PASS durable exact intent resume after-bundle ERROR uncertain=false stage=after-bundle reason=injected-failure errno=0
+OK staged reaffirmed=false file_syncs=7 directory_syncs=4
+PASS durable exact intent resume before-pack ERROR uncertain=false stage=before-pack reason=injected-failure errno=0
+OK staged reaffirmed=false file_syncs=7 directory_syncs=4
+PASS durable exact intent resume after-pack pack new=4 reused=0
+ERROR uncertain=true stage=after-pack reason=injected-failure errno=0
+OK staged reaffirmed=false file_syncs=7 directory_syncs=4
+PASS durable exact intent resume before-stage pack new=4 reused=0
+ERROR uncertain=true stage=before-stage reason=injected-failure errno=0
+OK staged reaffirmed=false file_syncs=7 directory_syncs=4
+PASS durable exact intent resume after-stage pack new=4 reused=0
+ERROR uncertain=true stage=after-stage reason=injected-failure errno=0
+OK staged reaffirmed=true file_syncs=6 directory_syncs=3
+PASS downstream exact retry --pack-fail=pack-write ERROR uncertain=false stage=pack-pack-write reason=injected-failure errno=0
+OK staged reaffirmed=false file_syncs=7 directory_syncs=4
+PASS downstream exact retry --pack-fail=pack-visible ERROR uncertain=true stage=pack-pack-visible reason=injected-failure errno=0
+OK staged reaffirmed=false file_syncs=7 directory_syncs=4
+PASS downstream exact retry --pack-fail=catalog-visible ERROR uncertain=true stage=pack-catalog-visible reason=injected-failure errno=0
+OK staged reaffirmed=false file_syncs=7 directory_syncs=4
+PASS downstream exact retry --stage-fail=metadata-write pack new=4 reused=0
+ERROR uncertain=false stage=stage-metadata-write reason=injected-failure errno=0
+OK staged reaffirmed=false file_syncs=7 directory_syncs=4
+PASS downstream exact retry --stage-fail=visible pack new=4 reused=0
+ERROR uncertain=true stage=stage-visible reason=injected-failure errno=0
+OK staged reaffirmed=true file_syncs=6 directory_syncs=3
+PASS workflow SIGKILL exact resume bundle-visible pack new=4 reused=0
+PASS workflow SIGKILL exact resume after-pack pack new=0 reused=4
+PASS workflow SIGKILL exact resume after-stage 
+PASS stale working content after pack refuses index; exact intent retry only pack new=4 reused=0
+ERROR uncertain=false stage=stage-cas reason=working-selection-or-index-changed errno=0
+PASS concurrent native add changes index; prior intent preserves newer stage pack new=4 reused=0
+ERROR uncertain=false stage=stage-cas reason=stale-index errno=0
+PASS external intent required before mutation ERROR uncertain=false stage=intent reason=intent-dir-inside-repository errno=0
+PASS symlink external intent path rejected before capability mutation ERROR uncertain=false stage=open reason=unsafe-repository-path errno=20
+PASS intent filename symlink rejected without overwriting target ERROR uncertain=false stage=cas reason=metadata-open errno=40
+PASS intent no-clobber preserves existing bytes ERROR uncertain=false stage=intent reason=intent-already-exists-use-resume errno=0
+PASS intent bound to original repo identity ERROR uncertain=false stage=intent reason=wrong-repository errno=0
+PASS tampered durable intent rejected ERROR uncertain=false stage=intent reason=bundle-envelope errno=0
+PASS capability transition holds both Go-compatible guards 
+PASS capability writer contention releases worktree lock ERROR uncertain=false stage=lock reason=guard-locked errno=11
+PASS capability exact marker CAS preserves external replacement ERROR uncertain=true stage=cas reason=capability-metadata-changed errno=0
+59/59 passed

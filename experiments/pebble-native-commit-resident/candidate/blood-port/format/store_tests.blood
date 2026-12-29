@@ -1,0 +1,38 @@
+namespace pv2
+
+test "typed loose filenames are fixed lowercase leaves" {
+    let id = parse_id("pv2:chunk:sha256:5e6017fb3f0cd4b9d16342bd284d2cd5864701c95ebdaae28199cfcfdbcb216e")?
+    assert object_filename(id)? == "01-5e6017fb3f0cd4b9d16342bd284d2cd5864701c95ebdaae28199cfcfdbcb216e.obj"
+}
+
+test "four exact capability markers decode without upgrading" {
+    let a = marker_caps("pebble-format 2\n")?
+    let b = marker_caps("pebble-format 2\nrequires filesystem-v1\n")?
+    let c = marker_caps("pebble-format 2\nrequires staging-v1\n")?
+    let d = marker_caps("pebble-format 2\nrequires filesystem-v1\nrequires staging-v1\n")?
+    assert !a.filesystem && !a.staging
+    assert b.filesystem && !b.staging
+    assert !c.filesystem && c.staging
+    assert d.filesystem && d.staging
+}
+
+// Resident loader must account for every validated physical duplicate copy,
+// plus the original loose lookup residual budget, not just unique records.
+test "resident graph exact duplicate budget and wire identity" {
+    let rec=empty_record(1)
+    rec.chunk.push_str("resident bytes")
+    let wire=encode(rec)?
+    let id=object_id(wire.view_of())?
+    let len=wire.len()
+    let map=Map.new<ID,std.bytes.Bytes>()
+    map.insert(id,move wire)
+    let counts=Map.new<ID,u64>()
+    counts.insert(id,2)
+    let resident=ResidentGraph{objects:move map,copies:move counts}
+    let budget=2*len+HEADER_SIZE
+    let v=load_resident(resident,id,mut budget)?
+    assert v.record.chunk.len()==14 && budget==HEADER_SIZE
+    let too_small=2*len+HEADER_SIZE-1
+    let rejected=try load_resident(resident,id,mut too_small)
+    assert rejected is .Err(_)
+}
