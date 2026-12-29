@@ -103,3 +103,13 @@ jobs:
             "$work/fixture" "$RUNNER_TEMP/managed-bridge-report.json" \
             --oracle-dir ../blood-managed-cli-pilot
           cat "$RUNNER_TEMP/managed-bridge-report.json"
+      - name: Qualify publication of native managed Git descendants
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd experiments/blood-managed-git-bridge
+          work=$(mktemp -d /tmp/pebble-managed-descendants-ci.XXXXXX)
+          python3 check_descendants.py ../blood-managed-cli-pilot/pebble-managed \
+            "$work/fixture" "$RUNNER_TEMP/managed-descendants-report.json" \
+            --oracle-dir ../blood-managed-cli-pilot
+          cat "$RUNNER_TEMP/managed-descendants-report.json"

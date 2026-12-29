@@ -169,15 +169,19 @@ def import_git(exe,source,tip,managed,manifest):
         verify_manifest(exe,managed,data)
         write_new(manifest,w)
         print(sha(w),old)
-def verify_manifest(exe,managed,m,cache=None):
+def verify_manifest(exe,managed,m,cache=None, *, expected_head=None):
     require(set(m)=={'format','tip','records'} and m['format']=='pebble-managed-git-bridge-1','manifest schema')
     rs=m['records'];require(isinstance(rs,list) and 1<=len(rs)<=MAX_HISTORY,'manifest history bound')
     pins=[r['pin'] for r in rs]
     require(all(HEX64.fullmatch(p) for p in pins) and len(set(pins))==len(pins),'manifest pins')
-    tip=pins[-1];status=ng(exe,'status',managed,tip).decode().splitlines()[0]
-    require(status.startswith(f'MANAGED current {tip} HEAD {tip} '),'managed head differs from import')
+    tip=pins[-1] if expected_head is None else expected_head
+    require(HEX64.fullmatch(tip),'expected native HEAD')
+    status=ng(exe,'status',managed,tip).decode().splitlines()[0]
+    require(status.startswith(f'MANAGED current {tip} HEAD {tip} '),'managed head differs from expected')
     log=ng(exe,'log',managed,tip).decode().splitlines()
-    require([l.split()[0] for l in log[1:]]==pins,'managed ancestry mismatch')
+    ancestry=[l.split()[0] for l in log[1:]]
+    require(len(ancestry)<=MAX_HISTORY and all(HEX64.fullmatch(x) for x in ancestry) and len(set(ancestry))==len(ancestry) and ancestry[-1]==tip,'managed ancestry bound')
+    require(ancestry==pins if expected_head is None else ancestry[:len(pins)]==pins,'managed ancestry mismatch')
     ng(exe,'scrub',managed,tip)
     parent=None;before=None;cached={};total=0
     for r in rs:
@@ -195,17 +199,19 @@ def verify_manifest(exe,managed,m,cache=None):
             b=ng(exe,'export-pinned',managed,r['pin'],p)
             require(len(b)==given['size'] and sha(b)==given['sha256'] and oid('blob',b)==f['blob'],'native historical bytes mismatch')
             size+=len(b);require(size<=MAX_FILE,'snapshot bound');sizes[p]=len(b)
-            if cache is not None:
-                h=f['blob']
-                if h not in cached:
-                    total+=len(b);require(total<=MAX_CACHE,'export cache bound')
-                    write_new(cache/h,b);cached[h]=given['sha256']
-                else: require(cached[h]==given['sha256'],'blob collision')
+            h=f['blob']
+            if h not in cached:
+                total+=len(b);require(total<=MAX_CACHE,'export cache bound')
+                if cache is not None:write_new(cache/h,b)
+                cached[h]=given['sha256']
+            else: require(cached[h]==given['sha256'],'blob collision')
         inventory=ng(exe,'status',managed,r['pin']).decode().splitlines()[1:]
         require({x.split()[0]:int(x.split()[1]) for x in inventory}==sizes,'native inventory mismatch')
         require(before is None or before==sizes,'path/size manifest mismatch')
         before=sizes;parent=r['commit']
     require(parent==m['tip'],'tip identity')
+    require(ng(exe,'status',managed,tip).decode().splitlines()[0].startswith(f'MANAGED current {tip} HEAD {tip} '),'managed HEAD advanced during verification')
+    return ancestry
 def export_git(exe,managed,manifest,digest,destination):
     managed=abs_path(managed);manifest=abs_path(manifest);destination=new_path(destination)
     no_overlap(managed,manifest,destination);outside_repo(destination)

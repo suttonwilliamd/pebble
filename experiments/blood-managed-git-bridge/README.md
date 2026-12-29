@@ -37,7 +37,9 @@ a normal Pebble v2 feature, or a Git remote/working-tree replacement.
   retain its printed SHA256 and final native generation token outside
   the managed repo. The manifest is not a signature. Export requires
   the exact manifest digest, exact native HEAD and full pinned ancestry.
-  Later native changes are intentionally not exported by this adapter.
+  Later native changes require an explicit immutable manifest extension;
+  see [WG-12 descendant publication](DESCENDANTS.md). An old manifest
+  still cannot silently export an advanced managed workspace.
 
 ## Build and run in a fresh disposable directory
 
