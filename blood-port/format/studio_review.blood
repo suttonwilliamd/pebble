@@ -1,0 +1,83 @@
+namespace pv2
+
+// Exact pair review: full verified closure before metadata rows; no index,
+// worktree, ref resolution, rename guessing, or file materialization for view.
+pub const STUDIO_REVIEW_PAGE_LIMIT:u64=64
+pub const STUDIO_REVIEW_MAX_PATHS:u64=20000
+priv fn studio_review_manifest(e:Edge,graph:VerifiedGraph)->u64 fails {CodecError}{
+    let i=node_index(graph.index,e.id)?
+    require(e.id.kind==3&&e.mode<=3&&graph.nodes[i].kind==3,"studio-review-entry")?
+    i
+}
+priv fn studio_review_side(e:Option<Edge>,graph:VerifiedGraph)->str fails {CodecError}{
+    let .Some(x)=e else{return "-\t-\t-\t-"}
+    let i=studio_review_manifest(x,graph)?
+    "${x.mode}\t${id_text(x.id)?}\t${graph.nodes[i].total}\t${std.enc.hex_32(graph.nodes[i].checksum)}"
+}
+priv fn studio_review_kind(a:Option<Edge>,b:Option<Edge>,graph:VerifiedGraph)->str fails {CodecError}{
+    if a.is_none(){return "added"}
+    if b.is_none(){return "removed"}
+    let .Some(x)=a else{fail CodecError{rule:"studio-review-entry"}}
+    let .Some(y)=b else{fail CodecError{rule:"studio-review-entry"}}
+    let i=studio_review_manifest(x,graph)?
+    let j=studio_review_manifest(y,graph)?
+    let same=graph.nodes[i].total==graph.nodes[j].total&&graph.nodes[i].checksum==graph.nodes[j].checksum
+    let mode_changed=x.mode!=y.mode
+    if !same{return if mode_changed{"content+mode"}else{"content"}}
+    if x.id!=y.id{return if mode_changed{"representation+mode"}else{"representation"}}
+    if mode_changed{return "mode"}
+    "unchanged"
+}
+priv fn studio_review_clone(e:Edge)->Edge{Edge{id:e.id,length:e.length,mode:e.mode,path:e.path.clone()}}
+priv fn studio_review_rows(base:ID,target:ID,base_tree:ID,target_tree:ID,before:Record,after:Record,graph:VerifiedGraph,start:u64,limit:u64)->str fails {CodecError}{
+    require(before.kind==4&&after.kind==4&&base_tree.kind==4&&target_tree.kind==4,"studio-review-tree")?
+    require(limit>0&&limit<=STUDIO_REVIEW_PAGE_LIMIT&&start<=STUDIO_REVIEW_MAX_PATHS,"studio-review-page")?
+    let a:u64=0;let b:u64=0;let total:u64=0;let unchanged:u64=0;let count:u64=0
+    let body=""
+    while a<before.edges.len()||b<after.edges.len(){
+        let side=if a==before.edges.len(){2u8}else if b==after.edges.len(){1u8}else{
+            let c=std.bytes.cmp(before.edges[a].path,after.edges[b].path)
+            if c==.Less{1u8}else if c==.Greater{2u8}else{3u8}
+        }
+        let old:Option<Edge>=if side!=2{.Some(studio_review_clone(before.edges[a]))}else{.None}
+        let new:Option<Edge>=if side!=1{.Some(studio_review_clone(after.edges[b]))}else{.None}
+        let path=if side!=2{before.edges[a].path.clone()}else{after.edges[b].path.clone()}
+        if side!=2{a+=1}
+        if side!=1{b+=1}
+        let kind=studio_review_kind(old,new,graph)?
+        if kind=="unchanged"{unchanged+=1;continue}
+        if total>=start&&count<limit{
+            body.push("change\t${std.enc.hex_str(path)}\t$kind\t${studio_review_side(old,graph)?}\t${studio_review_side(new,graph)?}\n")
+            count+=1
+        }
+        total+=1
+    }
+    require(total+unchanged<=STUDIO_REVIEW_MAX_PATHS&&start<=total,"studio-review-page")?
+    let next=if start+count<total{"${start+count}"}else{"none"}
+    let out="schema\tpebble-review-page-v1\nbase\t${id_text(base)?}\ntarget\t${id_text(target)?}\nbase-tree\t${id_text(base_tree)?}\ntarget-tree\t${id_text(target_tree)?}\ntotal\t$total\nunchanged\t$unchanged\nstart\t$start\ncount\t$count\nnext\t$next\n"
+    out.push(body)
+    require(out.len()<=1048576,"studio-output-limit")?
+    out
+}
+pub fn studio_review(root_path:str,base_revision:str,target_revision:str,start:u64,limit:u64)->str needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let base=studio_commit(base_revision)?
+    let target=studio_commit(target_revision)?
+    require(limit>0&&limit<=STUDIO_REVIEW_PAGE_LIMIT&&start<=STUDIO_REVIEW_MAX_PATHS,"studio-review-page")?
+    let root=open_root(root_path)?
+    defer std.os.DirFd.close_quiet(move root)
+    let meta=open_child(root,".pebble")?
+    defer std.os.DirFd.close_quiet(move meta)
+    let caps=guard_meta(meta)?
+    let objects=open_child(meta,"objects")?
+    defer std.os.DirFd.close_quiet(move objects)
+    let packs=scan_packs(meta)?
+    let graph=verify_roots(meta,objects,packs,[base,target],caps)?
+    let budget=graph.budget
+    let old=load_object(meta,objects,packs,base,mut budget)?
+    let new=load_object(meta,objects,packs,target,mut budget)?
+    require(old.record.kind==5&&new.record.kind==5&&old.record.edges.len()>0&&new.record.edges.len()>0,"studio-review-commit")?
+    let a=old.record.edges[0].id;let b=new.record.edges[0].id
+    let before=load_object(meta,objects,packs,a,mut budget)?
+    let after=load_object(meta,objects,packs,b,mut budget)?
+    studio_review_rows(base,target,a,b,before.record,after.record,graph,start,limit)?
+}

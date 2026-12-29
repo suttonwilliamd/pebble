@@ -1,0 +1,27 @@
+# Pebble Studio UX03: exact historical change review
+
+Experimental Linux-local inspection preview, built against the verified PCS01B base commit 7a6734f07babedd6a50f0e1d34234f7514df9d2f plus exact UX03 three-file native delta (patch SHA3180b68c195faa9bd2aa2366c1930d23057ff54734bc81f0349dacd5b2df1603). Resulting Blood-only default/large source trees 251de0dbcd80c1f7615f28cc42c7784c20a18e2a / ffde428fe2855f43d31de06c43b85cea6e5bdfad. This is an earlier validated synthetic read-only preview, not a production or arbitrary repository browsing service.
+
+## What's different
+Native review-page compares two exact immutable canonical commit IDs. A strict verification of both selected closures precedes a canonical flat path merge. Each row shows added, removed, content, mode, content+mode, representation-only or representation+mode. Representation-only means verified whole stored byte length and SHA256 identical despite different manifest identity. Side metadata includes actual mode, typed manifest ID, verified whole content SHA and length. The page reports total changed and unchanged entries and a stable bounded next offset (64 native entries max; strict parser and smaller UI pages). No claim about live worktree state, move inference, transfer cost or affected chunk count. Exact same-content/mode add/remove matches are candidates only, never proof of rename; ambiguous matches are labelled, partial pages omit matching. File→directory changes stay separate removed/added rows.
+
+The local GET-only bridge stays restricted to a fixed synthetic two-revision fixture, strict path/ID allowlisting, binary SHA pins, timeout/output caps, exact Host/Origin, no CORS, no auth/write or external listener. It binds native facts to exact tree revisions and independently known fixture byte digests. Small regular/executable selected leaf patches are requested through existing native immutable diff (64 KiB per side limit), rendered as opaque escaped text, including actual binary ranges where native emits them. Links and larger assets are metadata-only in this review workflow. The older explicit fixture-only raw diff route is retained. No weaker validation or performance claim; verified closure may still read the full selected content. No actual collaboration, publication, remote, review approvals, or arbitrary-repository trust.
+
+## Reproduce the qualified local fixture
+Install exact matching eleven Linux public bundle executables under the ignored private subdirectory verified-bundle/. Only use reviewed release builds from the pinned Blood source, Blood 0.0.26/Clang19 and native build guidance. bundle.sha256 and embedded binary pins must match all eleven executables. Two relevant UX03 roots were freshly built; nine public helpers exact byte-identical prior qualified PCS01B releases. Full 33-root release manifest has 31 copied prior qualified executables, not claimed fresh. A new build/toolchain or pin requires deliberate requalification, not automatic trust.
+
+From this directory:
+    python3 -B -m unittest -v test_review.py test_structured.py test_adapter.py
+    python3 -B make_fixture.py --execute-native-fixture-only
+    python3 -B server.py --fixture-id GENERATED_ID --i-understand-local-fixture-only
+
+Open only the printed loopback URL. Ctrl-C stops service. Do not expose/forward/proxy it. Run explicit fresh fixture tests:
+    python3 -B test_native_review_broad.py --execute-native-fixture-only
+    python3 -B test_native_broad.py --execute-native-fixture-only
+    python3 -B test_native_negative.py --execute-native-fixture-only
+    CHROMIUM_PATH=/path/to/chromium python3 -B qualify_actual.py --execute-native-fixture-only --browser
+
+Browser harness needs local Playwright and Chromium, with NODE_PATH if applicable. Path relocation only: verified-bundle lives next to these sources; earlier native-tree raw fixture test locates repository-root canonical test corpus and reports under the ignored qualification directory. No service behavior or native binary changed. Exact portable source unit tests recorded separately. All generated fixture/runtime data and screenshots ignored from version control.
+
+## Actual evidence
+Full-workspace check passed; fresh 24/24 native pv2/public tests; 28 lightweight bridge groups. Independent native broad145 changes in 3 pages, all seven classifications and 4 modes, UTF8/4096-byte path, representation-only and ambiguous move candidates, reverse/same/ref-stable pairs, corruption rejection with physical snapshot unchanged. Prior UX02 native broad135 and packed negative pass. Actual **316 native/HTTP/browser checks**: historical byte/tree/commit binding, small text/binary patch native parity, 80 KiB large metadata-only and explicit patch refusal, mobile390/desktop1440, no overflow/console errors/nonloopback requests, entire fixture unchanged except atime. Server stopped. See evidence/native-http-browser.json (original report SHA b0840037440462e2e3a622aade19cff017edc7999dd5c575d539074f1d2e39ad). Evidence/harness-corrections explains two initial assertion/cleanup harness fixes only; no native source/verification correction. Screenshots retained separately as hashes only (end-of-flow same-pair empty view). Existing strict graph122, codec164, frozen-Go public44 and diff/log78 passed; PCS01A/B inherited strict correspondence4, packed observation default24/large24, extra15 passed. No auth, real repo, remote hosting, trusted physical frontier authority, deployment, maximum 20k union proof or timing claim. 
