@@ -145,7 +145,7 @@ priv fn locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd
                 all_pins(path,root,meta,objects,refs,wt,writer,e,caps,proof,true)?
                 return Outcome{file_syncs:syncs,directory_syncs:3,mode:"already-complete",commit:bundle.id}
             }
-            current_plan(path,bundle)?
+            current_plan(path,bundle,snap)?
         },
     }
     let p=collect(path,meta,refs,plan)?

@@ -32,6 +32,10 @@ priv fn check_state(snapshot:pebble.staging.Snapshot)->pebble.staging.IndexState
     pv2.require((snapshot.state=="staged"&&state.next==zero()&&snapshot.current==state.base)||(snapshot.state=="prepared"&&state.next!=zero()&&snapshot.current==state.base)||(snapshot.state=="consumed"&&state.next!=zero()&&snapshot.current==state.next),"state-mismatch")?
     pebble.staging.IndexState{head:state.head.clone(),base:state.base,tree:state.tree,next:state.next}
 }
+priv fn validate_snapshot_index(snapshot:pebble.staging.Snapshot,state:pebble.staging.IndexState) fails {pv2.CodecError}{
+    let canonical=pebble.staging.encode_index(.Some(pebble.staging.IndexState{head:state.head.clone(),base:state.base,tree:state.tree,next:state.next}))?
+    pv2.require(std.enc.hex_32(std.crypto.sha256(canonical.view_of()))==snapshot.metadata.fingerprint,"index-fingerprint")?
+}
 priv fn unchanged(root:str,old:pebble.staging.Snapshot) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
     // Compare a second logical snapshot; no guarantee against hostile ABA.
     // Later writer must pin exact bytes and descriptors inside writer guards.
@@ -51,7 +55,14 @@ priv fn make_plan(snapshot:pebble.staging.Snapshot,state:pebble.staging.IndexSta
 }
 pub fn plan(root:str,identity:pv2.Identity)->CommitPlan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
     let snapshot=pebble.staging.inspect(root)?
+    plan_from_inspection(root,identity,snapshot)?
+}
+// Use an already completed inspection only within the same read phase.
+// Canonical index binding and the original independent final reinspection
+// prevent caller-supplied inconsistent snapshot fields from becoming authority.
+pub fn plan_from_inspection(root:str,identity:pv2.Identity,snapshot:pebble.staging.Snapshot)->CommitPlan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
     let state=check_state(snapshot)?
+    validate_snapshot_index(snapshot,state)?
     pv2.require(snapshot.state!="consumed","already-consumed")?
     changed_tree(root,state)?
     let wire=construct(state.tree,state.base,identity)?
@@ -67,7 +78,11 @@ pub fn plan(root:str,identity:pv2.Identity)->CommitPlan needs {std.os.Libc,std.s
 
 pub fn resume(root:str)->CommitPlan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
     let snapshot=pebble.staging.inspect(root)?
+    resume_from_inspection(root,snapshot)?
+}
+pub fn resume_from_inspection(root:str,snapshot:pebble.staging.Snapshot)->CommitPlan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
     let state=check_state(snapshot)?
+    validate_snapshot_index(snapshot,state)?
     pv2.require(state.next!=zero(),"not-prepared")?
     let next=pv2.read_loose(root,state.next)?
     // inspect/read_index already validates the complete Next graph, parent,
@@ -123,4 +138,16 @@ test "same explicit intent creates identical canonical bytes"{
     assert std.bytes.cmp(a.view_of(),b.view_of())==.Equal
     let r=pv2.decode(a.view_of())?
     assert r.identity.seconds_bits==18446744073709551615&&r.identity.nanos==999999999&&r.identity.offset=="-0000"
+}
+
+test "plan inspection requires exact canonical state fingerprint" {
+    let tree=pv2.new_id(4,[0,0,0,0])?
+    let state=pebble.staging.IndexState{head:"heads/main",base:zero(),tree,next:zero()}
+    let wire=pebble.staging.encode_index(.Some(pebble.staging.IndexState{head:state.head.clone(),base:state.base,tree:state.tree,next:state.next}))?
+    let raw=pebble.staging.RawIndex{caps:pv2.StoreCaps{filesystem:true,staging:true},fingerprint:std.enc.hex_32(std.crypto.sha256(wire.view_of())),state:.Some(pebble.staging.IndexState{head:state.head.clone(),base:state.base,tree:state.tree,next:state.next})}
+    let snapshot=pebble.staging.Snapshot{head:"heads/main",current:zero(),tree,state:"staged",entries:[],metadata:move raw}
+    validate_snapshot_index(snapshot,state)?
+    let wrong=pebble.staging.IndexState{head:"heads/other",base:zero(),tree,next:zero()}
+    let denied=try validate_snapshot_index(snapshot,wrong)
+    match denied{.Err(e)=>assert e.rule=="index-fingerprint",_=>assert false}
 }
