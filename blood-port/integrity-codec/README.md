@@ -43,3 +43,55 @@ Genesis epoch0, empty predecessor/maps/target/staged state and `heads/main`; sub
 ## CLI (reads disposable record/proof fixtures only, stdout result)
 
 `inspect RECORD` prints typed IV01 address; `roundtrip RECORD` prints canonical binary frame; `prove ROOT QUERY_LEAF PROOF` prints present/absent; `prove-value` prints exact/not-exact; `update ROOT QUERY_LEAF PROOF` prints new root then new node hex; `bind SEGMENT RANGE RECEIPT INVENTORY_PROOF` prints structural-only success; `transition OLD NEW JOURNAL` prints structural-only success. Bad input nonzero, no success output. This CLI has no repository path command or writes. Bounded ordinary file reads. All inputs should be experimental fixtures.
+
+## Experimental PCS01A conditional chunk/page frontier (isolated prototype)
+
+The separate data-only command is:
+
+    pebble-integrity-codec frontier-relative <prior-object-root> <prior-segment-root> <PBFA fixture>
+
+No repository, marker, authority or physical pack is opened. The caller must
+establish both prior roots independently from the same trusted semantic
+admission history. This condition is not proven by the command, nor does
+success establish current physical availability of any off-path old bytes.
+Input PBFA v1 is magic/version, policy digest SHA256 of the exact string
+PCS01a-chunk-page-raw-v1, prior typed object and segment roots, BE u32
+admission count <=128. Per admission, u32 length-framed actual v2 raw wire,
+canonical IV01 Segment, Range, Receipt, inventory/segment/object PBIP proofs,
+BE u32 child count and length-framed child Receipt and PBIP membership proof
+pairs sorted distinct by typed ID; trailer SHA256(domain PBFA-frame-v1 + NUL
++ exact preceding bytes). Total input <=16 MiB. Only kinds 1 chunk and 2
+page, codec 0, exact one raw record at offset 0, no kernel seal claim.
+Scope child receipt proof binds to the explicitly supplied previously
+admitted object root; this slice does not reopen old physical segments or
+prove independent cross-map authority. Exact typed semantic child length
+checks every ordered page occurrence, including valid repeated chunk IDs.
+Receipt dependency list is sorted distinct actual referenced IDs. Summary
+SHA256(domain PCS01a-semantic-v1 + NUL + typed ID + BE u64 total + BE u32
+occurrence count + ordered typed IDs/BE u64 lengths). Validator u32 0x50435301.
+A segment and object mapping must exist together; exact same values are
+no-op, half-state/new location/rebind refuses. No duplicate admissions in
+one frame. Both maps append/update only exact fresh leaves; no removal.
+Each witness is against current root after preceding admission.
+Output PBFO v1: magic/version, same policy, object and segment roots,
+BE u32 map node count, u32 length-prefixed canonical IV01 map nodes (includes
+single-leaf inventory for every new record); checksum SHA256(domain
+PBFO-frame-v1 + NUL + prefix). Source raw and receipt/descriptor/range frames
+are provided by input, not emitted again. Output nodes <=8 MiB framed.
+Validation failure emits no result; stdout write errors are not durability.
+Empty batch is exact no-op. Output is only a conditional transition witness,
+not a repository seal. This does not optimize v2 whole-manifest SHA256.
+
+Independent check_frontier.py uses actual v2 chunk/page canonical fixtures
+and full Patricia rebuilds from the existing independent check_oracle
+module. Run with explicit built helper and --report, optionally
+--include-boundary, 1000 random default cases after fixed negatives. With
+--vectors-only --cases <=32 it builds expected vectors only and never
+invokes native code; output is explicitly native_executed=false,
+verified=false. The reduced closure qualification of this exact Blood source
+executed 27/27 native definitions, 1009 positive and 27 negative actual
+frontier differential cases (including max chunk), and the unchanged 1204
+IV01 external checks. Separate strict graph correspondence confirmed
+that old off-path disk corruption is detected by strict full verification,
+not by a conditional prior-root receipt. This is isolated data-only
+qualification, not a production capability or performance claim.

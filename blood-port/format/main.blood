@@ -5,6 +5,15 @@ pub fn run_cli(args: [str]) -> u8 needs {std.sys.Fs,std.sys.Stdio,std.os.Libc} f
         std.sys.Stdio.eprintln("usage: pv2 <id|roundtrip|verify|parse-id> <path-or-id> [id] | pv2 new-id <kind-name> <payload-file> | pv2 <verify-graph|copy-object|get-ref|resolve> <repo> <id-or-ref> | pv2 <head|list-refs|history> <repo> [revision] | pv2 <fsck|fsck-inventory> <repo>")
         return 2
     }
+    if args[0]=="commit-meta"||args[0]=="tree-page"{
+        let page=args[0]=="tree-page"
+        require((page&&args.len()==5)||(!page&&args.len()==3),"usage")?
+        let start=if page{studio_uint(args[3])?}else{0}
+        let limit=if page{studio_uint(args[4])?}else{1}
+        let out=studio_read(args[1],args[2],page,start,limit)?
+        std.sys.Stdio.write_out(out)?
+        return 0
+    }
     if args[0] == "parse-id" {
         require(args.len() == 2,"usage")?
         let id = parse_id(args[1])?

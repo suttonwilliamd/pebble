@@ -1,0 +1,59 @@
+namespace pebble.integritycodec
+
+priv fn frontier_test_frame(objects:Address,segments:Address,admissions:Vec<std.bytes.Bytes>)->std.bytes.Bytes{
+    let b=std.bytes.Bytes.new();b.push_str("PBFA");b.push_byte(1);b.push_bytes(frontier_policy())
+    addr_w(mut b,objects);addr_w(mut b,segments);b.push_u32_be(admissions.len().to_u32())
+    for a in admissions{b.push_bytes(a.view_of())}
+    let checksum=hash("PBFA-frame-v1\0",b.view_of());b.push_bytes(checksum);b
+}
+priv fn frontier_test_proof(nodes:Vec<std.bytes.Bytes>)->std.bytes.Bytes{
+    let b=std.bytes.Bytes.new();b.push_str("PBIP");b.push_byte(1);b.push_u32_be(nodes.len().to_u32())
+    for w in nodes{bytes_w(mut b,w.view_of())};b
+}
+priv fn frontier_test_chunk(raw:[u8],sp:Vec<std.bytes.Bytes>,op:Vec<std.bytes.Bytes>)->std.bytes.Bytes fails {Error}{
+    let rec=frontier_record(raw)?
+    let id=pv2.object_id(raw) catch {pv2.CodecError{rule}=>fail Error{rule:rule}}
+    let size=raw.len();let sd=std.crypto.sha256(raw)
+    let range=Range{object:id,offset:0,stored:size,raw:size,codec:0,stored_sha:sd}
+    let rw=encode(Record.Range{v:range})?;let ra=address(rw.view_of())?
+    let inv=update(empty(),frontier_typed_leaf(5,id,ra),[])?
+    let s=Segment{digest:sd,length:size,count:1,inventory:inv.root,seal_kind:0,seal:[0;32],validator:FRONTIER_VALIDATOR}
+    let sw=encode(Record.Segment{v:s})?;let sa=address(sw.view_of())?
+    let x=Receipt{object:id,segment:sa,range:ra,offset:0,stored:size,raw:size,codec:0,validator:FRONTIER_VALIDATOR,summary:frontier_summary(id,rec),dependencies:[]}
+    let cw=encode(Record.Receipt{v:x})?
+    let out=std.bytes.Bytes.new();bytes_w(mut out,raw);bytes_w(mut out,sw.view_of());bytes_w(mut out,rw.view_of());bytes_w(mut out,cw.view_of())
+    bytes_w(mut out,frontier_test_proof(inv.wires).view_of());bytes_w(mut out,frontier_test_proof(sp).view_of());bytes_w(mut out,frontier_test_proof(op).view_of());out.push_u32_be(0);out
+}
+test "PCS01A empty frontier relative no-op and outer binding" {
+    let w=frontier_test_frame(empty(),empty(),[])
+    let got=frontier_validate(empty(),empty(),w.view_of())?
+    assert got.objects==empty()&&got.segments==empty()&&got.wires.is_empty()
+    let out=frontier_output(got);assert std.bytes.cmp(out.view_of()[..4],"PBFO")==.Equal
+    let other=Address{kind:3,digest:[1;32]}
+    let bad=try frontier_validate(other,empty(),w.view_of())
+    assert bad is .Err(_)
+}
+test "PCS01A exact raw chunk admission and repeat refuses prior half binding" {
+    let raw=pv2.header(1,3)?;raw.push_str("abc")
+    let a=frontier_test_chunk(raw.view_of(),[],[])?
+    let w=frontier_test_frame(empty(),empty(),[a.clone()])
+    let got=frontier_validate(empty(),empty(),w.view_of())?
+    assert got.wires.len()==3&&got.objects!=empty()&&got.segments!=empty()
+    let same=frontier_test_chunk(raw.view_of(),[got.wires[1].clone()],[got.wires[2].clone()])?
+    let again=frontier_test_frame(got.objects,got.segments,[same])
+    let replay=frontier_validate(got.objects,got.segments,again.view_of())?
+    assert replay.objects==got.objects&&replay.segments==got.segments&&replay.wires.is_empty()
+    let half=frontier_test_chunk(raw.view_of(),[],[got.wires[2].clone()])?
+    let invalid=frontier_test_frame(got.objects,empty(),[half])
+    let bad=try frontier_validate(got.objects,empty(),invalid.view_of())
+    assert bad is .Err(_)
+    let duplicate=frontier_test_frame(empty(),empty(),[a.clone(),a.clone()])
+    let repeated=try frontier_validate(empty(),empty(),duplicate.view_of());assert repeated is .Err(_)
+}
+test "PCS01A frame checksum and trailing are fail-closed" {
+    let w=frontier_test_frame(empty(),empty(),[])
+    let b=std.bytes.Bytes.new();b.push_bytes(w.view_of()[..w.len()-1]);b.push_byte(w.view_of()[w.len()-1]^1)
+    let bad=try frontier_validate(empty(),empty(),b.view_of());assert bad is .Err(_)
+    let more=std.bytes.Bytes.new();more.push_bytes(w.view_of());more.push_byte(1)
+    let extra=try frontier_validate(empty(),empty(),more.view_of());assert extra is .Err(_)
+}

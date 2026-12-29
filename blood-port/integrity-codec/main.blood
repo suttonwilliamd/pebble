@@ -2,6 +2,12 @@ namespace pebble.integritycodec
 
 priv fn load(path:str)->std.bytes.Bytes needs {std.sys.Fs} fails {std.sys.IoError}{std.sys.Fs.read_regular_bounded(path,LIMIT+42)?}
 priv fn run(args:Vec<str>)->u8 needs {std.sys.Fs,std.sys.Stdio} fails {Error,std.sys.IoError}{
+    if args.len()==4&&args[0]=="frontier-relative"{
+        let objects=parse_address(args[1])?;let segments=parse_address(args[2])?
+        let raw=std.sys.Fs.read_regular_bounded(args[3],FRONTIER_LIMIT)?
+        let verified=frontier_validate(objects,segments,raw.view_of())?
+        let out=frontier_output(verified);std.sys.Stdio.write_out(out.view_of())?;return 0
+    }
     if args.len()==2&&args[0]=="inspect"{let b=load(args[1])?;std.sys.Stdio.write_out("${address_text(address(b.view_of())?)?}\n")?;return 0}
     if args.len()==2&&args[0]=="roundtrip"{let b=load(args[1])?;std.sys.Stdio.write_out(encode(decode(b.view_of())?)?.view_of())?;return 0}
     if args.len()==4&&(args[0]=="prove"||args[0]=="prove-value"||args[0]=="update"){
@@ -18,6 +24,6 @@ priv fn run(args:Vec<str>)->u8 needs {std.sys.Fs,std.sys.Stdio} fails {Error,std
     if args.len()==4&&args[0]=="transition"{
         let a=load(args[1])?;let b=load(args[2])?;let c=load(args[3])?;let .Generation{v:old}=decode(a.view_of())? else{fail Error{rule:"generation"}};let .Generation{v:new}=decode(b.view_of())? else{fail Error{rule:"generation"}};let .Journal{v:j}=decode(c.view_of())? else{fail Error{rule:"journal"}};transition(old,new,j)?;std.sys.Stdio.write_out("OK structural transition only\n")?;return 0
     }
-    std.sys.Stdio.eprintln("experimental data-only IV01: inspect|roundtrip <record> | prove|prove-value|update <root> <query-leaf> <proof> | bind <segment> <range> <receipt> <proof> | transition <old-generation> <new-generation> <journal>");2
+    std.sys.Stdio.eprintln("experimental data-only IV01: inspect|roundtrip <record> | prove|prove-value|update <root> <query-leaf> <proof> | bind <segment> <range> <receipt> <proof> | transition <old-generation> <new-generation> <journal> | frontier-relative <prior-objects> <prior-segments> <PBFA fixture> (conditional data-only)");2
 }
 pub fn main()->u8 needs {std.os.Libc,std.sys.Env,std.sys.Fs,std.sys.Stdio}{run(std.os.args()) catch {Error{rule}=>{std.sys.Stdio.eprintln(rule);1},std.sys.IoError{..}=>{std.sys.Stdio.eprintln("io");1}}}

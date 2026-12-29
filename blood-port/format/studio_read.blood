@@ -1,0 +1,84 @@
+namespace pv2
+
+// Immutable exact-revision inspection, not a mutable workspace or a global tree walk.
+// V2 tree records contain flat, strictly byte-sorted paths and typed manifest IDs.
+pub const STUDIO_PAGE_LIMIT:u64=64
+
+priv fn studio_uint(s:str)->u64 fails {CodecError}{
+    let n=std.num.parse_u64(s) catch {std.Malformed=>fail CodecError{rule:"studio-number"},std.Overflow=>fail CodecError{rule:"studio-number"}}
+    require("$n"==s,"studio-number")?
+    n
+}
+priv fn studio_commit(s:str)->ID fails {CodecError}{
+    let id=parse_id(s)?
+    require(id.kind==5&&id_text(id)?==s,"studio-commit-id")?
+    id
+}
+priv fn studio_commit_text(id:ID, rec:Record)->str fails {CodecError}{
+    require(rec.kind==5&&rec.edges.len()>0&&rec.edges[0].id.kind==4,"studio-commit")?
+    let out="schema\tpebble-commit-meta-v1\nrevision\t${id_text(id)?}\ntree\t${id_text(rec.edges[0].id)?}\nparents\t${rec.edges.len()-1}\n"
+    for i in 1..rec.edges.len(){out.push("parent\t${id_text(rec.edges[i].id)?}\n")}
+    let x=rec.identity
+    out.push("author-hex\t${std.enc.hex_str(x.author)}\nemail-hex\t${std.enc.hex_str(x.email)}\nseconds-bits\t${x.seconds_bits}\nnanos\t${x.nanos}\noffset\t${x.offset}\nmessage-hex\t${std.enc.hex_str(x.message)}\ncommitter-hex\t${std.enc.hex_str(x.committer)}\ncommitter-email-hex\t${std.enc.hex_str(x.committer_email)}\n")
+    // A single bounded atomic response prepared only after all verification.
+    require(out.len()<=1048576,"studio-output-limit")?
+    out
+}
+priv fn studio_tree_text(id:ID, tree:ID, rec:Record, graph:VerifiedGraph, start:u64, limit:u64)->str fails {CodecError}{
+    require(rec.kind==4&&tree.kind==4,"studio-tree")?
+    let total=rec.edges.len()
+    require(limit>0&&limit<=STUDIO_PAGE_LIMIT&&start<=total,"studio-page")?
+    let count=if limit<total-start{limit}else{total-start}
+    let next=if start+count<total{"${start+count}"}else{"none"}
+    let out="schema\tpebble-tree-page-v1\nrevision\t${id_text(id)?}\ntree\t${id_text(tree)?}\ntotal\t$total\nstart\t$start\ncount\t$count\nnext\t$next\n"
+    for i in start..start+count{
+        let edge=rec.edges[i]
+        let idx=node_index(graph.index,edge.id)?
+        require(graph.nodes[idx].kind==3&&edge.id.kind==3&&edge.mode<=3,"studio-tree-entry")?
+        out.push("entry\t${std.enc.hex_str(edge.path)}\t${edge.mode}\t${id_text(edge.id)?}\t${graph.nodes[idx].total}\n")
+    }
+    require(out.len()<=1048576,"studio-output-limit")?
+    out
+}
+pub fn studio_read(root_path:str,revision:str,tree_page:bool,start:u64,limit:u64)->str needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let id=studio_commit(revision)?
+    require(!tree_page||(limit>0&&limit<=STUDIO_PAGE_LIMIT),"studio-page")?
+    let root=open_root(root_path)?
+    defer std.os.DirFd.close_quiet(move root)
+    let meta=open_child(root,".pebble")?
+    defer std.os.DirFd.close_quiet(move meta)
+    let caps=guard_meta(meta)?
+    let objects=open_child(meta,"objects")?
+    defer std.os.DirFd.close_quiet(move objects)
+    let packs=scan_packs(meta)?
+    // Reuse the strict verified closure, including pack/loose validation,
+    // semantic manifest/checksum and ancestor graph checks. No weak cache.
+    let graph=verify_roots(meta,objects,packs,[id],caps)?
+    let budget=graph.budget
+    let commit=load_object(meta,objects,packs,id,mut budget)?
+    let rec=move commit.record
+    require(rec.kind==5&&rec.edges.len()>0,"studio-commit")?
+    if !tree_page{return studio_commit_text(id,rec)?}
+    let tree=rec.edges[0].id
+    let obj=load_object(meta,objects,packs,tree,mut budget)?
+    studio_tree_text(id,tree,obj.record,graph,start,limit)?
+}
+
+test "studio exact commit ID and decimal bounds" {
+    let x=ID{kind:5,digest:[1;32]}
+    assert studio_commit(id_text(x)?)?==x
+    assert studio_uint("0")?==0
+    assert studio_uint("64")?==64
+}
+test "studio commit metadata preserves exact signed second bits and ordered parents" {
+    let id=ID{kind:5,digest:[1;32]}
+    let rec=empty_record(5)
+    rec.edges.push(Edge{id:ID{kind:4,digest:[2;32]},length:0,mode:0,path:""})
+    rec.edges.push(Edge{id:ID{kind:5,digest:[3;32]},length:0,mode:0,path:""})
+    rec.edges.push(Edge{id:ID{kind:5,digest:[4;32]},length:0,mode:0,path:""})
+    rec.identity=Identity{author:"Málaga",email:"a@b",seconds_bits:18446744073709551615,nanos:999999999,offset:"-0000",message:"line\nnext",committer:"",committer_email:""}
+    let out=studio_commit_text(id,rec)?
+    assert out.contains("parents\t2\nparent\t${id_text(ID{kind:5,digest:[3;32]})?}\nparent\t${id_text(ID{kind:5,digest:[4;32]})?}\n")
+    assert out.contains("seconds-bits\t18446744073709551615\nnanos\t999999999\noffset\t-0000\n")
+    assert out.contains("message-hex\t6c696e650a6e657874\n")
+}

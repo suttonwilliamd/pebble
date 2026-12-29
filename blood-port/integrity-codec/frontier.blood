@@ -1,0 +1,151 @@
+namespace pebble.integritycodec
+
+// PCS01A data-only conditional admission. Never an authority or repository
+// format. Caller must establish the prior roots independently. The raw segment
+// is exactly one canonical v2 record, not a physical pack file.
+pub const FRONTIER_LIMIT:u64=16777216
+pub const FRONTIER_EMITTED:u64=8388608
+pub const FRONTIER_COUNT:u64=128
+pub const FRONTIER_VALIDATOR:u32=1346589441
+pub fn frontier_policy()->[u8;32]{std.crypto.sha256("PCS01a-chunk-page-raw-v1")}
+priv fn frontier_chunk_summary(id:pv2.ID,length:u64)->[u8;32]{
+    let b=std.bytes.Bytes.new()
+    typed_w(mut b,id);b.push_u64_be(length);b.push_u32_be(0)
+    hash("PCS01a-semantic-v1\0",b.view_of())
+}
+priv fn frontier_summary(id:pv2.ID,r:pv2.Record)->[u8;32]{
+    let b=std.bytes.Bytes.new()
+    typed_w(mut b,id);b.push_u64_be(r.total);b.push_u32_be(r.edges.len().to_u32())
+    for e in r.edges{typed_w(mut b,e.id);b.push_u64_be(e.length)}
+    hash("PCS01a-semantic-v1\0",b.view_of())
+}
+priv fn frontier_typed_leaf(scope:u8,id:pv2.ID,value:Address)->Leaf{
+    let key=std.bytes.Bytes.new();typed_w(mut key,id)
+    Leaf{scope,key:move key,value_domain:1,value_kind:value.kind,value:value.digest}
+}
+priv fn frontier_segment_leaf(s:Segment,value:Address)->Leaf{
+    let key=std.bytes.Bytes.new();key.push_bytes(s.digest)
+    Leaf{scope:2,key:move key,value_domain:1,value_kind:value.kind,value:value.digest}
+}
+priv fn frontier_receipt(w:[u8])->Receipt fails {Error}{
+    let .Receipt{v}=decode(w)? else{fail Error{rule:"frontier-receipt"}}
+    v
+}
+priv fn frontier_record(w:[u8])->pv2.Record fails {Error}{
+    let v=pv2.decode(w) catch {pv2.CodecError{rule}=>fail Error{rule:"frontier-v2-${rule}"}}
+    let canonical=pv2.encode(v) catch {pv2.CodecError{rule}=>fail Error{rule:"frontier-v2-${rule}"}}
+    need(std.bytes.cmp(w,canonical.view_of())==.Equal,"frontier-v2-canonical")?
+    need(v.kind==1||v.kind==2,"frontier-object-kind")?
+    v
+}
+priv fn frontier_value(w:[u8],expected:Record) fails {Error}{
+    need(std.bytes.cmp(w,encode(expected)?.view_of())==.Equal,"frontier-canonical-binding")?
+}
+priv fn frontier_child(old:Address,wire:[u8],proof:Vec<std.bytes.Bytes>)->Receipt fails {Error}{
+    let c=frontier_receipt(wire)?
+    need(c.object.kind==1&&c.validator==FRONTIER_VALIDATOR&&c.dependencies.is_empty(),"frontier-child-policy")?
+    need(c.codec==0&&c.offset==0&&c.raw==c.stored&&c.raw>=pv2.HEADER_SIZE,"frontier-child-shape")?
+    let n=c.raw-pv2.HEADER_SIZE
+    need(n<=pv2.MAX_CHUNK&&c.summary==frontier_chunk_summary(c.object,n),"frontier-child-summary")?
+    let l=frontier_typed_leaf(1,c.object,address(wire)?)
+    need(prove_value(old,l,proof)?,"frontier-child-membership")?
+    c
+}
+priv fn frontier_proof(mut r:std.bytes.Reader)->Vec<std.bytes.Bytes> fails {Error}{
+    let b=bytes_r(mut r,MAX_PROOF)?
+    decode_proof(b.view_of())?
+}
+priv fn frontier_wire(mut r:std.bytes.Reader)->std.bytes.Bytes fails {Error}{
+    bytes_r(mut r,LIMIT+42)?
+}
+priv fn frontier_collect(mut out:Vec<std.bytes.Bytes>,mut n:u64,wires:Vec<std.bytes.Bytes>) fails {Error}{
+    for w in wires{
+        need(w.len()+4<=FRONTIER_EMITTED-n,"frontier-output-limit")?
+        n+=w.len()+4;out.push(w.clone())
+    }
+}
+pub struct FrontierResult {pub objects:Address,pub segments:Address,pub wires:Vec<std.bytes.Bytes>}
+
+// Frame: PBFA u8 version1 policy digest32 prior object/segment addresses
+// count u32; each length-prefixed raw record, Segment, Range, Receipt,
+// inventory proof, segment proof, object proof, child count u32 and sorted
+// children (Receipt, proof). Trailer SHA256("PBFA-frame-v1\0"+prefix).
+// No mutation, output only after the ENTIRE batch succeeds.
+pub fn frontier_validate(old_objects:Address,old_segments:Address,input:[u8])->FrontierResult fails {Error}{
+    need(map_root(old_objects)&&map_root(old_segments),"frontier-prior-root")?
+    need(input.len()>=139&&input.len()<=FRONTIER_LIMIT,"frontier-frame-size")?
+    need(std.bytes.cmp(input[..4],"PBFA")==.Equal&&input[4]==1,"frontier-frame")?
+    let end=input.len()-32
+    need(std.bytes.cmp(hash("PBFA-frame-v1\0",input[..end]),input[end..])==.Equal,"frontier-checksum")?
+    let r=std.bytes.Reader.new(input[5..end])
+    need(digest_r(mut r)?==frontier_policy(),"frontier-validator")?
+    need(addr_r(mut r)?==old_objects&&addr_r(mut r)?==old_segments,"frontier-prior-binding")?
+    let count=u32r(mut r)?.to_u64()
+    need(count<=FRONTIER_COUNT,"frontier-count")?
+    let objects=old_objects;let segments=old_segments
+    let all:Vec<std.bytes.Bytes>=[];let emitted:u64=0
+    // Require each object at most once per frame (even if otherwise an exact
+    // no-op). An exact re-admission in a later frame is allowed.
+    let seen=Set.new<pv2.ID>()
+    for _ in 0..count{
+        let raw=bytes_r(mut r,pv2.MAX_CHUNK+pv2.HEADER_SIZE)?
+        let sw=frontier_wire(mut r)?;let rw=frontier_wire(mut r)?;let cw=frontier_wire(mut r)?
+        let inventory=frontier_proof(mut r)?;let sp=frontier_proof(mut r)?;let op=frontier_proof(mut r)?
+        let rec=frontier_record(raw.view_of())?
+        let id=pv2.object_id(raw.view_of()) catch {pv2.CodecError{rule}=>fail Error{rule:"frontier-v2-${rule}"}}
+        need(!seen.contains(id),"frontier-object-duplicate")?;seen.insert(id)
+        let sd=std.crypto.sha256(raw.view_of());let size=raw.len()
+        let range=Range{object:id,offset:0,stored:size,raw:size,codec:0,stored_sha:sd}
+        frontier_value(rw.view_of(),Record.Range{v:range.clone()})?
+        let ra=address(rw.view_of())?
+        let il=frontier_typed_leaf(5,id,ra)
+        let single=update(empty(),il,[])?
+        let s=Segment{digest:sd,length:size,count:1,inventory:single.root,seal_kind:0,seal:[0;32],validator:FRONTIER_VALIDATOR}
+        frontier_value(sw.view_of(),Record.Segment{v:s.clone()})?
+        let sa=address(sw.view_of())?
+        let child_count=u32r(mut r)?.to_u64()
+        need(child_count<=pv2.PAGE_ENTRIES&&child_count<=rec.edges.len(),"frontier-child-count")?
+        let deps:Vec<pv2.ID>=[];let lens=Map.new<pv2.ID,u64>()
+        for i in 0..child_count{
+            let child_wire=frontier_wire(mut r)?;let proof=frontier_proof(mut r)?
+            let child=frontier_child(objects,child_wire.view_of(),proof)?
+            need(i==0||typed_less(deps[i-1],child.object),"frontier-child-order")?
+            deps.push(child.object);lens.insert(child.object,child.raw-pv2.HEADER_SIZE)
+        }
+        let used=Set.new<pv2.ID>()
+        for edge in rec.edges{
+            let .Some(n)=lens.get_view(edge.id) else{fail Error{rule:"frontier-child-missing"}}
+            need(edge.id.kind==1&&n==edge.length,"frontier-child-length")?
+            used.insert(edge.id)
+        }
+        need(used.len()==child_count,"frontier-child-extra")?
+        let x=Receipt{object:id,segment:sa,range:ra,offset:0,stored:size,raw:size,codec:0,validator:FRONTIER_VALIDATOR,summary:frontier_summary(id,rec),dependencies:move deps}
+        frontier_value(cw.view_of(),Record.Receipt{v:x.clone()})?
+        bind(s,range,x,inventory)?
+        let sl=frontier_segment_leaf(s,sa);let ol=frontier_typed_leaf(1,id,address(cw.view_of())?)
+        // Singleton segment and object must exist together. Refuse an
+        // inconsistent prior map, even if one half's value is exact.
+        let have_s=prove(segments,sl,sp)?;let have_o=prove(objects,ol,op)?
+        need(have_s==have_o,"frontier-prior-pair")?
+        if have_s{
+            need(prove_value(segments,sl,sp)?&&prove_value(objects,ol,op)?,"frontier-rebind")?
+        }else{
+            let su=update(segments,sl,sp)?;let ou=update(objects,ol,op)?
+            frontier_collect(mut all,mut emitted,single.wires)?
+            frontier_collect(mut all,mut emitted,su.wires)?
+            frontier_collect(mut all,mut emitted,ou.wires)?
+            segments=su.root;objects=ou.root
+        }
+    }
+    need(r.is_empty(),"frontier-trailing")?
+    FrontierResult{objects,segments,wires:move all}
+}
+// PBFO v1: policy, roots, count, framed canonical map nodes, checksum.
+// "Relative only" contract is the command and format name. Not a repo seal.
+pub fn frontier_output(result:FrontierResult)->std.bytes.Bytes{
+    let b=std.bytes.Bytes.new();b.push_str("PBFO");b.push_byte(1);b.push_bytes(frontier_policy())
+    addr_w(mut b,result.objects);addr_w(mut b,result.segments)
+    b.push_u32_be(result.wires.len().to_u32())
+    for w in result.wires{bytes_w(mut b,w.view_of())}
+    let checksum=hash("PBFO-frame-v1\0",b.view_of());b.push_bytes(checksum);b
+}
