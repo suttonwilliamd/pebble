@@ -1,0 +1,15 @@
+--- a/nested-restore/main.blood
++++ b/nested-restore/main.blood
+@@ -304,7 +304,11 @@
+     let prior=single_entry(entry_list(path,s.current)?,leaf)?
+     let tracked=prior is .Some(_)
+     if s.index is .Some(id){if single_entry(entry_list(path,id)?,leaf)? is .Some(_){tracked=true}}
+-    let target=single_entry(entry_list(path,source)?,leaf)?
++    // Within this one selection checkpoint, an exact same typed root
++    // already provided a fully verified current-tree entry. Avoid repeating
++    // the identical closure proof. No reuse across select/pins/journal calls;
++    // the staged index and a different source receive independent proofs.
++    let target=if source==s.current{prior}else{single_entry(entry_list(path,source)?,leaf)?}
+     require(tracked||target is .Some(_),"source","path-absent",false)?
+     Selection{tracked,target}
+ }

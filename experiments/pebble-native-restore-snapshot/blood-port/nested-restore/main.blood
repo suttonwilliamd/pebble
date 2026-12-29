@@ -1,0 +1,671 @@
+namespace pebble.nestedrestore
+
+priv const LIMIT:u64=67108864
+priv const SYMLINK:u16=40960
+priv const JOURNAL:str="worktree-journal"
+priv const BEFORE:str="before-000000"
+priv const NEW:str="new-000000"
+priv const OLD:str="old-000000"
+priv const TICKET:str="move-install-000000.json"
+
+priv fn stat_dir(d:std.os.DirFd)->std.sys.CStat needs {std.os.Libc} fails {PublishError}{
+    d.borrow().fstat() catch {std.os.Errno{code}=>fail error("stat","directory",false,code)}
+}
+priv fn hexnum(x:u64)->str{
+    let result=""
+    let started=false
+    for i in 0..16{
+        let nib=(x>>((15-i)*4))&15
+        if nib!=0||started||i==15{
+            let digit="0123456789abcdef"
+            result.push(digit[nib..nib+1]);started=true
+        }
+    }
+    result
+}
+priv fn identity(st:std.sys.CStat)->str{
+    "${hexnum(std.sys.stat_dev(st))}:${hexnum(std.sys.stat_ino(st))}"
+}
+priv fn safe_nested(path:str)->bool{
+    if !portable_path(path)||!path.contains("/"){return false}
+    for part in path.split("/"){
+        if part.starts_with(".pebble-"){return false}
+        for c in part.chars(){if !((c>=65&&c<=90)||(c>=97&&c<=122)||(c>=48&&c<=57)||c==45||c==46||c==95){return false}}
+    }
+    path.split("/").len()<=64
+}
+priv struct DirectoryPin{path:str,identity:str}
+priv fn parent_leaf(path:str)->str{
+    let parts=path.split("/")
+    parts[parts.len()-1].clone()
+}
+// Only existing ordinary parent directories; no creation/deletion or
+// traversal through links. Pin every prefix by Go's exact dev:ino identity.
+priv fn open_parent(root:std.os.DirFd,path:str,expected:Option<Vec<DirectoryPin>>,mut actual:Vec<DirectoryPin>)->std.os.DirFd from {} needs {std.os.Libc} fails {PublishError}{
+    require(safe_nested(path),"source","nested-regular-path-only",false)?
+    let parts=path.split("/")
+    if expected is .Some(p){require(p.len()==parts.len()-1,"journal","directories-mismatch",true)?}
+    let at=open_child(root,".")?
+    let prefix=""
+    let result=try{
+        for i in 0..parts.len()-1{
+            let name=parts[i]
+            require(exact(at,name)?,"directory","parent-absent",false)?
+            let named=at.fstatat_bytes(name,NOFOLLOW) catch {std.os.Errno{code}=>fail error("directory","stat",false,code)}
+            require((std.sys.stat_mode(named)&MODE_MASK)==16384,"directory","parent-not-directory",false)?
+            if !prefix.is_empty(){prefix.push("/")}
+            prefix.push(name)
+            let id=identity(named)
+            if expected is .Some(p){
+                require(p[i].path==prefix&&p[i].identity==id,"directory","parent-identity-changed",true)?
+            }
+            actual.push(DirectoryPin{path:prefix.clone(),identity:id.clone()})
+            let next=open_child(at,name)?
+            let checked=try{require(same_inode(named,stat_dir(next)?),"directory","parent-changed",true)?}
+            checked? catch {PublishError{stage,reason,uncertain,native_code}=>{std.os.DirFd.close_quiet(move next);fail error(stage,reason,uncertain,native_code)}}
+            std.os.DirFd.close_quiet(move at);at=move next
+        }
+    }
+    result? catch {PublishError{stage,reason,uncertain,native_code}=>{std.os.DirFd.close_quiet(move at);fail error(stage,reason,uncertain,native_code)}}
+    move at
+}
+priv fn pinned_parent(root:std.os.DirFd,path:str,dirs:Vec<DirectoryPin>)->std.os.DirFd from {} needs {std.os.Libc} fails {PublishError}{
+    let actual:Vec<DirectoryPin>=[]
+    open_parent(root,path,.Some(dirs.clone()),mut actual)?
+}
+priv fn verify_parent(root:std.os.DirFd,held:std.os.DirFd,path:str,dirs:Vec<DirectoryPin>) needs {std.os.Libc} fails {PublishError}{
+    let fresh=pinned_parent(root,path,dirs)?
+    defer std.os.DirFd.close_quiet(move fresh)
+    require(same_inode(stat_dir(fresh)?,stat_dir(held)?),"directory","parent-replaced",true)?
+}
+priv fn sync_parents(root:std.os.DirFd,path:str,dirs:Vec<DirectoryPin>) needs {std.os.Libc} fails {PublishError}{
+    let parts=path.split("/")
+    let at=open_child(root,".")?
+    let result=try{
+        for i in 0..parts.len()-1{
+            let next=open_child(at,parts[i])?
+            let checked=try{
+                require(identity(stat_dir(next)?)==dirs[i].identity,"directory","parent-changed",true)?
+                dir_sync(next,true)?
+            }
+            checked? catch {PublishError{stage,reason,uncertain,native_code}=>{std.os.DirFd.close_quiet(move next);fail error(stage,reason,uncertain,native_code)}}
+            std.os.DirFd.close_quiet(move at);at=move next
+        }
+    }
+    std.os.DirFd.close_quiet(move at)
+    result?
+}
+priv fn absent(dir:std.os.DirFd,name:str)->bool needs {std.os.Libc} fails {PublishError}{
+    let _=dir.fstatat_bytes(name,NOFOLLOW) catch {std.os.Errno{code}=>{if code==2{return true};fail error("stat","path-stat",false,code)}}
+    false
+}
+priv fn exact(dir:std.os.DirFd,name:str)->bool needs {std.os.Libc} fails {PublishError}{
+    let scan=open_child(dir,".")?
+    defer std.os.DirFd.close_quiet(move scan)
+    let cursor=std.os.DirCursor.new()
+    let b=std.bytes.Bytes.new()
+    let found=false
+    let count:u64=0
+    loop{
+        let n=cursor.next(scan,mut b,32768) catch {std.os.Errno{code}=>fail error("guard","directory-list",false,code)}
+        let .Some(e)=n else{break}
+        count+=1
+        require(count<=100000&&e.name_off<=b.len()&&e.name_len<=b.len()-e.name_off,"guard","dirent-limit",false)?
+        let raw=b.view_of()[e.name_off..e.name_off+e.name_len]
+        if std.bytes.cmp(raw,name)==.Equal{found=true;continue}
+        let other=std.text.from_utf8_slice(raw) catch {std.Malformed=>continue}
+        require(!std.text.eq_fold(other,name),"guard","filesystem-alias",false)?
+    }
+    require(found!=absent(dir,name)?,"guard","path-changed",false)?
+    found
+}
+priv fn worktree_pin(meta:std.os.DirFd,lock:std.os.Fd,uncertain:bool) needs {std.os.Libc} fails {PublishError}{
+    let a=lock.fstat() catch {std.os.Errno{code}=>fail error("pins","worktree-lock-stat",uncertain,code)}
+    let b=meta.fstatat_bytes("worktree.guard",NOFOLLOW) catch {std.os.Errno{code}=>fail error("pins","worktree-lock-stat",uncertain,code)}
+    require(ordinary(a)&&same_inode(a,b),"pins","worktree-lock-replaced",uncertain)?
+    let clean=absent(meta,"worktree.lock") catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+    require(clean,"guard","legacy-worktree-lock",uncertain)?
+}
+priv fn valid_link(raw:[u8])->bool{
+    if raw.len()==0||raw.len()>65535||std.bytes.find_byte(raw,0,raw.len(),0)!=raw.len(){return false}
+    if std.bytes.find_byte(raw,0,raw.len(),92)!=raw.len(){return false}
+    if raw.len()>=2&&raw[1]==58&&((raw[0]>=65&&raw[0]<=90)||(raw[0]>=97&&raw[0]<=122)){return false}
+    true
+}
+priv struct FileImage{
+    identity:str,
+    size:u64,
+    sum:[u8;32],
+    executable:bool,
+    symlink:bool,
+    modified:i64,
+}
+priv struct Live{info:FileImage,data:std.bytes.Bytes,stat:std.sys.CStat}
+priv fn equal(a:FileImage,b:FileImage)->bool{
+    a.identity==b.identity&&content(a,b)&&a.modified==b.modified
+}
+priv fn content(a:FileImage,b:FileImage)->bool{
+    a.size==b.size&&a.sum==b.sum&&a.executable==b.executable&&a.symlink==b.symlink
+}
+priv fn read_live(dir:std.os.DirFd,name:str)->Option<Live> needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    if !exact(dir,name)?{return .None}
+    let st=dir.fstatat_bytes(name,NOFOLLOW) catch {std.os.Errno{code}=>fail error("source","stat",false,code)}
+    let mode=std.sys.stat_mode(st)&MODE_MASK
+    require(mode==MODE_FILE||mode==SYMLINK,"source","not-regular-or-link",false)?
+    let bytes=if mode==SYMLINK{
+        let buf=std.bytes.Bytes.zeroed(65536)
+        let n=std.os.readlinkat(dir,name,mut buf.slice_mut(0,buf.len())) catch {std.os.Errno{code}=>fail error("source","readlink",false,code)}
+        require(n<65536,"source","link-limit",false)?;buf.truncate(n)
+        require(valid_link(buf.view_of()),"source","unsupported-link-target",false)?
+        buf
+    }else{
+        let old=old_value(dir,name,LIMIT)?
+        let .Some(stamp)=old.stamp else{fail error("source","missing",false,0)}
+        require(stable(stamp,st),"source","changed",false)?
+        old.bytes.clone()
+    }
+    let after=dir.fstatat_bytes(name,NOFOLLOW) catch {std.os.Errno{code}=>fail error("source","stat",false,code)}
+    require(stable(st,after),"source","changed",false)?
+    let info=FileImage{identity:identity(st),size:bytes.len(),sum:std.crypto.sha256(bytes.view_of()),executable:mode==MODE_FILE&&(std.sys.stat_mode(st)&73)!=0,symlink:mode==SYMLINK,modified:std.sys.stat_meta(st).modified.ns}
+    .Some(Live{info:move info,data:move bytes,stat:st})
+}
+priv fn image_of(live:Option<Live>)->Option<FileImage>{
+    if live is .Some(x){.Some(FileImage{identity:x.info.identity.clone(),size:x.info.size,sum:x.info.sum,executable:x.info.executable,symlink:x.info.symlink,modified:x.info.modified})}else{.None}
+}
+priv fn same(a:Option<FileImage>,b:Option<FileImage>)->bool{
+    if a is .Some(x){if b is .Some(y){return equal(x,y)};return false}
+    b is .None
+}
+priv fn live_is(a:Option<Live>,expected:Option<FileImage>)->bool{same(image_of(a),expected)}
+priv fn image_json(opt:Option<FileImage>)->str{
+    let .Some(i)=opt else{return "null"}
+    "{\"Identity\":\"${i.identity}\",\"Size\":${i.size},\"Sum\":${digest_json(i.sum)},\"Executable\":${i.executable},\"Symlink\":${i.symlink},\"DirectoryLink\":false,\"Modified\":${i.modified}}"
+}
+priv fn digest_json(d:[u8;32])->str{
+    let s="["
+    for i in 0..32{if i!=0{s.push(",")};s.push("${d[i]}")}
+    s.push("]");s
+}
+priv fn id_json(id:pv2.ID)->str{"{\"Kind\":${id.kind},\"Digest\":${digest_json(id.digest)}}"}
+priv struct Journal{
+    recovery:str,root_id:str,head:str,current:pv2.ID,source:pv2.ID,index:Option<pv2.ID>,path:str,
+    original:Option<FileImage>,target:Option<FileImage>,backup:Option<FileImage>,keep:bool,
+    dirs:Vec<DirectoryPin>,
+}
+priv fn journal_json(j:Journal)->str{
+    let f="{\"Path\":\"${j.path}\",\"Original\":${image_json(j.original)},\"Target\":${image_json(j.target)}"
+    if j.backup is .Some(_){f.push(",\"Backup\":");f.push(image_json(j.backup))}
+    f.push(",\"Keep\":${j.keep}}")
+    let dirs="["
+    for i in 0..j.dirs.len(){
+        let d=j.dirs[i]
+        if i!=0{dirs.push(",")}
+        dirs.push("{\"Path\":\"${d.path}\",\"Identity\":\"${d.identity}\",\"Staged\":false,\"Remove\":false}")
+    }
+    dirs.push("]")
+    let s="{\"RecoveryID\":\"${j.recovery}\",\"RootIdentity\":\"${j.root_id}\",\"Kind\":\"restore\",\"RestorePath\":\"${j.path}\",\"BeforeHead\":\"${j.head}\",\"AfterHead\":\"${j.head}\",\"BeforeID\":${id_json(j.current)},\"AfterID\":${id_json(j.current)},\"Files\":[$f],\"Directories\":$dirs,\"RestoreSource\":${id_json(j.source)}"
+    if j.index is .Some(id){s.push(",\"RestoreIndex\":");s.push(id_json(id))}
+    s.push("}");s
+}
+priv fn envelope_json(version:u64,intent:str)->str{
+    "{\"Version\":$version,\"Intent\":$intent,\"SHA256\":\"${std.enc.hex_32(std.crypto.sha256(intent))}\"}"
+}
+priv fn parse_digest(c:std.json.Cursor)->[u8;32] fails {std.json.Bad}{
+    let result:[u8;32]=[0;32]
+    for i in 0..32{result[i]=c.index(i)?.as_u64()?.to_u8()}
+    result
+}
+priv fn parse_id(c:std.json.Cursor)->pv2.ID fails {std.json.Bad}{
+    pv2.ID{kind:c.field("Kind")?.as_u64()?.to_u8(),digest:parse_digest(c.field("Digest")?)?}
+}
+priv fn parse_image(c:std.json.Cursor)->Option<FileImage> fails {std.json.Bad}{
+    if c.kind()? is .Null{return .None}
+    .Some(FileImage{identity:c.field("Identity")?.as_str()?,size:c.field("Size")?.as_u64()?,sum:parse_digest(c.field("Sum")?)?,executable:c.field("Executable")?.as_bool()?,symlink:c.field("Symlink")?.as_bool()?,modified:c.field("Modified")?.as_i64()?})
+}
+priv fn read_record(raw:[u8])->Journal fails {PublishError}{
+    let j=try{
+        let e=std.json.Cursor.new(raw)
+        let c=e.field("Intent")?
+        let file=c.field("Files")?.index(0)?
+        let b=if file.get_field("Backup")? is .Some(i){parse_image(i)?}else{Option<FileImage>.None}
+        let index:Option<pv2.ID>=if c.get_field("RestoreIndex")? is .Some(i){.Some(parse_id(i)?)}else{Option<pv2.ID>.None}
+        let dirs:Vec<DirectoryPin>=[]
+        let cursor=c.field("Directories")?
+        loop {
+            let .Some(d)=cursor.next_elem() ? else{break}
+            dirs.push(DirectoryPin{path:d.field("Path")?.as_str()?,identity:d.field("Identity")?.as_str()?})
+        }
+        Journal{recovery:c.field("RecoveryID")?.as_str()?,root_id:c.field("RootIdentity")?.as_str()?,head:c.field("BeforeHead")?.as_str()?,current:parse_id(c.field("BeforeID")?)?,source:parse_id(c.field("RestoreSource")?)?,index,path:c.field("RestorePath")?.as_str()?,original:parse_image(file.field("Original")?)?,target:parse_image(file.field("Target")?)?,backup:b,keep:file.field("Keep")?.as_bool()?,dirs:move dirs}
+    }
+    let out=j? catch {std.json.Bad{..}=>fail error("journal","invalid-json",true,0)}
+    // Canonical byte equality checks exact Go field order, version, checksum,
+    // all fields, no unknown/duplicate members and narrow slot grammar.
+    require(std.bytes.cmp(raw,envelope_json(4,journal_json(out)))==.Equal,"journal","unsupported-or-corrupt-record",true)?
+    out
+}
+
+priv struct Snapshot {head:str,current:pv2.ID,index:Option<pv2.ID>,head_raw:Old,index_raw:Old,marker:Old,refs:Vec<pv2.RefEntry>}
+priv fn snapshot(path:str,meta:std.os.DirFd)->Snapshot needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let caps=guard(meta)?
+    require(caps.staging,"guard","staging-enabled-required",false)?
+    let marker=old_value(meta,"format",128)?
+    let h=old_value(meta,"HEAD",4102)?
+    require(h.exists,"guard","missing-head",false)?
+    let idx=old_value(meta,"index",8192)?
+    require(idx.exists,"guard","index-required",false)?
+    // Only identical single-root HEAD/catalog proof sharing. Every invocation
+    // is fresh, and the caller's exact raw metadata identities are rechecked.
+    if marker.exists && std.bytes.cmp(idx.bytes.view_of(),pebble.staging.NEUTRAL)==.Equal{
+        let shared=pv2.restore_single_root_session(path,meta,marker.bytes.view_of(),h.bytes.view_of(),idx.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        if shared is .Some(s){
+            require(same_old(marker,old_value(meta,"format",128)?)&&same_old(h,old_value(meta,"HEAD",4102)?)&&same_old(idx,old_value(meta,"index",8192)?),"guard","metadata-changed",false)?
+            return Snapshot{head:move s.name,current:s.current,index:.None,head_raw:move h,index_raw:move idx,marker:move marker,refs:move s.refs}
+        }
+    }
+    let head=pv2.read_head(path) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let .Some(current)=head.target else{fail error("guard","unborn-unsupported",false,0)}
+    let name=pv2.parse_head(h.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    require(name==head.name,"guard","head-changed",false)?
+    let state=pebble.staging.decode_index(idx.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let index:Option<pv2.ID>=if state is .Some(s){
+        require(s.head==name&&(s.base==current||s.next==current),"guard","stale-index",false)?
+        let _=pv2.verify_loose_graph(path,s.tree) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        if s.base!=pebble.staging.zero(){let _=pv2.verify_loose_graph(path,s.base) catch {pv2.CodecError{rule}=>fail codec(rule)}}
+        if s.next!=pebble.staging.zero(){
+            let r=pv2.read_loose(path,s.next) catch {pv2.CodecError{rule}=>fail codec(rule)}
+            require(r.record.kind==5&&r.record.edges.len()>0&&r.record.edges[0].id==s.tree,"guard","prepared-tree",false)?
+            require(if s.base==pebble.staging.zero(){r.record.edges.len()==1}else{r.record.edges.len()==2&&r.record.edges[1].id==s.base},"guard","prepared-parent",false)?
+            let _=pv2.verify_loose_graph(path,s.next) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        }
+        if s.next==current{.None}else{.Some(s.tree)}
+    }else{.None}
+    let entries=catalog(path)?
+    require(find(entries,name)==.Some(current),"guard","head-ref-changed",false)?
+    Snapshot{head:move name,current,index,head_raw:move h,index_raw:move idx,marker:move marker,refs:move entries}
+}
+priv fn pins(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,s:Snapshot,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    worktree_pin(meta,wt,uncertain)?
+    check_pins(path,root,meta,objects,writer,uncertain)?
+    refs_pin(meta,refs,uncertain)?
+    let current=snapshot(path,meta) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+    require(current.head==s.head&&current.current==s.current&&current.index==s.index&&same_old(current.head_raw,s.head_raw)&&same_old(current.index_raw,s.index_raw)&&same_old(current.marker,s.marker)&&equal_catalog(current.refs,s.refs),"pins","repository-state-changed",uncertain)?
+}
+priv fn entry_list(path:str,id:pv2.ID)->Vec<pv2.Edge> needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let _=pv2.verify_loose_graph(path,id) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let obj=pv2.read_loose(path,id) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let tree=if id.kind==5{
+        pv2.read_loose(path,obj.record.edges[0].id) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    }else{obj.clone()}
+    require(tree.record.kind==4,"source","tree-kind",false)?
+    check_entries(tree.record.edges) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    tree.record.edges.clone()
+}
+priv fn single_entry(entries:Vec<pv2.Edge>,leaf:str)->Option<pv2.Edge> fails {PublishError}{
+    for e in entries{
+        require(!e.path.starts_with("$leaf/")&&!leaf.starts_with("${e.path}/"),"source","directory-transition-unsupported",false)?
+    }
+    for e in entries{if e.path==leaf{return .Some(pv2.Edge{id:e.id,length:e.length,mode:e.mode,path:e.path.clone()})}}
+    .None
+}
+priv struct Selection {tracked:bool,target:Option<pv2.Edge>}
+priv fn select(path:str,s:Snapshot,source:pv2.ID,leaf:str)->Selection needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    require(safe_nested(leaf)&&source.kind==5&&s.current.kind==5,"source","nested-regular-path-only",false)?
+    let prior=single_entry(entry_list(path,s.current)?,leaf)?
+    let tracked=prior is .Some(_)
+    if s.index is .Some(id){if single_entry(entry_list(path,id)?,leaf)? is .Some(_){tracked=true}}
+    // Within this one selection checkpoint, an exact same typed root
+    // already provided a fully verified current-tree entry. Avoid repeating
+    // the identical closure proof. No reuse across select/pins/journal calls;
+    // the staged index and a different source receive independent proofs.
+    let target=if source==s.current{prior}else{single_entry(entry_list(path,source)?,leaf)?}
+    require(tracked||target is .Some(_),"source","path-absent",false)?
+    Selection{tracked,target}
+}
+priv struct Target{data:std.bytes.Bytes,mode:u8}
+priv fn target_bytes(path:str,e:pv2.Edge)->Target needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let b=pv2.materialize_manifest(path,e.id,LIMIT) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    require(e.mode<2,"source","regular-target-required",false)?
+    Target{data:move b,mode:e.mode}
+}
+priv fn target_matches(i:FileImage,t:Target)->bool{
+    i.size==t.data.len()&&i.sum==std.crypto.sha256(t.data.view_of())&&i.symlink==(t.mode>=2)&&i.executable==(t.mode==1)
+}
+priv fn write_file(dir:std.os.DirFd,name:str,data:[u8],mode:u32,symlink:bool)->FileImage needs {std.os.Libc,std.sys.Fs,Native} fails {PublishError}{
+    require(absent(dir,name)?,"stage","slot-conflict",false)?
+    let stamp=if symlink{
+        require(valid_link(data),"stage","unsupported-link",false)?
+        provide {std.mem.Arena}{
+            let t=std.ffi.CStr.from_bytes(data) catch {std.Malformed=>fail error("stage","link-target",false,0)}
+            let n=std.ffi.CStr.from_str(name) catch {std.Malformed=>fail error("stage","link-name",false,0)}
+            let _=Native.raw_symlink(t,dir.raw_fd(),n) catch {std.os.Errno{code}=>fail error("stage","symlink",false,code)}
+        }
+        let st=dir.fstatat_bytes(name,NOFOLLOW) catch {std.os.Errno{code}=>fail error("stage","link-stat",false,code)}
+        require((std.sys.stat_mode(st)&MODE_MASK)==SYMLINK,"stage","link-type",false)?
+        dir_sync(dir,false)?
+        st
+    }else{
+        let fd=dir.open_at_bytes(name,CREATE_NEW,384) catch {std.os.Errno{code}=>fail error("stage","exclusive-create",false,code)}
+        let result=try{
+            std.os.write_all(fd,data) catch {std.os.Errno{code}=>fail error("stage","write",false,code)}
+            std.os.fchmod(fd.borrow().raw_fd(),mode) catch {std.os.Errno{code}=>fail error("stage","chmod",false,code)}
+            file_sync(fd,"stage-sync",false)?
+            fd.fstat() catch {std.os.Errno{code}=>fail error("stage","stat",false,code)}
+        }
+        let closed=try std.os.close(move fd)
+        let st=result?
+        closed? catch {std.os.Errno{code}=>fail error("stage","close",false,code)}
+        st
+    }
+    let .Some(live)=read_live(dir,name)? else{fail error("stage","missing-slot",false,0)}
+    require(stable(stamp,live.stat)&&std.bytes.cmp(live.data.view_of(),data)==.Equal&&live.info.symlink==symlink,"stage","slot-content-or-identity",false)?
+    live.info.clone()
+}
+priv fn verify_journal(path:str,root:std.os.DirFd,s:Snapshot,j:Journal) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    require(safe_nested(j.path)&&j.recovery.starts_with("worktree-stage-")&&!j.recovery.contains("/")&&!j.recovery.contains("\\")&&j.root_id==identity(stat_dir(root)?),"journal","root-or-path",true)?
+    require(j.head==s.head&&j.current==s.current&&j.index==s.index,"journal","history-or-index-changed",true)?
+    let selection=select(path,s,j.source,j.path) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+    if selection.target is .Some(e){
+        let t=target_bytes(path,e)?
+        let .Some(target)=j.target else{fail error("journal","missing-target",true,0)}
+        require(target_matches(target,t),"journal","target-content",true)?
+    }else{require(j.target is .None,"journal","unexpected-target",true)?}
+    let parent=pinned_parent(root,j.path,j.dirs)?
+    std.os.DirFd.close_quiet(move parent)
+    if j.original is .Some(o){require(!o.symlink,"journal","regular-original-required",true)?}
+    if j.target is .Some(t){require(!t.symlink,"journal","regular-target-required",true)?}
+    if j.backup is .Some(b){require(!b.symlink,"journal","regular-backup-required",true)?}
+    if j.keep{
+        require(same(j.original,j.target)&&j.original is .Some(_)&&j.backup is .None,"journal","keep-inconsistent",true)?
+    }else if j.original is .Some(o){
+        require(selection.tracked,"journal","untracked-overwrite",true)?
+        let .Some(backup)=j.backup else{fail error("journal","backup-required",true,0)}
+        require(content(o,backup),"journal","backup-content",true)?
+    }else{require(j.backup is .None,"journal","unexpected-backup",true)?}
+}
+priv fn move_noreplace(from:std.os.DirFd,leaf:str,to:std.os.DirFd,dest:str,uncertain:bool) needs {std.os.Libc,Native} fails {PublishError}{
+    require(absent(to,dest)?,"move","destination-present",uncertain)?
+    provide {std.mem.Arena}{
+        let a=std.ffi.CStr.from_str(leaf) catch {std.Malformed=>fail error("move","leaf",uncertain,0)}
+        let b=std.ffi.CStr.from_str(dest) catch {std.Malformed=>fail error("move","leaf",uncertain,0)}
+        let _=Native.rename_noreplace(from.raw_fd(),a,to.raw_fd(),b,1) catch {std.os.Errno{code}=>fail error("move","atomic-no-clobber",uncertain,code)}
+    }
+}
+priv fn journal_pin(meta:std.os.DirFd,stage:std.os.DirFd) needs {std.os.Libc} fails {PublishError}{
+    let named=meta.fstatat_bytes(JOURNAL,NOFOLLOW) catch {std.os.Errno{code}=>fail error("journal","missing-or-replaced",true,code)}
+    require(same_inode(stat_dir(stage)?,named),"journal","replaced",true)?
+}
+priv fn inspect_slots(parent:std.os.DirFd,stage:std.os.DirFd,j:Journal)->u8 needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let live=read_live(parent,parent_leaf(j.path))?
+    let backup=read_live(stage,BEFORE)?
+    let retained=read_live(stage,OLD)?
+    let staged=read_live(stage,NEW)?
+    require(live_is(backup,j.backup),"journal","preimage-changed",true)?
+    if j.keep {
+        require(live_is(live,j.target)&&retained is .None&&staged is .None,"journal","keep-changed",true)?
+        return 2
+    }
+    // Strict coherent states: 0 pre-retain; 1 retained (or no original)
+    // with staged target/absent deletion; 2 installed/complete.
+    if j.original is .Some(_)&&live_is(live,j.original){
+        require(retained is .None&&live_is(staged,j.target),"journal","slot-conflict",true)?
+        return 0
+    }
+    require(live_is(retained,j.original),"journal","retained-conflict",true)?
+    if live is .None && live_is(staged,j.target){return 1}
+    if staged is .None&&live_is(live,j.target){return 2}
+    fail error("journal","external-change-or-missing-slot",true,0)
+}
+priv fn ticket_data(j:Journal)->str fails {PublishError}{
+    let .Some(target)=j.target else{fail error("journal","ticket-no-target",true,0)}
+    let json="{\"IntentSHA256\":\"${std.enc.hex_32(std.crypto.sha256(journal_json(j)))}\",\"Stage\":\"install\",\"Index\":0,\"Identity\":\"${target.identity}\"}"
+    envelope_json(3,json)
+}
+priv fn ticket(stage_dir:std.os.DirFd,j:Journal,fault:Fault) needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    let data=ticket_data(j)?
+    let old=old_value(stage_dir,TICKET,8192)?
+    if old.exists{
+        require(std.bytes.cmp(old.bytes.view_of(),data)==.Equal,"journal","move-ticket-conflict",true)?
+    }else{
+        // Never expose a partial move ticket inside the active journal.
+        let t=stage(stage_dir,TICKET,data,"ticket",fault)?
+        let result=try{
+            let st=stage_dir.fstatat_bytes(t.temp,NOFOLLOW) catch {std.os.Errno{code}=>fail error("ticket","stage-stat",true,code)}
+            require(stable(st,t.stamp),"ticket","stage-changed",true)?
+            move_noreplace(stage_dir,t.temp,stage_dir,TICKET,true)?
+            dir_sync(stage_dir,true)?
+            let current=old_value(stage_dir,TICKET,8192)?
+            require(current.exists&&std.bytes.cmp(current.bytes.view_of(),data)==.Equal,"ticket","published-changed",true)?
+        }
+        let cleanup=try cleanup_stage(stage_dir,t.temp,t.stamp)
+        result?
+        cleanup?
+    }
+}
+priv fn pin_intent(stage_dir:std.os.DirFd,old:Old) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    require(same_old(old,old_value(stage_dir,"intent.json",LIMIT)?),"journal","intent-changed",true)?
+}
+priv fn finish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,s:Snapshot,stage:std.os.DirFd,j:Journal,fault:Fault) needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    verify_journal(path,root,s,j)?
+    let parent=pinned_parent(root,j.path,j.dirs)?
+    defer std.os.DirFd.close_quiet(move parent)
+    let leaf=parent_leaf(j.path)
+    let intent=old_value(stage,"intent.json",LIMIT)?
+    require(intent.exists&&std.bytes.cmp(intent.bytes.view_of(),envelope_json(4,journal_json(j)))==.Equal,"journal","intent-changed",true)?
+    let state=inspect_slots(parent,stage,j)?
+    if state==0{
+        hook(fault,"retain",true)?
+        pins(path,root,meta,objects,refs,wt,writer,s,true)?
+        journal_pin(meta,stage)?
+        pin_intent(stage,intent)?
+        verify_parent(root,parent,j.path,j.dirs)?
+        require(inspect_slots(parent,stage,j)?==0,"journal","retain-state-changed",true)?
+        move_noreplace(parent,leaf,stage,OLD,true)?
+        hook(fault,"retain-renamed",true)?
+        dir_sync(parent,true)?;dir_sync(stage,true)?
+        hook(fault,"retain-published",true)?
+    }
+    let state=inspect_slots(parent,stage,j)?
+    if state==1&&j.target is .Some(_){
+        hook(fault,"install",true)?
+        pins(path,root,meta,objects,refs,wt,writer,s,true)?
+        journal_pin(meta,stage)?
+        pin_intent(stage,intent)?
+        verify_parent(root,parent,j.path,j.dirs)?
+        require(inspect_slots(parent,stage,j)?==1,"journal","install-state-changed",true)?
+        ticket(stage,j,fault)?
+        hook(fault,"install-ticket",true)?
+        // Check ticket and staged/live identities after recording move intent.
+        pin_intent(stage,intent)?
+        verify_parent(root,parent,j.path,j.dirs)?
+        require(inspect_slots(parent,stage,j)?==1,"journal","install-state-changed",true)?
+        move_noreplace(stage,NEW,parent,leaf,true)?
+        hook(fault,"install-renamed",true)?
+        dir_sync(stage,true)?;dir_sync(parent,true)?
+        hook(fault,"install-published",true)?
+    }
+    let state=inspect_slots(parent,stage,j)?
+    require(state==2||(state==1&&j.target is .None),"journal","incomplete-move",true)?
+    if !j.keep&&j.target is .Some(_){
+        let t=old_value(stage,TICKET,8192)?
+        require(t.exists&&std.bytes.cmp(t.bytes.view_of(),ticket_data(j)?)==.Equal,"journal","move-ticket-conflict",true)?
+    }
+    hook(fault,"namespace-sync",true)?
+    // Sync every existing anchored ancestor before journal retirement.
+    sync_parents(root,j.path,j.dirs)?
+    dir_sync(parent,true)?;dir_sync(root,true)?;dir_sync(stage,true)?;dir_sync(meta,true)?
+    // Restore leaves symbolic HEAD unchanged. Reaffirm its exact bytes
+    // and namespace (rather than rewrite unchanged content).
+    hook(fault,"head",true)?
+    pins(path,root,meta,objects,refs,wt,writer,s,true)?
+    reaffirm_head(meta,s.head_raw)?
+    hook(fault,"head-published",true)?
+    require(same_old(intent,old_value(stage,"intent.json",LIMIT)?),"journal","intent-changed",true)?
+    let done=inspect_slots(parent,stage,j)?
+    require(done==2||(done==1&&j.target is .None),"journal","incomplete-move",true)?
+    journal_pin(meta,stage)?
+    hook(fault,"complete",true)?
+    pins(path,root,meta,objects,refs,wt,writer,s,true)?
+    journal_pin(meta,stage)?
+    pin_intent(stage,intent)?
+    verify_parent(root,parent,j.path,j.dirs)?
+    let settled=inspect_slots(parent,stage,j)?
+    require(settled==2||(settled==1&&j.target is .None),"journal","completion-state-changed",true)?
+    if !j.keep&&j.target is .Some(_){
+        let t=old_value(stage,TICKET,8192)?
+        require(t.exists&&std.bytes.cmp(t.bytes.view_of(),ticket_data(j)?)==.Equal,"journal","move-ticket-conflict",true)?
+    }
+    let random=std.sys.Random.bytes(16) catch {std.os.Errno{code}=>fail error("journal","random",true,code)}
+    let retired="worktree-completed-${std.enc.hex_str(random)}"
+    move_noreplace(meta,JOURNAL,meta,retired,true)?
+    dir_sync(meta,true)?
+    hook(fault,"complete-published",true)?
+    // Keep retired private directory (no recursive removal in prototype).
+}
+priv fn reaffirm_head(meta:std.os.DirFd,old:Old) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let fd=meta.open_at_bytes("HEAD",READ_SAFE,0) catch {std.os.Errno{code}=>fail error("head","open",true,code)}
+    let result=try{
+        let st=fd.fstat() catch {std.os.Errno{code}=>fail error("head","stat",true,code)}
+        let .Some(want)=old.stamp else{fail error("head","missing",true,0)}
+        require(ordinary(st)&&stable(st,want),"head","changed",true)?
+        file_sync(fd,"head-sync",true)?
+    }
+    let closed=try std.os.close(move fd)
+    result?
+    closed? catch {std.os.Errno{code}=>fail error("head","close",true,code)}
+    dir_sync(meta,true)?
+    require(same_old(old,old_value(meta,"HEAD",4102)?),"head","changed",true)?
+}
+priv fn start(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,s:Snapshot,revision:str,leaf:str,fault:Fault) needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    require(absent(meta,JOURNAL)?,"journal","recovery-required",false)?
+    let source=pv2.resolve_revision(path,revision) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let selection=select(path,s,source,leaf)?
+    let dirs:Vec<DirectoryPin>=[]
+    let parent=open_parent(root,leaf,.None,mut dirs)?
+    defer std.os.DirFd.close_quiet(move parent)
+    let name=parent_leaf(leaf)
+    let live=read_live(parent,name)?
+    if live is .Some(l){require(!l.info.symlink,"source","regular-original-required",false)?}
+    let target:Option<Target>=if selection.target is .Some(e){.Some(target_bytes(path,e)?)}else{.None}
+    let keep=false
+    if live is .Some(l){
+        if !selection.tracked{
+            let .Some(t)=target else{fail error("source","untracked",false,0)}
+            require(target_matches(l.info,t),"source","untracked-overwrite",false)?
+            keep=true
+        }
+    }
+    if live is .None&&target is .None{return} // already-absent selected deletion
+    let rnd=std.sys.Random.bytes(16) catch {std.os.Errno{code}=>fail error("journal","random",false,code)}
+    let id="worktree-stage-${std.enc.hex_str(rnd)}"
+    meta.mkdir_at_bytes(id,448) catch {std.os.Errno{code}=>fail error("journal","stage-create",false,code)}
+    let dir=open_child(meta,id)?
+    defer std.os.DirFd.close_quiet(move dir)
+    hook(fault,"prepare-file",false)?
+    let original=image_of(live)
+    let target_image:Option<FileImage>=if keep{original.clone()}else if target is .Some(t){
+        .Some(write_file(dir,NEW,t.data.view_of(),if t.mode==1{493}else{420},t.mode>=2)?)
+    }else{.None}
+    let backup:Option<FileImage>=if !keep{
+        if live is .Some(l){
+            // Copy independent dirty preimage and reaffirm original. Strict
+            // full-byte readback and original stat check before publishing.
+            let i=write_file(dir,BEFORE,l.data.view_of(),(std.sys.stat_mode(l.stat)&511).to_u32(),l.info.symlink)?
+            require(content(i,l.info),"journal","backup-content",false)?
+            if l.info.symlink{dir_sync(parent,false)?}
+            else{
+                let fd=parent.open_at_bytes(name,READ_SAFE,0) catch {std.os.Errno{code}=>fail error("source","open",false,code)}
+                let result=try{
+                    let st=fd.fstat() catch {std.os.Errno{code}=>fail error("source","stat",false,code)}
+                    require(stable(st,l.stat),"source","changed",false)?
+                    file_sync(fd,"source-sync",false)?
+                }
+                let closed=try std.os.close(move fd)
+                result?
+                closed? catch {std.os.Errno{code}=>fail error("source","close",false,code)}
+            }
+            .Some(i)
+        }else{.None}
+    }else{.None}
+    hook(fault,"stage-sync",false)?
+    let j=Journal{recovery:id.clone(),root_id:identity(stat_dir(root)?),head:s.head.clone(),current:s.current,source,index:s.index,path:leaf.clone(),original,target:target_image,backup,keep,dirs:move dirs}
+    let _=write_file(dir,"intent.json",envelope_json(4,journal_json(j)),384,false)?
+    dir_sync(dir,false)?
+    hook(fault,"journal-publish",false)?
+    pins(path,root,meta,objects,refs,wt,writer,s,false)?
+    verify_parent(root,parent,j.path,j.dirs)?
+    require(live_is(read_live(parent,name)?,j.original),"source","changed-before-journal",false)?
+    let _=inspect_slots(parent,dir,j)?
+    let named=meta.fstatat_bytes(id,NOFOLLOW) catch {std.os.Errno{code}=>fail error("journal","stage-stat",false,code)}
+    require(same_inode(stat_dir(dir)?,named),"journal","stage-replaced",false)?
+    move_noreplace(meta,id,meta,JOURNAL,true)?
+    dir_sync(meta,true)?
+    hook(fault,"journal-published",true)?
+    finish(path,root,meta,objects,refs,wt,writer,s,dir,j,fault) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+}
+pub fn execute(path:str,revision:str,leaf:str,recover:bool,fault:Fault) needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    let root=open_root(path)?
+    defer std.os.DirFd.close_quiet(move root)
+    let meta=open_child(root,".pebble")?
+    defer std.os.DirFd.close_quiet(move meta)
+    let objects=open_child(meta,"objects")?
+    defer std.os.DirFd.close_quiet(move objects)
+    let refs=open_child(meta,"refs")?
+    defer std.os.DirFd.close_quiet(move refs)
+    require(absent(meta,"worktree.lock")?,"guard","legacy-worktree-lock",false)?
+    let wt=acquire(meta,"worktree.guard")?
+    let result=try{
+        worktree_pin(meta,wt,false)?
+        let writer=acquire(meta,"write.guard")?
+        let result=try{
+            check_pins(path,root,meta,objects,writer,false)?
+            refs_pin(meta,refs,false)?
+            let s=snapshot(path,meta)?
+            if recover{
+                let stage=open_child(meta,JOURNAL)?
+                defer std.os.DirFd.close_quiet(move stage)
+                let raw=old_value(stage,"intent.json",LIMIT)?
+                require(raw.exists,"journal","missing-intent",true)?
+                let j=read_record(raw.bytes.view_of())?
+                finish(path,root,meta,objects,refs,wt,writer,s,stage,j,fault) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+            }else{
+                start(path,root,meta,objects,refs,wt,writer,s,revision,leaf,fault)?
+            }
+        }
+        let released=try release(move writer)
+        result?
+        released?
+    }
+    let released=try release(move wt)
+    result?
+    released?
+}
+priv fn allowed(s:str)->bool{
+    s==""||s=="prepare-file"||s=="stage-sync"||s=="journal-publish"||s=="journal-published"||s=="retain"||s=="retain-renamed"||s=="retain-published"||s=="install"||s=="ticket-write"||s=="ticket-sync"||s=="ticket-close"||s=="install-ticket"||s=="install-renamed"||s=="install-published"||s=="namespace-sync"||s=="head"||s=="head-published"||s=="complete"||s=="complete-published"
+}
+priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    if args.len()<2{std.sys.Stdio.eprintln("Experimental nested existing-parent regular restore: restore <repo> <revision> <leaf> [hook]; recover <repo> [hook]");return 2}
+    let end=args.len();let f=no_fault();let tail=args[end-1]
+    if tail.starts_with("--fail="){f.fail_at=tail[7..].clone();end-=1}
+    else if tail.starts_with("--pause="){f.pause_at=tail[8..].clone();end-=1}
+    require(allowed(f.fail_at)&&allowed(f.pause_at),"args","fault",false)?
+    if args[0]=="restore"&&end==4{
+        execute(args[1],args[2],args[3],false,f)?
+    }else if args[0]=="recover"&&end==2{
+        execute(args[1],"","",true,f)?
+    }else{fail error("args","operation",false,0)}
+    std.sys.Stdio.write_out("OK\n") catch {std.sys.IoError{..}=>fail error("ack","io",true,0)}
+    0
+}
+pub fn main()->u8{
+    provide {Native,std.os.Libc,std.sys.Host}{
+        run(std.os.args()) catch {PublishError{stage,reason,uncertain,native_code}=>{
+            std.sys.Stdio.eprintln("ERROR uncertain=$uncertain stage=$stage reason=$reason errno=$native_code")
+            if uncertain{3}else{1}
+        }}
+    }
+}
+test "Go POSIX identity hex format"{
+    assert hexnum(0)=="0"
+    assert hexnum(255)=="ff"
+    assert hexnum(65536)=="10000"
+}

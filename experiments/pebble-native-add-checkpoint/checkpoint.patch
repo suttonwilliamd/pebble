@@ -1,0 +1,91 @@
+diff --git a/blood-port/add-workflow/main.blood b/blood-port/add-workflow/main.blood
+index 0f22f9e..b7ea300 100644
+--- a/blood-port/add-workflow/main.blood
++++ b/blood-port/add-workflow/main.blood
+@@ -128,20 +128,24 @@ priv fn parse_sidecar(b:Bundle)->pebble.stagewriter.StageIntent fails {PublishEr
+     move i
+ }
+ priv fn candidate_matches(repo:str,i:pebble.stagewriter.StageIntent,b:Bundle)->bool needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+-    let state=pebble.staging.inspect(repo) catch {pv2.CodecError{rule}=>fail codec(rule)}
+-    require(state.head==i.state.head && state.current==i.state.base,"intent","stale-head",false)?
+-    let actual_marker=if state.metadata.caps.filesystem{"pebble-format 2\nrequires filesystem-v1\nrequires staging-v1\n"}else{"pebble-format 2\nrequires staging-v1\n"}
+-    require(state.metadata.caps.staging && std.bytes.cmp(i.marker.view_of(),actual_marker)==.Equal,"intent","marker-changed",false)?
+-    // On exact installed state retry do not recapture later worktree edits
+-    // or append more objects. Let guarded stage-writer reaffirm graph/index.
+-    if state.metadata.fingerprint==std.enc.hex_32(std.crypto.sha256(i.index.view_of())){return false}
+-    require(state.metadata.fingerprint==i.prior,"intent","stale-index",false)?
+     let files:Vec<str>=[]
+     for c in i.captures{files.push(c.path.clone())}
+-    // Recreate the canonical transport from current selection before allowing
+-    // pack mutation, not merely trust a supplied self-checksummed intent.
+-    let current=capture_bundle(repo,b.binding,files,i.deletes)?
+-    require(std.bytes.cmp(current.sidecar.view_of(),b.sidecar.view_of())==.Equal && std.bytes.cmp(current.batch.view_of(),b.batch.view_of())==.Equal,"intent","working-selection-or-expected-state-changed",false)?
++    // Intent validation and the first planning snapshot are one read
++    // checkpoint. All later exact plan/transport/guarded publication checks
++    // remain fresh; both selected-file read passes and the full original
++    // batch/sidecar equality checks remain intact.
++    provide {std.sys.Stdio.Capture}{
++        let pending=pebble.transport.stream_stage_for_intent(repo,files,i.deletes,i.state.head,i.state.base,i.prior,std.enc.hex_32(std.crypto.sha256(i.index.view_of())),i.marker.view_of()) catch {
++            pv2.CodecError{rule}=>{
++                if rule=="stale-head"||rule=="stale-index"||rule=="marker-changed"{fail error("intent",rule,false,0)}
++                fail codec(rule)
++            },std.sys.IoError{..}=>fail codec("transport-output")
++        }
++        if !pending{return false}
++        let data=std.bytes.Bytes.from_vec(std.sys.Stdio.Capture.stdout_bytes())
++        let plan=std.bytes.Bytes.from_vec(std.sys.Stdio.Capture.stderr_bytes())
++        require(std.bytes.cmp(plan.view_of(),b.sidecar.view_of())==.Equal && std.bytes.cmp(data.view_of(),b.batch.view_of())==.Equal,"intent","working-selection-or-expected-state-changed",false)?
++    }
+     true
+ }
+ // Preserve the full exact intent. Only bounded physical frames are partitioned.
+diff --git a/blood-port/stage-transport/main.blood b/blood-port/stage-transport/main.blood
+index 4092e9c..c5003c2 100644
+--- a/blood-port/stage-transport/main.blood
++++ b/blood-port/stage-transport/main.blood
+@@ -108,6 +108,18 @@ pub fn stream_stage(root:str,captures:Vec<str>,deletions:Vec<str>) needs {std.os
+     let marker=read_marker(root)?
+     let caps=pv2.marker_caps(marker.view_of())?
+     let plan=pebble.staging.plan_stage(root,captures,deletions)?
++    emit_stage(root,captures,deletions,marker,caps,plan)?
++}
++// Same checkpoint as the resume intent check. Independently re-inspect after
++// planning and again after recapture, just like the ordinary transport.
++pub fn stream_stage_for_intent(root:str,captures:Vec<str>,deletions:Vec<str>,expected_head:str,expected_base:pv2.ID,prior:str,installed:str,expected_marker:[u8])->bool needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {pv2.CodecError,std.sys.IoError} {
++    let marker=read_marker(root)?
++    let caps=pv2.marker_caps(marker.view_of())?
++    let .Some(plan)=pebble.staging.plan_stage_for_intent(root,captures,deletions,expected_head,expected_base,prior,installed,expected_marker)? else{return false}
++    emit_stage(root,captures,deletions,marker,caps,plan)?
++    true
++}
++priv fn emit_stage(root:str,captures:Vec<str>,deletions:Vec<str>,marker:std.bytes.Bytes,caps:pv2.StoreCaps,plan:pebble.staging.StagePlan) needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {pv2.CodecError,std.sys.IoError} {
+     pv2.require(caps.staging!=plan.requires_staging,"metadata-changed")?
+     let sink=make_sink(plan.objects)?
+     let spool=std.os.open("/tmp",TMP_FLAGS,384) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"anonymous-spool-unavailable"}}
+diff --git a/blood-port/staging/main.blood b/blood-port/staging/main.blood
+index a918da4..978f3e5 100644
+--- a/blood-port/staging/main.blood
++++ b/blood-port/staging/main.blood
+@@ -231,6 +231,22 @@ pub struct StagePlan {pub state:IndexState,pub wire:std.bytes.Bytes,pub entries:
+ pub fn plan_stage(root:str,captures:Vec<str>,deletions:Vec<str>)->StagePlan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+     pv2.require(captures.len()+deletions.len()>0 && captures.len()+deletions.len()<=10000,"selection")?
+     let before=inspect(root)?
++    plan_stage_from(root,captures,deletions,before)?
++}
++// Resume transport checks and plans at one initial read checkpoint. It still
++// obtains its own exact complete snapshot (no caller-provided graph proof).
++// Installed-intent retry remains read-only and never recaptures live edits.
++pub fn plan_stage_for_intent(root:str,captures:Vec<str>,deletions:Vec<str>,expected_head:str,expected_base:pv2.ID,prior:str,installed:str,marker:[u8])->Option<StagePlan> needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
++    let before=inspect(root)?
++    pv2.require(before.head==expected_head && before.current==expected_base,"stale-head")?
++    let actual_marker=if before.metadata.caps.filesystem{"pebble-format 2\nrequires filesystem-v1\nrequires staging-v1\n"}else{"pebble-format 2\nrequires staging-v1\n"}
++    pv2.require(before.metadata.caps.staging && std.bytes.cmp(marker,actual_marker)==.Equal,"marker-changed")?
++    if before.metadata.fingerprint==installed{return .None}
++    pv2.require(before.metadata.fingerprint==prior,"stale-index")?
++    pv2.require(captures.len()+deletions.len()>0 && captures.len()+deletions.len()<=10000,"selection")?
++    .Some(plan_stage_from(root,captures,deletions,before)?)
++}
++priv fn plan_stage_from(root:str,captures:Vec<str>,deletions:Vec<str>,before:Snapshot)->StagePlan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+     let seen=Set.new<str>()
+     for path in captures{pv2.require(portable_path(path) && seen.insert(path.clone()),"selection")?}
+     let tracked_names=Set.new<str>()
