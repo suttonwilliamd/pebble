@@ -1,0 +1,62 @@
+PASS transport prospective index equals actual Go stage 
+PASS actual native staged index publish OK file_syncs=7 directory_syncs=4 reaffirmed=false
+PASS Go status exactly matches actual staged tree 
+PASS old Go fsck understands installed index 
+PASS exact retry keeps original stage despite post-stage edits OK file_syncs=6 directory_syncs=3 reaffirmed=true
+PASS second prospective selected merge/deletion exact Go 
+PASS second actual publish with existing staged state OK file_syncs=9 directory_syncs=4 reaffirmed=false
+PASS second staged status exact Go 
+PASS actual Go commit consumes Blood staged index 
+PASS actual Go show returns staged bytes despite later working edit 
+PASS previsibility fault worktree-locked stage=worktree-locked reason=injected-failure uncertain=false errno=0
+PASS previsibility fault writer-locked stage=writer-locked reason=injected-failure uncertain=false errno=0
+PASS previsibility fault old-file-sync stage=old-file-sync reason=injected-failure uncertain=false errno=0
+PASS previsibility fault packs-barrier stage=packs-barrier reason=injected-failure uncertain=false errno=0
+PASS previsibility fault metadata-write stage=metadata-write reason=injected-failure uncertain=false errno=0
+PASS previsibility fault metadata-sync stage=metadata-sync reason=injected-failure uncertain=false errno=0
+PASS previsibility fault metadata-close stage=metadata-close reason=injected-failure uncertain=false errno=0
+PASS previsibility fault before-publish stage=before-publish reason=injected-failure uncertain=false errno=0
+PASS postvisibility fault and exact retry visible stage=visible reason=injected-failure uncertain=true errno=0
+OK file_syncs=6 directory_syncs=3 reaffirmed=true
+PASS postvisibility fault and exact retry durable stage=durable reason=injected-failure uncertain=true errno=0
+OK file_syncs=6 directory_syncs=3 reaffirmed=true
+PASS postvisibility fault and exact retry release stage=release reason=injected-failure uncertain=true errno=0
+OK file_syncs=6 directory_syncs=3 reaffirmed=true
+PASS SIGKILL before-publish retry 
+PASS SIGKILL visible retry 
+PASS SIGKILL durable retry 
+PASS contended worktree guard blocks writer stage=lock reason=guard-locked uncertain=false errno=11
+PASS contended write guard releases worktree guard stage=lock reason=guard-locked uncertain=false errno=11
+PASS worktree guard is acquired before writer guard 
+PASS both guards held during critical section 
+PASS selected tracked deletion reappears before index CAS stage=cas reason=deletion-changed uncertain=false errno=0
+PASS worktree-file-race stage=worktree reason=working-selection-changed uncertain=false errno=0
+PASS same-size-file-restored-mtime stage=worktree reason=working-selection-changed uncertain=false errno=0
+PASS alias-added stage=validate reason=path-alias uncertain=false errno=0
+PASS leaf-replaced-symlink stage=worktree reason=capture-mode-changed uncertain=false errno=0
+PASS pack-data-race stage=pins reason=physical-changed uncertain=false errno=0
+PASS worktree-mode-race stage=worktree reason=capture-mode-changed uncertain=false errno=0
+PASS index-race stage=cas reason=index-changed uncertain=false errno=0
+PASS head-race stage=cas reason=head-ref-or-marker-changed uncertain=false errno=0
+PASS marker-race stage=guard reason=capabilities-changed uncertain=false errno=0
+PASS catalog-race stage=pins reason=physical-changed uncertain=false errno=0
+PASS index-derived-race stage=pins reason=physical-changed uncertain=false errno=0
+PASS legacy-worktree-lock stage=guard reason=worktree-recovery-or-legacy-lock uncertain=false errno=0
+PASS active-worktree-recovery stage=guard reason=worktree-recovery-or-legacy-lock uncertain=false errno=0
+PASS nonempty-loose stage=guard reason=nonempty-loose-store uncertain=false errno=0
+PASS missing-index stage=cas reason=staging-index-required uncertain=false errno=0
+PASS index-symlink stage=cas reason=metadata-open uncertain=false errno=40
+PASS index-FIFO stage=cas reason=metadata-not-regular uncertain=false errno=0
+PASS worktree-guard-symlink stage=lock reason=writer-guard-open uncertain=false errno=40
+PASS missing-pack-index stage=validate reason=index-missing-repair-required uncertain=false errno=0
+PASS corrupt-pack stage=validate reason=pack-checksum-version uncertain=false errno=0
+PASS unadvertised-staging stage=guard reason=staging-enabled-required uncertain=false errno=0
+PASS forged-batch-hash stage=intent reason=batch-hash uncertain=false errno=0
+PASS forged-prior-index stage=cas reason=stale-index uncertain=false errno=0
+PASS forged-capture-mode stage=intent reason=capture-proof-mismatch uncertain=false errno=0
+PASS sidecar-extra stage=intent reason=selection-count uncertain=false errno=0
+PASS corrupt batch binding stage=batch reason=sidecar-batch-mismatch uncertain=false errno=0
+PASS unpublished dependency fails before index stage=validate reason=batch-object-not-published uncertain=false errno=0
+PASS prepared pending actual stage exact Go bytes 
+PASS prepared consumed actual stage exact Go bytes 
+58/58 passed

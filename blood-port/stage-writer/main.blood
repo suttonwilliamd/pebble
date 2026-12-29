@@ -199,9 +199,12 @@ priv fn all_pins(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.Dir
     refs_pin(meta,refs,uncertain)?
     worktree_pin(meta,worktree,uncertain)?
     check_meta(meta,refs,p,check_index,uncertain)?
-    check_physical(meta,objects,existing,caps,uncertain)?
-    let actual=catalog(path) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
-    require(equal_catalog(p.refs,actual),"cas","ref-catalog-changed",uncertain)?
+    check_exact_physical(meta,objects,existing,caps,uncertain)?
+    pv2.require_ref_catalog_at(refs,p.refs) catch {pv2.CodecError{rule}=>fail error("cas",rule,uncertain,0)}
+    check_exact_physical(meta,objects,existing,caps,uncertain)?
+    check_pins(path,root,meta,objects,writer,uncertain)?
+    refs_pin(meta,refs,uncertain)?
+    worktree_pin(meta,worktree,uncertain)?
     check_meta(meta,refs,p,check_index,uncertain)?
 }
 // Exact recapture (hash/manifest/mode) is complemented by ordinary stat proof
@@ -266,6 +269,70 @@ priv fn missing_leaf(root:str,path:str)->bool needs {std.os.Libc} fails {pv2.Cod
     std.os.DirFd.close_quiet(move dir)
     false
 }
+// Same-transaction second capture: compare working bytes against the exact
+// canonical chunk wires which the original full verify_plan just established.
+// Only ordinary regular files use this path; other modes retain full recapture.
+priv fn compare_regular_capture(root:std.os.DirFd,existing:Existing,c:Capture) needs {std.os.Libc,std.sys.Fs} fails {PublishError} {
+    let parts=c.path.split("/")
+    let dir=root.open_dir_at_nofollow(".") catch {std.os.Errno{code}=>fail error("worktree","capture-parent",false,code)}
+    for j in 0..parts.len()-1{
+        let exact=exact_or_absent(dir,parts[j]) catch {pv2.CodecError{rule}=>{std.os.DirFd.close_quiet(move dir);fail codec(rule)}}
+        if !exact{std.os.DirFd.close_quiet(move dir);fail codec("capture-parent-missing")}
+        let next=dir.open_dir_at_nofollow(parts[j]) catch {std.os.Errno{code}=>{std.os.DirFd.close_quiet(move dir);fail error("worktree","capture-parent",false,code)}}
+        std.os.DirFd.close_quiet(move dir)
+        dir=move next
+    }
+    defer std.os.DirFd.close_quiet(move dir)
+    let leaf=parts[parts.len()-1]
+    require(exact_or_absent(dir,leaf) catch {pv2.CodecError{rule}=>fail codec(rule)},"worktree","capture-missing",false)?
+    let named=dir.fstatat(leaf,NOFOLLOW) catch {std.os.Errno{code}=>fail error("worktree","capture-stat",false,code)}
+    let mode=std.sys.stat_mode(named)
+    require((mode&MODE_MASK)==MODE_FILE&&(if (mode&73)!=0{1u8}else{0u8})==c.mode,"worktree","capture-mode-changed",false)?
+    let fd=dir.open_at_bytes(leaf,READ_SAFE,0) catch {std.os.Errno{code}=>fail error("worktree","capture-open",false,code)}
+    let result=try {
+        let opened=fd.fstat() catch {std.os.Errno{code}=>fail error("worktree","capture-stat",false,code)}
+        require(stable(named,opened)&&std.sys.stat_mode(opened)==mode,"worktree","capture-changed",false)?
+        let m=read_record(existing,c.id)?
+        require(m.kind==3&&std.sys.stat_meta(opened).len==m.total,"worktree","capture-length-changed",false)?
+        let buf=std.bytes.Bytes.with_capacity(1048576)
+        let offset:u64=0
+        for pe in m.edges{
+            let page=read_record(existing,pe.id)?
+            require(page.kind==2,"worktree","capture-graph",false)?
+            let page_start=offset
+            for ce in page.edges{
+                let chunk=read_record(existing,ce.id)?
+                require(chunk.kind==1&&chunk.chunk.len()==ce.length&&offset<=m.total&&chunk.chunk.len()<=m.total-offset,"worktree","capture-graph",false)?
+                let at:u64=0
+                while at<chunk.chunk.len(){
+                    let n=if chunk.chunk.len()-at>1048576{1048576u64}else{chunk.chunk.len()-at}
+                    buf.clear()
+                    let got=std.sys.Fs.read_at(fd,offset,n,mut buf) catch {std.sys.IoError{..}=>fail error("worktree","capture-read",false,0)}
+                    require(got==n&&buf.len()==n&&std.bytes.cmp(buf.view_of(),chunk.chunk.view_of()[at..at+n])==.Equal,"worktree","working-selection-changed",false)?
+                    offset+=n
+                    at+=n
+                }
+            }
+            require(offset-page_start==pe.length,"worktree","capture-graph",false)?
+        }
+        require(offset==m.total,"worktree","capture-length-changed",false)?
+        let post=fd.fstat() catch {std.os.Errno{code}=>fail error("worktree","capture-stat",false,code)}
+        let last=dir.fstatat(leaf,NOFOLLOW) catch {std.os.Errno{code}=>fail error("worktree","capture-stat",false,code)}
+        require(stable(opened,post)&&stable(opened,last)&&std.sys.stat_mode(last)==mode&&std.sys.stat_mode(post)==mode,"worktree","capture-changed",false)?
+        require(exact_or_absent(dir,leaf) catch {pv2.CodecError{rule}=>fail codec(rule)},"worktree","capture-missing",false)?
+    }
+    let closed=try std.os.close(move fd)
+    result?
+    closed? catch {std.os.Errno{code}=>fail error("worktree","capture-close",false,code)}
+}
+priv fn repeat_capture(path:str,root:std.os.DirFd,existing:Existing,i:StageIntent,ids:Set<pv2.ID>) needs {std.os.Libc,std.sys.Fs} fails {PublishError} {
+    for c in i.captures{if c.mode>=2{verify_plan(path,i,ids)?;return}}
+    for c in i.captures{compare_regular_capture(root,existing,c)?}
+    for d in i.deletes{
+        require(missing_leaf(path,d) catch {pv2.CodecError{rule}=>fail codec(rule)},"cas","deletion-changed",false)?
+    }
+}
+
 priv fn locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,i:StageIntent,batch:[u8],fault:Fault)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
     let caps=guard(meta)?
     require(caps.staging,"guard","staging-enabled-required",false)?
@@ -273,12 +340,17 @@ priv fn locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd
     check_pins(path,root,meta,objects,writer,false)?
     refs_pin(meta,refs,false)?
     empty_loose(objects)?
+    // Establish the strictly decoded physical snapshot before the full semantic
+    // ref catalogue check. Bind the proof to exact physical bytes, not stamps.
+    let existing=open_existing(meta,caps)?
+    check_exact_physical(meta,objects,existing,caps,false)?
     let p=collect_meta(path,meta,refs,i)?
+    check_exact_physical(meta,objects,existing,caps,false)?
+    pv2.require_ref_catalog_at(refs,p.refs) catch {pv2.CodecError{rule}=>fail codec(rule)}
     let already=std.bytes.cmp(p.index.bytes.view_of(),i.index.view_of())==.Equal
     require(already || std.enc.hex_32(std.crypto.sha256(p.index.bytes.view_of()))==i.prior,"cas","stale-index",false)?
     let old=pebble.staging.inspect(path) catch {pv2.CodecError{rule}=>fail codec(rule)}
     require(old.head==i.state.head && old.current==i.state.base,"cas","stale-head",false)?
-    let existing=open_existing(meta,caps)?
     let ids=batch_verify(i,batch,existing)?
     expected_selection(existing,i,ids)?
     let _=pv2.verify_loose_graph(path,i.state.tree) catch {pv2.CodecError{rule}=>fail codec(rule)}
@@ -289,7 +361,9 @@ priv fn locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd
     let stamps:Vec<std.sys.CStat>=[]
     if !already{
         stamps=selected_stamps(root,i)?
+        check_exact_physical(meta,objects,existing,caps,false)?
         verify_plan(path,i,ids)?
+        check_exact_physical(meta,objects,existing,caps,false)?
         require(same_stamps(stamps,selected_stamps(root,i)?),"cas","working-selection-changed",false)?
     }
     let syncs=reaffirm_all(meta,existing,fault)?
@@ -307,7 +381,8 @@ priv fn locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd
     let staged=stage(meta,"index",i.index.view_of(),"metadata",fault)?
     let result=try{
         hook(fault,"before-publish",false)?
-        verify_plan(path,i,ids)?
+        check_exact_physical(meta,objects,existing,caps,false)?
+        repeat_capture(path,root,existing,i,ids)?
         require(same_stamps(stamps,selected_stamps(root,i)?),"cas","working-selection-changed",false)?
         all_pins(path,root,meta,objects,refs,worktree,writer,existing,caps,p,true,false)?
         // Stage contents and exact old CAS checked after recapture/barriers.

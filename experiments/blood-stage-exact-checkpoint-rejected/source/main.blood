@@ -1,0 +1,401 @@
+namespace pebble.stagewriter
+
+priv const MAX_BATCH:u64=67108864
+priv const MAX_PLAN:u64=4194304
+priv const MAX_RECORDS:u64=8192
+pub struct Capture {pub path:str,pub mode:u8,pub id:pv2.ID}
+pub struct StageIntent {
+    pub state:pebble.staging.IndexState,
+    pub index:std.bytes.Bytes,
+    pub marker:std.bytes.Bytes,
+    pub prior:str,
+    pub captures:Vec<Capture>,
+    pub deletes:Vec<str>,
+    pub batch_hash:str,
+    pub batch_bytes:u64,
+    pub batch_count:u64,
+}
+priv fn text_field(lines:Vec<str>,idx:u64,key:str)->str fails {PublishError}{
+    require(idx<lines.len(),"intent","sidecar-length",false)?
+    let row=lines[idx].split("\t")
+    require(row.len()==2 && row[0]==key,"intent","sidecar-key",false)?
+    row[1].clone()
+}
+priv fn num(s:str)->u64 fails {PublishError}{
+    let n=std.num.parse_u64(s) catch {std.Malformed=>fail codec("sidecar-number"),std.Overflow=>fail codec("sidecar-number")}
+    require("$n"==s,"intent","sidecar-number",false)?
+    n
+}
+priv fn hex(s:str,max:u64)->std.bytes.Bytes fails {PublishError}{
+    require(s.len()%2==0 && s.len()/2<=max && std.enc.is_lower_hex(s),"intent","sidecar-hex",false)?
+    let v=std.enc.hex_decode_vec(s) catch {std.Malformed=>fail codec("sidecar-hex")}
+    std.bytes.Bytes.from_vec(move v)
+}
+priv fn typed(s:str)->pv2.ID fails {PublishError}{
+    if s=="none"{return pebble.staging.zero()}
+    pv2.parse_id(s) catch {pv2.CodecError{rule}=>fail codec(rule)}
+}
+pub fn parse_intent(raw:[u8])->StageIntent fails {PublishError}{
+    require(raw.len()<=MAX_PLAN,"intent","sidecar-limit",false)?
+    let text=std.text.from_utf8_slice(raw) catch {std.Malformed=>fail codec("sidecar-text")}
+    let lines=text.split("\n")
+    require(lines.len()>=14 && lines[0]=="PBSTAGE-PLAN 1" && lines[lines.len()-1]=="","intent","sidecar-envelope",false)?
+    let head=text_field(lines,1,"head")?
+    let base=typed(text_field(lines,2,"base")?)?
+    let tree=typed(text_field(lines,3,"tree")?)?
+    let prior=text_field(lines,4,"prior-index")?
+    require(prior.len()==64 && std.enc.is_lower_hex(prior),"intent","staging-enabled-prior-required",false)?
+    require(text_field(lines,5,"requires-staging")?=="false","intent","staging-enabled-required",false)?
+    let filesystem=text_field(lines,6,"filesystem")?
+    let marker=hex(text_field(lines,7,"marker-wire")?,128)?
+    let caps=pv2.marker_caps(marker.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    require(caps.staging && "${caps.filesystem}"==filesystem,"intent","staging-marker",false)?
+    let batch_count=num(text_field(lines,8,"records")?)?
+    let batch_bytes=num(text_field(lines,9,"bytes")?)?
+    require(batch_count>0 && batch_count<=MAX_RECORDS && batch_bytes>=12 && batch_bytes<=MAX_BATCH,"intent","batch-limit",false)?
+    let batch_hash=text_field(lines,10,"batch-sha256")?
+    require(batch_hash.len()==64 && std.enc.is_lower_hex(batch_hash),"intent","batch-hash",false)?
+    let index=hex(text_field(lines,11,"index-wire")?,8192)?
+    let decoded=pebble.staging.decode_index(index.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let .Some(state)=decoded else{fail codec("stage-index-required")}
+    require(state.head==head && state.base==base && state.tree==tree && state.next==pebble.staging.zero(),"intent","index-state-mismatch",false)?
+    let n=num(text_field(lines,12,"captures")?)?
+    let d=num(text_field(lines,13,"deletions")?)?
+    require(n<=10000 && d<=10000-n && n+d>0 && lines.len()==15+n+d,"intent","selection-count",false)?
+    let captures:Vec<Capture>=[]
+    let deletes:Vec<str>=[]
+    let selected=Set.new<str>()
+    let prev=""
+    for i in 0..n{
+        let row=lines[14+i].split("\t")
+        require(row.len()==4 && row[0]=="capture" && pv2.valid_path(row[1]) && std.bytes.cmp(prev,row[1])==.Less && selected.insert(row[1].clone()),"intent","capture-proof",false)?
+        let mode=num(row[2])?
+        let id=typed(row[3])?
+        require(mode<=2 && (mode<2 || caps.filesystem) && id.kind==3,"intent","capture-proof",false)?
+        captures.push(Capture{path:row[1].clone(),mode:mode.to_u8(),id})
+        prev=row[1].clone()
+    }
+    prev=""
+    for i in 0..d{
+        let path=text_field(lines,14+n+i,"delete")?
+        require(pv2.valid_path(path) && std.bytes.cmp(prev,path)==.Less && selected.insert(path.clone()),"intent","deletion-proof",false)?
+        deletes.push(path.clone())
+        prev=move path
+    }
+    StageIntent{state:move state,index:move index,marker:move marker,prior:move prior,captures:move captures,deletes:move deletes,batch_hash:move batch_hash,batch_bytes,batch_count}
+}
+priv fn batch_verify(i:StageIntent,batch:[u8],existing:Existing)->Set<pv2.ID> fails {PublishError}{
+    require(batch.len()==i.batch_bytes && std.enc.hex_32(std.crypto.sha256(batch))==i.batch_hash,"batch","sidecar-batch-mismatch",false)?
+    require(batch.len()>=12 && std.bytes.cmp(batch[..7],"PBBATCH")==.Equal && batch[7]==0,"batch","batch-magic",false)?
+    let r=std.bytes.Reader.new(batch[8..])
+    let .Some(count)=r.u32_be() else{fail codec("batch-count")}
+    require(count.to_u64()==i.batch_count,"batch","batch-count",false)?
+    let ids=Set.new<pv2.ID>()
+    let prior=std.bytes.Bytes.new()
+    for j in 0..count.to_u64(){
+        let .Some(address)=r.take(33) else{fail codec("batch-address")}
+        require(j==0 || std.bytes.cmp(prior.view_of(),address)==.Less,"batch","batch-order",false)?
+        prior.clear();prior.push_bytes(address)
+        let .Some(n)=r.u64_be() else{fail codec("batch-length")}
+        let .Some(wire)=r.take(n) else{fail codec("batch-length")}
+        let id=pv2.object_id(wire) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        require(id.kind==address[0] && std.bytes.cmp(id.digest,address[1..])==.Equal && ids.insert(id),"batch","batch-address",false)?
+        let .Some(saved)=existing.objects.get_view(id) else{fail codec("batch-object-not-published")}
+        require(std.bytes.cmp(saved.view_of(),wire)==.Equal,"batch","batch-object-mismatch",false)?
+    }
+    require(r.is_empty(),"batch","batch-trailing",false)?
+    ids
+}
+priv fn expected_selection(existing:Existing,i:StageIntent,ids:Set<pv2.ID>) fails {PublishError}{
+    let tree=read_record(existing,i.state.tree)?
+    let expected=Set.new<pv2.ID>()
+    expected.insert(i.state.tree)
+    let pending:Vec<pv2.ID>=[]
+    let entries=Map.new<str,u64>()
+    for j in 0..tree.edges.len(){entries.insert(tree.edges[j].path.clone(),j)}
+    for c in i.captures{
+        let .Some(j)=entries.get_cloned(c.path) else{fail codec("capture-proof-missing")}
+        require(tree.edges[j].id==c.id && tree.edges[j].mode==c.mode,"intent","capture-proof-mismatch",false)?
+        pending.push(c.id)
+    }
+    for d in i.deletes{require(!entries.contains(d),"intent","deleted-leaf-still-in-tree",false)?}
+    let edges:u64=0
+    while !pending.is_empty(){
+        let id=pending.pop() catch {std.NotFound=>fail codec("stack")}
+        if !expected.insert(id){continue}
+        require(expected.len()<=MAX_RECORDS,"batch","selection-limit",false)?
+        let rec=read_record(existing,id)?
+        require(rec.kind<=3 && rec.edges.len()<=pv2.MAX_GRAPH_EDGES-edges,"batch","selection-graph",false)?
+        edges+=rec.edges.len()
+        for e in rec.edges{pending.push(e.id)}
+    }
+    require(expected.len()==ids.len(),"batch","batch-set-mismatch",false)?
+    for id in expected.items_view(){require(ids.contains(id),"batch","batch-set-mismatch",false)?}
+}
+priv fn worktree_guard(meta:std.os.DirFd,uncertain:bool) needs {std.os.Libc} fails {PublishError}{
+    for name in ["worktree.lock","worktree-journal"]{
+        let _=meta.fstatat_bytes(name,NOFOLLOW) catch {std.os.Errno{code}=>{if code==2{continue};fail error("guard","worktree-state-stat",uncertain,code)}}
+        fail error("guard","worktree-recovery-or-legacy-lock",uncertain,0)
+    }
+}
+priv fn worktree_pin(meta:std.os.DirFd,lock:std.os.Fd,uncertain:bool) needs {std.os.Libc} fails {PublishError}{
+    let held=lock.fstat() catch {std.os.Errno{code}=>fail error("pins","worktree-guard-stat",uncertain,code)}
+    let named=meta.fstatat_bytes("worktree.guard",NOFOLLOW) catch {std.os.Errno{code}=>fail error("pins","worktree-guard-stat",uncertain,code)}
+    require(ordinary(named) && same_inode(held,named),"pins","worktree-guard-replaced",uncertain)?
+    worktree_guard(meta,uncertain)?
+}
+priv struct MetaProof{marker:Old,head:Old,branch:Old,index:Old,leaf:str,refs:Vec<pv2.RefEntry>}
+priv fn collect_meta(path:str,meta:std.os.DirFd,refs:std.os.DirFd,i:StageIntent)->MetaProof needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let marker=old_value(meta,"format",128)?
+    require(marker.exists && std.bytes.cmp(marker.bytes.view_of(),i.marker.view_of())==.Equal,"cas","marker-changed",false)?
+    let head=old_value(meta,"HEAD",4102)?
+    require(head.exists,"cas","missing-head",false)?
+    let parsed=pv2.parse_head(head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    require(parsed==i.state.head,"cas","stale-head",false)?
+    let leaf=pv2.ref_filename(parsed) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let branch=old_value(refs,leaf,pv2.MAX_REF_BYTES)?
+    let current=if branch.exists{
+        let entry=pv2.parse_ref(branch.bytes.view_of(),leaf) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        require(entry.name==parsed,"cas","ref-name",false)?
+        entry.id
+    }else{pebble.staging.zero()}
+    require(current==i.state.base,"cas","stale-base",false)?
+    let catalog=catalog(path)?
+    if current==pebble.staging.zero(){require(parsed=="heads/main"&&catalog.is_empty(),"cas","unborn-head",false)?}
+    else{require(find(catalog,parsed)==.Some(current),"cas","ref-catalog-mismatch",false)?}
+    let index=old_value(meta,"index",8192)?
+    require(index.exists,"cas","staging-index-required",false)?
+    MetaProof{marker:move marker,head:move head,branch:move branch,index:move index,leaf:move leaf,refs:move catalog}
+}
+priv fn check_meta(meta:std.os.DirFd,refs:std.os.DirFd,p:MetaProof,check_index:bool,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let proof=try{
+        let marker=old_value(meta,"format",128)?
+        let head=old_value(meta,"HEAD",4102)?
+        let branch=old_value(refs,p.leaf,pv2.MAX_REF_BYTES)?
+        require(same_old(p.marker,marker)&&same_old(p.head,head)&&same_old(p.branch,branch),"cas","head-ref-or-marker-changed",false)?
+        if check_index{require(same_old(p.index,old_value(meta,"index",8192)?),"cas","index-changed",false)?}
+    }
+    proof? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+}
+priv fn selected_paths(i:StageIntent)->Vec<str>{
+    let files:Vec<str>=[]
+    for c in i.captures{files.push(c.path.clone())}
+    files
+}
+priv fn verify_plan(path:str,i:StageIntent,ids:Set<pv2.ID>) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let candidate=pebble.staging.plan_stage(path,selected_paths(i),i.deletes) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    require(!candidate.requires_staging && candidate.prior_fingerprint==i.prior && std.bytes.cmp(candidate.wire.view_of(),i.index.view_of())==.Equal,"cas","working-selection-or-index-changed",false)?
+    require(candidate.objects.len()==ids.len(),"batch","batch-set-mismatch",false)?
+    for o in candidate.objects{require(ids.contains(o.id),"batch","batch-set-mismatch",false)?}
+    let lookup=Map.new<str,u64>()
+    for j in 0..candidate.entries.len(){lookup.insert(candidate.entries[j].path.clone(),j)}
+    for c in i.captures{
+        let .Some(j)=lookup.get_cloned(c.path) else{fail codec("capture-proof-missing")}
+        require(candidate.entries[j].id==c.id && candidate.entries[j].mode==c.mode,"cas","working-selection-changed",false)?
+    }
+}
+priv fn all_pins(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,existing:Existing,caps:pv2.StoreCaps,p:MetaProof,check_index:bool,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    check_pins(path,root,meta,objects,writer,uncertain)?
+    refs_pin(meta,refs,uncertain)?
+    worktree_pin(meta,worktree,uncertain)?
+    check_meta(meta,refs,p,check_index,uncertain)?
+    check_exact_physical(meta,objects,existing,caps,uncertain)?
+    pv2.require_ref_catalog_at(refs,p.refs) catch {pv2.CodecError{rule}=>fail error("cas",rule,uncertain,0)}
+    check_exact_physical(meta,objects,existing,caps,uncertain)?
+    check_pins(path,root,meta,objects,writer,uncertain)?
+    refs_pin(meta,refs,uncertain)?
+    worktree_pin(meta,worktree,uncertain)?
+    check_meta(meta,refs,p,check_index,uncertain)?
+}
+// Exact recapture (hash/manifest/mode) is complemented by ordinary stat proof
+// across the two writer-local recaptures. Do not claim hostile filesystem CAS.
+priv fn selected_stamps(root:std.os.DirFd,i:StageIntent)->Vec<std.sys.CStat> needs {std.os.Libc} fails {PublishError}{
+    let out:Vec<std.sys.CStat>=[]
+    for c in i.captures{
+        let parts=c.path.split("/")
+        let current=open_child(root,".")?
+        for j in 0..parts.len()-1{
+            let next=open_child(current,parts[j]) catch {PublishError{stage,reason,uncertain,native_code}=>{std.os.DirFd.close_quiet(move current);fail PublishError{stage,reason,uncertain,native_code}}}
+            std.os.DirFd.close_quiet(move current)
+            current=move next
+        }
+        let st=current.fstatat(parts[parts.len()-1],NOFOLLOW) catch {std.os.Errno{code}=>{std.os.DirFd.close_quiet(move current);fail error("worktree","capture-stat",false,code)}}
+        std.os.DirFd.close_quiet(move current)
+        let mode=std.sys.stat_mode(st)
+        require((c.mode==2 && (mode&MODE_MASK)==40960) || (c.mode<2 && (mode&MODE_MASK)==MODE_FILE && (if (mode&73)!=0{1u8}else{0u8})==c.mode),"worktree","capture-mode-changed",false)?
+        out.push(st)
+    }
+    out
+}
+priv fn same_stamps(a:Vec<std.sys.CStat>,b:Vec<std.sys.CStat>)->bool{
+    if a.len()!=b.len(){return false}
+    for j in 0..a.len(){if !stable(a[j],b[j]) || std.sys.stat_mode(a[j])!=std.sys.stat_mode(b[j]){return false}}
+    true
+}
+priv fn exact_or_absent(dir:std.os.DirFd,leaf:str)->bool needs {std.os.Libc} fails {pv2.CodecError} {
+    let scan=dir.open_dir_at_nofollow(".") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-worktree-path"}}
+    defer std.os.DirFd.close_quiet(move scan)
+    let cursor=std.os.DirCursor.new()
+    let buffer=std.bytes.Bytes.new()
+    let found=false
+    let n:u64=0
+    loop{
+        let next=cursor.next(scan,mut buffer,32768) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"io"}}
+        let .Some(e)=next else {break}
+        n+=1
+        pv2.require(n<=100000 && e.name_off<=buffer.len() && e.name_len<=buffer.len()-e.name_off,"directory-limit")?
+        let raw=buffer.view_of()[e.name_off..e.name_off+e.name_len]
+        if std.bytes.cmp(raw,leaf)==.Equal{found=true;continue}
+        let name=std.text.from_utf8_slice(raw) catch {std.Malformed{..}=>continue}
+        pv2.require(!std.text.eq_fold(name,leaf),"path-alias")?
+    }
+    found
+}
+priv fn missing_leaf(root:str,path:str)->bool needs {std.os.Libc} fails {pv2.CodecError} {
+    let dir=open_root(root) catch {PublishError{reason,..}=>fail pv2.CodecError{rule:move reason}}
+    let parts=path.split("/")
+    for i in 0..parts.len(){
+        let leaf=parts[i]
+        let exact=exact_or_absent(dir,leaf) catch {pv2.CodecError{rule}=>{std.os.DirFd.close_quiet(move dir);fail pv2.CodecError{rule:move rule}}}
+        let st=dir.fstatat(leaf,256) catch {std.os.Errno{code}=>{std.os.DirFd.close_quiet(move dir);if code==2 && !exact{return true};fail pv2.CodecError{rule:"changed-or-unsafe-path"}}}
+        if !exact{std.os.DirFd.close_quiet(move dir);fail pv2.CodecError{rule:"path-alias"}}
+        let isdir=(std.sys.stat_mode(st)&61440)==16384
+        if i+1==parts.len(){std.os.DirFd.close_quiet(move dir);return isdir}
+        if !isdir{std.os.DirFd.close_quiet(move dir);return true}
+        let next=dir.open_dir_at_nofollow(leaf) catch {std.os.Errno{..}=>{std.os.DirFd.close_quiet(move dir);fail pv2.CodecError{rule:"changed-or-unsafe-path"}}}
+        std.os.DirFd.close_quiet(move dir)
+        dir=move next
+    }
+    std.os.DirFd.close_quiet(move dir)
+    false
+}
+priv fn locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,i:StageIntent,batch:[u8],fault:Fault)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    let caps=guard(meta)?
+    require(caps.staging,"guard","staging-enabled-required",false)?
+    worktree_pin(meta,worktree,false)?
+    check_pins(path,root,meta,objects,writer,false)?
+    refs_pin(meta,refs,false)?
+    empty_loose(objects)?
+    // Establish the strictly decoded physical snapshot before the full semantic
+    // ref catalogue check. Bind the proof to exact physical bytes, not stamps.
+    let existing=open_existing(meta,caps)?
+    check_exact_physical(meta,objects,existing,caps,false)?
+    let p=collect_meta(path,meta,refs,i)?
+    check_exact_physical(meta,objects,existing,caps,false)?
+    pv2.require_ref_catalog_at(refs,p.refs) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let already=std.bytes.cmp(p.index.bytes.view_of(),i.index.view_of())==.Equal
+    require(already || std.enc.hex_32(std.crypto.sha256(p.index.bytes.view_of()))==i.prior,"cas","stale-index",false)?
+    let old=pebble.staging.inspect(path) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    require(old.head==i.state.head && old.current==i.state.base,"cas","stale-head",false)?
+    let ids=batch_verify(i,batch,existing)?
+    expected_selection(existing,i,ids)?
+    let _=pv2.verify_loose_graph(path,i.state.tree) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let roots:Vec<pv2.ID>=[i.state.tree]
+    for e in p.refs{roots.push(e.id)}
+    if old.metadata.state is .Some(s){roots.push(s.tree);if s.base!=pebble.staging.zero(){roots.push(s.base)};if s.next!=pebble.staging.zero(){roots.push(s.next)}}
+    pin_closure(existing,roots)?
+    let stamps:Vec<std.sys.CStat>=[]
+    if !already{
+        stamps=selected_stamps(root,i)?
+        verify_plan(path,i,ids)?
+        require(same_stamps(stamps,selected_stamps(root,i)?),"cas","working-selection-changed",false)?
+    }
+    let syncs=reaffirm_all(meta,existing,fault)?
+    reaffirm(meta,"format",p.marker,fault)?;syncs+=1
+    reaffirm(meta,"HEAD",p.head,fault)?;syncs+=1
+    reaffirm(meta,"index",p.index,fault)?;syncs+=1
+    if p.branch.exists{reaffirm(refs,p.leaf,p.branch,fault)?;syncs+=1}
+    dir_sync(refs,false)?
+    dir_sync(meta,false)?
+    if already{
+        hook(fault,"retry-reaffirmed",true)?
+        all_pins(path,root,meta,objects,refs,worktree,writer,existing,caps,p,true,true)?
+        return Outcome{file_syncs:syncs,directory_syncs:3,reaffirmed:true}
+    }
+    let staged=stage(meta,"index",i.index.view_of(),"metadata",fault)?
+    let result=try{
+        hook(fault,"before-publish",false)?
+        verify_plan(path,i,ids)?
+        require(same_stamps(stamps,selected_stamps(root,i)?),"cas","working-selection-changed",false)?
+        all_pins(path,root,meta,objects,refs,worktree,writer,existing,caps,p,true,false)?
+        // Stage contents and exact old CAS checked after recapture/barriers.
+        let candidate=old_value(meta,staged.temp,8192)?
+        require(candidate.exists && std.bytes.cmp(candidate.bytes.view_of(),i.index.view_of())==.Equal,"publish","staged-index-changed",false)?
+        require(same_stamps(stamps,selected_stamps(root,i)?),"cas","working-selection-changed",false)?
+        for d in i.deletes{
+            let absent=missing_leaf(path,d) catch {pv2.CodecError{rule}=>fail codec(rule)}
+            require(absent,"cas","deletion-changed",false)?
+        }
+        check_meta(meta,refs,p,true,false)?
+        let stamp=write_metadata(meta,staged,p.index)?
+        hook(fault,"visible",true)?
+        dir_sync(meta,true)?
+        hook(fault,"durable",true)?
+        all_pins(path,root,meta,objects,refs,worktree,writer,existing,caps,p,false,true)?
+        assert_visible(meta,staged,stamp)?
+        let published=old_value(meta,"index",8192) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+        require(published.exists && std.bytes.cmp(published.bytes.view_of(),i.index.view_of())==.Equal,"ack","published-index-changed",true)?
+        Outcome{file_syncs:syncs+1,directory_syncs:4,reaffirmed:false}
+    }
+    let cleanup=try cleanup_stage(meta,staged.temp,staged.stamp)
+    let out=result?
+    cleanup? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+    out
+}
+pub fn publish_stage(path:str,i:StageIntent,batch:[u8],fault:Fault)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    let root=open_root(path)?
+    defer std.os.DirFd.close_quiet(move root)
+    let meta=open_child(root,".pebble")?
+    defer std.os.DirFd.close_quiet(move meta)
+    let objects=open_child(meta,"objects")?
+    defer std.os.DirFd.close_quiet(move objects)
+    let refs=open_child(meta,"refs")?
+    defer std.os.DirFd.close_quiet(move refs)
+    let caps=guard(meta)?
+    require(caps.staging,"guard","staging-enabled-required",false)?
+    worktree_guard(meta,false)?
+    let worktree=acquire(meta,"worktree.guard")?
+    let result=try{
+        hook(fault,"worktree-locked",false)?
+        worktree_pin(meta,worktree,false)?
+        let writer=acquire(meta,"write.guard")?
+        let result=try{
+            hook(fault,"writer-locked",false)?
+            locked(path,root,meta,objects,refs,worktree,writer,i,batch,fault)?
+        }
+        let released=try release(move writer)
+        let out=result?
+        released?
+        out
+    }
+    let released=try release(move worktree)
+    let out=result?
+    released?
+    hook(fault,"release",true)?
+    out
+}
+priv fn allowed(s:str)->bool{
+    s==""||s=="worktree-locked"||s=="writer-locked"||s=="old-file-sync"||s=="packs-barrier"||s=="metadata-write"||s=="metadata-sync"||s=="metadata-close"||s=="before-publish"||s=="visible"||s=="durable"||s=="retry-reaffirmed"||s=="release"
+}
+priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    if args.len()<4 || args.len()>5 || args[0]!="publish"{std.sys.Stdio.eprintln("Experimental: pebble-stagewriter publish <disposable-repo> <batch-file> <sidecar-file> [--fail=stage|--pause=stage]");return 2}
+    let fault=no_fault()
+    if args.len()==5{
+        let f=args[4]
+        if f.starts_with("--fail="){fault.fail_at=f[7..].clone()}else if f.starts_with("--pause="){fault.pause_at=f[8..].clone()}else{fail codec("fault-arg")}
+    }
+    require(allowed(fault.fail_at)&&allowed(fault.pause_at),"args","fault-stage",false)?
+    let bytes=std.sys.Fs.read_regular_bounded_nofollow(args[3],MAX_PLAN) catch {std.sys.IoError{..}=>fail codec("sidecar-read")}
+    let intent=parse_intent(bytes.view_of())?
+    let batch=std.sys.Fs.read_regular_bounded_nofollow(args[2],MAX_BATCH) catch {std.sys.IoError{..}=>fail codec("batch-read")}
+    let out=publish_stage(args[1],intent,batch.view_of(),fault)?
+    std.sys.Stdio.write_out("OK file_syncs=${out.file_syncs} directory_syncs=${out.directory_syncs} reaffirmed=${out.reaffirmed}\n") catch {std.sys.IoError{..}=>fail error("ack","stdout",true,0)}
+    0
+}
+pub fn run_cli(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native}{
+    run(args) catch{PublishError{stage,reason,uncertain,native_code}=>{
+            std.sys.Stdio.eprintln("stage=$stage reason=$reason uncertain=$uncertain errno=$native_code")
+            if uncertain{3}else{1}
+        }}
+
+}
