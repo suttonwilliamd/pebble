@@ -29,7 +29,7 @@ priv fn cap_proof(path:str,meta:std.os.DirFd,objects:std.os.DirFd)->CapProof nee
         require(!index.exists || std.bytes.cmp(index.bytes.view_of(),NEUTRAL)==.Equal,"capability","unexpected-nonneutral-index",false)?
     }else{
         require(index.exists,"capability","missing-index",false)?
-        let _=pebble.staging.inspect(path) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        let _=pebble.staging.inspect_for_add(path) catch {pv2.CodecError{rule}=>fail codec(rule)}
     }
     empty_loose(objects)?
     let ns=names(meta)?

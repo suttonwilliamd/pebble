@@ -183,7 +183,7 @@ priv fn selected_paths(i:StageIntent)->Vec<str>{
     files
 }
 priv fn verify_plan(path:str,i:StageIntent,ids:Set<pv2.ID>,before:Option<pebble.staging.Snapshot>) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
-    let candidate=try {if before is .Some(snapshot){pebble.staging.plan_stage_from_inspection(path,selected_paths(i),i.deletes,snapshot)?}else{pebble.staging.plan_stage(path,selected_paths(i),i.deletes)?}} catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let candidate=try {if before is .Some(snapshot){pebble.staging.plan_stage_from_add_inspection(path,selected_paths(i),i.deletes,snapshot)?}else{pebble.staging.plan_stage_for_add(path,selected_paths(i),i.deletes)?}} catch {pv2.CodecError{rule}=>fail codec(rule)}
     require(!candidate.requires_staging && candidate.prior_fingerprint==i.prior && std.bytes.cmp(candidate.wire.view_of(),i.index.view_of())==.Equal,"cas","working-selection-or-index-changed",false)?
     require(candidate.objects.len()==ids.len(),"batch","batch-set-mismatch",false)?
     for o in candidate.objects{require(ids.contains(o.id),"batch","batch-set-mismatch",false)?}
@@ -349,7 +349,7 @@ priv fn locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd
     pv2.require_ref_catalog_at(refs,p.refs) catch {pv2.CodecError{rule}=>fail codec(rule)}
     let already=std.bytes.cmp(p.index.bytes.view_of(),i.index.view_of())==.Equal
     require(already || std.enc.hex_32(std.crypto.sha256(p.index.bytes.view_of()))==i.prior,"cas","stale-index",false)?
-    let old=pebble.staging.inspect(path) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let old=pebble.staging.inspect_for_add(path) catch {pv2.CodecError{rule}=>fail codec(rule)}
     require(old.head==i.state.head && old.current==i.state.base,"cas","stale-head",false)?
     let ids=batch_verify(i,batch,existing)?
     expected_selection(existing,i,ids)?

@@ -128,7 +128,7 @@ priv fn parse_sidecar(b:Bundle)->pebble.stagewriter.StageIntent fails {PublishEr
     move i
 }
 priv fn candidate_matches(repo:str,i:pebble.stagewriter.StageIntent,b:Bundle)->bool needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
-    let state=pebble.staging.inspect(repo) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let state=pebble.staging.inspect_for_add(repo) catch {pv2.CodecError{rule}=>fail codec(rule)}
     require(state.head==i.state.head && state.current==i.state.base,"intent","stale-head",false)?
     let actual_marker=if state.metadata.caps.filesystem{"pebble-format 2\nrequires filesystem-v1\nrequires staging-v1\n"}else{"pebble-format 2\nrequires staging-v1\n"}
     require(state.metadata.caps.staging && std.bytes.cmp(i.marker.view_of(),actual_marker)==.Equal,"intent","marker-changed",false)?
@@ -199,7 +199,7 @@ pub fn resume(repo:str,dir_path:str,fault:WorkflowFault) needs {std.os.Libc,std.
         for j in 0..frames.len(){
             require_binding(repo,bound) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,j>0,native_code)}
             if j>0 {
-                let now=pebble.staging.inspect(repo) catch {pv2.CodecError{rule}=>fail error("intent",rule,true,0)}
+                let now=pebble.staging.inspect_for_add(repo) catch {pv2.CodecError{rule}=>fail error("intent",rule,true,0)}
                 require(now.head==i.state.head && now.current==i.state.base && now.metadata.fingerprint==i.prior && now.metadata.caps.staging,"intent","stale-stage-between-packs",true)?
                 let marker=if now.metadata.caps.filesystem{"pebble-format 2\nrequires filesystem-v1\nrequires staging-v1\n"}else{"pebble-format 2\nrequires staging-v1\n"}
                 require(std.bytes.cmp(i.marker.view_of(),marker)==.Equal,"intent","marker-changed",true)?

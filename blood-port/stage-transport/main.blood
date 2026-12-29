@@ -113,7 +113,7 @@ priv fn stream_stage_with(root:str,captures:Vec<str>,deletions:Vec<str>,before:O
     // dedup IDs; recapture computes and proves the canonical envelopes again.
     let marker=read_marker(root)?
     let caps=pv2.marker_caps(marker.view_of())?
-    let plan=if before is .Some(snapshot){pebble.staging.plan_stage_from_inspection(root,captures,deletions,snapshot)?}else{pebble.staging.plan_stage(root,captures,deletions)?}
+    let plan=if before is .Some(snapshot){pebble.staging.plan_stage_from_add_inspection(root,captures,deletions,snapshot)?}else{pebble.staging.plan_stage_for_add(root,captures,deletions)?}
     pv2.require(caps.staging!=plan.requires_staging,"metadata-changed")?
     let sink=make_sink(plan.objects)?
     let spool=std.os.open("/tmp",TMP_FLAGS,384) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"anonymous-spool-unavailable"}}
@@ -124,7 +124,7 @@ priv fn stream_stage_with(root:str,captures:Vec<str>,deletions:Vec<str>,before:O
     // Recheck the exact symbolic HEAD/current/index fingerprint after capture.
     // No lock/lease is claimed; future guarded publisher must recheck all live
     // worktree proofs and marker state, not trust this transport alone.
-    let after=pebble.staging.inspect(root)?
+    let after=pebble.staging.inspect_for_add(root)?
     pv2.require(after.head==plan.state.head && after.current==plan.state.base && after.metadata.fingerprint==plan.prior_fingerprint && after.metadata.caps.staging==caps.staging && after.metadata.caps.filesystem==caps.filesystem,"metadata-changed")?
     pv2.require(std.bytes.cmp(marker.view_of(),read_marker(root)?.view_of())==.Equal,"metadata-changed")?
     for e in plan.entries{pv2.require(e.mode<2 || after.metadata.caps.filesystem,"filesystem-capability")?}

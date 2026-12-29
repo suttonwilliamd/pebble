@@ -529,25 +529,84 @@ priv fn journal_pin(meta:std.os.DirFd,stage:std.os.DirFd) needs {std.os.Libc} fa
     let named=meta.fstatat_bytes(JOURNAL,NOFOLLOW) catch {std.os.Errno{code}=>fail error("journal","missing-or-replaced",true,code)}
     require(same_inode(stat_dir(stage)?,named),"journal","replaced",true)?
 }
-priv fn inspect_slots(parent:std.os.DirFd,stage:std.os.DirFd,j:Journal)->u8 needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
-    let live=read_live(parent,parent_leaf(j.path))?
-    let backup=read_live(stage,BEFORE)?
-    let retained=read_live(stage,OLD)?
-    let staged=read_live(stage,NEW)?
-    require(live_is(backup,j.backup),"journal","preimage-changed",true)?
+// Optional resident exact byte images for a newly prepared tracked regular
+// replacement only. Initial full SHA and stage/backup readback established
+// the canonical images. Across each seam we independently re-read every
+// named slot byte + EOF and compare exact bytes to that verified image;
+// we do not cache a file read, trust timestamps, or skip any slot check.
+// Fresh recovery and unsupported/above-cap shapes keep full original SHA.
+priv const RESIDENT_IMAGE_LIMIT:u64=33554432
+priv struct ResidentImages{original:std.bytes.Bytes,target:std.bytes.Bytes}
+priv fn image_stat_matches(st:std.sys.CStat,w:FileImage)->bool{
+    let size=std.sys.stat_size(st)
+    ordinary(st)&&!w.symlink&&size>=0&&size.to_u64()==w.size&&identity(st)==w.identity&&std.sys.stat_meta(st).modified.ns==w.modified&&((std.sys.stat_mode(st)&73)!=0)==w.executable
+}
+priv fn compare_resident_image(dir:std.os.DirFd,name:str,stamp:std.sys.CStat,w:FileImage,bytes:[u8]) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    require(w.size==bytes.len()&&w.size<=RESIDENT_IMAGE_LIMIT,"journal","resident-image-bound",true)?
+    let fd=dir.open_at_bytes(name,READ_SAFE,0) catch {std.os.Errno{code}=>fail error("source","open",false,code)}
+    let checked=try{
+        let pre=fd.fstat() catch {std.os.Errno{code}=>fail error("source","stat",false,code)}
+        require(stable(stamp,pre)&&image_stat_matches(pre,w),"source","changed",false)?
+        let buf=std.bytes.Bytes.with_capacity(1048576)
+        let offset:u64=0
+        while offset<bytes.len(){
+            let n=std.num.min(bytes.len()-offset,1048576)
+            buf.clear()
+            let got=std.sys.Fs.read_at(fd,offset,n,mut buf) catch {std.sys.IoError{..}=>fail error("source","read",false,0)}
+            require(got==n&&buf.len()==n&&std.bytes.cmp(buf.view_of(),bytes[offset..offset+n])==.Equal,"journal","resident-slot-content-changed",true)?
+            offset+=n
+        }
+        // Full exact-length proof including EOF, and both descriptor and
+        // named entry identity/mode/ctime/mtime are checked once more.
+        buf.clear()
+        let eof=std.sys.Fs.read_at(fd,offset,1,mut buf) catch {std.sys.IoError{..}=>fail error("source","read",false,0)}
+        require(eof==0&&buf.len()==0,"journal","resident-slot-length-changed",true)?
+        let post=fd.fstat() catch {std.os.Errno{code}=>fail error("source","stat",false,code)}
+        let named=dir.fstatat_bytes(name,NOFOLLOW) catch {std.os.Errno{code}=>fail error("source","stat",false,code)}
+        require(stable(stamp,post)&&stable(stamp,named)&&image_stat_matches(post,w)&&image_stat_matches(named,w),"source","changed",false)?
+    }
+    let closed=try std.os.close(move fd)
+    checked?
+    closed? catch {std.os.Errno{code}=>fail error("source","close",false,code)}
+}
+priv fn resident_slot(dir:std.os.DirFd,name:str,first:Option<FileImage>,a:[u8],second:Option<FileImage>,b:[u8])->Option<FileImage> needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    if !exact(dir,name)?{return .None}
+    let st=dir.fstatat_bytes(name,NOFOLLOW) catch {std.os.Errno{code}=>fail error("source","stat",false,code)}
+    if first is .Some(w){
+        if image_stat_matches(st,w){
+            compare_resident_image(dir,name,st,w,a)?
+            return .Some(w.clone())
+        }
+    }
+    if second is .Some(w){
+        if image_stat_matches(st,w){
+            compare_resident_image(dir,name,st,w,b)?
+            return .Some(w.clone())
+        }
+    }
+    // Unexpected identity/mode/type is read and classified by the original
+    // strict SHA procedure; no metadata-only assumption is sufficient.
+    image_of(read_live(dir,name)?)
+}
+priv fn inspect_slots(parent:std.os.DirFd,stage:std.os.DirFd,j:Journal,resident:Option<ResidentImages>)->u8 needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let live=if resident is .Some(r){resident_slot(parent,parent_leaf(j.path),j.original,r.original.view_of(),j.target,r.target.view_of())?}else{image_of(read_live(parent,parent_leaf(j.path))?)}
+    let backup=if resident is .Some(r){resident_slot(stage,BEFORE,j.backup,r.original.view_of(),.None,[])?}else{image_of(read_live(stage,BEFORE)?)}
+    let retained=if resident is .Some(r){resident_slot(stage,OLD,j.original,r.original.view_of(),.None,[])?}else{image_of(read_live(stage,OLD)?)}
+    let staged=if resident is .Some(r){resident_slot(stage,NEW,j.target,r.target.view_of(),.None,[])?}else{image_of(read_live(stage,NEW)?)}
+    require(same(backup,j.backup),"journal","preimage-changed",true)?
     if j.keep {
-        require(live_is(live,j.target)&&retained is .None&&staged is .None,"journal","keep-changed",true)?
+        require(same(live,j.target)&&retained is .None&&staged is .None,"journal","keep-changed",true)?
         return 2
     }
     // Strict coherent states: 0 pre-retain; 1 retained (or no original)
     // with staged target/absent deletion; 2 installed/complete.
-    if j.original is .Some(_)&&live_is(live,j.original){
-        require(retained is .None&&live_is(staged,j.target),"journal","slot-conflict",true)?
+    if j.original is .Some(_)&&same(live,j.original){
+        require(retained is .None&&same(staged,j.target),"journal","slot-conflict",true)?
         return 0
     }
-    require(live_is(retained,j.original),"journal","retained-conflict",true)?
-    if live is .None && live_is(staged,j.target){return 1}
-    if staged is .None&&live_is(live,j.target){return 2}
+    require(same(retained,j.original),"journal","retained-conflict",true)?
+    if live is .None && same(staged,j.target){return 1}
+    if staged is .None&&same(live,j.target){return 2}
     fail error("journal","external-change-or-missing-slot",true,0)
 }
 priv fn ticket_data(j:Journal)->str fails {PublishError}{
@@ -579,46 +638,46 @@ priv fn ticket(stage_dir:std.os.DirFd,j:Journal,fault:Fault) needs {std.os.Libc,
 priv fn pin_intent(stage_dir:std.os.DirFd,old:Old) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
     require(same_old(old,old_value(stage_dir,"intent.json",LIMIT)?),"journal","intent-changed",true)?
 }
-priv fn finish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,s:Snapshot,stage:std.os.DirFd,j:Journal,fault:Fault) needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+priv fn finish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,s:Snapshot,stage:std.os.DirFd,j:Journal,resident:Option<ResidentImages>,fault:Fault) needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
     verify_journal(path,root,meta,s,j)?
     let parent=pinned_parent(root,j.path,j.dirs)?
     defer std.os.DirFd.close_quiet(move parent)
     let leaf=parent_leaf(j.path)
     let intent=old_value(stage,"intent.json",LIMIT)?
     require(intent.exists&&std.bytes.cmp(intent.bytes.view_of(),envelope_json(4,journal_json(j)))==.Equal,"journal","intent-changed",true)?
-    let state=inspect_slots(parent,stage,j)?
+    let state=inspect_slots(parent,stage,j,resident)?
     if state==0{
         hook(fault,"retain",true)?
         pins(path,root,meta,objects,refs,wt,writer,s,true)?
         journal_pin(meta,stage)?
         pin_intent(stage,intent)?
         verify_parent(root,parent,j.path,j.dirs)?
-        require(inspect_slots(parent,stage,j)?==0,"journal","retain-state-changed",true)?
+        require(inspect_slots(parent,stage,j,resident)?==0,"journal","retain-state-changed",true)?
         move_noreplace(parent,leaf,stage,OLD,true)?
         hook(fault,"retain-renamed",true)?
         dir_sync(parent,true)?;dir_sync(stage,true)?
         hook(fault,"retain-published",true)?
     }
-    let state=inspect_slots(parent,stage,j)?
+    let state=inspect_slots(parent,stage,j,resident)?
     if state==1&&j.target is .Some(_){
         hook(fault,"install",true)?
         pins(path,root,meta,objects,refs,wt,writer,s,true)?
         journal_pin(meta,stage)?
         pin_intent(stage,intent)?
         verify_parent(root,parent,j.path,j.dirs)?
-        require(inspect_slots(parent,stage,j)?==1,"journal","install-state-changed",true)?
+        require(inspect_slots(parent,stage,j,resident)?==1,"journal","install-state-changed",true)?
         ticket(stage,j,fault)?
         hook(fault,"install-ticket",true)?
         // Check ticket and staged/live identities after recording move intent.
         pin_intent(stage,intent)?
         verify_parent(root,parent,j.path,j.dirs)?
-        require(inspect_slots(parent,stage,j)?==1,"journal","install-state-changed",true)?
+        require(inspect_slots(parent,stage,j,resident)?==1,"journal","install-state-changed",true)?
         move_noreplace(stage,NEW,parent,leaf,true)?
         hook(fault,"install-renamed",true)?
         dir_sync(stage,true)?;dir_sync(parent,true)?
         hook(fault,"install-published",true)?
     }
-    let state=inspect_slots(parent,stage,j)?
+    let state=inspect_slots(parent,stage,j,resident)?
     require(state==2||(state==1&&j.target is .None),"journal","incomplete-move",true)?
     if !j.keep&&j.target is .Some(_){
         let t=old_value(stage,TICKET,8192)?
@@ -635,7 +694,7 @@ priv fn finish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd
     reaffirm_head(meta,s.head_raw)?
     hook(fault,"head-published",true)?
     require(same_old(intent,old_value(stage,"intent.json",LIMIT)?),"journal","intent-changed",true)?
-    let done=inspect_slots(parent,stage,j)?
+    let done=inspect_slots(parent,stage,j,resident)?
     require(done==2||(done==1&&j.target is .None),"journal","incomplete-move",true)?
     journal_pin(meta,stage)?
     hook(fault,"complete",true)?
@@ -643,7 +702,7 @@ priv fn finish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd
     journal_pin(meta,stage)?
     pin_intent(stage,intent)?
     verify_parent(root,parent,j.path,j.dirs)?
-    let settled=inspect_slots(parent,stage,j)?
+    let settled=inspect_slots(parent,stage,j,resident)?
     require(settled==2||(settled==1&&j.target is .None),"journal","completion-state-changed",true)?
     if !j.keep&&j.target is .Some(_){
         let t=old_value(stage,TICKET,8192)?
@@ -736,19 +795,33 @@ priv fn start(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,
     }else{.None}
     hook(fault,"stage-sync",false)?
     let j=Journal{recovery:id.clone(),root_id:identity(stat_dir(root)?),head:s.head.clone(),current:s.current,source,index:s.index,path:leaf.clone(),original,target:target_image,backup,keep,dirs:move dirs}
+    // The already SHA-checked original read and exact target/backup
+    // stage-file readback bind these local raw buffers to j's FileImages.
+    // Only normal regular tracked replacement within the combined cap.
+    let resident:Option<ResidentImages>=.None
+    if tracked&&!keep{
+        if live is .Some(l){
+            if target is .Some(t){
+                if l.data.len()<=RESIDENT_IMAGE_LIMIT&&t.data.len()<=RESIDENT_IMAGE_LIMIT-l.data.len(){
+                    require(!l.info.symlink&&t.mode<2&&j.original is .Some(_)&&j.target is .Some(_)&&j.backup is .Some(_),"journal","resident-image-shape",false)?
+                    resident=.Some(ResidentImages{original:move l.data,target:move t.data})
+                }
+            }
+        }
+    }
     let _=write_file(dir,"intent.json",envelope_json(4,journal_json(j)),384,false)?
     dir_sync(dir,false)?
     hook(fault,"journal-publish",false)?
     pins(path,root,meta,objects,refs,wt,writer,s,false)?
     verify_parent(root,parent,j.path,j.dirs)?
     require(live_is(read_live(parent,name)?,j.original),"source","changed-before-journal",false)?
-    let _=inspect_slots(parent,dir,j)?
+    let _=inspect_slots(parent,dir,j,resident)?
     let named=meta.fstatat_bytes(id,NOFOLLOW) catch {std.os.Errno{code}=>fail error("journal","stage-stat",false,code)}
     require(same_inode(stat_dir(dir)?,named),"journal","stage-replaced",false)?
     move_noreplace(meta,id,meta,JOURNAL,true)?
     dir_sync(meta,true)?
     hook(fault,"journal-published",true)?
-    finish(path,root,meta,objects,refs,wt,writer,s,dir,j,fault) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+    finish(path,root,meta,objects,refs,wt,writer,s,dir,j,resident,fault) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
 }
 pub fn execute(path:str,revision:str,leaf:str,recover:bool,fault:Fault) needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
     let root=open_root(path)?
@@ -788,7 +861,7 @@ pub fn execute(path:str,revision:str,leaf:str,recover:bool,fault:Fault) needs {s
                 let raw=old_value(stage,"intent.json",LIMIT)?
                 require(raw.exists,"journal","missing-intent",true)?
                 let j=read_record(raw.bytes.view_of())?
-                finish(path,root,meta,objects,refs,wt,writer,s,stage,j,fault) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+                finish(path,root,meta,objects,refs,wt,writer,s,stage,j,.None,fault) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
             }else{
                 start(path,root,meta,objects,refs,wt,writer,s,revision,leaf,fault)?
             }
