@@ -160,6 +160,12 @@ priv fn preview(root:str,target:str,topic:str)->str needs {std.os.Libc,std.sys.F
     out
 }
 priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {pv2.CodecError,std.sys.IoError}{
+    if args.len()>0&&args[0]=="inspect-page"{
+        pv2.require(args.len()==7,"usage")?
+        let out=studio_conflict_page(args[1],args[2],args[3],args[4],studio_conflict_uint(args[5])?,studio_conflict_uint(args[6])?)?
+        std.sys.Stdio.write_out(out)?
+        return 0
+    }
     // Native machine-readable TSV; ASCII path restriction prevents ambiguity.
     pv2.require(args.len()==4&&args[0]=="preview","usage")?
     let data=preview(args[1],args[2],args[3])?

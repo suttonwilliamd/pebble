@@ -1,0 +1,57 @@
+namespace pebble.reconcile
+
+// Read-only page of the existing MR01 exact three-way path-level preview.
+// Supplied base must be the one maximal common ancestor, never guessed.
+priv const STUDIO_CONFLICT_LIMIT:u64=64
+priv const STUDIO_CONFLICT_PATHS:u64=30000
+priv fn studio_conflict_id(s:str)->pv2.ID fails {pv2.CodecError}{
+    let id=pv2.parse_id(s)?
+    pv2.require(id.kind==5&&pv2.id_text(id)?==s,"conflict-exact-id")?
+    id
+}
+priv fn studio_conflict_uint(s:str)->u64 fails {pv2.CodecError}{
+    let n=std.num.parse_u64(s) catch {std.Malformed=>fail pv2.CodecError{rule:"conflict-number"},std.Overflow=>fail pv2.CodecError{rule:"conflict-number"}}
+    pv2.require("$n"==s,"conflict-number")?
+    n
+}
+priv fn studio_conflict_page(root:str,base:str,left:str,right:str,start:u64,limit:u64)->str needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let b=studio_conflict_id(base)?;let t=studio_conflict_id(left)?;let s=studio_conflict_id(right)?
+    pv2.require(limit>0&&limit<=STUDIO_CONFLICT_LIMIT&&start<=STUDIO_CONFLICT_PATHS,"conflict-page")?
+    // Exact immutable IDs only. Existing MR01 resolver verifies both complete
+    // tip closures, then bounded parents compute maximal common ancestors.
+    pv2.require(resolve(root,left)?==t&&resolve(root,right)?==s,"conflict-exact-id")?
+    let nodes=ancestors(root,t,s)?;let bs=bases(nodes)?
+    pv2.require(bs.len()==1,"conflict-base-not-unique")?
+    pv2.require(bs[0]==base,"conflict-base-mismatch")?
+    let bt=tree_id(nodes,b)?;let lt=tree_id(nodes,t)?;let rt=tree_id(nodes,s)?
+    let budget=LIMIT
+    let old=tree(root,bt,mut budget)?;let l=tree(root,lt,mut budget)?;let r=tree(root,rt,mut budget)?
+    let names_set=Set.new<str>()
+    for k in old.keys_view(){names_set.insert(k.clone())}
+    for k in l.keys_view(){names_set.insert(k.clone())}
+    for k in r.keys_view(){names_set.insert(k.clone())}
+    pv2.require(names_set.len()<=STUDIO_CONFLICT_PATHS,"conflict-page")?
+    let names:Vec<str>=[];for k in names_set.items_view(){names.push(k.clone())};names.sort()
+    let paths:Vec<Choice>=[]
+    for k in names{paths.push(decide(k,old.get_cloned(k),l.get_cloned(k),r.get_cloned(k)))}
+    let groups=collisions(mut paths)?
+    let conflicts:u64=0;let namespace_conflicts:u64=0;let unchanged:u64=0
+    for p in paths{
+        if p.decision=="conflict"{conflicts+=1}
+        else if p.decision=="namespace-conflict"{namespace_conflicts+=1}
+        else if p.decision=="unchanged"{unchanged+=1}
+    }
+    let total=paths.len()
+    pv2.require(start<=total,"conflict-page")?
+    let count=if limit<total-start{limit}else{total-start}
+    let next=if start+count<total{"${start+count}"}else{"none"}
+    let relation=if t==s{"equal"}else if b==t{"fast-forward"}else if b==s{"already-integrated"}else{"divergent"}
+    let outcome=if conflicts+namespace_conflicts>0{"conflicts"}else{"path-level-clean"}
+    let out="schema\tpebble-conflict-page-v1\nstrategy\tpath-three-way-v1\nbase-policy\tverified-unique-maximal-common-ancestor\nbase\t$base\nleft\t$left\nright\t$right\nbase-tree\t${pv2.id_text(bt)?}\nleft-tree\t${pv2.id_text(lt)?}\nright-tree\t${pv2.id_text(rt)?}\nrelation\t$relation\noutcome\t$outcome\ntotal\t$total\nconflicts\t$conflicts\nnamespace-conflicts\t$namespace_conflicts\nunchanged\t$unchanged\ncollision-groups\t${groups.len()}\nstart\t$start\ncount\t$count\nnext\t$next\n"
+    for i in start..start+count{
+        let p=paths[i];let bb=field(p.base)?;let ll=field(p.target)?;let rr=field(p.topic)?;let chosen=field(p.selected)?
+        out.push("path\t${std.enc.hex_str(p.path)}\t${p.decision}\t$bb\t$ll\t$rr\t$chosen\n")
+    }
+    pv2.require(out.len()<=1048576,"conflict-output-limit")?
+    out
+}
