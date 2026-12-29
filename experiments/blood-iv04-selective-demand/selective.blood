@@ -1,0 +1,30 @@
+namespace pebble.segmentadmission
+// IV04c explicitly selective old reads. Exact old root must already have
+// independently admitted every physical range and typed graph. Common caller
+// already verified receipt membership plus segment/range binding and exact
+// inventory proof. This function does NOT verify the whole pack digest/CRC;
+// unrequested bytes of even a touched pack can be cold corrupt. The normal
+// whole-segment command remains separate; strict production is untouched.
+priv struct SelectedRange{raw:std.bytes.Bytes,read_bytes:u64}
+priv fn range_only(d:std.os.DirFd,p:OldPack,r:pebble.integritycodec.Range,budget:u64)->SelectedRange needs{std.os.Libc,std.sys.Fs} fails{Error}{
+    let s=p.segment
+    need(s.validator==1&&s.seal_kind==0&&s.length>=44&&s.length<=MAX_PHYSICAL,"range-segment-policy")?
+    let end=s.length-32
+    need(r.offset>=62&&r.offset<=end&&r.stored<=end-r.offset&&r.stored<=MAX_PHYSICAL&&budget>=62&&r.stored<=budget-62,"range-bounds-budget")?
+    let fd=d.open_at_bytes(p.name.name,READ_SAFE,0) catch{_=>fail Error{rule:"range-open"}};defer std.os.close_quiet(move fd)
+    let st=fd.fstat() catch{_=>fail Error{rule:"range-stat"}}
+    need(stable(st,p.name.stamp)&&(std.sys.stat_mode(st)&61440)==32768&&std.sys.stat_nlink(st)==1&&std.sys.stat_size(st)>=0&&std.sys.stat_size(st).to_u64()==s.length,"range-rebound")?
+    let head=std.bytes.Bytes.with_capacity(12)
+    let n=std.sys.Fs.read_at(fd,0,12,mut head) catch{_=>fail Error{rule:"range-pack-header-read"}}
+    need(n==12&&head.len()==12&&std.bytes.cmp(head.view_of()[..8],"PBPACK\0\x01")==.Equal&&read32(head.view_of()[8..12])?==s.count,"range-pack-header")?
+    let part=std.bytes.Bytes.with_capacity(50+r.stored)
+    let got=std.sys.Fs.read_at(fd,r.offset-50,50+r.stored,mut part) catch{_=>fail Error{rule:"range-read"}}
+    need(got==50+r.stored&&part.len()==got,"range-short-read")?
+    let w=part.view_of()
+    need(w[0]==r.object.kind&&std.bytes.cmp(w[1..33],r.object.digest)==.Equal&&w[33]==r.codec&&read64(w[34..42])?==r.raw&&read64(w[42..50])?==r.stored,"range-header")?
+    let stored=w[50..];need(std.crypto.sha256(stored)==r.stored_sha,"stored-digest")?
+    let raw=decode_stored(r.object,r.codec,r.raw,stored)?
+    let after=fd.fstat() catch{_=>fail Error{rule:"range-stat"}};let named=d.fstatat_bytes(p.name.name,256) catch{_=>fail Error{rule:"range-stat"}}
+    need(stable(st,after)&&stable(st,named),"range-rebound")?
+    SelectedRange{raw:move raw,read_bytes:12+got}
+}

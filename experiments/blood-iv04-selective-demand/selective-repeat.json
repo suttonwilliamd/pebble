@@ -1,0 +1,1010 @@
+{
+  "scope": "explicit caller qualified old roots; authenticated selective ranges, cold corruption within touched segment distinct contract; no authority or production speed claim",
+  "cases": [
+    {
+      "case": "same-segment-baseline",
+      "status": "pass",
+      "diagnostic": "",
+      "new_objects": 5,
+      "old_duplicate_copies": 0,
+      "new_copies": 5,
+      "new_segments": 1,
+      "new_physical_bytes": 688,
+      "new_raw_bytes": 394,
+      "new_manifest_reconstruction_bytes": 12,
+      "old_objects_demanded": 2,
+      "old_segments_read": 1,
+      "old_physical_bytes_read": 701,
+      "old_raw_bytes_demanded": 112,
+      "metadata_frames_read": 22,
+      "metadata_bytes_read": 3112,
+      "total_old_segments": 1,
+      "total_old_physical_bytes": 701,
+      "total_old_objects": 6,
+      "strict_all_manifest_bytes": 20,
+      "complete_objects": 11,
+      "object_root": "04bcae992abc461da9f761a61afa0f5ee810cc99ece17a6c4fb3ad79b01faa1b91",
+      "segment_root": "045ec2af3f6cec2daa97412b5870b850988c44f7e0c1bb49eb2eaeccf860dc4446",
+      "output_sha256": "215cc000b9f86e17db33da2405e2bae1181ab3ad73386a014c413b49f4b649ce"
+    },
+    {
+      "case": "same-segment-selective",
+      "status": "pass",
+      "diagnostic": "",
+      "new_objects": 5,
+      "old_duplicate_copies": 0,
+      "new_copies": 5,
+      "new_segments": 1,
+      "new_physical_bytes": 688,
+      "new_raw_bytes": 394,
+      "new_manifest_reconstruction_bytes": 12,
+      "old_objects_demanded": 2,
+      "old_segments_read": 1,
+      "old_physical_bytes_read": 236,
+      "old_raw_bytes_demanded": 112,
+      "metadata_frames_read": 22,
+      "metadata_bytes_read": 3112,
+      "total_old_segments": 1,
+      "total_old_physical_bytes": 701,
+      "total_old_objects": 6,
+      "strict_all_manifest_bytes": 20,
+      "complete_objects": 11,
+      "object_root": "04bcae992abc461da9f761a61afa0f5ee810cc99ece17a6c4fb3ad79b01faa1b91",
+      "segment_root": "045ec2af3f6cec2daa97412b5870b850988c44f7e0c1bb49eb2eaeccf860dc4446",
+      "output_sha256": "f78c073f4d6cf54160628b93ed7b8336e60bdbcbfb649bfda5002e80de155c9f"
+    },
+    {
+      "case": "cold-in-touched-pack-explicit-contract",
+      "status": "pass",
+      "diagnostic": ""
+    },
+    {
+      "case": "whole-rejects-cold-in-touched-pack",
+      "status": "pass",
+      "diagnostic": "segment-physical-digest",
+      "independent_full_scrub_rejects": true
+    },
+    {
+      "case": "selected-payload",
+      "status": "pass",
+      "diagnostic": "stored-digest"
+    },
+    {
+      "case": "selected-record-header",
+      "status": "pass",
+      "diagnostic": "range-header"
+    },
+    {
+      "case": "pack-header-magic",
+      "status": "pass",
+      "diagnostic": "range-pack-header"
+    },
+    {
+      "case": "pack-header-count",
+      "status": "pass",
+      "diagnostic": "range-pack-header"
+    },
+    {
+      "case": "truncated-pack",
+      "status": "pass",
+      "diagnostic": "catalog-length"
+    },
+    {
+      "case": "missing-segment-name",
+      "status": "pass",
+      "diagnostic": "catalog-missing-segment"
+    },
+    {
+      "case": "foreign-segment-name",
+      "status": "pass",
+      "diagnostic": "foreign-pack-namespace"
+    },
+    {
+      "case": "actual-binary-edit-whole",
+      "status": "pass",
+      "diagnostic": "",
+      "new_objects": 9,
+      "old_duplicate_copies": 0,
+      "new_copies": 9,
+      "new_segments": 2,
+      "new_physical_bytes": 171661,
+      "new_raw_bytes": 171123,
+      "new_manifest_reconstruction_bytes": 16777770,
+      "old_objects_demanded": 267,
+      "old_segments_read": 5,
+      "old_physical_bytes_read": 17296026,
+      "old_raw_bytes_demanded": 16628059,
+      "metadata_frames_read": 1884,
+      "metadata_bytes_read": 271390,
+      "total_old_segments": 8,
+      "total_old_physical_bytes": 17296861,
+      "total_old_objects": 428,
+      "strict_all_manifest_bytes": 83923611,
+      "complete_objects": 437,
+      "object_root": "04b887c93e10e6e74fc96e7f3721d665ed651055106706568c2514c2fe274d331b",
+      "segment_root": "04b57df242b261da05ee0be5855d91a86ce79f9064e55c254859029beb932c17ff",
+      "output_sha256": "3ee3173f1e73db13258627a6e07ae25af4a3057943de84e36da21c0b796f5a92"
+    },
+    {
+      "case": "actual-binary-edit-range",
+      "status": "pass",
+      "diagnostic": "",
+      "new_objects": 9,
+      "old_duplicate_copies": 0,
+      "new_copies": 9,
+      "new_segments": 2,
+      "new_physical_bytes": 171661,
+      "new_raw_bytes": 171123,
+      "new_manifest_reconstruction_bytes": 16777770,
+      "old_objects_demanded": 267,
+      "old_segments_read": 5,
+      "old_physical_bytes_read": 16644613,
+      "old_raw_bytes_demanded": 16628059,
+      "metadata_frames_read": 1884,
+      "metadata_bytes_read": 271390,
+      "total_old_segments": 8,
+      "total_old_physical_bytes": 17296861,
+      "total_old_objects": 428,
+      "strict_all_manifest_bytes": 83923611,
+      "complete_objects": 437,
+      "object_root": "04b887c93e10e6e74fc96e7f3721d665ed651055106706568c2514c2fe274d331b",
+      "segment_root": "04b57df242b261da05ee0be5855d91a86ce79f9064e55c254859029beb932c17ff",
+      "output_sha256": "6132cc848069b5ba980a0816db10c3a33d0de9b28bd1a04fe0342f7177b065a1",
+      "strict_whole_roots_equal": true,
+      "whole_old_physical_bytes": 17296026,
+      "range_old_physical_bytes": 16644613,
+      "independent_history": {
+        "verified": true,
+        "scope": "synthetic packed fixture only; independent physical/typed graph/ordered historical file reconstruction, not a general fsck",
+        "partial_state_audit": false,
+        "active_journal": false,
+        "index_neutral": true,
+        "final_worktree_verified": true,
+        "typed_records": 437,
+        "ref_reachable": 437,
+        "ref_and_index_reachable": 437,
+        "verified_orphans": 0,
+        "physical_packs": 10,
+        "records_per_pack": [
+          1,
+          402,
+          1,
+          8,
+          7,
+          7,
+          1,
+          8,
+          1,
+          1
+        ],
+        "physical_pack_bytes": 17468522,
+        "physical_loose_bytes": 0,
+        "historical_file_hash_checks": 330,
+        "staged_file_hash_checks": 0,
+        "native_commit_ids_newest_first": [
+          "pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f",
+          "pv2:commit:sha256:02e06040d3f7a3014ff92d09a7c1b05f91e8a54eaa7ce59e57c9880893a43e4e",
+          "pv2:commit:sha256:8112fffb66784abcd588904ffb1c0b2dc20babd75fdd3b2f9f46a7d423bfd8a0",
+          "pv2:commit:sha256:1ebd04baf2acd7c8a5486226bba5f1b80150aa530e2e5fe2790bd8784688bab8",
+          "pv2:commit:sha256:98907b2ac56d161c2870dde3bb2b54f094cb66e4b6c2e6962cb79d0497841e80"
+        ],
+        "history_oldest_first": [
+          {
+            "revision": 0,
+            "commit": "pv2:commit:sha256:98907b2ac56d161c2870dde3bb2b54f094cb66e4b6c2e6962cb79d0497841e80",
+            "historical_files": 66,
+            "asset_sha256": "7308d10c21d77e99446deae2aec2b7a174b7bb38587916c0a94051a2b8c12993"
+          },
+          {
+            "revision": 1,
+            "commit": "pv2:commit:sha256:1ebd04baf2acd7c8a5486226bba5f1b80150aa530e2e5fe2790bd8784688bab8",
+            "historical_files": 66,
+            "asset_sha256": "c670c17d82281245fab0f8d3460cb96627a58becd0f653b14edbd3d432c6ad40"
+          },
+          {
+            "revision": 2,
+            "commit": "pv2:commit:sha256:8112fffb66784abcd588904ffb1c0b2dc20babd75fdd3b2f9f46a7d423bfd8a0",
+            "historical_files": 66,
+            "asset_sha256": "503756f6c793fc0f8e7f449985a2ce296745e29fd59e275ea601d52a2302bf1c"
+          },
+          {
+            "revision": 3,
+            "commit": "pv2:commit:sha256:02e06040d3f7a3014ff92d09a7c1b05f91e8a54eaa7ce59e57c9880893a43e4e",
+            "historical_files": 66,
+            "asset_sha256": "bfd0b04cda7fe4b1ef06a22e753523d56c3685b60c61a8669f190e32556cbbe7"
+          },
+          {
+            "revision": 4,
+            "commit": "pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f",
+            "historical_files": 66,
+            "asset_sha256": "dafa01f55442753f7790648453cf6b55741b0161af3b36401329b150e1050ef5"
+          }
+        ]
+      }
+    },
+    {
+      "case": "actual-base-source-only-edit-whole",
+      "status": "pass",
+      "diagnostic": "",
+      "new_objects": 5,
+      "old_duplicate_copies": 0,
+      "new_copies": 5,
+      "new_segments": 1,
+      "new_physical_bytes": 4087,
+      "new_raw_bytes": 3793,
+      "new_manifest_reconstruction_bytes": 50,
+      "old_objects_demanded": 66,
+      "old_segments_read": 3,
+      "old_physical_bytes_read": 17005446,
+      "old_raw_bytes_demanded": 6565,
+      "metadata_frames_read": 716,
+      "metadata_bytes_read": 104815,
+      "total_old_segments": 8,
+      "total_old_physical_bytes": 17296861,
+      "total_old_objects": 428,
+      "strict_all_manifest_bytes": 67145891,
+      "complete_objects": 433,
+      "object_root": "04d6920838239f816fffbb5d7e5f237d6b974d6c710d49383570caf9f4c3e3c8f3",
+      "segment_root": "04e7e0e9f15bc2cf38e50dd09ea4687b3492c5472c41dd15442b3cef5cc0d846cf",
+      "output_sha256": "279d1cff91b8eb6623203bc3fc3dc3d1b01c0a468fea8cc9112d63dad0b61b9d"
+    },
+    {
+      "case": "actual-base-source-only-edit-range",
+      "status": "pass",
+      "diagnostic": "",
+      "new_objects": 5,
+      "old_duplicate_copies": 0,
+      "new_copies": 5,
+      "new_segments": 1,
+      "new_physical_bytes": 4087,
+      "new_raw_bytes": 3793,
+      "new_manifest_reconstruction_bytes": 50,
+      "old_objects_demanded": 66,
+      "old_segments_read": 3,
+      "old_physical_bytes_read": 10657,
+      "old_raw_bytes_demanded": 6565,
+      "metadata_frames_read": 716,
+      "metadata_bytes_read": 104815,
+      "total_old_segments": 8,
+      "total_old_physical_bytes": 17296861,
+      "total_old_objects": 428,
+      "strict_all_manifest_bytes": 67145891,
+      "complete_objects": 433,
+      "object_root": "04d6920838239f816fffbb5d7e5f237d6b974d6c710d49383570caf9f4c3e3c8f3",
+      "segment_root": "04e7e0e9f15bc2cf38e50dd09ea4687b3492c5472c41dd15442b3cef5cc0d846cf",
+      "output_sha256": "042d6219fdbea109dc4dbdedfc609ab535a60ecb6cb813c699b1d1bfa8a4b7c4",
+      "strict_whole_roots_equal": true,
+      "whole_old_physical_bytes": 17005446,
+      "range_old_physical_bytes": 10657,
+      "independent_source_only_tree_hashes": [
+        {
+          "path": ".pebbleignore",
+          "bytes": 97,
+          "sha256": "b4ef5c140667fc75589041bf40a3ba88aa674b36cc8f182b529d09a80c406c54",
+          "changed": false
+        },
+        {
+          "path": "assets/scene.bin",
+          "bytes": 16777216,
+          "sha256": "bfd0b04cda7fe4b1ef06a22e753523d56c3685b60c61a8669f190e32556cbbe7",
+          "changed": false
+        },
+        {
+          "path": "src/file000.py",
+          "bytes": 50,
+          "sha256": "9831ac256287d85dbeee715be7dc5355c5063cf74526951a15a4e5686ae33208",
+          "changed": true
+        },
+        {
+          "path": "src/file001.py",
+          "bytes": 512,
+          "sha256": "005e6004bd0f753462ae9ffc8a9eb201a72fab350fb7e19f11e5f4390c2e5b11",
+          "changed": false
+        },
+        {
+          "path": "src/file002.py",
+          "bytes": 517,
+          "sha256": "9f31a30006960e402543f44d63207e91b49b5bb161406b6d346d64c7d37d8e28",
+          "changed": false
+        },
+        {
+          "path": "src/file003.py",
+          "bytes": 518,
+          "sha256": "32d6627ce48dde510bc66ba93a720b049014bd1bc39da43a9188c13249af04e9",
+          "changed": false
+        },
+        {
+          "path": "src/file004.py",
+          "bytes": 519,
+          "sha256": "0394b48db07c891cdebcabaa0aed8b6f53dd3ecaab381fa2618bee970cc826e2",
+          "changed": false
+        },
+        {
+          "path": "src/file005.py",
+          "bytes": 520,
+          "sha256": "bf74cf382875880404cc84eee46c66d36c326775b4d5ce5058d376538f2a226d",
+          "changed": false
+        },
+        {
+          "path": "src/file006.py",
+          "bytes": 523,
+          "sha256": "c4f25cb1d1349674056906425b030cbbdf4444c1254f92c2c6c9e25f8dc1a021",
+          "changed": false
+        },
+        {
+          "path": "src/file007.py",
+          "bytes": 525,
+          "sha256": "d3f323b26762399eeda91c971f779fc0017b421a53251a37f1b25e214c627047",
+          "changed": false
+        },
+        {
+          "path": "src/file008.py",
+          "bytes": 527,
+          "sha256": "fbb703fa99dc6c009ef1b125164df6f5c319b4bf4b5dc8c2e7a594c01fa3ac2e",
+          "changed": false
+        },
+        {
+          "path": "src/file009.py",
+          "bytes": 528,
+          "sha256": "6b65597b28137906eba03563dcdde6173349670d17d0e6836800bb476b89cd11",
+          "changed": false
+        },
+        {
+          "path": "src/file010.py",
+          "bytes": 551,
+          "sha256": "1854fa9cb328efb6b3f8429620041cab4514341c1eb85b81c38ec8a8b10bda89",
+          "changed": false
+        },
+        {
+          "path": "src/file011.py",
+          "bytes": 551,
+          "sha256": "7e8f41a4fc3be208e8ab5c99db8176e67345f58d39fe8f189fa78d749de38e80",
+          "changed": false
+        },
+        {
+          "path": "src/file012.py",
+          "bytes": 552,
+          "sha256": "d60c412d6f61490ccc418bfa4f62b53b4e2cc6d266d46013eea4167f0b40f44c",
+          "changed": false
+        },
+        {
+          "path": "src/file013.py",
+          "bytes": 553,
+          "sha256": "c906a2dd0e67ed8d78a0c35387e0b83f8f9565d0a82cc40a10fdaccc3d5bd8d6",
+          "changed": false
+        },
+        {
+          "path": "src/file014.py",
+          "bytes": 553,
+          "sha256": "cee7416e08aecda39aece41b18cfd671cc405c6e38298ed22328dd6245d29aca",
+          "changed": false
+        },
+        {
+          "path": "src/file015.py",
+          "bytes": 554,
+          "sha256": "3b94460ece59efbc8cc7c33fcc86b3a0d38aac03085982ff9f3050ebbb220207",
+          "changed": false
+        },
+        {
+          "path": "src/file016.py",
+          "bytes": 554,
+          "sha256": "18a48eda7fd7e9fe63f22b3c988d87bd25f87aa4947d3634ced8c79c2461a9e5",
+          "changed": false
+        },
+        {
+          "path": "src/file017.py",
+          "bytes": 555,
+          "sha256": "4d118983396b59b53e56999e6f5033a2ae12765d73370fa7dd2c947936b0164e",
+          "changed": false
+        },
+        {
+          "path": "src/file018.py",
+          "bytes": 555,
+          "sha256": "65fbfd48bc3ed9f598dad38af386ee3e5b801e514fdd233d5cb9c3db7c7e603f",
+          "changed": false
+        },
+        {
+          "path": "src/file019.py",
+          "bytes": 555,
+          "sha256": "ee42962298c73e7bc9549941689b9fb8b2dee6f06a41ee3ac9201e2fd4c1303f",
+          "changed": false
+        },
+        {
+          "path": "src/file020.py",
+          "bytes": 556,
+          "sha256": "d8e7dd56f9e89f1ed5c21d4551dcbf7f1e279657a9824f411b8f8849e3321815",
+          "changed": false
+        },
+        {
+          "path": "src/file021.py",
+          "bytes": 556,
+          "sha256": "c7cf1739e2a336a7058b49ea5315d6a1f1b9fe54559458f0614498301f419273",
+          "changed": false
+        },
+        {
+          "path": "src/file022.py",
+          "bytes": 556,
+          "sha256": "309bcce7457356d76954de021101991425b19ebda2c3db444fcfea0ed0dacc14",
+          "changed": false
+        },
+        {
+          "path": "src/file023.py",
+          "bytes": 556,
+          "sha256": "25266c112d04d5cfeb82b5ce6030e4fa1e202cac885bf8132a83f503b24c4ace",
+          "changed": false
+        },
+        {
+          "path": "src/file024.py",
+          "bytes": 556,
+          "sha256": "9c4415780fda5644b85b53307b97f8e4686aa2cbb2e774828a5e3548a4c67585",
+          "changed": false
+        },
+        {
+          "path": "src/file025.py",
+          "bytes": 557,
+          "sha256": "f0a6011be63b18c6e47ba03fe606621761bc794f6714883e46815e0728617ce6",
+          "changed": false
+        },
+        {
+          "path": "src/file026.py",
+          "bytes": 557,
+          "sha256": "875d73881003128955854690d59e3d118302767943977456b0045316824cca6e",
+          "changed": false
+        },
+        {
+          "path": "src/file027.py",
+          "bytes": 557,
+          "sha256": "93a92495f586417168210fb9051072d7ae7758f752d7f51ac887d10cf261a484",
+          "changed": false
+        },
+        {
+          "path": "src/file028.py",
+          "bytes": 557,
+          "sha256": "aed4ca74a15a26604c6a5f8515107a4d518d6e61d2d7662e3504ec69f26ec79c",
+          "changed": false
+        },
+        {
+          "path": "src/file029.py",
+          "bytes": 557,
+          "sha256": "c7172fe74c822d63aa50598812ef1069d49093bc194770ca39ea1d132cab04d2",
+          "changed": false
+        },
+        {
+          "path": "src/file030.py",
+          "bytes": 557,
+          "sha256": "79d34b59ad9b24ebd5710a6a7a345e5dbc5b16833364f4f8907c4fac72b22bf7",
+          "changed": false
+        },
+        {
+          "path": "src/file031.py",
+          "bytes": 557,
+          "sha256": "08115ed896f3e7a79c6ead992951afe2cbe32f65913a8d9aaf3373f4b1d6dddb",
+          "changed": false
+        },
+        {
+          "path": "src/file032.py",
+          "bytes": 557,
+          "sha256": "4d8cacdf366329ae5909280636ee2db8c27f19bf3312fbe5d024eed8d1dc1f6a",
+          "changed": false
+        },
+        {
+          "path": "src/file033.py",
+          "bytes": 557,
+          "sha256": "2916133f4801c695abc1dd7d5fbc94e02bda580570ca61ba64d86b431bfd57ac",
+          "changed": false
+        },
+        {
+          "path": "src/file034.py",
+          "bytes": 558,
+          "sha256": "c02f9c5950a9371f29ad65d258bba59db7a93ecf4a89e9aac106ad33f14f512f",
+          "changed": false
+        },
+        {
+          "path": "src/file035.py",
+          "bytes": 558,
+          "sha256": "92cb57de5545f131419031409d3a2cc0260b51e04939444912a599953403c5b9",
+          "changed": false
+        },
+        {
+          "path": "src/file036.py",
+          "bytes": 558,
+          "sha256": "118d9e0e0de238f50d92ca3b93eada32ab055a74d17f49916a34efcef61ac9b0",
+          "changed": false
+        },
+        {
+          "path": "src/file037.py",
+          "bytes": 558,
+          "sha256": "afd7a11e004af73dd809a59e1d6847b88d7d964be3b2b3da8ded2166fa50ae30",
+          "changed": false
+        },
+        {
+          "path": "src/file038.py",
+          "bytes": 558,
+          "sha256": "82b61bfabe7189225aa52ae3921a6eb6881567fe5bf76cb9ac9d4508e6339992",
+          "changed": false
+        },
+        {
+          "path": "src/file039.py",
+          "bytes": 558,
+          "sha256": "ec06eb8b3d6683f350de160a90ecb71a82701eec6ba8f3aff5c457b2c80e13b6",
+          "changed": false
+        },
+        {
+          "path": "src/file040.py",
+          "bytes": 558,
+          "sha256": "4e5c5b0b561be6963cb501e0cdfcf1f4ba056e1449e0ee04edd7a1207d35584b",
+          "changed": false
+        },
+        {
+          "path": "src/file041.py",
+          "bytes": 558,
+          "sha256": "5dfb974d9eb94a96dbef3f8d6744fabb4f15ab6aef2075309f92daa4084e193d",
+          "changed": false
+        },
+        {
+          "path": "src/file042.py",
+          "bytes": 558,
+          "sha256": "47de35cd39bbf02e1a55825ae64dd2f9e40e630038001843fc3b89a1384b775b",
+          "changed": false
+        },
+        {
+          "path": "src/file043.py",
+          "bytes": 558,
+          "sha256": "fdff1e9e654f64c12f6d9bfee4b3fcec6a7f94942fd14aba6ca18b9a2cefaae4",
+          "changed": false
+        },
+        {
+          "path": "src/file044.py",
+          "bytes": 558,
+          "sha256": "686f8bcde3e936265794ee0c5b0d52baae11e660b126754e4048980b065c9d34",
+          "changed": false
+        },
+        {
+          "path": "src/file045.py",
+          "bytes": 558,
+          "sha256": "2e3c407934bb626aefb5f85f145aa6d0e00e2d6481efc6a6cece780d1a604855",
+          "changed": false
+        },
+        {
+          "path": "src/file046.py",
+          "bytes": 558,
+          "sha256": "34abeb419b8b88dc5390f2cf0892c127ba2a6aae714ef5b9a069b7a783d0b9d9",
+          "changed": false
+        },
+        {
+          "path": "src/file047.py",
+          "bytes": 558,
+          "sha256": "17bb166bca6867cc926f516595a654b44b2b876abd4d4a732fb5ebf920643152",
+          "changed": false
+        },
+        {
+          "path": "src/file048.py",
+          "bytes": 558,
+          "sha256": "c361a8d0145bee6f633c373e47eb4bf6bdc39f71b80a0fb9a28d2e197191004d",
+          "changed": false
+        },
+        {
+          "path": "src/file049.py",
+          "bytes": 558,
+          "sha256": "29b7b0263614b5d36d3f23700b053f1b9b9a5a026011678bce642235f51ff09b",
+          "changed": false
+        },
+        {
+          "path": "src/file050.py",
+          "bytes": 559,
+          "sha256": "258f40b206060c7503c3e84a6a0c7451f00b7fa2ea6594b0d144029c9b98e0dd",
+          "changed": false
+        },
+        {
+          "path": "src/file051.py",
+          "bytes": 559,
+          "sha256": "e4bb9c8a527c774e9d881e1b494c2829d24f192dc7032f27d85c31157c8bb2c7",
+          "changed": false
+        },
+        {
+          "path": "src/file052.py",
+          "bytes": 559,
+          "sha256": "3ed52be12be6f44aad18e777d67fc18980fc0feef25e9d90d38ef278fa22f6ff",
+          "changed": false
+        },
+        {
+          "path": "src/file053.py",
+          "bytes": 560,
+          "sha256": "9bd66ca9af3cd0109b506a67d8fe9162d96853027a064d463569deb135a1982c",
+          "changed": false
+        },
+        {
+          "path": "src/file054.py",
+          "bytes": 560,
+          "sha256": "0385e8546328722630458c4f60a061c5e6001090d700857be41801fd90be1200",
+          "changed": false
+        },
+        {
+          "path": "src/file055.py",
+          "bytes": 560,
+          "sha256": "38ce2912ff66ae0e236dc6a14fc6b9c51c729e668b925b45b674a7bb52a134b3",
+          "changed": false
+        },
+        {
+          "path": "src/file056.py",
+          "bytes": 561,
+          "sha256": "d273d1d98779c3627e850f50a4c1e142cce6c7810a460103675a8e98c0cf2b3d",
+          "changed": false
+        },
+        {
+          "path": "src/file057.py",
+          "bytes": 561,
+          "sha256": "0076df964cf8fb449f5d66f475d3d0a0e7ef08d53a39d7ce61803bf30e2c9374",
+          "changed": false
+        },
+        {
+          "path": "src/file058.py",
+          "bytes": 561,
+          "sha256": "5aefdc4318b416f075d92b485ba2d9b8c06021c203c3585e2b7b757e6ad3b603",
+          "changed": false
+        },
+        {
+          "path": "src/file059.py",
+          "bytes": 562,
+          "sha256": "1fe2e646dfa66f65bee34928e2f984117975563ba22f9124c8a9b338f8c8cba6",
+          "changed": false
+        },
+        {
+          "path": "src/file060.py",
+          "bytes": 562,
+          "sha256": "0343edfa64725b391106844166162a458b7abfc4cc910468be84a955c619bf83",
+          "changed": false
+        },
+        {
+          "path": "src/file061.py",
+          "bytes": 562,
+          "sha256": "82b7404dff4a6e3a76e2f8eead5241b9c1c07dd9fe14e5b15d2c7a9f9ce8ca33",
+          "changed": false
+        },
+        {
+          "path": "src/file062.py",
+          "bytes": 562,
+          "sha256": "aa34744f2a296f90074c28d7aecb097e3095d5921652d23ff5334408553ed483",
+          "changed": false
+        },
+        {
+          "path": "src/file063.py",
+          "bytes": 563,
+          "sha256": "6fa5631b6474cd7052ab3ccfd4ed29258653f729a336f2bc766794a5acefc521",
+          "changed": false
+        }
+      ],
+      "changed_paths": 1,
+      "asset_unchanged_sha256": "bfd0b04cda7fe4b1ef06a22e753523d56c3685b60c61a8669f190e32556cbbe7"
+    }
+  ],
+  "timing": [
+    {
+      "name": "actual-binary-edit",
+      "scope": "same compiled native fixture-only incremental extension; whole old segments vs authenticated record range only. Different cold checking contract; no Git or production claim. Identical verified roots/receipt bytes, timing excludes prep and strict whole-audit, includes startup/output/verification of demanded data. Warm fixture, single-CPU affinity, serial randomized.",
+      "warmups": {
+        "extend": 0.207604172,
+        "extend-range": 0.226178221
+      },
+      "pairs": [
+        {
+          "trial": 1,
+          "order": [
+            "extend-range",
+            "extend"
+          ],
+          "extend-range": 0.300392603,
+          "extend": 0.163223717
+        },
+        {
+          "trial": 2,
+          "order": [
+            "extend-range",
+            "extend"
+          ],
+          "extend-range": 0.125255242,
+          "extend": 0.234587851
+        },
+        {
+          "trial": 3,
+          "order": [
+            "extend",
+            "extend-range"
+          ],
+          "extend": 0.176484019,
+          "extend-range": 0.120209399
+        },
+        {
+          "trial": 4,
+          "order": [
+            "extend",
+            "extend-range"
+          ],
+          "extend": 0.164608633,
+          "extend-range": 0.135015926
+        },
+        {
+          "trial": 5,
+          "order": [
+            "extend-range",
+            "extend"
+          ],
+          "extend-range": 0.135704,
+          "extend": 0.171845902
+        },
+        {
+          "trial": 6,
+          "order": [
+            "extend",
+            "extend-range"
+          ],
+          "extend": 0.235286248,
+          "extend-range": 0.427536483
+        },
+        {
+          "trial": 7,
+          "order": [
+            "extend",
+            "extend-range"
+          ],
+          "extend": 0.19632805,
+          "extend-range": 0.131503614
+        },
+        {
+          "trial": 8,
+          "order": [
+            "extend",
+            "extend-range"
+          ],
+          "extend": 0.171771709,
+          "extend-range": 0.124706477
+        },
+        {
+          "trial": 9,
+          "order": [
+            "extend-range",
+            "extend"
+          ],
+          "extend-range": 0.123850169,
+          "extend": 0.184459503
+        },
+        {
+          "trial": 10,
+          "order": [
+            "extend",
+            "extend-range"
+          ],
+          "extend": 0.20465973,
+          "extend-range": 0.163561593
+        },
+        {
+          "trial": 11,
+          "order": [
+            "extend-range",
+            "extend"
+          ],
+          "extend-range": 0.1513156,
+          "extend": 0.215464265
+        },
+        {
+          "trial": 12,
+          "order": [
+            "extend-range",
+            "extend"
+          ],
+          "extend-range": 0.14093105,
+          "extend": 0.189110783
+        },
+        {
+          "trial": 13,
+          "order": [
+            "extend",
+            "extend-range"
+          ],
+          "extend": 0.604616169,
+          "extend-range": 0.181373366
+        },
+        {
+          "trial": 14,
+          "order": [
+            "extend-range",
+            "extend"
+          ],
+          "extend-range": 0.158589196,
+          "extend": 0.186900856
+        },
+        {
+          "trial": 15,
+          "order": [
+            "extend",
+            "extend-range"
+          ],
+          "extend": 0.20345824,
+          "extend-range": 0.169800502
+        }
+      ],
+      "stats": {
+        "extend": {
+          "median_s": 0.189110783,
+          "min_s": 0.163223717,
+          "max_s": 0.604616169
+        },
+        "extend-range": {
+          "median_s": 0.14093105,
+          "min_s": 0.120209399,
+          "max_s": 0.427536483
+        },
+        "median_paired_reduction": 0.25476988797619227,
+        "range_wins": 13,
+        "median_ratio": 1.3418674096304541
+      },
+      "verified": true
+    },
+    {
+      "name": "actual-base-source-only-edit",
+      "scope": "same compiled native fixture-only incremental extension; whole old segments vs authenticated record range only. Different cold checking contract; no Git or production claim. Identical verified roots/receipt bytes, timing excludes prep and strict whole-audit, includes startup/output/verification of demanded data. Warm fixture, single-CPU affinity, serial randomized.",
+      "warmups": {
+        "extend": 0.064941986,
+        "extend-range": 0.01118539
+      },
+      "pairs": [
+        {
+          "trial": 1,
+          "order": [
+            "extend",
+            "extend-range"
+          ],
+          "extend": 0.05655093,
+          "extend-range": 0.015660166
+        },
+        {
+          "trial": 2,
+          "order": [
+            "extend-range",
+            "extend"
+          ],
+          "extend-range": 0.019089916,
+          "extend": 0.061419597
+        },
+        {
+          "trial": 3,
+          "order": [
+            "extend-range",
+            "extend"
+          ],
+          "extend-range": 0.014547546,
+          "extend": 0.059279996
+        },
+        {
+          "trial": 4,
+          "order": [
+            "extend-range",
+            "extend"
+          ],
+          "extend-range": 0.016618804,
+          "extend": 0.061214388
+        },
+        {
+          "trial": 5,
+          "order": [
+            "extend-range",
+            "extend"
+          ],
+          "extend-range": 0.015737794,
+          "extend": 0.060958476
+        },
+        {
+          "trial": 6,
+          "order": [
+            "extend-range",
+            "extend"
+          ],
+          "extend-range": 0.013738069,
+          "extend": 0.061538722
+        },
+        {
+          "trial": 7,
+          "order": [
+            "extend",
+            "extend-range"
+          ],
+          "extend": 0.061939859,
+          "extend-range": 0.014150566
+        },
+        {
+          "trial": 8,
+          "order": [
+            "extend-range",
+            "extend"
+          ],
+          "extend-range": 0.014507605,
+          "extend": 0.05551052
+        },
+        {
+          "trial": 9,
+          "order": [
+            "extend-range",
+            "extend"
+          ],
+          "extend-range": 0.014357093,
+          "extend": 0.057991391
+        },
+        {
+          "trial": 10,
+          "order": [
+            "extend-range",
+            "extend"
+          ],
+          "extend-range": 0.014048814,
+          "extend": 0.055370678
+        },
+        {
+          "trial": 11,
+          "order": [
+            "extend",
+            "extend-range"
+          ],
+          "extend": 0.059984956,
+          "extend-range": 0.014096236
+        },
+        {
+          "trial": 12,
+          "order": [
+            "extend",
+            "extend-range"
+          ],
+          "extend": 0.059755604,
+          "extend-range": 0.01489448
+        },
+        {
+          "trial": 13,
+          "order": [
+            "extend-range",
+            "extend"
+          ],
+          "extend-range": 0.012479123,
+          "extend": 0.057290698
+        },
+        {
+          "trial": 14,
+          "order": [
+            "extend",
+            "extend-range"
+          ],
+          "extend": 0.055529488,
+          "extend-range": 0.018759006
+        },
+        {
+          "trial": 15,
+          "order": [
+            "extend-range",
+            "extend"
+          ],
+          "extend-range": 0.017042734,
+          "extend": 0.066784693
+        }
+      ],
+      "stats": {
+        "extend": {
+          "median_s": 0.059755604,
+          "min_s": 0.055370678,
+          "max_s": 0.066784693
+        },
+        "extend-range": {
+          "median_s": 0.014547546,
+          "min_s": 0.012479123,
+          "max_s": 0.019089916
+        },
+        "median_paired_reduction": 0.7462770096475972,
+        "range_wins": 15,
+        "median_ratio": 4.107607152436569
+      },
+      "verified": true
+    }
+  ],
+  "cpu_affinity": [
+    0
+  ],
+  "source_binary_sha256": "5489c0302f4e514c24853341f57447607349393fe1b6c8e03b14147cfb51e498",
+  "verified": true
+}
