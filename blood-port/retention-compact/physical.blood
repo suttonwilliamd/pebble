@@ -532,6 +532,48 @@ priv fn check_physical(meta:std.os.DirFd,objects:std.os.DirFd,e:Existing,caps:pv
     require(names_equal(e.ns,current),"pins","pack-namespace-changed",uncertain)?
     validate_existing(meta,e,uncertain)?
 }
+// Opt-in resident retirement checkpoint: reread every physical pack,
+// exact index and catalogue against the strictly decoded immutable raw image.
+// All original namespace/capability/loose-presence and named identity checks
+// stay in force. No cache survives outside the current held guard epoch.
+priv fn exact_physical_file(meta:std.os.DirFd,leaf:str,old:Old) needs {std.os.Libc,std.sys.Fs} fails {PublishError} {
+    let .Some(stamp)=old.stamp else{fail error("pins","physical-missing",false,0)}
+    require(old.exists,"pins","physical-missing",false)?
+    let fd=meta.open_at_bytes(leaf,READ_SAFE,0) catch {std.os.Errno{code}=>fail error("pins","physical-open",false,code)}
+    let result=try{
+        let pre=fd.fstat() catch {std.os.Errno{code}=>fail error("pins","physical-stat",false,code)}
+        require(ordinary(pre)&&stable(stamp,pre),"pins","physical-changed",false)?
+        let buf=std.bytes.Bytes.with_capacity(1048576)
+        let offset:u64=0
+        while offset<old.bytes.len(){
+            let n=if old.bytes.len()-offset>1048576{1048576u64}else{old.bytes.len()-offset}
+            buf.clear()
+            let got=std.sys.Fs.read_at(fd,offset,n,mut buf) catch {std.sys.IoError{..}=>fail error("pins","physical-read",false,0)}
+            require(got==n&&buf.len()==n&&std.bytes.cmp(buf.view_of(),old.bytes.view_of()[offset..offset+n])==.Equal,"pins","physical-bytes-changed",false)?
+            offset+=n
+        }
+        let post=fd.fstat() catch {std.os.Errno{code}=>fail error("pins","physical-stat",false,code)}
+        require(ordinary(post)&&stable(stamp,post),"pins","physical-changed",false)?
+        check_old_at(meta,leaf,old,false)?
+    }
+    let closed=try std.os.close(move fd)
+    result?
+    closed? catch {std.os.Errno{code}=>fail error("pins","physical-close",false,code)}
+}
+
+priv fn check_exact_physical(meta:std.os.DirFd,objects:std.os.DirFd,e:Existing,caps:pv2.StoreCaps,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError} {
+    check_physical(meta,objects,e,caps,uncertain)?
+    let result=try {
+        for p in e.packs{
+            exact_physical_file(meta,"pack-${p.name}.pack",p.pack)?
+            exact_physical_file(meta,"pack-${p.name}.idx",p.index)?
+        }
+        exact_physical_file(meta,"pack-catalog",e.catalog)?
+    }
+    result? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+    check_physical(meta,objects,e,caps,uncertain)?
+}
+
 priv fn write_metadata(dir:std.os.DirFd,s:Stage,old:Old)->std.sys.CStat needs {std.os.Libc,Native} fails {PublishError} {
     let current=dir.fstatat_bytes(s.temp,NOFOLLOW) catch {std.os.Errno{code}=>fail error("publish","stage-stat",false,code)}
     require(ordinary(current)&&stable(s.stamp,current),"publish","stage-changed",false)?

@@ -144,7 +144,7 @@ priv fn worktree_pin(meta:std.os.DirFd,lock:std.os.Fd,uncertain:bool) needs {std
     require(ordinary(named) && same_inode(held,named),"pins","worktree-guard-replaced",uncertain)?
     worktree_guard(meta,uncertain)?
 }
-priv struct MetaProof{marker:Old,head:Old,branch:Old,index:Old,leaf:str,refs:Vec<pv2.RefEntry>}
+priv struct MetaProof{marker:Old,head:Old,branch:Old,index:Old,leaf:str,refs:Vec<pv2.RefEntry>,resident:bool}
 priv fn collect_meta(path:str,meta:std.os.DirFd,refs:std.os.DirFd,i:StageIntent)->MetaProof needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
     let marker=old_value(meta,"format",128)?
     require(marker.exists && std.bytes.cmp(marker.bytes.view_of(),i.marker.view_of())==.Equal,"cas","marker-changed",false)?
@@ -165,7 +165,7 @@ priv fn collect_meta(path:str,meta:std.os.DirFd,refs:std.os.DirFd,i:StageIntent)
     else{require(find(catalog,parsed)==.Some(current),"cas","ref-catalog-mismatch",false)?}
     let index=old_value(meta,"index",8192)?
     require(index.exists,"cas","staging-index-required",false)?
-    MetaProof{marker:move marker,head:move head,branch:move branch,index:move index,leaf:move leaf,refs:move catalog}
+    MetaProof{marker:move marker,head:move head,branch:move branch,index:move index,leaf:move leaf,refs:move catalog,resident:false}
 }
 priv fn check_meta(meta:std.os.DirFd,refs:std.os.DirFd,p:MetaProof,check_index:bool,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
     let proof=try{
@@ -177,31 +177,85 @@ priv fn check_meta(meta:std.os.DirFd,refs:std.os.DirFd,p:MetaProof,check_index:b
     }
     proof? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
 }
-priv fn all_pins(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,existing:Existing,caps:pv2.StoreCaps,p:MetaProof,check_index:bool,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+// Valid only during this transaction's still-held guards. Caller first
+// verifies the original semantic ref and staged graph proofs separately
+// with exact immutable raw bytes before/after; never authorize a cache
+// across guard release or repository pack/ref/index mutation.
+priv fn resident_pins(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,existing:Existing,caps:pv2.StoreCaps,p:MetaProof,check_index:bool,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
     check_pins(path,root,meta,objects,writer,uncertain)?
     refs_pin(meta,refs,uncertain)?
     worktree_pin(meta,worktree,uncertain)?
     check_meta(meta,refs,p,check_index,uncertain)?
-    check_physical(meta,objects,existing,caps,uncertain)?
-    let actual=catalog(path) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
-    require(equal_catalog(p.refs,actual),"cas","ref-catalog-changed",uncertain)?
+    check_exact_physical(meta,objects,existing,caps,uncertain)?
+    pv2.require_ref_catalog_at(refs,p.refs) catch {pv2.CodecError{rule}=>fail error("cas",rule,uncertain,0)}
+    check_exact_physical(meta,objects,existing,caps,uncertain)?
+    pv2.require_ref_catalog_at(refs,p.refs) catch {pv2.CodecError{rule}=>fail error("cas",rule,uncertain,0)}
+    check_pins(path,root,meta,objects,writer,uncertain)?
+    refs_pin(meta,refs,uncertain)?
+    worktree_pin(meta,worktree,uncertain)?
     check_meta(meta,refs,p,check_index,uncertain)?
+}
+priv fn all_pins(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,existing:Existing,caps:pv2.StoreCaps,p:MetaProof,check_index:bool,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    if p.resident{
+        // Semantic catalogue and all typed roots were verified independently
+        // while this same raw physical snapshot was exactly bound. Repeat
+        // the complete physical equality and canonical ref-value proof now,
+        // in a byte sandwich, before permitting this publication barrier.
+        resident_pins(path,root,meta,objects,refs,worktree,writer,existing,caps,p,check_index,uncertain)?
+    }else{
+        check_pins(path,root,meta,objects,writer,uncertain)?
+        refs_pin(meta,refs,uncertain)?
+        worktree_pin(meta,worktree,uncertain)?
+        check_meta(meta,refs,p,check_index,uncertain)?
+        check_physical(meta,objects,existing,caps,uncertain)?
+        let actual=catalog(path) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+        require(equal_catalog(p.refs,actual),"cas","ref-catalog-changed",uncertain)?
+        check_meta(meta,refs,p,check_index,uncertain)?
+    }
 }
 priv fn checked_source(path:str,external:str,dir:std.os.DirFd,b:Binding,old:Old,uncertain:bool,expected:Option<ExpectedSource>) needs {std.os.Libc,std.sys.Fs,Native} fails {PublishError}{
     check_intent_dir(external,dir,b,uncertain)?
-    source_pin(path,dir,b,old,uncertain)?
-    expect_source(dir,b,old,expected,uncertain)?
+    if expected is .Some(_){
+        source_pin_resident(path,dir,b,old,uncertain)?
+        expect_source_identity(dir,b,old,expected,uncertain)?
+    }else{
+        source_pin(path,dir,b,old,uncertain)?
+        expect_source(dir,b,old,expected,uncertain)?
+    }
 }
 // Explicit orchestrated caller's exact, already-observed source. The source
 // must still be the same named private regular file when locks are held.
 pub struct ExpectedSource {pub binding:Binding,pub directory:std.sys.CStat,pub source:std.sys.CStat,pub length:u64,pub digest:[u8;32]}
-priv fn expect_source(dir:std.os.DirFd,bound:Binding,old:Old,expected:Option<ExpectedSource>,uncertain:bool) needs {std.os.Libc,Native} fails {PublishError}{
+priv fn expect_source_identity(dir:std.os.DirFd,bound:Binding,old:Old,expected:Option<ExpectedSource>,uncertain:bool) needs {std.os.Libc,Native} fails {PublishError}{
     if expected is .Some(want){
         let ds=dir.borrow().fstat() catch {std.os.Errno{code}=>fail error("intent","directory-stat",uncertain,code)}
         let .Some(fs)=old.stamp else{fail error("intent","missing",uncertain,0)}
-        require(bound==want.binding&&same_inode(ds,want.directory)&&stable(fs,want.source)&&old.bytes.len()==want.length&&std.crypto.sha256(old.bytes.view_of())==want.digest,"intent","retention-source-replaced",uncertain)?
+        require(bound==want.binding&&same_inode(ds,want.directory)&&stable(fs,want.source)&&old.bytes.len()==want.length,"intent","retention-source-replaced",uncertain)?
         require((std.sys.stat_mode(ds)&4095)==448&&std.sys.stat_uid(ds)==Native.euid()&&std.sys.stat_uid(fs)==Native.euid()&&ordinary(fs)&&std.sys.stat_nlink(fs)==1&&(std.sys.stat_mode(fs)&63)==0,"intent","private-owner-retention-required",uncertain)?
     }
+}
+priv fn expect_source(dir:std.os.DirFd,bound:Binding,old:Old,expected:Option<ExpectedSource>,uncertain:bool) needs {std.os.Libc,Native} fails {PublishError}{
+    expect_source_identity(dir,bound,old,expected,uncertain)?
+    if expected is .Some(want){require(std.crypto.sha256(old.bytes.view_of())==want.digest,"intent","retention-source-replaced",uncertain)?}
+}
+
+priv struct SealInitial{proof:MetaProof,snapshot:pebble.staging.Snapshot,existing:Existing}
+priv fn seal_initial(path:str,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,i:StageIntent,caps:pv2.StoreCaps,resident:bool)->SealInitial needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    if resident{
+        let existing=open_existing(meta,caps)?
+        check_exact_physical(meta,objects,existing,caps,false)?
+        let p=collect_meta(path,meta,refs,i)?
+        require(std.bytes.cmp(p.index.bytes.view_of(),i.index.view_of())==.Equal,"cas","not-exact-installed-stage",false)?
+        let snap=pebble.staging.inspect(path) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        require(snap.head==i.state.head && snap.current==i.state.base,"cas","stale-head",false)?
+        return SealInitial{proof:move p,snapshot:move snap,existing:move existing}
+    }
+    let p=collect_meta(path,meta,refs,i)?
+    require(std.bytes.cmp(p.index.bytes.view_of(),i.index.view_of())==.Equal,"cas","not-exact-installed-stage",false)?
+    let snap=pebble.staging.inspect(path) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    require(snap.head==i.state.head && snap.current==i.state.base,"cas","stale-head",false)?
+    let existing=open_existing(meta,caps)?
+    SealInitial{proof:move p,snapshot:move snap,existing:move existing}
 }
 priv fn seal_locked(path:str,external:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,dir:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,bound:Binding,fault:Fault,expected:Option<ExpectedSource>)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
     let caps=guard(meta)?
@@ -217,11 +271,11 @@ priv fn seal_locked(path:str,external:str,root:std.os.DirFd,meta:std.os.DirFd,ob
     let bundle=decode_bundle(old.bytes.view_of())?
     require(bundle.binding==bound,"intent","wrong-repository",false)?
     let i=parse_intent(bundle.sidecar.view_of())?
-    let p=collect_meta(path,meta,refs,i)?
-    require(std.bytes.cmp(p.index.bytes.view_of(),i.index.view_of())==.Equal,"cas","not-exact-installed-stage",false)?
-    let snap=pebble.staging.inspect(path) catch {pv2.CodecError{rule}=>fail codec(rule)}
-    require(snap.head==i.state.head && snap.current==i.state.base,"cas","stale-head",false)?
-    let existing=open_existing(meta,caps)?
+    let resident=expected is .Some(_)
+    let initial=seal_initial(path,meta,objects,refs,i,caps,resident)?
+    let p=initial.proof
+    let snap=initial.snapshot
+    let existing=initial.existing
     let ids=batch_verify(i,bundle.batch.view_of(),existing)?
     expected_selection(existing,i,ids)?
     let _=pv2.verify_loose_graph(path,i.state.tree) catch {pv2.CodecError{rule}=>fail codec(rule)}
@@ -229,6 +283,10 @@ priv fn seal_locked(path:str,external:str,root:std.os.DirFd,meta:std.os.DirFd,ob
     for e in p.refs{roots.push(e.id)}
     if snap.metadata.state is .Some(s){roots.push(s.tree);if s.base!=pebble.staging.zero(){roots.push(s.base)};if s.next!=pebble.staging.zero(){roots.push(s.next)}}
     pin_closure(existing,roots)?
+    if resident{
+        resident_pins(path,root,meta,objects,refs,worktree,writer,existing,caps,p,true,false)?
+        p.resident=true
+    }
     let e=evidence(bundle,old.bytes.view_of(),i)?
     let others=pin_namespace(meta,e.leaf)?
     let oldpin=old_value(meta,e.leaf,MAX_PIN)?

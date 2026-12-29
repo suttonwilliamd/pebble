@@ -73,6 +73,25 @@ priv fn source_pin(path:str,dir:std.os.DirFd,b:Binding,old:Old,uncertain:bool) n
     require(same_old(old,old_value(dir,BUNDLE_LEAF,MAX_BUNDLE)?),"intent","bundle-changed",uncertain)?
     private_one(old,uncertain)?
 }
+// Bounded exact comparison of the original source or current swap. Only
+// resident opt-in paths call this, after exact original SHA/identity proof.
+// Do not change the strict standalone source_pin or same_old fallback.
+priv fn exact_private_source_at(dir:std.os.DirFd,leaf:str,old:Old,uncertain:bool) needs {std.os.Libc,std.sys.Fs,Native} fails {PublishError}{
+    if !old.exists{
+        check_old_at(dir,leaf,old,uncertain)?
+        return
+    }
+    let .Some(stamp)=old.stamp else{fail error("intent","missing",uncertain,0)}
+    require(ordinary(stamp)&&std.sys.stat_nlink(stamp)==1&&(std.sys.stat_mode(stamp)&63)==0&&std.sys.stat_uid(stamp)==Native.euid(),"intent","not-private-single-link",uncertain)?
+    exact_physical_file(dir,leaf,old) catch {PublishError{native_code,..}=>fail error("intent","retirement-source-bytes-or-identity-changed",uncertain,native_code)}
+    let actual=dir.fstatat_bytes(leaf,NOFOLLOW) catch {std.os.Errno{code}=>fail error("intent","retirement-source-stat",uncertain,code)}
+    require(ordinary(actual)&&stable(stamp,actual)&&std.sys.stat_nlink(actual)==1&&(std.sys.stat_mode(actual)&63)==0&&std.sys.stat_uid(actual)==Native.euid(),"intent","not-private-single-link",uncertain)?
+}
+priv fn source_pin_resident(path:str,dir:std.os.DirFd,b:Binding,old:Old,uncertain:bool) needs {std.os.Libc,std.sys.Fs,Native} fails {PublishError}{
+    require_binding(path,b) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+    require(old.exists,"intent","missing",uncertain)?
+    exact_private_source_at(dir,BUNDLE_LEAF,old,uncertain)?
+}
 priv fn add_binding(mut out:std.bytes.Bytes,b:Binding){
     out.push_u64_be(b.root_dev);out.push_u64_be(b.root_ino);out.push_u64_be(b.meta_dev);out.push_u64_be(b.meta_ino)
 }
