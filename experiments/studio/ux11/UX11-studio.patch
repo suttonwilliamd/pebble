@@ -1,0 +1,559 @@
+--- a/.gitignore
++++ b/.gitignore
+@@ -7,3 +7,4 @@
+ /native-1440.png
+ /native-390.png
+ /__pycache__/
++local-review-qualification/
+--- a/README.md
++++ b/README.md
+@@ -1,3 +1,3 @@
+-# Pebble Studio UX10 — verified candidate text
++# Pebble Studio UX11 — explicit local read-only review
+ 
+-Read [UX10.md](UX10.md) for qualified local synthetic scope, exact native command, bounded fixture-only GET bridge and reproduction. No real repository or external service, no uploads, merge, review approval or writes. 64KiB exact UTF-8 candidate read, independent browser raw bytes and line proof, local file fallback. Native source patch and exact previous/helper pins included; binaries and generated repositories excluded.
++Actual-qualified on disposable synthetic native data only. See [UX11.md](UX11.md) for startup constraints, private loopback capability URL, exact native read-only review workflow and reproduction. Existing fixture mode retained. Exact prior 12 native helper pins unchanged, no native changes/builds. No user repository, remote service, uploads, repository/working-tree mutation, merge, review approval or production deployment.
+--- /dev/null
++++ b/UX11.md
+@@ -0,0 +1,33 @@
++# UX11 — local native review, explicitly selected repository/triple
++
++Actual-qualified isolated synthetic candidate on exact base `7faaf84404a0577c977358789964ef79913e8c62` / tree `8c03c564d5ad11aa9cf5734d30dc88deca4b73de`. No native changes. All twelve prior UX10 helper pins unchanged; actual distinct local native graph and prior fixture desktop/mobile qualified. Existing fixture CLI and its exact fixture-only validation retained.
++
++## Launch (local only; qualified helper bundle required)
++
++```
++python3 server.py --repo /absolute/canonical/owner-local/pebble-repository \
++  --base pv2:commit:sha256:<64-lowercase-hex> \
++  --left pv2:commit:sha256:<64-lowercase-hex> \
++  --right pv2:commit:sha256:<64-lowercase-hex> \
++  --i-understand-read-only-local-review
++```
++
++For a deliberately selected trusted, owner-local, **quiescent** native repository, not an independently isolated untrusted repo. Root must be canonical absolute no alias/symlink and owned by current user, not group/other writable. Pin root, `.pebble`, objects, refs and helper bundle directory, validate metadata shape recursively (50,000 entries/32 levels; regular files single link, owner-only write; reject symlink/special entries), pinned helper exact bytes and inode before/after each existing native read. No filesystem traversal through working tree; native reads verify exact closures and physical content. No writer lock or defense against same-UID malicious concurrent filesystem mutation; close other writers first. `HOME` is nonexistent outside source, fixed minimal environment, fixed argv no shell, 12s native timeout / 1MiB stdout / 16KiB stderr caps. Unsupported roots, metadata, names, formats, ambiguous or incorrect common bases, corrupt graph and timeouts fail closed before exposing successful data. Native closure verifies actual canonical native revision graph; source check does not claim complete unrelated store audit.
++
++Only three explicit canonical commit IDs bind the entire launch, not mutable HEAD/ref names. Native strict MR01 proves unique maximal common ancestor and all exact path facts; server validates ordered paginated summary at startup (1,024 union paths / 8MiB facts), pins identities and facts and re-reads relevant pages on every query, complete facts again before candidate text. No general repo/worktree/history browsing and no repo switching through browser. UI hides fixture-only browsing controls and clearly shows pinned triple, existing plan proposal, candidate preview, local notes. Launch again for other exact triple. No fake HEAD, branch catalog or sample binary assertion in this mode.
++
++Server binds IPv4 loopback only. Exact Host, Origin/Sec-Fetch checks and no-body request boundary preserved. A fresh 256-bit token is only in the startup URL fragment, loaded into browser memory and removed using replaceState; API requires exact one constant-time verified `X-Pebble-Session` header, no cookies, query capability, uploads, CORS or remote request. Static shell reveals no repo content; missing/invalid token API returns forbidden. Token never included in metadata or query and no request logs. Reopen printed private launch URL after page reload; do not share. Single-user capability, not authentication or production authorization; no defense against malicious same-user browser extensions/processes or token sharing. Browser reads same-origin GET only, CSP inert text, no external services.
++
++Local API only `/api/repository` (exact triple and limits), `/api/conflict-page`, `/api/candidate-file`. Every latter request must use exact startup triple; no ref aliases or reversal, arbitrary repo/path/URL input, raw plans, notes bytes or binary uploads. Candidate text requests encode at most 64 ordered explicit conflict choice codes or `none` for zero conflicts. Reconstruct canonical plan from fully revalidated exact native facts, candidate tree oracle, only exact chosen path member <=200 bytes, reconstructed plan <=8 KiB inline. Native independently verifies canonical complete plan/digest/namespace and exact manifest, selected regular/executable UTF-8 <=64KiB; browser independently verifies identities and raw digest/line anchor. Binary, links, oversized and deleted selections fail closed; larger plan uses matching local byte proof or whole file note. Existing full browser-local plan export/import and notes export/import untouched. Browser candidate is a proposal, not a native verified tree object until separate CLI or selected file proof; no actual merge, write, authority or approval.
++
++## Current source results
++
++48 Python tests (8 new groups covering fake pinned native exact read, no arbitrary repo/revision/path/verb, root alias and writable refusal, metadata symlink/hardlink/FIFO/writable rejection, directory replacement, general and zero-conflict recipes, token missing/duplicate/wrong, exact route boundaries plus 40 previous); JS syntax, 17 candidate-file, 48 notes, 11 candidate, 47 plans and independent Python/JS canonical oracle pass. Source tests retained their no-native/no-listener contract; separate actual suites passed.
++
++## Actual qualification reproduction (no actual user repository)
++
++- Copy prior exact UX10 12 helper binaries to local `verified-bundle` or pin exact permitted bundle files; no fresh native build needed, SHA256SUMS verify against known prior manifests.
++- `python3 -B -m unittest test_local_review test_candidate_file test_adapter test_conflict test_review test_structured`; prior JS model suites. `python3 -B test_local_review_actual.py --execute-synthetic-only --browser` with pinned Chromium, synthetic-only generated distinct native commit IDs / 74 paths spanning two pages / one unresolved conflict, source tree unchanged. Native actual strict startup/common base/path facts, raw fixture oracle byte/hash/line parity, bounded request/token/Host/origin/path refusals, no external/POST/other paths; real desktop and mobile exact candidate text and deterministic note artifacts, source nonmutation, no capability token retained in report. Test prior fixture-only `qualify_actual.py --execute-native-fixture-only --browser` after confirming disk headroom (no new native compilation). Actual synthetic ref advance, corrupt manifest and metadata symlink refusal were added before execution. Zero-conflict recipe has source-level coverage; direct link/size refusal covered by prior UX10 native pins, not new local browser cases. No adversarial concurrent writer qualification.
++
++## Actual results
++34 actual native/HTTP assertions and real 1440/390 browser interactions on distinct native 74-union-path graph with one conflict and two pages. Candidate tree `pv2:tree:sha256:0b6034b259832115ad3011b1b5f68b15c4fa43a4c2e7194b475f3f3f69e702bb`; browser plan SHA ff19dc7665748d41236c475f4f1460eca0df90aafe7794bb88b02f5de07e9ce2 and notes SHA 63a46bc0e873de8a3596f9f8a63ad51e79a70032fe7a071c2ba7158378f6f250 identical desktop/mobile, exact independent Python CRLF line byte/hash and canonical plan/digest. Exact historical IDs survive deliberate synthetic ref advance; selected manifest corruption and metadata symlink refuse. Exact token header only, fragment removed, wrong Host/origin/cross-site, no/bad/duplicate token, body/write, other repo/ref/path/request refusal; no external requests or mutation. Prior fixture-only 442 actual assertions + both desktop/mobile passed (one deliberate binary 422). All twelve unchanged UX10 native helper pins, zero native changes/builds. No product/native code correction; test-only additions before first actual run. Actual raw local report SHA ada4a3631b19ee1a2f3af9b75119b7caad7bc87715c050d00f54337dc37a8444 and prior fixture report bf8a23661b90f334ec1cdb01be17ae9824cf0e8b26c0591a0792516bb15b84b3.
+--- a/server.py
++++ b/server.py
+@@ -1,9 +1,10 @@
+ #!/usr/bin/env python3
+ """Single local synthetic fixture preview. GET-only, no production/remote/auth."""
+-import argparse, json, re, sys
++import argparse, json, re, sys, secrets, hmac
+ from http.server import BaseHTTPRequestHandler, HTTPServer
+ from urllib.parse import urlsplit, parse_qsl
+ from adapter import AdapterError, HERE, ReadOnlyFixture, require
++from local_review import LocalReview
+ 
+ API_ROUTES={
+     "/api/commit-meta":("commit_meta",("revision",)),
+@@ -60,11 +61,16 @@
+             "invalid_request","Request bodies are not accepted.")
+     require(headers.get_all("Expect") is None,"invalid_request","Request bodies are not accepted.")
+ 
++def validate_session(headers,token):
++    values=headers.get_all("X-Pebble-Session")
++    require(values is not None and len(values)==1 and len(values[0])==64 and values[0].isascii() and hmac.compare_digest(values[0],token),"forbidden","Open the exact local launch URL to access the repository review.")
++
+ class LocalServer(HTTPServer):
+     allow_reuse_address=False
+     request_queue_size=4
+     def __init__(self,fixture,port):
+         self.fixture=fixture
++        self.token=secrets.token_hex(32) if getattr(fixture,"local_mode",False) else None
+         super().__init__(("127.0.0.1",port),LocalHandler)
+     def get_request(self):
+         conn,addr=super().get_request();conn.settimeout(5.0);return conn,addr
+@@ -89,7 +95,7 @@
+     def _json(self,status,obj):
+         self._send(status,json.dumps(obj,ensure_ascii=True,separators=(",",":")).encode("ascii"),"application/json; charset=utf-8")
+     def _error(self,status,code,message):
+-        self._json(status,{"error":{"code":code,"message":message},"scope":"local synthetic fixture only"})
++        self._json(status,{"error":{"code":code,"message":message},"scope":"explicit local read-only review" if self.server.token else "local synthetic fixture only"})
+     def do_GET(self):
+         try:
+             require(self.client_address[0]=="127.0.0.1","forbidden","Only loopback clients permitted.")
+@@ -102,6 +108,9 @@
+                 self._send(200,data,ctype);return
+             # API routes dispatch only predetermined methods and exact parameters.
+             name,_=API_ROUTES[path]
++            if self.server.token is not None:
++                validate_session(self.headers,self.server.token)
++                require(path in ("/api/repository","/api/conflict-page","/api/candidate-file"),"not_found","This local review exposes only the explicit revision triple.")
+             data=getattr(self.server.fixture,name)(*args)
+             self._json(200,{"schema":"pebble-studio-read-v1","data":data})
+         except AdapterError as e:
+@@ -119,17 +128,26 @@
+ 
+ def main():
+     p=argparse.ArgumentParser(description=__doc__)
+-    p.add_argument("--fixture-id",required=True)
++    source=p.add_mutually_exclusive_group(required=True)
++    source.add_argument("--fixture-id")
++    source.add_argument("--repo",help="Canonical absolute path to an owner-local quiescent native Pebble repository.")
++    p.add_argument("--base");p.add_argument("--left");p.add_argument("--right")
+     p.add_argument("--port",type=int,default=0,help="Local loopback port (0 selects an unused port).")
+-    p.add_argument("--i-understand-local-fixture-only",action="store_true",required=True)
++    p.add_argument("--i-understand-local-fixture-only",action="store_true")
++    p.add_argument("--i-understand-read-only-local-review",action="store_true")
+     a=p.parse_args()
+     if not 0<=a.port<=65535:p.error("invalid port")
++    if a.repo:
++        if not all((a.base,a.left,a.right,a.i_understand_read_only_local_review)) or a.i_understand_local_fixture_only:p.error("Local mode requires exact --base --left --right plus the read-only acknowledgement.")
++    elif not a.i_understand_local_fixture_only or any((a.base,a.left,a.right,a.i_understand_read_only_local_review)):p.error("Fixture mode requires the fixture acknowledgement only.")
+     try:
+-        fixture=ReadOnlyFixture(a.fixture_id)
+-        # Fail before opening a listening socket if the generated repository is not exact.
++        fixture=LocalReview(a.repo,a.base,a.left,a.right) if a.repo else ReadOnlyFixture(a.fixture_id)
++        # Fail before opening a listening socket on unsupported inputs.
+         fixture.metadata()
+         with LocalServer(fixture,a.port) as server:
+-            print(f"READ-ONLY SYNTHETIC FIXTURE: http://127.0.0.1:{server.server_port}/ (no auth; do not expose remotely)",flush=True)
++            if server.token:
++                print(f"LOCAL READ-ONLY REVIEW: http://127.0.0.1:{server.server_port}/#session={server.token} (private launch URL; do not share or expose; reopen after reload)",flush=True)
++            else: print(f"READ-ONLY SYNTHETIC FIXTURE: http://127.0.0.1:{server.server_port}/ (no auth; do not expose remotely)",flush=True)
+             server.serve_forever()
+     except AdapterError as e:
+         print(f"{e.code}: {e.message}",file=sys.stderr);return 1
+--- a/web/app.js
++++ b/web/app.js
+@@ -1,6 +1,7 @@
+ "use strict";
+ const $=id=>document.getElementById(id),status=$("status"),meta=$("metadata"),profile=$("revision"),base=$("base");
+ let model=null,busy=false,selectedPath=null,pageStart=0,pageNext=null;
++const sessionMatch=/^#session=([0-9a-f]{64})$/.exec(location.hash);const sessionToken=sessionMatch?sessionMatch[1]:null;if(sessionToken)history.replaceState(null,"",location.pathname);
+ const PAGE_SIZE=2;
+ const REVIEW_PAGE_SIZE=2;
+ let reviewStart=0,reviewNext=null,reviewPair=null;
+@@ -13,7 +14,7 @@
+ function short(id){return id.slice(0,26)+"…"+id.slice(-12);}
+ async function read(path,params={}){
+  const url=new URL(path,location.origin);for(const [k,v] of Object.entries(params))url.searchParams.append(k,v);
+- const response=await fetch(url,{cache:"no-store",credentials:"omit",redirect:"error"});
++ const response=await fetch(url,{cache:"no-store",credentials:"omit",redirect:"error",headers:sessionToken?{"X-Pebble-Session":sessionToken}:{}});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data?.error?.message||"Read-only fixture request failed.");
+  if(data.schema!=="pebble-studio-read-v1"||!data.data)throw new Error("Unexpected adapter response.");
+@@ -21,7 +22,15 @@
+ }
+ function render(d){
+  clearReview();clearConflict();resetPlan();
+- model=d;$("branch").textContent=d.head.branch;$("head").textContent=d.head.commit;$("headstate").textContent=d.head.state;
++ model=d;
++ if(d.mode==="local-review"){
++  $("mode-badge").textContent="LOCAL REPOSITORY · READ ONLY";$("mode-intro").querySelector("h1").textContent="Review an exact local revision triple";$("mode-intro").querySelector("p:last-child").textContent="Owner-local, quiescent Pebble repository. This session cannot change repository, revision IDs, source files, branches or merge state.";
++  $("reload").textContent="Reload pinned review metadata";$("fixture-metadata").hidden=true;$("fixture-work").hidden=true;$("fixture-output-scope").hidden=true;
++  $("conflict-intro").textContent="Native read-only path-level MR01 preview on the exact startup base and tips. No checkout, merge or approval.";$("conflict-boundary").textContent="The startup triple is immutable. Restart the CLI to select other revisions. Maximum 1,024 union paths.";$("conflict-details").textContent="Existing path-level variants only, not a merge. No inferred content type, text merge, rename, or asset edit.";
++  for(const [name,key] of [["conflict-base","base"],["conflict-left","left"],["conflict-right","right"]]){const select=$(name);select.replaceChildren();const id=d.reconciliation_fixture[key];const el=add(select,"option",short(id));el.value=id;el.title=id;}
++  $("scope").textContent=d.scope+"; "+d.verification_scope;$("unsupported").replaceChildren();for(const c of d.unsupported)add($("unsupported"),"li",c);meta.hidden=false;return;
++ }
++ $("branch").textContent=d.head.branch;$("head").textContent=d.head.commit;$("headstate").textContent=d.head.state;
+  $("refs").replaceChildren();for(const r of d.refs){const el=add($("refs"),"div",r.name);add(el,"code",r.object_id);}
+  $("source").textContent=d.source_revision;$("launcher").textContent=d.bundle_launcher_sha256;
+  for(const select of [profile,base]){select.replaceChildren();for(const id of d.history_newest_first){const el=document.createElement("option");el.value=id;el.textContent=short(id);el.title=id;select.appendChild(el);}}
+@@ -39,7 +48,7 @@
+ }
+ async function load(){
+  if(busy)return;setBusy(true);message("Reading native HEAD, reference catalog, and exact current history.");meta.hidden=true;clearOutput();
+- try{const d=await read("/api/repository");render(d);await drawTree(0);message("Actual native metadata returned from the generated fixture. Each response is scoped and read-only.");}
++ try{const d=await read("/api/repository");render(d);if(d.mode==="local-review")message("Exact local revision triple pinned. Inspect reconciliation to begin; no worktree access.");else{await drawTree(0);message("Actual native metadata returned from the generated fixture. Each response is scoped and read-only.");}}
+  catch(e){model=null;message(e.message,true);}
+  finally{setBusy(false);}
+ }
+@@ -204,8 +213,8 @@
+  const path=$("note-path").value,c=await freshNoteContext(),triple=currentTriple();
+  if(!noteProofs.has(path)&&noteProofs.size>=ReviewNotes.MAX_PROOF_FILES)throw new Error("At most 32 verified text files per candidate.");
+  const manual=planFacts.entries.filter(e=>e.decision==="conflict"||e.decision==="namespace-conflict");
+- const recipe=manual.map(e=>({base:"b",left:"l",right:"r",delete:"d"})[planChoices.get(e.path)]||"").join("");
+- if(!/^[blrd]{7}$/.test(recipe))throw new Error("Complete known fixture recipe required.");
++ let recipe=manual.map(e=>({base:"b",left:"l",right:"r",delete:"d"})[planChoices.get(e.path)]||"").join("");
++ if(model.mode==="local-review"){if(recipe.length!==manual.length||recipe.length>64||!/^[blrd]*$/.test(recipe))throw new Error("Bounded complete recipe required; use local file proof for larger proposals.");if(!recipe)recipe="none";}else if(!/^[blrd]{7}$/.test(recipe))throw new Error("Complete known fixture recipe required.");
+  try{const data=await read("/api/candidate-file",{...triple,recipe,path});const proof=await ReviewNotes.nativeProof(c,triple,path,data);noteProofs.set(path,proof);noteProofOrigins.set(path,"native");showNoteProof();$("note-status").textContent="Native candidate text verified in browser.";}
+  catch(e){throw new Error("Candidate text unavailable or verification failed; use a matching local file or whole-file note. "+e.message);}
+ }));
+--- a/web/index.html
++++ b/web/index.html
+@@ -1,11 +1,11 @@
+ <!doctype html>
+ <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Pebble Studio · Native inspection</title><link rel="stylesheet" href="/styles.css"><link rel="icon" href="/favicon.svg" type="image/svg+xml"></head>
+-<body><a href="#main" class="skip">Skip to main</a><header><div class="brand">◈ <span>pebble.</span><small>STUDIO / NATIVE INSPECTION</small></div><span class="notice">LOCAL FIXTURE · READ ONLY</span></header>
+-<main id="main"><div class="title"><p class="eyebrow">UX-01 · PEBBLE BLOOD</p><h1>Inspect a real revision</h1><p>Read-only native commands against a newly generated synthetic repository. No user repository, remote hosting, authentication, review, merge, or publication is connected.</p></div>
++<body><a href="#main" class="skip">Skip to main</a><header><div class="brand">◈ <span>pebble.</span><small>STUDIO / NATIVE INSPECTION</small></div><span class="notice" id="mode-badge">LOCAL FIXTURE · READ ONLY</span></header>
++<main id="main"><div class="title" id="mode-intro"><p class="eyebrow">UX-01 · PEBBLE BLOOD</p><h1>Inspect a real revision</h1><p>Read-only native commands against a newly generated synthetic repository. No user repository, remote hosting, authentication, review, merge, or publication is connected.</p></div>
+ <p id="status" role="status" aria-live="polite">Waiting for repository metadata…</p>
+ <div class="actions"><button id="reload" type="button">Reload verified fixture metadata</button></div>
+-<section id="metadata" hidden aria-label="Native metadata"><div class="grid"><article><h2>Current HEAD</h2><strong id="branch"></strong><code id="head"></code><p id="headstate"></p></article><article><h2>Native references</h2><div id="refs"></div></article><article><h2>Source pin</h2><code id="source"></code><h3>Executable SHA-256</h3><code id="launcher"></code></article></div>
+-<div class="work"><aside><h2>Verified history IDs</h2><p>Native ordered history, newest first. These are real canonical typed IDs in this fixture, not invented sample values.</p><label for="revision">Exact revision</label><select id="revision"></select><button id="history" class="secondary">Read this revision's history</button>
++<section id="metadata" hidden aria-label="Native metadata"><div class="grid" id="fixture-metadata"><article><h2>Current HEAD</h2><strong id="branch"></strong><code id="head"></code><p id="headstate"></p></article><article><h2>Native references</h2><div id="refs"></div></article><article><h2>Source pin</h2><code id="source"></code><h3>Executable SHA-256</h3><code id="launcher"></code></article></div>
++<div class="work" id="fixture-work"><aside><h2>Verified history IDs</h2><p>Native ordered history, newest first. These are real canonical typed IDs in this fixture, not invented sample values.</p><label for="revision">Exact revision</label><select id="revision"></select><button id="history" class="secondary">Read this revision's history</button>
+ <h2>Native committed tree</h2><p id="paths-origin"></p><div id="tree-id"></div><div id="paths"></div><div class="buttons"><button id="prev-page">Previous page</button><button id="next-page">Next page</button></div><p id="page-meta"></p><p class="muted">Flat path listing from native tree record. Stored leaf viewing remains fixture-only.</p></aside>
+ <section class="detail" aria-label="Native object inspection"><h2 id="detail-title">Choose a read</h2><p id="detail-info">Choose a selected leaf, commit, or immutable revision pair.</p><div class="buttons"><button id="commit-meta">Structured commit</button><button id="log">Native log</button><button id="show">Native commit view</button></div><label for="base">Exact base revision for diff</label><select id="base"></select><button id="review" class="primary">Review exact revisions</button>
+ <button id="diff">Native revision-pair diff (fixture only)</button>
+@@ -17,11 +17,11 @@
+ </section>
+ <div id="output" hidden><p id="out-meta"></p><pre id="out" tabindex="0"></pre></div></section></div>
+ <section id="conflict-workbench" class="detail" aria-labelledby="conflict-title">
+-<h2 id="conflict-title">Inspect a shared-base conflict</h2><p>Separate synthetic divergent history. Read-only native path-level MR01 preview. No worktree checkout, merge, approval or plan publication. A local resolution plan is only a proposal.</p>
+-<p class="muted">Select explicit fixture revisions. The native reader requires this one verified maximal common ancestor; an unrelated or ambiguous base is refused.</p>
++<h2 id="conflict-title">Inspect a shared-base conflict</h2><p id="conflict-intro">Separate synthetic divergent history. Read-only native path-level MR01 preview. No worktree checkout, merge, approval or plan publication. A local resolution plan is only a proposal.</p>
++<p class="muted" id="conflict-boundary">Select explicit fixture revisions. The native reader requires this one verified maximal common ancestor; an unrelated or ambiguous base is refused.</p>
+ <div class="conflict-selects"><div><label for="conflict-base">Exact common base</label><select id="conflict-base"></select></div><div><label for="conflict-left">Exact left tip</label><select id="conflict-left"></select></div><div><label for="conflict-right">Exact right tip</label><select id="conflict-right"></select></div></div>
+ <button id="conflict-inspect" class="primary" type="button">Inspect reconciliation</button>
+-<div id="conflict-result" hidden><p id="conflict-summary" role="status"></p><div id="conflict-provenance"></div><p class="muted">Candidates are exact existing path-level variants, never a merged tree. Conflicts have no selected resolution. Content kind is not inferred from a filename; the binary example is known synthetic data. No text merge, asset edit, rename, or conflict resolution is generated.</p>
++<div id="conflict-result" hidden><p id="conflict-summary" role="status"></p><div id="conflict-provenance"></div><p class="muted" id="conflict-details">Candidates are exact existing path-level variants, never a merged tree. Conflicts have no selected resolution. Content kind is not inferred from a filename; the binary example is known synthetic data. No text merge, asset edit, rename, or conflict resolution is generated.</p>
+ <div id="conflict-cards"></div><div class="buttons"><button id="conflict-prev">Previous paths</button><button id="conflict-next">Next paths</button></div></div>
+ <section id="plan-panel" aria-labelledby="plan-title"><h2 id="plan-title">Draft a portable resolution plan</h2>
+ <p>Choose existing variants for explicit unresolved paths. Independent candidates stay locked. Nothing is applied to a repository; download a local proposal or independently revalidate an imported one against this exact revision triple.</p>
+@@ -31,7 +31,7 @@
+ <h3>Preview the proposed canonical tree</h3><p>For a complete proposal only, compute the exact tree identifier in your browser. No object or merge is written. Native CLI can independently preview the exact saved plan.</p>
+ <button id="candidate-preview" type="button" disabled>Compute candidate tree</button><p id="candidate-status" role="status" aria-live="polite">No candidate.</p><div id="candidate-result" hidden><code id="candidate-id"></code><p id="candidate-counts"></p><div id="candidate-rows"></div></div><code id="candidate-native-command">Load verified plan facts for the exact CLI template.</code>
+ <section id="notes-panel" hidden aria-labelledby="notes-title"><h3 id="notes-title">Portable review notes</h3>
+-<p>Attach a note to an existing path in this complete candidate. Whole-file notes identify the exact manifest and content digest. For line notes, read the selected candidate text directly from the verified native fixture, or attach a matching local file. Only independently verified UTF-8 bytes (up to 64 KiB) can anchor lines. Importing line notes requires those exact verified bytes. No author identity, signature, approval, or collaboration server.</p>
++<p>Attach a note to an existing path in this complete candidate. Whole-file notes identify the exact manifest and content digest. For line notes, read the selected candidate text directly from the verified native repository, or attach a matching local file. Only independently verified UTF-8 bytes (up to 64 KiB) can anchor lines. Importing line notes requires those exact verified bytes. No author identity, signature, approval, or collaboration server.</p>
+ <label for="note-path">Exact candidate path</label><select id="note-path"></select>
+ <button id="note-native-read" type="button">Read verified candidate text</button><label for="note-proof">Or select matching local file to verify text lines</label><input id="note-proof" type="file"><p id="note-proof-status" role="status"></p><pre id="note-lines-preview" hidden tabindex="0"></pre>
+ <label for="note-anchor">Anchor type</label><select id="note-anchor"><option value="file">Whole file</option><option value="lines">Verified line range</option></select>
+@@ -45,5 +45,5 @@
+ <h3>Verify an exchanged plan with Pebble Blood</h3><p>Save the JSON file, then run the independently read-only native verifier on your exact repository and revisions. Browser checking is not native checking; this local web service never uploads your plan or runs verification for you.</p><code id="plan-native-command">Load verified plan facts for the exact command template.</code>
+ <p class="muted">SHA-256 identifies exact canonical bytes, not a signature or approval. A complete proposal has selected every unresolved path and passed portable namespace checks; it is not a merged tree or proof of executable merge. Maximum 1,024 paths / 8 MiB.</p></section>
+ </section>
+-<article class="limitations"><h2>What this does not implement</h2><p id="scope"></p><ul id="unsupported"></ul><p>Textual log and diff are displayed as native output, not interpreted as structured author/line metadata. File display is exact stored leaf bytes (UTF-8 if printable, otherwise size/hash and hex preview); no mode inferred, no links dereferenced. Native verification contract is scoped; this is not an independent audit.</p></article></section>
++<article class="limitations"><h2>What this does not implement</h2><p id="scope"></p><ul id="unsupported"></ul><p id="fixture-output-scope">Textual log and diff are displayed as native output, not interpreted as structured author/line metadata. File display is exact stored leaf bytes (UTF-8 if printable, otherwise size/hash and hex preview); no mode inferred, no links dereferenced. Native verification contract is scoped; this is not an independent audit.</p></article></section>
+ <footer>Offline local service. Loopback only. Do not expose to other hosts. The separately tested offline collaboration concept remains unchanged.</footer></main><script src="/plan.js"></script><script src="/notes.js"></script><script src="/app.js"></script></body></html>
+--- /dev/null
++++ b/local_review.py
+@@ -0,0 +1,114 @@
++"""Explicit owner-local, quiescent repository review. No repo switch/API roots.
++This is not a multi-user server or an adversarial filesystem sandbox.
++"""
++import hashlib, os, re, stat
++from pathlib import Path
++import adapter as a, conflict, structured as st, native_resolution as nr, candidate_oracle as co, candidate_file as cf
++
++MAX_PATHS=1024; MAX_METADATA_ENTRIES=50000; MAX_METADATA_DEPTH=32; MAX_RECIPE=64
++HEADER_KEYS=("base","left","right","base_tree","left_tree","right_tree","total","conflicts","namespace_conflicts","unchanged","collision_groups")
++FACT_KEYS=("path","decision","base","left","right","candidate")
++
++def check_directory(path):
++    pin=a.directory_pin(path)
++    a.require(not pin[3]&0o022,"unsafe_fixture","Local root/metadata directory is group- or other-writable.")
++    return pin
++
++def metadata_shape(root):
++    """Reject metadata aliases, special files and writable foreign ownership.
++    Native independently verifies exact object graph; this check is not a lock.
++    Do not traverse working tree paths, which are not read by these commands.
++    """
++    meta=root/".pebble"; count=0; stack=[(meta,0)]
++    try:
++        while stack:
++            p,depth=stack.pop();a.require(depth<=MAX_METADATA_DEPTH,"unsafe_fixture","Local metadata depth limit exceeded.")
++            check_directory(p)
++            with os.scandir(p) as entries:
++                for e in entries:
++                    count+=1;a.require(count<=MAX_METADATA_ENTRIES,"unsafe_fixture","Local metadata count limit exceeded.")
++                    s=e.stat(follow_symlinks=False)
++                    a.require(s.st_uid==os.getuid() and not s.st_mode&0o022,"unsafe_fixture","Local metadata ownership or mode is unsupported.")
++                    if stat.S_ISDIR(s.st_mode):stack.append((Path(e.path),depth+1))
++                    else:a.require(stat.S_ISREG(s.st_mode) and s.st_nlink==1,"unsafe_fixture","Metadata links and special files are unsupported.")
++    except OSError:raise a.AdapterError("unsafe_fixture","Local metadata is unavailable or changed.") from None
++
++class LocalReview:
++    local_mode=True
++    def __init__(self,root,base,left,right,runner=a.bounded_process,bundle=None):
++        # Only explicit canonical absolute owner-local root; no path coming from HTTP.
++        a.require(isinstance(root,str) and root==str(Path(root)) and Path(root).is_absolute() and root!="/","unsafe_fixture","Use a canonical absolute local repository directory.")
++        self.repo=Path(root);self.triple=(base,left,right)
++        for rev in self.triple:a.typed_id(rev,True)
++        self.bin=Path(bundle) if bundle is not None else a.BUNDLE_SOURCE
++        self.helper=self.bin/"pebble-reconcile-preview";self.runner=runner
++        self.dirs={p:check_directory(p) for p in (self.repo,self.repo/".pebble",self.repo/".pebble"/"objects",self.repo/".pebble"/"refs",self.bin)}
++        _,self.helper_pin=a.read_pinned_file(self.helper,4*a.STDOUT_LIMIT,True,a.BUNDLE_EXPECTED["pebble-reconcile-preview"])
++        # No HOME or config directory inside repo; no child write API.
++        self.env=a.safe_env(Path("/nonexistent"))
++        self.header,self.entries=self.collect()
++        self.by_path={e["path"]:e for e in self.entries}
++    def pincheck(self):
++        for p,pin in self.dirs.items():a.require(check_directory(p)==pin,"unsafe_fixture","Pinned local directory identity changed; restart review.")
++        metadata_shape(self.repo)
++        _,pin=a.read_pinned_file(self.helper,4*a.STDOUT_LIMIT,True,a.BUNDLE_EXPECTED["pebble-reconcile-preview"])
++        a.require(pin==self.helper_pin,"bundle_pin","Pinned native reader changed; restart review.")
++    def exact(self,base,left,right):
++        for rev in (base,left,right):a.typed_id(rev,True)
++        a.require((base,left,right)==self.triple,"invalid_request","Only the exact startup revision triple is available; restart to change it.")
++    def run(self,verb,*args):
++        a.require(verb in ("inspect-page","preview-resolution-file-inline"),"internal_error","Unsupported local command.")
++        self.pincheck()
++        try:out,err=self.runner([str(self.helper),verb,str(self.repo),*self.triple,*args],self.repo,self.env)
++        finally:self.pincheck()
++        a.require(not err,"invalid_output","Native reader emitted stderr; no successful output.");return out
++    def page(self,start,limit):
++        try:
++            n=st.number(start,MAX_PATHS);cap=st.number(limit,64);st.need(cap>=1)
++        except st.Invalid:raise a.AdapterError("invalid_request","Invalid bounded review page.") from None
++        try:d=conflict.parse(self.run("inspect-page",start,limit),*self.triple,n,cap)
++        except st.Invalid:raise a.AdapterError("invalid_output","Malformed native reconciliation page.") from None
++        a.require(d["total"]<=MAX_PATHS,"invalid_request","This local review supports up to 1,024 union paths; narrow the history or use native CLI.")
++        return d
++    def collect(self):
++        h=None;entries=[];start=0;used=0
++        while start is not None:
++            page=self.page(str(start),"64");head={k:page[k] for k in HEADER_KEYS}
++            a.require(h is None or head==h,"fixture_changed","Exact native page identities differ; restart review.");h=head
++            for raw in page["entries"]:
++                e={k:raw[k] for k in FACT_KEYS};path=e["path"]
++                a.require(not entries or entries[-1]["path"].encode()<path.encode(),"invalid_output","Native path order or duplicate differs.")
++                used+=len(nr.canonical(e));a.require(used<=8*1024*1024,"output_limit","Native fact cap exceeded.");entries.append(e)
++            start=page["next"]
++        a.require(len(entries)==h["total"] and all(sum(e["decision"]==d for e in entries)==h[k] for d,k in (("conflict","conflicts"),("namespace-conflict","namespace_conflicts"),("unchanged","unchanged"))),"invalid_output","Native summarization differs from complete pages.")
++        return h,entries
++    def metadata(self):
++        self.pincheck()
++        return {"mode":"local-review","scope":"Explicit owner-local quiescent Pebble repository, exact startup triple; read-only review only", "source_revision":a.SOURCE_REVISION,"helper_sha256":a.BUNDLE_EXPECTED["pebble-reconcile-preview"],"reconciliation_fixture":dict(zip(("base","left","right"),self.triple)),"unsupported":["live HEAD, history or worktree browsing","remote service/authenticated users","merge/checkout/publish","nonportable names and unsupported paths/modes","candidate text beyond 64 KiB, binary or links"],"verification_scope":"Native verifies exact revision closures and path facts; no independent full-store audit or persistent writer lock."}
++    def conflict_page(self,base,left,right,start,limit):
++        self.exact(base,left,right);d=self.page(start,limit)
++        current={k:d[k] for k in HEADER_KEYS};facts=[{k:x[k] for k in FACT_KEYS} for x in d["entries"]]
++        a.require(current==self.header and facts==self.entries[d["start"]:d["start"]+d["count"]],"fixture_changed","Pinned exact facts changed; restart review.")
++        for e in d["entries"]:e["fixture_binary_example"]=False
++        return d
++    def candidate_file(self,base,left,right,recipe,path):
++        self.exact(base,left,right)
++        # Recipe indexes only the verified ordered unresolved facts; no plan body or path read outside candidate membership.
++        h,entries=self.collect();a.require((h,entries)==(self.header,self.entries),"fixture_changed","Pinned exact facts changed; restart review.")
++        try:
++            raw,c,selected=plan_for(h,entries,recipe,path)
++        except (st.Invalid,AssertionError,ValueError,StopIteration):raise a.AdapterError("invalid_request","Complete matching recipe and exact supported candidate path required (native inline plan limit 8 KiB).") from None
++        a.require(selected["mode"]<=1 and int(selected["length"])<=cf.TEXT_LIMIT,"invalid_request","Unsupported link or oversized text candidate.")
++        out=self.run("preview-resolution-file-inline",raw.decode("ascii"),path)
++        try:return cf.parse(out,base,left,right,path,c,selected)
++        except st.Invalid:raise a.AdapterError("invalid_output","Native candidate byte or identity proof differs.") from None
++
++def plan_for(h,entries,recipe,path):
++    unresolved=[e for e in entries if e["decision"] in ("conflict","namespace-conflict")]
++    st.need(len(unresolved)<=MAX_RECIPE and (recipe=="none" if not unresolved else isinstance(recipe,str) and len(recipe)==len(unresolved) and re.fullmatch("[blrd]+",recipe)))
++    choices={e["path"]:{"b":"base","l":"left","r":"right","d":"delete"}[k] for e,k in zip(unresolved,recipe)}
++    st.need(all(choices[e["path"]]=="delete" or e[choices[e["path"]]] is not None for e in unresolved))
++    st.need(isinstance(path,str) and 0<len(path)<=200 and any(e["path"]==path for e in entries))
++    raw=nr.artifact_from_facts(h,entries,choices);st.need(len(raw)<=8192)
++    c,_=co.candidate(raw,h,entries);selected=next(x["chosen"] for x in c["entries"] if x["path"]==path);st.need(selected is not None)
++    return raw,c,selected
+--- /dev/null
++++ b/test_local_review.py
+@@ -0,0 +1,76 @@
++"""Source-only tests: fake native runner, disposable metadata and mocked pins.
++No server listener, no real Pebble binary execution or user repository.
++"""
++import email.message,hashlib,os,tempfile,unittest
++from pathlib import Path
++from unittest.mock import patch
++import adapter as a,local_review as lr,server,native_resolution as nr,candidate_oracle as co,structured as st
++from test_conflict import wire_page
++from test_candidate_file import wire,recipe
++from test_native_review_directory import raw_data
++import reconcile_fixture
++
++class LocalReviewSource(unittest.TestCase):
++    def setUp(self):
++        self.tmp=tempfile.TemporaryDirectory(prefix="ux11-source-",dir=Path(__file__).parent);self.addCleanup(self.tmp.cleanup)
++        self.parent=Path(self.tmp.name);self.repo=self.parent/"local-project";self.repo.mkdir();self.meta=self.repo/".pebble";self.meta.mkdir();(self.meta/"objects").mkdir();(self.meta/"refs").mkdir();(self.meta/"format").write_text("synthetic only")
++        self.bundle=self.parent/"bundle";self.bundle.mkdir();self.helper=self.bundle/"pebble-reconcile-preview";self.helper.write_bytes(b"mock not executable")
++        self.h,self.entries=nr.facts();self.triple=tuple(self.h[k] for k in ("base","left","right"));self.calls=[];self.pinpatch=patch.object(a,"read_pinned_file",return_value=(b"mock",(1,2,3)));self.pinpatch.start();self.addCleanup(self.pinpatch.stop)
++    def runner(self,argv,cwd,env):
++        self.calls.append(argv);self.assertEqual(argv[0],str(self.helper));self.assertEqual(argv[2],str(self.repo));self.assertEqual(tuple(argv[3:6]),self.triple);self.assertEqual(cwd,self.repo);self.assertEqual(env["HOME"],"/nonexistent")
++        if argv[1]=="inspect-page":return wire_page(*self.triple,int(argv[6]),int(argv[7])),b""
++        self.assertEqual(argv[1],"preview-resolution-file-inline");self.assertEqual(argv[6].encode(),nr.artifact(nr.COMPLETE));p=argv[7];raw,c,s=lr.plan_for(self.h,self.entries,recipe(nr.COMPLETE),p);return wire(*self.triple,p,c,s,raw_data(reconcile_fixture.graph(),s)),b""
++    def launch(self):return lr.LocalReview(str(self.repo),*self.triple,self.runner,self.bundle)
++    def test_exact_and_nonmutation(self):
++        before=(self.meta/"format").read_bytes();x=self.launch();meta=x.metadata();self.assertEqual(meta['mode'],'local-review');self.assertNotIn(str(self.repo),str(meta));self.assertEqual(x.conflict_page(*self.triple,"4","4")["count"],4);d=x.candidate_file(*self.triple,recipe(nr.COMPLETE),"README.md");self.assertEqual(bytes.fromhex(d["bytes_hex"]),b"common\n");self.assertEqual((self.meta/"format").read_bytes(),before)
++    def test_no_arbitrary_revision_path_or_verb(self):
++        x=self.launch();n=len(self.calls)
++        for rev in (("HEAD",*self.triple[1:]),(self.triple[0],self.triple[2],self.triple[1])):
++            with self.assertRaises(a.AdapterError):x.conflict_page(*rev,"0","4")
++        with self.assertRaises(a.AdapterError):x.run("write", "bad")
++        self.assertEqual(len(self.calls),n)
++        for p in ("../format",".pebble/format","assets", "anything", "deleted.txt"):
++            with self.assertRaises(a.AdapterError):x.candidate_file(*self.triple,recipe(nr.COMPLETE),p)
++        self.assertFalse(any(c[1]=="preview-resolution-file-inline" for c in self.calls[n:]))
++    def test_root_alias_and_foreign_mode(self):
++        for name in ("relative",str(self.repo)+"/",str(self.repo/".."/"local-project"),"/"):
++            with self.assertRaises(a.AdapterError):lr.LocalReview(name,*self.triple,self.runner,self.bundle)
++        alias=self.parent/"alias";alias.symlink_to(self.repo,target_is_directory=True)
++        with self.assertRaises(a.AdapterError):lr.LocalReview(str(alias),*self.triple,self.runner,self.bundle)
++        self.repo.chmod(0o777)
++        with self.assertRaises(a.AdapterError):self.launch()
++        self.repo.chmod(0o700)
++    def test_metadata_links_special_file_or_writable(self):
++        for kind in ("symlink","hardlink","fifo","writable"):
++            p=self.meta/"objects"/"bad"
++            if kind=="symlink":p.symlink_to(self.meta/"format")
++            elif kind=="hardlink":os.link(self.meta/"format",p)
++            elif kind=="fifo":os.mkfifo(p)
++            else:p.write_bytes(b"x");p.chmod(0o666)
++            try:
++                with self.assertRaises(a.AdapterError):self.launch()
++            finally:p.unlink()
++    def test_change_pin(self):
++        x=self.launch();p=self.meta/"objects";p.rename(self.meta/"old");p.mkdir()
++        with self.assertRaises(a.AdapterError):x.conflict_page(*self.triple,"0","4")
++    def test_recipe_nonfixture_and_zero(self):
++        h=dict(self.h);e=[dict(self.entries[0],path="custom/guide.txt",decision="unchanged")];v=e[0]["left"] or e[0]["right"];e[0].update(base=v,left=v,right=v,candidate=v);h.update(total=1,conflicts=0,namespace_conflicts=0,unchanged=1,collision_groups=0)
++        raw,c,s=lr.plan_for(h,e,"none","custom/guide.txt");self.assertEqual(raw,nr.artifact_from_facts(h,e,{}));self.assertEqual(c['leaves'],1);self.assertEqual(s,v)
++        with self.assertRaises(st.Invalid):lr.plan_for(h,e,"d","custom/guide.txt")
++        e[0].update(decision="conflict",candidate=None);h.update(conflicts=1,unchanged=0)
++        raw,c,s=lr.plan_for(h,e,"r","custom/guide.txt");self.assertEqual(s,v)
++        for code in ("none","rr","R","", "x"):
++            with self.assertRaises(st.Invalid):lr.plan_for(h,e,code,"custom/guide.txt")
++    def test_session_token(self):
++        good="d"*64
++        for values in ([],["x"*64],[good,good],["é"*64],["d"*63]):
++            headers=email.message.Message()
++            for x in values:headers["X-Pebble-Session"]=x
++            with self.assertRaises(a.AdapterError):server.validate_session(headers,good)
++        headers=email.message.Message();headers["X-Pebble-Session"]=good;server.validate_session(headers,good)
++    def test_read_route_boundary(self):
++        from urllib.parse import urlencode
++        v=dict(zip(("base","left","right"),self.triple));v.update(start="0",limit="4");target="/api/conflict-page?"+urlencode(v);self.assertEqual(server.parse_route(target),("/api/conflict-page",(*self.triple,"0","4")))
++        for x in (target+"&repo=/etc",target+"&start=1",target+"&session="+"d"*64):
++            with self.assertRaises(a.AdapterError):server.parse_route(x)
++if __name__=="__main__":unittest.main()
+--- /dev/null
++++ b/test_local_review_actual.py
+@@ -0,0 +1,100 @@
++"""Future actual qualification: disposable non-UX10 native graph only.
++Never accepts a root or user repository argument. Run exclusively after approval.
++"""
++import argparse,hashlib,json,os,secrets,stat,struct,subprocess,sys,http.client,time,select
++from pathlib import Path
++from urllib.parse import urlencode,urlsplit
++import adapter as a,reconcile_fixture as f,local_review as lr,native_resolution as nr,candidate_oracle as co
++from qualify_actual import snap
++
++HERE=Path(__file__).resolve().parent
++
++def graph(parent):
++    """Independent raw canonical native graph, distinct commits/names/1 conflict/70+ paths."""
++    root=parent/"research-project";root.mkdir(mode=0o700);meta=root/".pebble";meta.mkdir(mode=0o700)
++    objects=meta/"objects";objects.mkdir(mode=0o700);refs=meta/"refs";refs.mkdir(mode=0o700)
++    (meta/"format").write_bytes(b"pebble-format 2\nrequires filesystem-v1\nrequires staging-v1\n");(meta/"HEAD").write_bytes(b"ref: heads/main\n")
++    def put(kind,payload):
++        raw=b"PB2\0"+bytes([kind])+f.u64(len(payload))+payload;h=hashlib.sha256(raw).digest();p=objects/(f"{kind:02x}-{h.hex()}.obj")
++        if p.exists():assert p.read_bytes()==raw
++        else:p.write_bytes(raw)
++        return f"pv2:{f.KINDS[kind]}:sha256:{h.hex()}",bytes([kind])+h
++    def entry(data,mode=0):
++        x=put(1,data);page=put(2,f.u32(1)+x[1]+f.u64(len(data)));m=put(3,f.u64(len(data))+hashlib.sha256(data).digest()+f.u32(1)+page[1]+f.u64(len(data)))
++        return {"manifest":m[0],"mode":mode,"kind":("regular","executable","symlink","directory-link")[mode],"length":str(len(data)),"sha256":hashlib.sha256(data).hexdigest()}
++    def tree(entries):return put(4,f.u32(len(entries))+b"".join(f.string(p)+bytes([e['mode'],3])+bytes.fromhex(e['manifest'].split(':')[-1]) for p,e in sorted(entries.items())))
++    def commit(t,parents,msg):return put(5,t[1]+f.u32(len(parents))+b"".join(p[1] for p in parents)+f.string("Local synthetic developer")+f.string("local@example.invalid")+f.u64(2)+f.u32(0)+b"+0000"+f.string(msg))
++    common=entry(b"unchanged\n");data=b"<script>inert review bytes</script>\r\nsecond line\n"
++    base={f"docs/page-{i:02d}.txt":common for i in range(70)};base["docs/guide.txt"]=entry(b"base\n");base["asset.bin"]=entry(b"\0\xff")
++    left=dict(base);right=dict(base);left['docs/guide.txt']=entry(data);right['docs/guide.txt']=entry(b"right\n");left['script.sh']=entry(b"#!/bin/sh\n",1);right['extra.txt']=entry(b"right independent\n")
++    bt,lt,rt=(tree(x) for x in (base,left,right));b=commit(bt,[],"new synthetic base");l=commit(lt,[b],"new synthetic left");r=commit(rt,[b],"new synthetic right")
++    ref='heads/main';(refs/(hashlib.sha256(ref.encode()).hexdigest()+'.ref')).write_bytes(f.string(ref)+l[1]);triple=(b[0],l[0],r[0]);h=dict(zip(('base','left','right'),triple));h.update(base_tree=bt[0],left_tree=lt[0],right_tree=rt[0],total=74,conflicts=1,namespace_conflicts=0,unchanged=71,collision_groups=0)
++    rows=[]
++    import conflict
++    for p in sorted(set(base)|set(left)|set(right)):
++        old,a_,z=base.get(p),left.get(p),right.get(p);d,s=conflict.decision(old,a_,z);rows.append({'path':p,'decision':d,'base':old,'left':a_,'right':z,'candidate':s})
++    return root,triple,h,rows,data
++
++def main(browser=False):
++    parent=HERE/"local-review-qualification"/("scratch-"+secrets.token_hex(8));parent.mkdir(mode=0o700,parents=True);root,triple,h,rows,expected=graph(parent);before=snap(root);checks=[]
++    def check(name,value):assert value,name;checks.append(name)
++    # Independent non-fixture IDs, paginated facts, raw candidate hash.
++    check('not UX10 fixture triple',triple!=tuple(nr.facts()[0][k] for k in ('base','left','right')))
++    x=lr.LocalReview(str(root),*triple);check('actual 74 union 1 conflict pages',x.header==h and x.entries==rows);check('actual exact page boundary',x.conflict_page(*triple,'64','64')['count']==10)
++    direct=x.candidate_file(*triple,'l','docs/guide.txt');raw,c,s=lr.plan_for(h,rows,'l','docs/guide.txt');check('direct candidate raw and oracle',bytes.fromhex(direct['bytes_hex'])==expected and direct['candidate_tree']==c['candidate_tree'] and direct['selected']==s)
++    for label,fun in [('wrong triple',lambda:lr.LocalReview(str(root),triple[1],triple[1],triple[2])),('mutable ref',lambda:lr.LocalReview(str(root),'HEAD',*triple[1:])),('root symlink',lambda:lr.LocalReview(str(parent/'alias'),*triple))]:
++        if label=='root symlink':(parent/'alias').symlink_to(root,target_is_directory=True)
++        try:fun();ok=False
++        except a.AdapterError:ok=True
++        check(label+' refused',ok)
++    check('direct nonmutation',before==snap(root))
++    # Explicit test harness mutations of disposable data only. Exact historical
++    # identity survives ref advance; corrupted selected manifest must fail closed.
++    ref=next((root/".pebble"/"refs").iterdir());ref.write_bytes(f.string("heads/main")+bytes([5])+bytes.fromhex(triple[2].split(":")[-1]));before=snap(root)
++    check('exact IDs stable after synthetic ref advance',x.candidate_file(*triple,'l','docs/guide.txt')==direct and snap(root)==before)
++    manifest=root/".pebble"/"objects"/("03-"+s["manifest"].split(":")[-1]+".obj");original=manifest.read_bytes();manifest.write_bytes(original[:-1]+bytes([original[-1]^1]));corrupt=snap(root)
++    try:
++        try:x.candidate_file(*triple,'l','docs/guide.txt');ok=False
++        except a.AdapterError:ok=True
++        check('corrupt native manifest refused without mutation',ok and snap(root)==corrupt)
++    finally:manifest.write_bytes(original)
++    bad=root/".pebble"/"objects"/"metadata-alias";bad.symlink_to(manifest)
++    try:
++        try:lr.LocalReview(str(root),*triple);ok=False
++        except a.AdapterError:ok=True
++        check('actual metadata symlink refused',ok)
++    finally:bad.unlink()
++    before=snap(root)
++    p=subprocess.Popen([sys.executable,'-B',str(HERE/'server.py'),'--repo',str(root),'--base',triple[0],'--left',triple[1],'--right',triple[2],'--i-understand-read-only-local-review'],cwd=HERE,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
++    try:
++        ready,_,_=select.select([p.stdout],[],[],90);assert ready,'server startup timeout';line=p.stdout.readline();assert 'LOCAL READ-ONLY REVIEW:' in line;url=line.split()[3];u=urlsplit(url);assert u.hostname=='127.0.0.1' and u.fragment.startswith('session=');token=u.fragment.split('=')[1];origin=f'http://{u.netloc}';assert len(token)==64
++        def req(path,params=None,headers=None,method='GET',auth=True,duplicate_token=False):
++            dest=path+('?' + urlencode(params) if params else '');h_=({'X-Pebble-Session':token} if auth else {});h_.update(headers or {})
++            conn=http.client.HTTPConnection("127.0.0.1",u.port,timeout=60)
++            try:
++                if duplicate_token:
++                    conn.putrequest(method,dest);conn.putheader("X-Pebble-Session",token);conn.putheader("X-Pebble-Session",token);conn.endheaders()
++                else:conn.request(method,dest,headers=h_)
++                r=conn.getresponse();body=r.read(1024*1024);return r.status,json.loads(body)
++            finally:conn.close()
++        q=dict(zip(('base','left','right'),triple));cp={**q,'start':'0','limit':'4'};txt={**q,'recipe':'l','path':'docs/guide.txt'}
++        for name,path,params,headers,method,auth,status in [('no token','/api/repository',None,{},'GET',False,403),('bad token','/api/repository',None,{'X-Pebble-Session':'0'*64},'GET',False,403),('wrong Host','/api/repository',None,{'Host':'attacker.invalid'},'GET',True,403),('request body','/api/repository',None,{'Content-Length':'1'},'GET',True,400),('cross-origin','/api/repository',None,{'Origin':'https://example.invalid'},'GET',True,403),('cross-site','/api/repository',None,{'Sec-Fetch-Site':'cross-site'},'GET',True,403),('old route','/api/log',{'revision':triple[0]}, {},'GET',True,404),('write','/api/candidate-file',txt,{},'POST',True,405),('repo query','/api/conflict-page',{**cp,'repo':'/etc'}, {},'GET',True,400),('wrong triple','/api/conflict-page',{**cp,'left':triple[2]}, {},'GET',True,400),('forged path','/api/candidate-file',{**txt,'path':'../format'}, {},'GET',True,400),('empty recipe','/api/candidate-file',{**txt,'recipe':'none'}, {},'GET',True,400),('binary','/api/candidate-file',{**txt,'path':'asset.bin'}, {},'GET',True,422)]:
++            check(name,req(path,params,headers,method,auth)[0]==status)
++        check('duplicate token refused',req('/api/repository',duplicate_token=True)[0]==403)
++        status,view=req('/api/repository');check('metadata only fixed IDs no root/token',status==200 and view['data']['mode']=='local-review' and str(root) not in json.dumps(view) and token not in json.dumps(view));status,got=req('/api/candidate-file',txt);check('HTTP exact native response parity',status==200 and got['data']==direct)
++        if browser:
++            # URL capability is sent only in transient process argv to local harness; never saved to report.
++            env=dict(os.environ,UX11_BROWSER_OUTPUT=str(parent/'browser-exports'));(parent/'browser-exports').mkdir(mode=0o700)
++            run=subprocess.run(['node',str(HERE/'test_local_review_browser.cjs'),url],env=env,cwd=HERE,capture_output=True,timeout=360);check('actual desktop/mobile browser workflow',run.returncode==0)
++            for width in (1440,390):
++                notes=(parent/'browser-exports'/f'notes-{width}.json').read_bytes();plan=(parent/'browser-exports'/f'plan-{width}.json').read_bytes();check('browser exact canonical plan '+str(width),plan==raw)
++                obj=json.loads(notes);digest=obj.pop('digest_sha256');check('browser independent note digest '+str(width),digest==nr.digest(nr.canonical(obj)) and obj['plan_digest']==c['plan_digest'] and obj['candidate_tree']==c['candidate_tree'] and obj['notes'][0]['lines']['sha256']==hashlib.sha256(expected.splitlines(keepends=True)[0]).hexdigest())
++            check('both browser artifacts deterministic',(parent/'browser-exports'/'notes-1440.json').read_bytes()==(parent/'browser-exports'/'notes-390.json').read_bytes())
++    finally:
++        if p.poll() is None:p.terminate()
++        try:p.communicate(timeout=5)
++        except subprocess.TimeoutExpired:p.kill();p.communicate()
++    check('source fixture unchanged after HTTP/browser',snap(root)==before)
++    result={'qualified':True,'count':len(checks),'checks':checks,'triple':triple,'candidate_tree':c['candidate_tree'],'browser':browser,'scope':'disposable non-fixture native graph only; no production or user repository'};(parent/'report.json').write_text(json.dumps(result,indent=2)+'\n');print(json.dumps(result))
++if __name__=='__main__':
++    p=argparse.ArgumentParser();p.add_argument('--execute-synthetic-only',action='store_true',required=True);p.add_argument('--browser',action='store_true');main(p.parse_args().browser)
+--- /dev/null
++++ b/test_local_review_browser.cjs
+@@ -0,0 +1,19 @@
++"use strict";
++const {chromium}=require("playwright"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
++const url=new URL(process.argv[2]);assert.equal(url.hostname,"127.0.0.1");assert.equal(url.protocol,"http:");assert.match(url.hash,/^#session=[0-9a-f]{64}$/);const token=url.hash.slice(9);
++(async()=>{const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||"/tmp/chromium",args:["--no-sandbox"]});try{
++ for(const width of [1440,390]){const ctx=await browser.newContext({viewport:{width,height:width===1440?900:844}}),page=await ctx.newPage(),errors=[],external=[],requests=[];
++  await ctx.route("**/*",r=>{if(new URL(r.request().url()).origin!==url.origin){external.push("blocked");return r.abort();}return r.continue();});
++  page.on("pageerror",e=>errors.push(String(e)));page.on("console",m=>{if(m.type()==="error")errors.push(m.text());});page.on("request",r=>{if(r.url().includes("/api/"))requests.push({path:new URL(r.url()).pathname,method:r.method(),url:r.url(),token:r.headers()["x-pebble-session"],body:r.postData()});});
++  await page.goto(url.href);await page.locator("#metadata").waitFor({state:"visible",timeout:90000});assert(await page.locator("#fixture-work").isHidden());assert(await page.locator("#fixture-metadata").isHidden());assert.match(await page.locator("#mode-badge").innerText(),/LOCAL REPOSITORY/);assert.equal(new URL(page.url()).hash,"");
++  await page.locator("#conflict-inspect").click();await page.waitForFunction(()=>document.querySelector("#conflict-summary").textContent.includes("of 74")&&!document.querySelector("#reload").disabled,{},{timeout:90000});
++  const wait=async(sel,needle)=>page.waitForFunction(([sel,needle])=>document.querySelector(sel).textContent.includes(needle)&&!document.querySelector("#reload").disabled,[sel,needle],{timeout:90000});
++  await page.locator("#plan-load").click();await wait("#plan-status","1 unresolved");await page.getByRole("combobox",{name:"Resolution choice for docs/guide.txt",exact:true}).selectOption("left");await wait("#plan-status","Complete proposal");
++  const download=async sel=>{const [file]=await Promise.all([page.waitForEvent("download",{timeout:90000}),page.locator(sel).click()]);return fs.readFileSync(await file.path());};
++  const plan=await download("#plan-export");await wait("#plan-status","Downloaded exact complete");await page.locator("#candidate-preview").click();await page.locator("#candidate-result").waitFor({state:"visible",timeout:90000});await page.locator("#note-path").selectOption("docs/guide.txt");await page.locator("#note-native-read").click();await wait("#note-status","Native candidate text verified in browser");assert.match(await page.locator("#note-lines-preview").innerText(),/<script>inert review bytes<\/script>/);assert.equal(await page.locator("#note-lines-preview script").count(),0);
++  await page.locator("#note-anchor").selectOption("lines");await page.locator("#note-text").fill("Review the first line.");await page.locator("#note-add").click();await wait("#note-status","1 local notes");const notes=await download("#note-export");await wait("#note-status","Downloaded 1");assert.deepEqual(notes,await download("#note-export"));await wait("#note-status","Downloaded 1");
++  const out=process.env.UX11_BROWSER_OUTPUT;assert(out);fs.writeFileSync(path.join(out,`plan-${width}.json`),plan,{flag:"wx",mode:0o600});fs.writeFileSync(path.join(out,`notes-${width}.json`),notes,{flag:"wx",mode:0o600});
++  assert(requests.some(x=>x.path==="/api/candidate-file"));for(const r of requests){assert.equal(r.method,"GET");assert.equal(r.token,token);assert(!r.url.includes(token));assert.equal(r.body,null);assert(["/api/repository","/api/conflict-page","/api/candidate-file"].includes(r.path));}
++  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await ctx.close();
++ }
++ }finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

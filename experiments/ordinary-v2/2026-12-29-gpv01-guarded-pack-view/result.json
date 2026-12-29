@@ -1,0 +1,377 @@
+{
+  "verified": true,
+  "adopt_wall_speed": false,
+  "experiment": "GPV01 guarded resident packed semantic view (ordinary v2)",
+  "scope": "bounded cooperative existing-v2 stagewriter experiment; no default/production/Git speed claim; full guard/durability/strict graph proof retained, no arbitrary transient hostile sampling equivalence",
+  "qualification": {
+    "focused_checks": 231,
+    "matched_small_public_revisions": 3,
+    "historical_file_hashes_per_small_variant": 12,
+    "fallback_raw_pack_bytes": 36701682,
+    "qualification_sha256": "38929424236971b09ac273ff81df4e763cf6fec936207f725b7ca5a9b0657d30"
+  },
+  "diagnostic": {
+    "pair": {
+      "order": [
+        "baseline",
+        "gpv"
+      ],
+      "stage_pack_read_ratio": 0.8754280804468845,
+      "stage_total_read_ratio": 0.8983485663453604,
+      "stage_rss_ratio": 1.0946607449670958,
+      "commit_pack_read_ratio": 1.0,
+      "commit_total_read_ratio": 1.0,
+      "commit_rss_ratio": 1.5926327704933496
+    },
+    "baseline": {
+      "stage_metrics": {
+        "total": {
+          "opens": 99420,
+          "read": 20270,
+          "pread": 382806,
+          "read_bytes": 1348117494,
+          "write": 7,
+          "pwrite": 16242,
+          "write_bytes": 51559953,
+          "fsync": 96,
+          "fdatasync": 0,
+          "close": 99420,
+          "renameat2": 5
+        },
+        "pack": {
+          "opens": 97354,
+          "read": 0,
+          "pread": 375371,
+          "read_bytes": 1100077108,
+          "write_bytes": 0,
+          "fsync": 34
+        },
+        "index": {
+          "opens": 490,
+          "read": 0,
+          "pread": 727,
+          "read_bytes": 10006480,
+          "write_bytes": 0,
+          "fsync": 34
+        },
+        "peak_rss_kib": 123388
+      },
+      "commit_metrics": {
+        "total": {
+          "opens": 37189,
+          "read": 0,
+          "pread": 218670,
+          "read_bytes": 818944407,
+          "write": 8,
+          "pwrite": 0,
+          "write_bytes": 1602,
+          "fsync": 73,
+          "fdatasync": 0,
+          "close": 37189,
+          "renameat2": 7
+        },
+        "pack": {
+          "opens": 35483,
+          "read": 0,
+          "pread": 217442,
+          "read_bytes": 809388104,
+          "write_bytes": 0,
+          "fsync": 25
+        },
+        "index": {
+          "opens": 508,
+          "read": 0,
+          "pread": 719,
+          "read_bytes": 9522086,
+          "write_bytes": 0,
+          "fsync": 25
+        },
+        "peak_rss_kib": 84808
+      }
+    },
+    "gpv": {
+      "stage_metrics": {
+        "total": {
+          "opens": 66463,
+          "read": 20270,
+          "pread": 299616,
+          "read_bytes": 1211079418,
+          "write": 7,
+          "pwrite": 16242,
+          "write_bytes": 51559953,
+          "fsync": 96,
+          "fdatasync": 0,
+          "close": 66463,
+          "renameat2": 5
+        },
+        "pack": {
+          "opens": 64367,
+          "read": 0,
+          "pread": 292175,
+          "read_bytes": 963038391,
+          "write_bytes": 0,
+          "fsync": 34
+        },
+        "index": {
+          "opens": 490,
+          "read": 0,
+          "pread": 703,
+          "read_bytes": 10006480,
+          "write_bytes": 0,
+          "fsync": 34
+        },
+        "peak_rss_kib": 135068
+      },
+      "commit_metrics": {
+        "total": {
+          "opens": 37189,
+          "read": 0,
+          "pread": 218670,
+          "read_bytes": 818944407,
+          "write": 8,
+          "pwrite": 0,
+          "write_bytes": 1602,
+          "fsync": 73,
+          "fdatasync": 0,
+          "close": 37189,
+          "renameat2": 7
+        },
+        "pack": {
+          "opens": 35483,
+          "read": 0,
+          "pread": 217442,
+          "read_bytes": 809388104,
+          "write_bytes": 0,
+          "fsync": 25
+        },
+        "index": {
+          "opens": 508,
+          "read": 0,
+          "pread": 719,
+          "read_bytes": 9522086,
+          "write_bytes": 0,
+          "fsync": 25
+        },
+        "peak_rss_kib": 135068
+      }
+    },
+    "note": "actual successful libc interposition; no instrumented elapsed claim; same unchanged commit counts, raw wait4 RSS repeated same high-water value across later children, so inherited parent RSS confounds memory comparison"
+  },
+  "timing": {
+    "pairs": [
+      {
+        "order": [
+          "baseline",
+          "gpv"
+        ],
+        "stage_ratio": 1.0737808402812605,
+        "commit_ratio": 0.9211917496050307,
+        "total_ratio": 1.0218689643890966
+      },
+      {
+        "order": [
+          "gpv",
+          "baseline"
+        ],
+        "stage_ratio": 0.7676033037847362,
+        "commit_ratio": 0.8707770293086193,
+        "total_ratio": 0.796791318689128
+      },
+      {
+        "order": [
+          "baseline",
+          "gpv"
+        ],
+        "stage_ratio": 0.9964773017875945,
+        "commit_ratio": 1.4736161485433257,
+        "total_ratio": 1.1232735809464363
+      }
+    ],
+    "median_paired_ratios": {
+      "stage_ratio": 0.9964773017875945,
+      "commit_ratio": 0.9211917496050307,
+      "total_ratio": 1.0218689643890966
+    },
+    "separate_medians": {
+      "baseline": {
+        "stage_median_s": 4.650753036999959,
+        "commit_median_s": 2.3980531739944126,
+        "total_median_s": 7.048806210994371
+      },
+      "gpv": {
+        "stage_median_s": 4.756426218998968,
+        "commit_median_s": 2.20906679899781,
+        "total_median_s": 6.971599593016435
+      }
+    },
+    "all_trials": [
+      {
+        "variant": "baseline",
+        "pair": 1,
+        "stage": {
+          "stdout": "OK staged reaffirmed=false file_syncs=30 directory_syncs=4\n",
+          "stderr": "pack new=8 reused=4052\n",
+          "elapsed_s": 4.650753036999959,
+          "user_cpu_s": 3.14399,
+          "system_cpu_s": 1.436188,
+          "peak_rss_kib": 123384
+        },
+        "commit": {
+          "stdout": "OK mode=new commit=pv2:commit:sha256:fed491a8a837124c434242067adbaf032f1c883c878689c94385a11b8dbb4964 file_syncs=34 directory_syncs=6\n",
+          "stderr": "",
+          "elapsed_s": 2.3980531739944126,
+          "user_cpu_s": 1.8767909999999999,
+          "system_cpu_s": 0.42793899999999996,
+          "peak_rss_kib": 84504
+        },
+        "total_elapsed_s": 7.048806210994371
+      },
+      {
+        "variant": "gpv",
+        "pair": 1,
+        "stage": {
+          "stdout": "OK staged reaffirmed=false file_syncs=30 directory_syncs=4\n",
+          "stderr": "pack new=8 reused=4052\n",
+          "elapsed_s": 4.99388950401044,
+          "user_cpu_s": 3.492377,
+          "system_cpu_s": 1.429886,
+          "peak_rss_kib": 135092
+        },
+        "commit": {
+          "stdout": "OK mode=new commit=pv2:commit:sha256:fed491a8a837124c434242067adbaf032f1c883c878689c94385a11b8dbb4964 file_syncs=34 directory_syncs=6\n",
+          "stderr": "",
+          "elapsed_s": 2.20906679899781,
+          "user_cpu_s": 1.720766,
+          "system_cpu_s": 0.446227,
+          "peak_rss_kib": 135092
+        },
+        "total_elapsed_s": 7.20295630300825
+      },
+      {
+        "variant": "gpv",
+        "pair": 2,
+        "stage": {
+          "stdout": "OK staged reaffirmed=false file_syncs=30 directory_syncs=4\n",
+          "stderr": "pack new=8 reused=4052\n",
+          "elapsed_s": 4.756426218998968,
+          "user_cpu_s": 3.457549,
+          "system_cpu_s": 1.240198,
+          "peak_rss_kib": 135092
+        },
+        "commit": {
+          "stdout": "OK mode=new commit=pv2:commit:sha256:fed491a8a837124c434242067adbaf032f1c883c878689c94385a11b8dbb4964 file_syncs=34 directory_syncs=6\n",
+          "stderr": "",
+          "elapsed_s": 2.1286663899954874,
+          "user_cpu_s": 1.648434,
+          "system_cpu_s": 0.426836,
+          "peak_rss_kib": 135092
+        },
+        "total_elapsed_s": 6.885092608994455
+      },
+      {
+        "variant": "baseline",
+        "pair": 2,
+        "stage": {
+          "stdout": "OK staged reaffirmed=false file_syncs=30 directory_syncs=4\n",
+          "stderr": "pack new=8 reused=4052\n",
+          "elapsed_s": 6.196463975007646,
+          "user_cpu_s": 4.44106,
+          "system_cpu_s": 1.636396,
+          "peak_rss_kib": 135092
+        },
+        "commit": {
+          "stdout": "OK mode=new commit=pv2:commit:sha256:fed491a8a837124c434242067adbaf032f1c883c878689c94385a11b8dbb4964 file_syncs=34 directory_syncs=6\n",
+          "stderr": "",
+          "elapsed_s": 2.4445596500008833,
+          "user_cpu_s": 1.970651,
+          "system_cpu_s": 0.419875,
+          "peak_rss_kib": 135092
+        },
+        "total_elapsed_s": 8.641023625008529
+      },
+      {
+        "variant": "baseline",
+        "pair": 3,
+        "stage": {
+          "stdout": "OK staged reaffirmed=false file_syncs=30 directory_syncs=4\n",
+          "stderr": "pack new=8 reused=4052\n",
+          "elapsed_s": 4.557167833991116,
+          "user_cpu_s": 3.346908,
+          "system_cpu_s": 1.11995,
+          "peak_rss_kib": 135092
+        },
+        "commit": {
+          "stdout": "OK mode=new commit=pv2:commit:sha256:fed491a8a837124c434242067adbaf032f1c883c878689c94385a11b8dbb4964 file_syncs=34 directory_syncs=6\n",
+          "stderr": "",
+          "elapsed_s": 1.6493340470042313,
+          "user_cpu_s": 1.3144339999999999,
+          "system_cpu_s": 0.29039899999999996,
+          "peak_rss_kib": 135092
+        },
+        "total_elapsed_s": 6.206501880995347
+      },
+      {
+        "variant": "gpv",
+        "pair": 3,
+        "stage": {
+          "stdout": "OK staged reaffirmed=false file_syncs=30 directory_syncs=4\n",
+          "stderr": "pack new=8 reused=4052\n",
+          "elapsed_s": 4.541114307008684,
+          "user_cpu_s": 3.29052,
+          "system_cpu_s": 1.184386,
+          "peak_rss_kib": 135092
+        },
+        "commit": {
+          "stdout": "OK mode=new commit=pv2:commit:sha256:fed491a8a837124c434242067adbaf032f1c883c878689c94385a11b8dbb4964 file_syncs=34 directory_syncs=6\n",
+          "stderr": "",
+          "elapsed_s": 2.4304852860077517,
+          "user_cpu_s": 1.9906929999999998,
+          "system_cpu_s": 0.384693,
+          "peak_rss_kib": 135092
+        },
+        "total_elapsed_s": 6.971599593016435
+      }
+    ],
+    "stage_wins": 2,
+    "total_wins": 1,
+    "note": "same unchanged commit executable/identical inputs shows wide between-trial variability; median paired repeated ADD only0.35% lower, separate median2.27% higher, total paired2.19% higher; no robust wall improvement"
+  },
+  "exact_outputs": {
+    "stage_index_sha256": "eafe817e6b1498bf0c62efd6123d294a22e88facc3a09df4e3d13cf1aad6c5ee",
+    "stage_tree": "040fadb7cbc65f97aa8c2c35b80120d854e7a91a6a8066507dafa2df63de699523",
+    "batch_sha256": "44d28297ec6082979f74ee1bd522bcda26e0a676d9b354b7ac1b56ca1a33fc4d",
+    "batch_records": 4060,
+    "batch_bytes": 17166917,
+    "commit_id": "05fed491a8a837124c434242067adbaf032f1c883c878689c94385a11b8dbb4964",
+    "commit_wire_sha256": "fed491a8a837124c434242067adbaf032f1c883c878689c94385a11b8dbb4964",
+    "historical_file_hash_checks": 396,
+    "stage_historical_file_hash_checks": 330,
+    "staged_file_hash_checks": 66
+  },
+  "retained_storage": {
+    "repo_meta": {
+      "logical": 17812725,
+      "allocated": 17924096,
+      "files": 33
+    },
+    "external_add": {
+      "logical": 17168140,
+      "allocated": 17174528,
+      "files": 1
+    },
+    "external_commit": {
+      "logical": 357,
+      "allocated": 4096,
+      "files": 1
+    }
+  },
+  "raw_reports": {
+    "diagnostic_sha256": "5e788a256227233502c573baa44e4fe94d4bec5e4dc4600968df85f4d28df5ce",
+    "timing_sha256": "3f83439a6cb73afd21eab28959726238be096dcc371b11776ba64fcda1c752ad",
+    "qualification_report_sha256": "38929424236971b09ac273ff81df4e763cf6fec936207f725b7ca5a9b0657d30"
+  },
+  "source_patch_sha256": "c34116794d3e553a44c11cf40f295e35104044d903a8ff1fdbd3c47e37f93496",
+  "qualification_archive_sha256": "d61b35127855171b87c15cb74d6ae1a5723037ddc3833a6b1c496a7abb8bee02",
+  "matched_archive_sha256": "ec689ced470b8a99afe4fe79b98460cb1706adf49923a128b5943e4136e2a462",
+  "verdict_sha256": "2a4c0326485a4e3f1f6a0d8920a488f4df821bde4cce09bd93ad623e50c6a5da"
+}
