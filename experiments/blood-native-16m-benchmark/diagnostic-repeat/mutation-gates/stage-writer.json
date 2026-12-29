@@ -1,0 +1,272 @@
+[
+  {
+    "name": "transport prospective index equals actual Go stage",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "name": "actual native staged index publish",
+    "pass": true,
+    "detail": "OK file_syncs=7 directory_syncs=4 reaffirmed=false\n"
+  },
+  {
+    "name": "Go status exactly matches actual staged tree",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "name": "old Go fsck understands installed index",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "name": "exact retry keeps original stage despite post-stage edits",
+    "pass": true,
+    "detail": "OK file_syncs=6 directory_syncs=3 reaffirmed=true\n"
+  },
+  {
+    "name": "second prospective selected merge/deletion exact Go",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "name": "second actual publish with existing staged state",
+    "pass": true,
+    "detail": "OK file_syncs=9 directory_syncs=4 reaffirmed=false\n"
+  },
+  {
+    "name": "second staged status exact Go",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "name": "actual Go commit consumes Blood staged index",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "name": "actual Go show returns staged bytes despite later working edit",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "name": "previsibility fault worktree-locked",
+    "pass": true,
+    "detail": "stage=worktree-locked reason=injected-failure uncertain=false errno=0\n"
+  },
+  {
+    "name": "previsibility fault writer-locked",
+    "pass": true,
+    "detail": "stage=writer-locked reason=injected-failure uncertain=false errno=0\n"
+  },
+  {
+    "name": "previsibility fault old-file-sync",
+    "pass": true,
+    "detail": "stage=old-file-sync reason=injected-failure uncertain=false errno=0\n"
+  },
+  {
+    "name": "previsibility fault packs-barrier",
+    "pass": true,
+    "detail": "stage=packs-barrier reason=injected-failure uncertain=false errno=0\n"
+  },
+  {
+    "name": "previsibility fault metadata-write",
+    "pass": true,
+    "detail": "stage=metadata-write reason=injected-failure uncertain=false errno=0\n"
+  },
+  {
+    "name": "previsibility fault metadata-sync",
+    "pass": true,
+    "detail": "stage=metadata-sync reason=injected-failure uncertain=false errno=0\n"
+  },
+  {
+    "name": "previsibility fault metadata-close",
+    "pass": true,
+    "detail": "stage=metadata-close reason=injected-failure uncertain=false errno=0\n"
+  },
+  {
+    "name": "previsibility fault before-publish",
+    "pass": true,
+    "detail": "stage=before-publish reason=injected-failure uncertain=false errno=0\n"
+  },
+  {
+    "name": "postvisibility fault and exact retry visible",
+    "pass": true,
+    "detail": "stage=visible reason=injected-failure uncertain=true errno=0\nOK file_syncs=6 directory_syncs=3 reaffirmed=true\n"
+  },
+  {
+    "name": "postvisibility fault and exact retry durable",
+    "pass": true,
+    "detail": "stage=durable reason=injected-failure uncertain=true errno=0\nOK file_syncs=6 directory_syncs=3 reaffirmed=true\n"
+  },
+  {
+    "name": "postvisibility fault and exact retry release",
+    "pass": true,
+    "detail": "stage=release reason=injected-failure uncertain=true errno=0\nOK file_syncs=6 directory_syncs=3 reaffirmed=true\n"
+  },
+  {
+    "name": "SIGKILL before-publish retry",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "name": "SIGKILL visible retry",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "name": "SIGKILL durable retry",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "name": "contended worktree guard blocks writer",
+    "pass": true,
+    "detail": "stage=lock reason=guard-locked uncertain=false errno=11\n"
+  },
+  {
+    "name": "contended write guard releases worktree guard",
+    "pass": true,
+    "detail": "stage=lock reason=guard-locked uncertain=false errno=11\n"
+  },
+  {
+    "name": "worktree guard is acquired before writer guard",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "name": "both guards held during critical section",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "name": "selected tracked deletion reappears before index CAS",
+    "pass": true,
+    "detail": "stage=validate reason=deletion-not-missing-tracked-path uncertain=false errno=0\n"
+  },
+  {
+    "name": "worktree-file-race",
+    "pass": true,
+    "detail": "stage=cas reason=working-selection-or-index-changed uncertain=false errno=0\n"
+  },
+  {
+    "name": "worktree-mode-race",
+    "pass": true,
+    "detail": "stage=cas reason=working-selection-or-index-changed uncertain=false errno=0\n"
+  },
+  {
+    "name": "index-race",
+    "pass": true,
+    "detail": "stage=validate reason=index-envelope uncertain=false errno=0\n"
+  },
+  {
+    "name": "head-race",
+    "pass": true,
+    "detail": "stage=validate reason=missing-head-target uncertain=false errno=0\n"
+  },
+  {
+    "name": "marker-race",
+    "pass": true,
+    "detail": "stage=validate reason=filesystem-capability uncertain=false errno=0\n"
+  },
+  {
+    "name": "catalog-race",
+    "pass": true,
+    "detail": "stage=validate reason=pack-catalog-checksum-version uncertain=false errno=0\n"
+  },
+  {
+    "name": "index-derived-race",
+    "pass": true,
+    "detail": "stage=pins reason=physical-changed uncertain=false errno=0\n"
+  },
+  {
+    "name": "legacy-worktree-lock",
+    "pass": true,
+    "detail": "stage=guard reason=worktree-recovery-or-legacy-lock uncertain=false errno=0\n"
+  },
+  {
+    "name": "active-worktree-recovery",
+    "pass": true,
+    "detail": "stage=guard reason=worktree-recovery-or-legacy-lock uncertain=false errno=0\n"
+  },
+  {
+    "name": "nonempty-loose",
+    "pass": true,
+    "detail": "stage=guard reason=nonempty-loose-store uncertain=false errno=0\n"
+  },
+  {
+    "name": "missing-index",
+    "pass": true,
+    "detail": "stage=cas reason=staging-index-required uncertain=false errno=0\n"
+  },
+  {
+    "name": "index-symlink",
+    "pass": true,
+    "detail": "stage=cas reason=metadata-open uncertain=false errno=40\n"
+  },
+  {
+    "name": "index-FIFO",
+    "pass": true,
+    "detail": "stage=cas reason=metadata-not-regular uncertain=false errno=0\n"
+  },
+  {
+    "name": "worktree-guard-symlink",
+    "pass": true,
+    "detail": "stage=lock reason=writer-guard-open uncertain=false errno=40\n"
+  },
+  {
+    "name": "missing-pack-index",
+    "pass": true,
+    "detail": "stage=validate reason=index-missing-repair-required uncertain=false errno=0\n"
+  },
+  {
+    "name": "corrupt-pack",
+    "pass": true,
+    "detail": "stage=validate reason=pack-size uncertain=false errno=0\n"
+  },
+  {
+    "name": "unadvertised-staging",
+    "pass": true,
+    "detail": "stage=guard reason=staging-enabled-required uncertain=false errno=0\n"
+  },
+  {
+    "name": "forged-batch-hash",
+    "pass": true,
+    "detail": "stage=intent reason=batch-hash uncertain=false errno=0\n"
+  },
+  {
+    "name": "forged-prior-index",
+    "pass": true,
+    "detail": "stage=cas reason=stale-index uncertain=false errno=0\n"
+  },
+  {
+    "name": "forged-capture-mode",
+    "pass": true,
+    "detail": "stage=intent reason=capture-proof-mismatch uncertain=false errno=0\n"
+  },
+  {
+    "name": "sidecar-extra",
+    "pass": true,
+    "detail": "stage=intent reason=selection-count uncertain=false errno=0\n"
+  },
+  {
+    "name": "corrupt batch binding",
+    "pass": true,
+    "detail": "stage=batch reason=sidecar-batch-mismatch uncertain=false errno=0\n"
+  },
+  {
+    "name": "unpublished dependency fails before index",
+    "pass": true,
+    "detail": "stage=validate reason=batch-object-not-published uncertain=false errno=0\n"
+  },
+  {
+    "name": "prepared pending actual stage exact Go bytes",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "name": "prepared consumed actual stage exact Go bytes",
+    "pass": true,
+    "detail": ""
+  }
+]

@@ -35,7 +35,7 @@ Goal: make Pebble a genuinely better version-control system for source and large
 - [Native historical status capture](../experiments/native-status-snapshot/REPORT.md): exact historical capture, 38 cross-language cases and two observed races; ordinary status remains unchanged.
 - [Intent retention design and read-only preview](intent-retention/README.md): potentially redundant object payload in a completed intent, no bytes reclaimed; safe compaction requires durable retention proof.
 - [Native CI qualification](ci/README.md): pinned toolchain, full source checks and explicit executable roots; local full qualifier passed, hosted run is separate.
-- [Integrated workspace](WORKSPACE.md): 28 packages, 57 native test definitions, one documented reconciliation preview lint advisory and 24 native release roots.
+- [Integrated workspace](WORKSPACE.md): 28 packages, 58 native test definitions, one documented reconciliation preview lint advisory and 24 native release roots.
 
 The first bounded native init/add/commit prototype is operational. It is not yet a full command-compatible replacement for Go or Git.
 
@@ -44,3 +44,5 @@ The first [bounded native benchmark](../experiments/blood-native-first/REPORT.md
 The guarded root/nested restore materialization now uses an operation-local validated pack session: [paired 1 MiB restore qualification](../experiments/blood-restore-benchmark/session-candidate/REPORT.md) reports a 2.79x speedup (1.009 to 0.362 s) over the previous Blood helper without removing transaction integrity checkpoints; it is not a cross-language speed claim. The [earlier matched four-way restore comparison](../experiments/blood-restore-benchmark/REPORT.md) still shows Git leading.
 
 Next: broader guarded checkout/restore/recovery, streaming ingestion beyond the bounded two-pack path, measured native performance improvements, Git interop and remaining workflow parity. Preserve useful behavior and deliberate compatibility while improving designs that actually benefit developers. See tickets for gates. Do not use the partial CLI implementations on valuable or untrusted repositories.
+
+Qualified [operation-local staging checkpoint proof](../experiments/blood-native-16m-benchmark/diagnostic-repeat/PAIRED_REPORT.md) reduces the matched sixth-revision 16 MiB add+commit median 17.104 to 13.900 seconds without changing canonical object/pack/intent bytes (except physical repository binding). All transaction checks retained; no across-checkpoint cache. The combined historical-status capture regression passed 38 capture, 2 observed-race and 51 ordinary inspection cases. The separate earlier five-revision benchmark remains unchanged.

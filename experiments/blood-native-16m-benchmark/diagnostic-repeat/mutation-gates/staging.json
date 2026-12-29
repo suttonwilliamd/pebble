@@ -1,0 +1,187 @@
+[
+  {
+    "name": "unborn neutral/missing index",
+    "pass": true,
+    "detail": "{'state': 'neutral', 'head': 'heads/main', 'current': 'none', 'tree': 'none', 'fingerprint': 'missing'}"
+  },
+  {
+    "name": "first add exact wire, untracked omitted",
+    "pass": true,
+    "detail": "{'tree': 'pv2:tree:sha256:dba84b66e6cbc1515e8a4ea6f25955f859961ac4dd8e38585387aca6ae83b13f', 'entries': 2, 'objects': 7}"
+  },
+  {
+    "name": "unborn staged state",
+    "pass": true,
+    "detail": "{'state': 'staged', 'head': 'heads/main', 'current': 'none', 'tree': 'pv2:tree:sha256:dba84b66e6cbc1515e8a4ea6f25955f859961ac4dd8e38585387aca6ae83b13f', 'fingerprint': 'e651c040f7aaea14d734eb8a0b51fb5682a8ba39f58c60ecfd665fe61bb3a003'}"
+  },
+  {
+    "name": "select change/add, preserve unselected staged b",
+    "pass": true,
+    "detail": "{'tree': 'pv2:tree:sha256:7f0343ec9b044ed1e851c1e17fb7e6005e57b6ec26ea989aaeb6df123851cb66', 'entries': 3, 'objects': 7}"
+  },
+  {
+    "name": "selected tracked deletion",
+    "pass": true,
+    "detail": "{'tree': 'pv2:tree:sha256:a2cd14c5a360decec54bc4d65bdce356cf5608a0073d02b1a6c42e6aaa35ead9', 'entries': 2, 'objects': 1}"
+  },
+  {
+    "name": "untracked deletion denied",
+    "pass": true,
+    "detail": "deletion-not-missing-tracked-path"
+  },
+  {
+    "name": "existing selected deletion denied",
+    "pass": true,
+    "detail": "deletion-not-missing-tracked-path"
+  },
+  {
+    "name": "unsafe capture denied",
+    "pass": true,
+    "detail": "selection"
+  },
+  {
+    "name": "duplicate operation denied",
+    "pass": true,
+    "detail": "selection"
+  },
+  {
+    "name": "committed neutral uses HEAD tree",
+    "pass": true,
+    "detail": "{'state': 'neutral', 'head': 'heads/main', 'current': 'pv2:commit:sha256:999c1ef6368413c46b23412a540c27762f7d09ae2b9e0d40a89d6a23537c5def', 'tree': 'pv2:tree:sha256:a2cd14c5a360decec54bc4d65bdce356cf5608a0073d02b1a6c42e6aaa35ead9', 'fingerprint': '77fe11351643f35ed107289837d4142daf30310a620a1329d46f80faf13bed25'}"
+  },
+  {
+    "name": "replace prior file ancestor with selected child",
+    "pass": true,
+    "detail": "{'tree': 'pv2:tree:sha256:66186d31c1d3c81c912a46cfcfb15ddde84728d9ffddcf6b669d42b1ce0e7ac6', 'entries': 2, 'objects': 4}"
+  },
+  {
+    "name": "replace prior staged descendants with file",
+    "pass": true,
+    "detail": "{'tree': 'pv2:tree:sha256:29e2645344d7d2621795d91fe516a2daf1631608e1f6fd16b13be745e389e53b', 'entries': 2, 'objects': 4}"
+  },
+  {
+    "name": "executable mode",
+    "pass": true,
+    "detail": "{'tree': 'pv2:tree:sha256:38cafd3a598b4b6f57f74ae00964fc6bb6c695dfe0841849ca02558b29f17254', 'entries': 3, 'objects': 4}"
+  },
+  {
+    "name": "filesystem capability gate",
+    "pass": true,
+    "detail": "filesystem-capability"
+  },
+  {
+    "name": "filesystem enabled link",
+    "pass": true,
+    "detail": "{'tree': 'pv2:tree:sha256:a5a7d5402d7d28245350534e55507dd7cabd29de69321bd6c4df7fb28189a2a5', 'entries': 4, 'objects': 4}"
+  },
+  {
+    "name": "prepared commit consumed by exact HEAD",
+    "pass": true,
+    "detail": "{'state': 'consumed', 'head': 'heads/main', 'current': 'pv2:commit:sha256:4d80f83161035368137b8fbf37fbe3bf94f66373f889ec36620d9e4e4e02dad4', 'tree': 'pv2:tree:sha256:a5a7d5402d7d28245350534e55507dd7cabd29de69321bd6c4df7fb28189a2a5', 'fingerprint': 'f0071febe57e08e84454feefbee0bfd28e5a534beb28bc95111cf9d8aee51a19'}"
+  },
+  {
+    "name": "prepared commit pending at exact Base",
+    "pass": true,
+    "detail": "{'state': 'prepared', 'head': 'heads/main', 'current': 'pv2:commit:sha256:999c1ef6368413c46b23412a540c27762f7d09ae2b9e0d40a89d6a23537c5def', 'tree': 'pv2:tree:sha256:a5a7d5402d7d28245350534e55507dd7cabd29de69321bd6c4df7fb28189a2a5', 'fingerprint': 'f0071febe57e08e84454feefbee0bfd28e5a534beb28bc95111cf9d8aee51a19'}"
+  },
+  {
+    "name": "pending prepared index replacement resets Next exactly like Go add",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "name": "consumed prepared index becomes neutral prior state then stages new bytes",
+    "pass": true,
+    "detail": "{'tree': 'pv2:tree:sha256:74c04af9c40901770612aaf6d8c105b4276dfe3ca04f60324f61587451d9901c', 'entries': 5, 'objects': 4}"
+  },
+  {
+    "name": "stale HEAD name",
+    "pass": true,
+    "detail": "stale-index"
+  },
+  {
+    "name": "stale base commit",
+    "pass": true,
+    "detail": "stale-index"
+  },
+  {
+    "name": "invalid prepared commit parents/tree",
+    "pass": true,
+    "detail": "prepared-commit"
+  },
+  {
+    "name": "missing staged tree",
+    "pass": true,
+    "detail": "missing"
+  },
+  {
+    "name": "index branch namespace",
+    "pass": true,
+    "detail": "index-fields"
+  },
+  {
+    "name": "nonzero zero-kind base",
+    "pass": true,
+    "detail": "index-fields"
+  },
+  {
+    "name": "tree wrong kind",
+    "pass": true,
+    "detail": "index-fields"
+  },
+  {
+    "name": "checksum corruption",
+    "pass": true,
+    "detail": "index-checksum"
+  },
+  {
+    "name": "extra trailing byte",
+    "pass": true,
+    "detail": "index-checksum"
+  },
+  {
+    "name": "noncanonical neutral",
+    "pass": true,
+    "detail": "index-envelope"
+  },
+  {
+    "name": "oversized index",
+    "pass": true,
+    "detail": "metadata-length-or-type"
+  },
+  {
+    "name": "missing index with staging capability",
+    "pass": true,
+    "detail": "missing-index"
+  },
+  {
+    "name": "index symlink",
+    "pass": true,
+    "detail": "metadata-open"
+  },
+  {
+    "name": "index FIFO",
+    "pass": true,
+    "detail": "metadata-length-or-type"
+  },
+  {
+    "name": "unadvertised non-neutral index",
+    "pass": true,
+    "detail": "unexpected-index"
+  },
+  {
+    "name": "pending worktree recovery",
+    "pass": true,
+    "detail": "recovery-required"
+  },
+  {
+    "name": "legacy worktree lock",
+    "pass": true,
+    "detail": "legacy-lock"
+  },
+  {
+    "name": "restored valid staged index",
+    "pass": true,
+    "detail": "{'state': 'staged', 'head': 'heads/main', 'current': 'pv2:commit:sha256:4d80f83161035368137b8fbf37fbe3bf94f66373f889ec36620d9e4e4e02dad4', 'tree': 'pv2:tree:sha256:74c04af9c40901770612aaf6d8c105b4276dfe3ca04f60324f61587451d9901c', 'fingerprint': 'caed1779e4c472c3bf6d9f2817a593fb8138c9f2f9cc2351b2124a5a8e14506c'}"
+  }
+]

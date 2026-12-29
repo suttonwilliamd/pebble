@@ -74,7 +74,7 @@ priv fn absent_meta(meta:std.os.DirFd,name:str,reason:str) needs {std.os.Libc} f
     fail pv2.CodecError{rule:reason.clone()}
 }
 pub struct RawIndex {pub caps:pv2.StoreCaps,pub fingerprint:str,pub state:Option<IndexState>}
-pub fn read_index(root:str)->RawIndex needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+priv fn read_index_metadata(root:str)->RawIndex needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
     let repo=root_dir(root)?
     defer std.os.DirFd.close_quiet(move repo)
     let meta=repo.open_dir_at_nofollow(".pebble") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-repository-path"}}
@@ -91,7 +91,11 @@ pub fn read_index(root:str)->RawIndex needs {std.os.Libc,std.sys.Fs} fails {pv2.
     }
     let state=decode_index(bytes.view_of())?
     pv2.require(caps.staging || state is .None,"unexpected-index")?
-    if state is .Some(s) {
+    RawIndex{caps,fingerprint:std.enc.hex_32(std.crypto.sha256(bytes.view_of())),state:move state}
+}
+pub fn read_index(root:str)->RawIndex needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+    let metadata=read_index_metadata(root)?
+    if metadata.state is .Some(s) {
         let _=pv2.verify_loose_graph(root,s.tree)?
         if s.base!=zero(){let _=pv2.verify_loose_graph(root,s.base)?}
         if s.next!=zero(){
@@ -101,7 +105,7 @@ pub fn read_index(root:str)->RawIndex needs {std.os.Libc,std.sys.Fs} fails {pv2.
             let _=pv2.verify_loose_graph(root,s.next)?
         }
     }
-    RawIndex{caps,fingerprint:std.enc.hex_32(std.crypto.sha256(bytes.view_of())),state:move state}
+    metadata
 }
 priv fn portable_path(path:str)->bool {
     if !pv2.valid_path(path){return false}
@@ -142,7 +146,7 @@ pub struct Snapshot {
     pub head:str,pub current:pv2.ID,pub tree:pv2.ID,pub state:str,
     pub entries:Vec<pv2.Edge>,pub metadata:RawIndex,
 }
-pub fn inspect(root:str)->Snapshot needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+priv fn inspect_strict(root:str)->Snapshot needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
     let head=pv2.read_head(root)?
     let current=if head.target is .Some(id){id}else{zero()}
     let metadata=read_index(root)?
@@ -159,6 +163,30 @@ pub fn inspect(root:str)->Snapshot needs {std.os.Libc,std.sys.Fs} fails {pv2.Cod
     if tree!=zero(){entries=pv2.read_loose(root,tree)?.record.edges}
     check_entries(entries)?
     Snapshot{head:move head.name,current,tree,state:move state,entries:move entries,metadata:move metadata}
+}
+// Packed-only exact checkpoint proof. Mixed/loose store falls back to the
+// original independent reader without relaxing any canonical checks.
+pub fn inspect(root:str)->Snapshot needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+    let metadata=read_index_metadata(root)?
+    let name:Option<str>=.None
+    let tree:Option<pv2.ID>=.None
+    let base:Option<pv2.ID>=.None
+    let next:Option<pv2.ID>=.None
+    if metadata.state is .Some(s){
+        name=.Some(s.head.clone())
+        tree=.Some(s.tree)
+        if s.base!=zero(){base=.Some(s.base)}
+        if s.next!=zero(){next=.Some(s.next)}
+    }
+    let .Some(result)=pv2.stage_inspect_session(root,metadata.caps,metadata.fingerprint,name,tree,base,next)? else{return inspect_strict(root)?}
+    let current=if result.head.target is .Some(id){id}else{zero()}
+    let state="neutral"
+    if metadata.state is .Some(s){
+        pv2.require(s.head==result.head.name&&(s.base==current||(s.next!=zero()&&s.next==current)),"stale-index")?
+        state=if s.next==zero(){"staged"}else{if current==s.next{"consumed"}else{"prepared"}}
+    }
+    check_entries(result.entries)?
+    Snapshot{head:move result.head.name,current,tree:result.tree,state:move state,entries:move result.entries,metadata:move metadata}
 }
 // Missing leaf detection without following symlink or file ancestors.
 // Raw scan avoids filesystem aliases being silently treated as deleted.
