@@ -1,0 +1,20 @@
+namespace pebble.retentioncompact
+test "compact exact deterministic framing and original source binding"{
+    let b=Binding{root_dev:1,root_ino:2,meta_dev:3,meta_ino:4}
+    let batch=std.bytes.Bytes.new();batch.push_str("example")
+    let side=std.bytes.Bytes.new();side.push_str("sidecar")
+    let full=full_wire(Bundle{binding:b,batch:move batch,sidecar:move side})
+    let decoded=decode_bundle(full.view_of())?
+    assert decoded.binding==b
+    assert std.bytes.cmp(decoded.batch.view_of(),"example")==.Equal
+    assert std.bytes.cmp(decoded.sidecar.view_of(),"sidecar")==.Equal
+    let pin=std.bytes.Bytes.zeroed(200);let receipt=std.bytes.Bytes.new();receipt.push_str("receipt")
+    let e=Evidence{pin:move pin,receipt:move receipt,leaf:"retention-pin-example"}
+    let i=Identity{dev:7,ino:8};let d=Identity{dev:9,ino:10}
+    let compact=compact_wire(b,full.view_of(),e,i,d)
+    assert compact.len()==244&&valid_checksum(compact.view_of())
+    assert std.bytes.cmp(compact.view_of()[..7],"PBCMADD")==.Equal
+    assert std.bytes.cmp(compact.view_of()[84..116],std.crypto.sha256(full.view_of()))==.Equal
+    let changed=compact_wire(b,full.view_of(),e,Identity{dev:7,ino:9},d)
+    assert std.bytes.cmp(compact.view_of(),changed.view_of())!=.Equal
+}

@@ -1,0 +1,39 @@
+# Native full v2 fsck and inventory — qualified WIP
+
+Source base 5a1ecb5797f3b996aab6f6788a6b4bb9f5e7bb74 (0e9df1ed archive documentation only), Blood 0.0.26 / Clang19 Linux. Isolated production change: format/fsck.blood added; format/main.blood and public-cli/main.blood route the two new commands. Existing graph, object codecs, pack framing/decompression, ref parser, staging session, object storage and mutation implementations unchanged. No upstream push or real repository mutation.
+
+    pebble-blood fsck /path/to/repo
+    pebble-blood fsck-inventory /path/to/repo
+
+Default stdout matches Go v2: Verified N stored objects and all references. Inventory emits schema 1 TSV with unique object count, loose copies, packed copies, duplicates, reachable/unreachable counts, ref and pack counts, missing/invalid derived index counts, catalog absent/partial/complete, index neutral/staged/prepared/consumed, reflogs unsupported-not-present, and ordered exact typed object IDs with reachability class. This is **all published object copies and their semantic closures**, not merely HEAD. No garbage classification implies permission to delete.
+
+## Applicable exact semantics
+
+Pinned Go inventory enumerates ordinary canonical loose files and every pack independently; validates all published copies, including unreachable, before walking closure, verifying current symbolic HEAD, all ref catalog targets and tag bindings, and staging index tree/base/prepared Next. Native enumerates raw dirents including otherwise hidden malformed UTF-8 names; validates the existing strict physical pack checksum/filename, framing, raw/zlib codec, logical typed address and every packed/loose duplicate through unchanged shared loader. All IDs are walked in one bounded operation-local graph union. Unreachable roots are included; graph depth checked independently of traversal/forest memoization to prevent depth-limit bypass. Reconstructed ordered manifest lengths and raw digests, parent/cycle/capability and symlink semantics unchanged. Validates effective HEAD/staged tree path constraints and exact prepared parent/tree relation. Reachability begins at every ref plus index tree/base/Next, not HEAD only. Valid reachable/unreachable objects reported. Invalid object, dangling graph, ref alias, stale index or unsupported metadata fails without success stdout.
+
+Go tolerates missing/incorrect derived pack index when canonical physical pack and object records validate; native reports missing/invalid counts and performs only in-memory recovery, never repairs. Absent or valid lagging catalog accepted; invalid/dangling/orphan cache addressing and corrupt physical content fail. Ordinary publication temporary files are ignored as unpublished; raw namespace pinned during verification. Known unrelated metadata (e.g. imported mapping and retired worktree archives) isn't interpreted as object roots; no archive/intent audit, no worktree file validation (dirty working files remain untouched). **No reflog implementation exists in pinned v2; known reflog/log namespace explicitly refused** rather than silently claiming validated. No Windows support, legacy locks or active recovery journals; guard contention/ref changes fail conservatively, and unsafe derived cache symlinks refused. Bounds are aggregate 100k graph nodes, 1m edges, 64 MiB graph metadata, 4096 structural depth, existing graph read and pack limits; stricter than Go per-ID independent walks if many unrelated graphs collectively exceed a bound. Existing portable path/case handling used, not all Unicode normalization/Windows filesystem alias parity.
+
+## Fresh evidence and concurrency
+
+Open root/meta/objects/refs via nofollow descriptor-relative anchors. Optional existing worktree.guard then write.guard held read-only using nonblocking flock in normal writer order; never create absent guards, compare their named identities at exit. Legacy/recovery/reflog namespaces fail. Exact HEAD/format/index bytes and stats, canonical refs, sorted raw loose/pack/ref namespace and stamps at start, every graph object validated. At end re-anchor source paths, freshly verify all full pack framing and digests, reread each loose object's exact typed bytes, re-read exact metadata/ref catalog and compare namespace pins, re-anchor again. No cross-operation/persistent cache or stamp-only substitute for final physical proof. No hostile arbitrary race/atomic filesystem snapshot, true device/power loss, or production guarantee. Read-only no mutating repair/deletion even on errors.
+
+## Qualified results (untimed)
+
+- Exact final isolated check, zero lint, 18/18 native definitions passed. Both actual native CLI release builds.
+- **69/69 disposable full-fsck checks:** 20 matching stock Go success/output and independently decoded exact inventory/physical duplicate counts and reachable/unreachable IDs; 40 matching Go refusals; eight explicitly conservative unsupported/depth refusals (not represented as Go parity); one public dispatcher exact Go output. Actual native init/add/commit raw packs; actual Go loose staged/committed history; raw packed pending/consumed Next; independent Go raw/zlib pack fixture and valid duplicate across loose/two packs; orphan chunk and all eight otherwise valid typed unreachable semantic failure vectors; physical checksummed logical duplicate corruption; derived cache combinations; annotated tag/case/prefix/ref/HEAD/index; path collision; structural depth-limit chain; ordinary guard and journal. Source snapshots unchanged by tested commands.
+- **18/18 deterministic observed races** via test-only interposer at first final directory re-anchor, including loose mutation/add/remove/hidden names, packed data/cache/catalog mutation, new/advanced ref, valid staging index, HEAD/marker, rebound metadata/object/ref dirs, existing guard replacement/absent guard creation, recovery journal appearance. Every failure no success stdout and only external test mutation present.
+- Existing codec **164/164**, graph **124/124**, pack **65/65**, ref **114/114** regression checks passed.
+- **3/3 genuine native-created 16 MiB five-revision histories**, previously qualified dataset, disposable clones: default output exactly Verified 4295 stored objects and all references, matches independently qualified Go packed fsck-only candidate binary (not original legacy packed verifier); independent raw inventory exact all 4295 IDs reachable, 11 physical packs, no loose objects. All three complete metadata/worktree snapshots unchanged. No latency measured, no speed claim.
+
+## Reproduce
+
+Apply native-full-fsck.patch to exact Blood source. No new package workspace membership; build from reduced format/format-cli/public-cli workspace or existing full workspace with the native toolchain.
+
+    blood check --all-errors
+    blood lint pv2 pebble_public
+    blood test pv2 pebble_public --engine native
+    (cd format-cli && blood build --release --offline pv2cli.main -o ../pv2-codec)
+    (cd public-cli && blood build --release --offline pebble.publiccli.main -o ../pebble-blood)
+    cc -shared -fPIC -O2 race_pause.c -ldl -o race_pause.so
+
+Use test_fsck.py with previously qualified original Go CLI, independent native/Go pack and golden fixture binaries, frozen native public bundle and disposable prepared fixture. See --help for explicit paths. test_races.py uses disposable loose/packed historical fixture copies and test-only shim. verify_large_fixture.py uses exact previous generated three-way 16 MiB benchmark fixture and qualified Go packed session verifier; checks its exact SHA. No performance comparison in any report. Existing regression scripts unchanged. Public refs report rewrites only machine-specific executable pathname to label and records original SHA256 and actual binary SHA. Never point tests at a real repository.

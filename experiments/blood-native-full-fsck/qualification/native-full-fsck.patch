@@ -1,0 +1,385 @@
+--- a/blood-port/format/main.blood
++++ b/blood-port/format/main.blood
+@@ -2,7 +2,7 @@
+ 
+ pub fn run_cli(args: [str]) -> u8 needs {std.sys.Fs,std.sys.Stdio,std.os.Libc} fails {CodecError,std.sys.IoError} {
+     if args.len() < 2 {
+-        std.sys.Stdio.eprintln("usage: pv2 <id|roundtrip|verify|parse-id> <path-or-id> [id] | pv2 new-id <kind-name> <payload-file> | pv2 <verify-graph|copy-object|get-ref|resolve> <repo> <id-or-ref> | pv2 <head|list-refs|history> <repo> [revision]")
++        std.sys.Stdio.eprintln("usage: pv2 <id|roundtrip|verify|parse-id> <path-or-id> [id] | pv2 new-id <kind-name> <payload-file> | pv2 <verify-graph|copy-object|get-ref|resolve> <repo> <id-or-ref> | pv2 <head|list-refs|history> <repo> [revision] | pv2 <fsck|fsck-inventory> <repo>")
+         return 2
+     }
+     if args[0] == "parse-id" {
+@@ -24,6 +24,23 @@
+         std.sys.Stdio.write_out("${id_text(id)?}\n")?
+         return 0
+     }
++    if args[0]=="fsck"||args[0]=="fsck-inventory"{
++        require(args.len()==2,"usage")?
++        let r=full_fsck(args[1])?
++        if args[0]=="fsck"{
++            std.sys.Stdio.write_out("Verified ${r.ids.len()} stored objects and all references\n")?
++        }else{
++            let unreachable=r.ids.len()-r.reachable.len()
++            let duplicates=r.loose_copies+r.packed_copies-r.ids.len()
++            let out="schema\t1\nobjects\t${r.ids.len()}\nloose-copies\t${r.loose_copies}\npacked-copies\t${r.packed_copies}\nduplicate-copies\t$duplicates\nreachable\t${r.reachable.len()}\nunreachable\t$unreachable\nrefs\t${r.refs}\npacks\t${r.packs}\nmissing-derived-indexes\t${r.missing_indexes}\ninvalid-derived-indexes\t${r.invalid_indexes}\ncatalog\t${r.catalog}\nindex-state\t${r.index_state}\nreflogs\tunsupported-not-present\n"
++            for id in r.ids{
++                let state=if r.reachable.contains(id){"reachable"}else{"unreachable"}
++                out.push("object\t${id_text(id)?}\t$state\n")
++            }
++            std.sys.Stdio.write_out(out)?
++        }
++        return 0
++    }
+     if args[0] == "verify-graph" {
+         require(args.len() == 3,"usage")?
+         let id = parse_id(args[2])?
+--- a/blood-port/public-cli/main.blood
++++ b/blood-port/public-cli/main.blood
+@@ -1,7 +1,7 @@
+ namespace pebble.publiccli
+ 
+ priv fn help()->u8 needs {std.sys.Stdio}{
+-    std.sys.Stdio.eprintln("Pebble Blood experimental native bundle (Linux)\ninit | discover  (current directory)\nadd <repo> <external-intent-dir> [--file leaf | --delete missing-leaf]...\nresume-add <repo> <external-intent-dir>\ncommit <repo> <external-intent-dir> <author> <email> <committer> <committer-email> <seconds> <nanos> <offset> <message>\nresume-commit <repo> <external-intent-dir> | resume-prepared <repo>\nstatus <repo> [--staged|--unstaged] | show <repo> [rev] [-- file]\ndiff <repo> [--staged] [rev [rev]] [-- path...] | log <repo> [rev]\nhead | list-refs | history | resolve | get-ref | verify-graph <repo> [argument]\nref <repo> <name> <expected-id|-> <target-id>\nrestore <repo> <rev> <regular-leaf> | recover-root <repo> | recover-nested <repo>\ncheckout <repo> <existing-short-branch> | recover-checkout <repo>\nGuarded checkout supports same tree or up to 32 clean root regular replacements (128 MiB combined).\nNo implicit add-all, general checkout, merges, remotes, or production qualification.")
++    std.sys.Stdio.eprintln("Pebble Blood experimental native bundle (Linux)\ninit | discover  (current directory)\nadd <repo> <external-intent-dir> [--file leaf | --delete missing-leaf]...\nresume-add <repo> <external-intent-dir>\ncommit <repo> <external-intent-dir> <author> <email> <committer> <committer-email> <seconds> <nanos> <offset> <message>\nresume-commit <repo> <external-intent-dir> | resume-prepared <repo>\nstatus <repo> [--staged|--unstaged] | show <repo> [rev] [-- file]\ndiff <repo> [--staged] [rev [rev]] [-- path...] | log <repo> [rev]\nhead | list-refs | history | resolve | get-ref | verify-graph <repo> [argument]\nfsck <repo> | fsck-inventory <repo>\nref <repo> <name> <expected-id|-> <target-id>\nrestore <repo> <rev> <regular-leaf> | recover-root <repo> | recover-nested <repo>\ncheckout <repo> <existing-short-branch> | recover-checkout <repo>\nGuarded checkout supports same tree or up to 32 clean root regular replacements (128 MiB combined).\nNo implicit add-all, general checkout, merges, remotes, or production qualification.")
+     0
+ }
+ priv struct Route {binary:str,verb:str}
+@@ -13,7 +13,7 @@
+     else if cmd=="commit"||cmd=="resume-commit"||cmd=="resume-prepared"{"pebble-native-commit"}
+     else if cmd=="status"||cmd=="show"{"pebble-inspect"}
+     else if cmd=="diff"||cmd=="log"{"pebble-diff-log"}
+-    else if cmd=="head"||cmd=="list-refs"||cmd=="history"||cmd=="resolve"||cmd=="get-ref"||cmd=="verify-graph"{"pv2-codec"}
++    else if cmd=="head"||cmd=="list-refs"||cmd=="history"||cmd=="resolve"||cmd=="get-ref"||cmd=="verify-graph"||cmd=="fsck"||cmd=="fsck-inventory"{"pv2-codec"}
+     else if cmd=="ref"{"pebble-packedref"}
+     else if cmd=="restore"&&args.len()>=4{if args[3].contains("/"){"pebble-nestedrestore"}else{"pebble-singlerestore"}}
+     else if cmd=="recover-nested"{"pebble-nestedrestore"}
+--- /dev/null
++++ b/blood-port/format/fsck.blood
+@@ -0,0 +1,327 @@
++namespace pv2
++
++// Bounded read-only full inventory verification for v2. A single operation-
++// local graph covers EVERY stored typed ID (including unreachable ones),
++// preserving load_object's exact verification of all packed and loose copies.
++// No persistent proof, repair, pruning, or worktree inspection.
++priv struct FsckFile {name:str,stamp:std.sys.Stat}
++priv struct FsckMetaFile {bytes:std.bytes.Bytes,stamp:std.sys.Stat}
++priv struct FsckMeta{marker:FsckMetaFile,head:FsckMetaFile,index:Option<FsckMetaFile>}
++priv struct FsckIndex{head:str,base:ID,tree:ID,next:ID}
++pub struct FsckResult{
++    pub ids:Vec<ID>,pub reachable:Set<ID>,pub loose_copies:u64,pub packed_copies:u64,
++    pub refs:u64,pub packs:u64,pub missing_indexes:u64,pub invalid_indexes:u64,pub catalog:str,pub index_state:str
++}
++priv fn fsck_zero()->ID{ID{kind:0,digest:[0;32]}}
++priv fn fsck_stat_at(dir:std.os.DirFd,name:str)->Option<std.sys.Stat> needs {std.os.Libc} fails {CodecError}{
++    let s=dir.fstatat_bytes(name,256) catch {std.os.Errno{code}=>{if code==2{return .None};fail CodecError{rule:"fsck-stat"}}}
++    require((std.sys.stat_mode(s)&61440)==32768,"fsck-unsafe-file")?
++    .Some(std.sys.stat_meta(s))
++}
++priv fn fsck_read_meta(dir:std.os.DirFd,name:str,limit:u64)->Option<FsckMetaFile> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    let fd=dir.open_at_bytes(name,READ_SAFE,0) catch {std.os.Errno{code}=>{if code==2{return .None};fail CodecError{rule:"fsck-metadata-open"}}}
++    defer std.os.close_quiet(move fd)
++    let stamp=regular_pack_stamp(fd)?
++    require(stamp.len<=limit,"fsck-metadata-length")?
++    let bytes=std.sys.Fs.read_regular_bounded_fd(fd,limit) catch {std.sys.IoError{..}=>fail CodecError{rule:"fsck-metadata-read"}}
++    require(bytes.len()==stamp.len&&fsck_stat_at(dir,name)?==.Some(stamp),"fsck-metadata-changed")?
++    .Some(FsckMetaFile{bytes:move bytes,stamp})
++}
++priv fn fsck_metadata(meta:std.os.DirFd)->FsckMeta needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    let .Some(marker)=fsck_read_meta(meta,"format",128)? else{fail CodecError{rule:"version"}}
++    let .Some(head)=fsck_read_meta(meta,"HEAD",4102)? else{fail CodecError{rule:"missing-head"}}
++    let index=fsck_read_meta(meta,"index",8192)?
++    FsckMeta{marker:move marker,head:move head,index:move index}
++}
++priv fn fsck_meta_equal(a:FsckMetaFile,b:FsckMetaFile)->bool{
++    a.stamp==b.stamp&&std.bytes.cmp(a.bytes.view_of(),b.bytes.view_of())==.Equal
++}
++priv fn fsck_metadata_equal(a:FsckMeta,b:FsckMeta)->bool{
++    if !fsck_meta_equal(a.marker,b.marker)||!fsck_meta_equal(a.head,b.head){return false}
++    if a.index is .Some(x)&&b.index is .Some(y){return fsck_meta_equal(x,y)}
++    a.index.is_none()&&b.index.is_none()
++}
++priv fn fsck_forbid(meta:std.os.DirFd) needs {std.os.Libc} fails {CodecError}{
++    for name in ["worktree-journal","worktree.lock","write.lock","reflog","reflogs","logs"]{
++        let _=meta.fstatat_bytes(name,256) catch {std.os.Errno{code}=>{if code==2{continue};fail CodecError{rule:"fsck-metadata-stat"}}}
++        fail CodecError{rule:if name=="worktree-journal"{"fsck-recovery-required"}else if name=="worktree.lock"||name=="write.lock"{"fsck-legacy-lock"}else{"fsck-unsupported-reflog"}}
++    }
++}
++// Raw directory traversal: never let text directory enumeration hide malformed
++// published object or ref names. Ordinary invisible temp files are recognized
++// but not treated as published objects; their observable namespace is pinned.
++priv fn fsck_names(dir:std.os.DirFd,pack_only:bool)->Vec<FsckFile> needs {std.os.Libc} fails {CodecError}{
++    let scan=open_child(dir,".")?;defer std.os.DirFd.close_quiet(move scan)
++    let cursor=std.os.DirCursor.new();let buffer=std.bytes.Bytes.new()
++    let count:u64=0;let out:Vec<FsckFile>=[]
++    loop{
++        let next=cursor.next(scan,mut buffer,IO_BLOCK) catch {std.os.Errno{..}=>fail CodecError{rule:"fsck-directory-read"}}
++        let .Some(e)=next else{break}
++        count+=1
++        require(count<2*MAX_PACKS+MAX_GRAPH_OBJECTS+2&&e.name_off<=buffer.len()&&e.name_len<=buffer.len()-e.name_off,"graph-limit")?
++        let raw=buffer.view_of()[e.name_off..e.name_off+e.name_len]
++        if std.bytes.cmp(raw,".")==.Equal||std.bytes.cmp(raw,"..")==.Equal{continue}
++        if pack_only&&(raw.len()<5||std.bytes.cmp(raw[..5],"pack-")!=.Equal){continue}
++        let name=std.text.from_utf8_slice(raw) catch {std.Malformed{..}=>fail CodecError{rule:"fsck-invalid-filename"}}
++        let .Some(stamp)=fsck_stat_at(dir,name)? else{fail CodecError{rule:"fsck-namespace-changed"}}
++        out.push(FsckFile{name:move name,stamp})
++    }
++    require(pack_only||out.len()<=MAX_GRAPH_OBJECTS,"graph-limit")?
++    out.sort_by{a,b=>std.bytes.cmp(a.name,b.name)}
++    out
++}
++priv fn fsck_names_equal(a:Vec<FsckFile>,b:Vec<FsckFile>)->bool{
++    if a.len()!=b.len(){return false}
++    for i in 0..a.len(){if a[i].name!=b[i].name||a[i].stamp!=b[i].stamp{return false}}
++    true
++}
++priv fn fsck_filename(name:str)->ID fails {CodecError}{
++    require(name.len()==71&&name.byte(0)==48&&name.byte(1)>=49&&name.byte(1)<=54&&name.byte(2)==45&&name.ends_with(".obj"),"fsck-loose-filename")?
++    let kind=name.byte(1)-48
++    let id=parse_id("pv2:${kind_name(kind)?}:sha256:${name[3..67]}")?
++    require(object_filename(id)?==name,"fsck-loose-filename")?
++    id
++}
++priv fn fsck_add(mut seen:Set<ID>,mut ids:Vec<ID>,id:ID) fails {CodecError}{
++    if seen.insert(id){require(ids.len()<MAX_GRAPH_OBJECTS,"graph-limit")?;ids.push(id)}
++}
++priv fn fsck_parse_optional(mut d:std.bytes.Reader)->ID fails {CodecError}{
++    let .Some(raw)=d.take(33) else{fail CodecError{rule:"index-fields"}}
++    let digest:[u8;32]=[0;32]
++    for i in 0..32{digest[i]=raw[i+1]}
++    let id=ID{kind:raw[0],digest}
++    require(id.kind==5||id==fsck_zero(),"index-fields")?
++    id
++}
++priv fn fsck_index(meta:FsckMeta,caps:StoreCaps)->Option<FsckIndex> fails {CodecError}{
++    let .Some(f)=meta.index else{require(!caps.staging,"missing-index")?;return .None}
++    let data=f.bytes.view_of()
++    if std.bytes.cmp(data,"pebble-index 1\nempty\n")==.Equal{return .None}
++    require(caps.staging,"unexpected-index")?
++    let magic="pebble-index 1\n"
++    require(data.len()>=magic.len()+4+99+32&&std.bytes.cmp(data[..magic.len()],magic)==.Equal,"index-envelope")?
++    let body=data[..data.len()-32]
++    require(std.bytes.cmp(std.crypto.sha256(body),data[data.len()-32..])==.Equal,"index-checksum")?
++    let d=std.bytes.Reader.new(body[magic.len()..])
++    let n=read_u32(mut d)?.to_u64()
++    require(n<=4096&&d.remaining()==n+99,"index-fields")?
++    let head=read_utf8(mut d,n)?
++    require(head.starts_with("heads/")&&valid_ref(head),"index-fields")?
++    let base=fsck_parse_optional(mut d)?;let tree=read_link(mut d,4)?;let next=fsck_parse_optional(mut d)?
++    require(d.remaining()==0,"index-fields")?
++    .Some(FsckIndex{head:move head,base,tree,next})
++}
++priv fn fsck_portable(path:str)->bool{
++    if !valid_path(path){return false}
++    for part in path.split("/"){
++        if part.ends_with(".")||part.ends_with(" ")||part.contains("<")||part.contains(">")||part.contains("\"")||part.contains("|")||part.contains("?")||part.contains("*"){return false}
++        let base=std.text.upper(part.split(".")[0]).trim_end()
++        for reserved in ["CON","PRN","AUX","NUL","CLOCK$","CONIN$","CONOUT$"]{if base==reserved{return false}}
++        for prefix in ["COM","LPT"]{if base.starts_with(prefix){for d in ["1","2","3","4","5","6","7","8","9","¹","²","³"]{if base[3..]==d{return false}}}}
++    }
++    true
++}
++priv fn fsck_effective_paths(entries:Vec<Edge>) fails {CodecError}{
++    let spellings=Map.new<str,str>();let leaves=Set.new<str>();let budget=MAX_GRAPH_METADATA
++    for e in entries{
++        require(fsck_portable(e.path),"fsck-nonportable-effective-tree")?
++        let prefix=""
++        for part in e.path.split("/"){
++            if !prefix.is_empty(){prefix.push("/")};prefix.push(part)
++            require(prefix.len()<=budget,"graph-limit")?;budget-=prefix.len()
++            let key=std.text.lower(prefix)
++            if spellings.get_view(key) is .Some(old){require(old==prefix,"fsck-path-alias")?}
++            else{spellings.insert(key,prefix.clone())}
++        }
++        require(leaves.insert(std.text.lower(e.path)),"fsck-path-alias")?
++    }
++    for e in entries{
++        let prefix="";let parts=e.path.split("/")
++        for j in 0..parts.len()-1{
++            if j!=0{prefix.push("/")};prefix.push(parts[j])
++            require(!leaves.contains(std.text.lower(prefix)),"fsck-path-collision")?
++        }
++    }
++}
++priv fn fsck_refs_equal(a:Vec<RefEntry>,b:Vec<RefEntry>)->bool{
++    if a.len()!=b.len(){return false}
++    for i in 0..a.len(){if a[i].name!=b[i].name||a[i].id!=b[i].id{return false}}
++    true
++}
++priv fn fsck_ref_root(refs:Vec<RefEntry>,name:str)->ID fails {CodecError}{
++    for r in refs{if r.name==name{return r.id}}
++    require(name=="heads/main"&&refs.is_empty(),"missing-head-target")?
++    fsck_zero()
++}
++// Unlike a single-root walk, a forest can encounter a previously verified
++// deep child. Check structural longest dependency path independently of
++// root iteration order so memoization never bypasses the depth limit.
++@derive(Copy)
++priv struct FsckDepthFrame{index:u64,next:u64,max_child:u64}
++priv fn fsck_depth(graph:VerifiedGraph) fails {CodecError}{
++    let depth:Vec<u64>=[]
++    for _ in graph.nodes{depth.push(0)}
++    for i in 0..graph.nodes.len(){
++        if depth[i]!=0{continue}
++        let stack:Vec<FsckDepthFrame>=[FsckDepthFrame{index:i,next:0,max_child:0}]
++        while !stack.is_empty(){
++            require(stack.len()<=MAX_GRAPH_DEPTH,"graph-limit")?
++            let pos=stack.len()-1;let f=stack[pos]
++            let node=graph.nodes[f.index]
++            if f.next<node.edges.len(){
++                let child=node_index(graph.index,node.edges[f.next].id)?
++                if depth[child]==0{stack.push(FsckDepthFrame{index:child,next:0,max_child:0});continue}
++                stack[pos].max_child=std.num.max(f.max_child,depth[child])
++                stack[pos].next+=1;continue
++            }
++            depth[f.index]=f.max_child+1
++            require(depth[f.index]<=MAX_GRAPH_DEPTH,"graph-limit")?
++            let _=stack.pop() catch {std.NotFound=>fail CodecError{rule:"internal-graph-stack"}}
++        }
++    }
++}
++priv fn fsck_reachable(graph:VerifiedGraph,roots:Vec<ID>)->Set<ID> fails {CodecError}{
++    let seen=Set.new<ID>();let pending:Vec<ID>=[]
++    for id in roots{pending.push(id)}
++    while !pending.is_empty(){
++        let id=pending.pop() catch {std.NotFound=>fail CodecError{rule:"internal-graph-stack"}}
++        if !seen.insert(id){continue}
++        let idx=node_index(graph.index,id)?
++        for e in graph.nodes[idx].edges{pending.push(e.id)}
++    }
++    seen
++}
++priv struct FsckDerived{missing:u64,invalid:u64,catalog:str}
++priv fn fsck_derived(meta:std.os.DirFd,packs:Vec<PackInfo>)->FsckDerived needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    let missing:u64=0;let invalid:u64=0
++    for pack in packs{
++        let data=read_at(meta,"pack-${pack.name}.idx",44+INDEX_ENTRY*MAX_PACK_OBJECTS+32,44+INDEX_ENTRY*MAX_PACK_OBJECTS+32,"missing") catch {
++            CodecError{rule}=>{if rule=="missing"{missing+=1;continue};if rule=="physical-length"{invalid+=1;continue};fail CodecError{rule:move rule}}
++        }
++        let good=matches_index(pack,data.view_of()) catch {CodecError{..}=>false}
++        if !good{invalid+=1}
++    }
++    let c=read_at(meta,"pack-catalog",12+32*MAX_PACKS+32,12+32*MAX_PACKS+32,"missing") catch {CodecError{rule}=>{if rule=="missing"{return FsckDerived{missing,invalid,catalog:"absent"}};fail CodecError{rule:move rule}}}
++    let names:Vec<str>=[];for p in packs{names.push(p.name.clone())}
++    validate_catalog(meta,names)?
++    require(c.len()>=44,"pack-catalog-length")?
++    let d=std.bytes.Reader.new(c.view_of()[8..]);let count=read_u32(mut d)?.to_u64()
++    FsckDerived{missing,invalid,catalog:if count==packs.len(){"complete"}else{"partial"}}
++}
++priv fn fsck_same_dirs(root_path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd) needs {std.os.Libc} fails {CodecError}{
++    let named_root=open_root(root_path)?;defer std.os.DirFd.close_quiet(move named_root)
++    let named_meta=open_child(named_root,".pebble")?;defer std.os.DirFd.close_quiet(move named_meta)
++    let named_objects=open_child(named_meta,"objects")?;defer std.os.DirFd.close_quiet(move named_objects)
++    let named_refs=open_child(named_meta,"refs")?;defer std.os.DirFd.close_quiet(move named_refs)
++    require(same_name_binding(root,named_root)?&&same_name_binding(meta,named_meta)?&&same_name_binding(objects,named_objects)?&&same_name_binding(refs,named_refs)?,"fsck-store-rebound")?
++}
++priv fn fsck_core(root_path:str,root:std.os.DirFd,meta:std.os.DirFd)->FsckResult needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    fsck_forbid(meta)?
++    let objects=open_child(meta,"objects")?;defer std.os.DirFd.close_quiet(move objects)
++    let refs=open_child(meta,"refs")?;defer std.os.DirFd.close_quiet(move refs)
++    let meta_start=fsck_metadata(meta)?
++    let caps=marker_caps(meta_start.marker.bytes.view_of())?
++    let head=parse_head(meta_start.head.bytes.view_of())?
++    let index=fsck_index(meta_start,caps)?
++    let loose_names=fsck_names(objects,false)?;let ref_names=fsck_names(refs,false)?;let pack_names=fsck_names(meta,true)?
++    let packs=scan_packs(meta)?
++    let derived=fsck_derived(meta,packs)?
++    let catalog=ref_catalog_raw(refs)?
++    let current=fsck_ref_root(catalog,head)?
++    let ids:Vec<ID>=[];let seen=Set.new<ID>()
++    let loose:Vec<ID>=[];let packed_count:u64=0
++    for f in loose_names{
++        if f.name.starts_with(".pebble-tmp-"){continue}
++        let id=fsck_filename(f.name)?
++        loose.push(id);fsck_add(mut seen,mut ids,id)?
++    }
++    for pack in packs{for e in pack.entries{packed_count+=1;fsck_add(mut seen,mut ids,e.id)?}}
++    // Physical enumeration must be complete before graph verification. The
++    // shared loader validates every representation for every ID including
++    // duplicates and unreachable objects; graph semantic proof covers all.
++    ids.sort_by{a,b=>if a==b{.Equal}else if id_less(a,b){.Less}else{.Greater}}
++    let graph=verify_roots(meta,objects,packs,ids,caps)?
++    require(graph.nodes.len()==ids.len(),"fsck-inventory-closure-mismatch")?
++    fsck_depth(graph)?
++    let roots:Vec<ID>=[]
++    for r in catalog{
++        require(seen.contains(r.id),"fsck-missing-reference")?
++        tag_binding(r,graph)?;roots.push(r.id)
++    }
++    let budget=graph.budget
++    let effective=fsck_zero();let state="neutral"
++    if index is .Some(x){
++        require(x.head==head&&(x.base==current||(x.next!=fsck_zero()&&x.next==current)),"stale-index")?
++        for id in [x.base,x.tree,x.next]{if id!=fsck_zero(){require(seen.contains(id),"fsck-missing-index-object")?;roots.push(id)}}
++        if x.next!=fsck_zero(){
++            let item=graph.nodes[node_index(graph.index,x.next)?]
++            let parents=if x.base==fsck_zero(){1u64}else{2u64}
++            require(item.kind==5&&item.edges.len()==parents&&item.edges[0].id==x.tree&&(parents==1||item.edges[1].id==x.base),"prepared-commit")?
++        }
++        effective=x.tree
++        state=if x.next==fsck_zero(){"staged"}else if x.next==current{"consumed"}else{"prepared"}
++    }else if current!=fsck_zero(){
++        let item=graph.nodes[node_index(graph.index,current)?]
++        require(item.kind==5&&item.edges.len()>0,"id-type")?
++        effective=item.edges[0].id
++    }
++    if effective!=fsck_zero(){
++        let record=load_object(meta,objects,packs,effective,mut budget)?.record
++        require(record.kind==4,"id-type")?;fsck_effective_paths(record.edges)?
++    }
++    let reachable=fsck_reachable(graph,roots)?
++    // Freshly anchor names, rehash every physical pack (not just stamps),
++    // reread every loose object's exact typed bytes, compare all derived
++    // namespace entries and exact HEAD/index/ref/capability pins. No repair.
++    fsck_same_dirs(root_path,root,meta,objects,refs)?
++    fsck_forbid(meta)?
++    require(fsck_names_equal(loose_names,fsck_names(objects,false)?)&&fsck_names_equal(ref_names,fsck_names(refs,false)?)&&fsck_names_equal(pack_names,fsck_names(meta,true)?),"fsck-namespace-changed")?
++    let again=scan_packs(meta)?
++    require(again.len()==packs.len(),"fsck-pack-changed")?
++    for i in 0..packs.len(){require(again[i].name==packs[i].name&&again[i].stamp==packs[i].stamp&&again[i].entries.len()==packs[i].entries.len(),"fsck-pack-changed")?}
++    for id in loose{let _=load_loose(objects,id,mut budget)?}
++    require(fsck_metadata_equal(meta_start,fsck_metadata(meta)?)&&fsck_refs_equal(catalog,ref_catalog_raw(refs)?),"fsck-metadata-changed")?
++    fsck_same_dirs(root_path,root,meta,objects,refs)?;fsck_forbid(meta)?
++    require(fsck_names_equal(loose_names,fsck_names(objects,false)?)&&fsck_names_equal(ref_names,fsck_names(refs,false)?)&&fsck_names_equal(pack_names,fsck_names(meta,true)?),"fsck-namespace-changed")?
++    FsckResult{ids:move ids,reachable:move reachable,loose_copies:loose.len(),packed_copies:packed_count,refs:catalog.len(),packs:packs.len(),missing_indexes:derived.missing,invalid_indexes:derived.invalid,catalog:move derived.catalog,index_state:move state}
++}
++priv fn fsck_lock(meta:std.os.DirFd,name:str,fd:std.os.Fd)->std.sys.Stat needs {std.os.Libc} fails {CodecError}{
++    let stamp=regular_pack_stamp(fd)?
++    let _=std.os.Libc.flock(fd.borrow().raw_fd(),6) catch {std.os.Errno{..}=>fail CodecError{rule:"fsck-guard-locked"}}
++    require(fsck_stat_at(meta,name)?==.Some(stamp),"fsck-guard-changed")?
++    stamp
++}
++priv fn fsck_writer(root_path:str,root:std.os.DirFd,meta:std.os.DirFd)->FsckResult needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    let fd=meta.open_at_bytes("write.guard",READ_SAFE,0) catch {std.os.Errno{code}=>{
++        if code==2{let result=fsck_core(root_path,root,meta)?;require(fsck_stat_at(meta,"write.guard")?.is_none(),"fsck-guard-changed")?;return result}
++        fail CodecError{rule:"fsck-guard-open"}
++    }}
++    defer std.os.close_quiet(move fd)
++    let stamp=fsck_lock(meta,"write.guard",fd)?
++    let result=fsck_core(root_path,root,meta)?
++    require(fsck_stat_at(meta,"write.guard")?==.Some(stamp),"fsck-guard-changed")?
++    result
++}
++pub fn full_fsck(root_path:str)->FsckResult needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    let root=open_root(root_path)?;defer std.os.DirFd.close_quiet(move root)
++    let meta=open_child(root,".pebble")?;defer std.os.DirFd.close_quiet(move meta)
++    fsck_forbid(meta)?
++    // Existing guards only: never create absent locks. Linux read-only fd
++    // supports flock. Use same order as writers and refuse contention.
++    let fd=meta.open_at_bytes("worktree.guard",READ_SAFE,0) catch {std.os.Errno{code}=>{
++        if code==2{let result=fsck_writer(root_path,root,meta)?;require(fsck_stat_at(meta,"worktree.guard")?.is_none(),"fsck-guard-changed")?;return result}
++        fail CodecError{rule:"fsck-guard-open"}
++    }}
++    defer std.os.close_quiet(move fd)
++    let stamp=fsck_lock(meta,"worktree.guard",fd)?
++    let result=fsck_writer(root_path,root,meta)?
++    require(fsck_stat_at(meta,"worktree.guard")?==.Some(stamp),"fsck-guard-changed")?
++    result
++}
++test "fsck canonical inventory loose address parser"{
++    let id=ID{kind:3,digest:[12;32]}
++    let name=object_filename(id)?
++    assert fsck_filename(name)?==id
++    let _=fsck_filename("01-short.obj") catch {CodecError{rule}=>{assert rule=="fsck-loose-filename";return}}
++    assert false
++}

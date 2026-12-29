@@ -1,0 +1,37 @@
+{
+  "cases": [
+    "native 16MiB dirty archive, exact restoration and idempotence",
+    "SIGKILL/resume recipe-durable",
+    "SIGKILL/resume backup-quarantined",
+    "SIGKILL/resume before-unlink",
+    "SIGKILL/resume backup-unlinked",
+    "refusal old-corrupt",
+    "refusal before-corrupt",
+    "refusal hardlink",
+    "refusal symlink",
+    "refusal active-journal",
+    "refusal receipt-corrupt",
+    "refusal old-race",
+    "refusal pending-race",
+    "refusal archive-race"
+  ],
+  "metrics": {
+    "metadata_logical_before": 51051491,
+    "metadata_logical_after": 34274944,
+    "metadata_allocated_before": 51138560,
+    "metadata_allocated_after": 34365440,
+    "history_revisions": 5,
+    "source_files": 64,
+    "seed": 20261228,
+    "before_logical": 33556337,
+    "after_logical": 16779790,
+    "before_allocated": 33562624,
+    "after_allocated": 16789504,
+    "content_dirty": true,
+    "reclaimed_logical_bytes": 16777216,
+    "reclaimed_allocated_bytes": 16777216,
+    "retained_bytes": 16777216,
+    "preimage_retained_without_graph_redundancy_claim": true
+  },
+  "all_passed": true
+}

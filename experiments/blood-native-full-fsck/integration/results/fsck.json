@@ -1,0 +1,352 @@
+{
+  "tested": 69,
+  "passed": 69,
+  "cases": [
+    {
+      "name": "actual Go unborn, no new guards",
+      "pass": true,
+      "detail": "{'objects': '0', 'reachable': '0', 'unreachable': '0', 'loose': 0, 'packed': 0, 'go_stdout_equal': True}"
+    },
+    {
+      "name": "valid orphan included and classified unreachable",
+      "pass": true,
+      "detail": "{'objects': '1', 'reachable': '0', 'unreachable': '1', 'loose': 1, 'packed': 0, 'go_stdout_equal': True}"
+    },
+    {
+      "name": "unreachable corrupt loose payload rejected",
+      "pass": true,
+      "detail": "{'reason': 'address', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "actual Go staged A working B, stage roots counted",
+      "pass": true,
+      "detail": "{'objects': '15', 'reachable': '15', 'unreachable': '0', 'loose': 15, 'packed': 0, 'go_stdout_equal': True}"
+    },
+    {
+      "name": "actual Go committed dirty worktree",
+      "pass": true,
+      "detail": "{'objects': '16', 'reachable': '16', 'unreachable': '0', 'loose': 16, 'packed': 0, 'go_stdout_equal': True}"
+    },
+    {
+      "name": "actual native staged raw pack store",
+      "pass": true,
+      "detail": "{'objects': '4', 'reachable': '4', 'unreachable': '0', 'loose': 0, 'packed': 4, 'go_stdout_equal': True}"
+    },
+    {
+      "name": "actual native committed raw pack store",
+      "pass": true,
+      "detail": "{'objects': '5', 'reachable': '5', 'unreachable': '0', 'loose': 0, 'packed': 5, 'go_stdout_equal': True}"
+    },
+    {
+      "name": "actual public CLI fsck routing exact Go output",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "native raw packed consumed prepared index",
+      "pass": true,
+      "detail": "{'objects': '30', 'reachable': '30', 'unreachable': '0', 'loose': 0, 'packed': 30, 'go_stdout_equal': True}"
+    },
+    {
+      "name": "native raw packed pending prepared index",
+      "pass": true,
+      "detail": "{'objects': '30', 'reachable': '30', 'unreachable': '0', 'loose': 0, 'packed': 30, 'go_stdout_equal': True}"
+    },
+    {
+      "name": "stale symbolic head rejected",
+      "pass": true,
+      "detail": "{'reason': 'missing-head-target', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "Go synthetic annotated tag and orphan",
+      "pass": true,
+      "detail": "{'objects': '8', 'reachable': '7', 'unreachable': '1', 'loose': 8, 'packed': 0, 'go_stdout_equal': True}"
+    },
+    {
+      "name": "independent Go mixed raw/zlib plus loose duplicate copies",
+      "pass": true,
+      "detail": "{'objects': '8', 'reachable': '7', 'unreachable': '1', 'loose': 8, 'packed': 8, 'go_stdout_equal': True}"
+    },
+    {
+      "name": "same typed objects in loose and two packs",
+      "pass": true,
+      "detail": "{'objects': '8', 'reachable': '7', 'unreachable': '1', 'loose': 8, 'packed': 16, 'go_stdout_equal': True}"
+    },
+    {
+      "name": "two packed physical copies all verified",
+      "pass": true,
+      "detail": "{'objects': '8', 'reachable': '7', 'unreachable': '1', 'loose': 0, 'packed': 16, 'go_stdout_equal': True}"
+    },
+    {
+      "name": "derived index in-memory recovery absent",
+      "pass": true,
+      "detail": "{'objects': '8', 'reachable': '7', 'unreachable': '1', 'loose': 0, 'packed': 16, 'go_stdout_equal': True}"
+    },
+    {
+      "name": "derived index in-memory recovery checksum",
+      "pass": true,
+      "detail": "{'objects': '8', 'reachable': '7', 'unreachable': '1', 'loose': 0, 'packed': 16, 'go_stdout_equal': True}"
+    },
+    {
+      "name": "derived index in-memory recovery offset",
+      "pass": true,
+      "detail": "{'objects': '8', 'reachable': '7', 'unreachable': '1', 'loose': 0, 'packed': 16, 'go_stdout_equal': True}"
+    },
+    {
+      "name": "derived index in-memory recovery oversize",
+      "pass": true,
+      "detail": "{'objects': '8', 'reachable': '7', 'unreachable': '1', 'loose': 0, 'packed': 16, 'go_stdout_equal': True}"
+    },
+    {
+      "name": "missing derived catalog accepted",
+      "pass": true,
+      "detail": "{'objects': '8', 'reachable': '7', 'unreachable': '1', 'loose': 0, 'packed': 16, 'go_stdout_equal': True}"
+    },
+    {
+      "name": "lagging valid catalog accepted",
+      "pass": true,
+      "detail": "{'objects': '8', 'reachable': '7', 'unreachable': '1', 'loose': 0, 'packed': 16, 'go_stdout_equal': True}"
+    },
+    {
+      "name": "corrupt catalog bad-checksum",
+      "pass": true,
+      "detail": "{'reason': 'pack-catalog-checksum-version', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "corrupt catalog unknown",
+      "pass": true,
+      "detail": "{'reason': 'pack-catalog-membership', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "corrupt catalog duplicate",
+      "pass": true,
+      "detail": "{'reason': 'pack-catalog-membership', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "corrupt catalog unsorted",
+      "pass": true,
+      "detail": "{'reason': 'pack-catalog-membership', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "corrupt physical duplicate pack rejected",
+      "pass": true,
+      "detail": "{'reason': 'pack-checksum', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "orphan index rejected",
+      "pass": true,
+      "detail": "{'reason': 'pack-orphan-index', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "symlink pack refused",
+      "pass": true,
+      "detail": "{'reason': 'fsck-unsafe-file', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "symlink derived index refused conservatively",
+      "pass": true,
+      "detail": "{'reason': 'fsck-unsafe-file', 'go_oracle_reject': False}"
+    },
+    {
+      "name": "malformed raw pack name rejected",
+      "pass": true,
+      "detail": "{'reason': 'fsck-invalid-filename', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "malformed raw loose name rejected",
+      "pass": true,
+      "detail": "{'reason': 'fsck-invalid-filename', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "noncanonical loose filename rejected",
+      "pass": true,
+      "detail": "{'reason': 'fsck-loose-filename', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "symlink object refused",
+      "pass": true,
+      "detail": "{'reason': 'fsck-unsafe-file', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "FIFO object refused",
+      "pass": true,
+      "detail": "{'reason': 'fsck-unsafe-file', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "unreachable valid-footer pack with corrupt logical payload",
+      "pass": true,
+      "detail": "{'reason': 'address', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "good loose copy cannot mask corrupt packed duplicate",
+      "pass": true,
+      "detail": "{'reason': 'address', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "good pack cannot mask corrupt loose duplicate",
+      "pass": true,
+      "detail": "{'reason': 'address', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "unreachable zlib trailing compressed payload rejected",
+      "pass": true,
+      "detail": "{'reason': 'pack-compressed-trailing-or-length', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "unreachable zlib expanded raw length mismatch",
+      "pass": true,
+      "detail": "{'reason': 'pack-compressed-trailing-or-length', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "unreachable graph semantic failure page-chunk-size-mismatch",
+      "pass": true,
+      "detail": "{'reason': 'length', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "unreachable graph semantic failure manifest-wrong-page-length",
+      "pass": true,
+      "detail": "{'reason': 'length', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "unreachable graph semantic failure manifest-wrong-checksum",
+      "pass": true,
+      "detail": "{'reason': 'checksum', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "unreachable graph semantic failure manifest-partial-nonfinal",
+      "pass": true,
+      "detail": "{'reason': 'partition', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "unreachable graph semantic failure manifest-missing-page",
+      "pass": true,
+      "detail": "{'reason': 'missing', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "unreachable graph semantic failure commit-missing-parent",
+      "pass": true,
+      "detail": "{'reason': 'missing', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "unreachable graph semantic failure tree-link-empty-target",
+      "pass": true,
+      "detail": "{'reason': 'link-target', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "unreachable graph semantic failure tree-link-nul-target",
+      "pass": true,
+      "detail": "{'reason': 'link-target', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "unrelated ref missing object rejected",
+      "pass": true,
+      "detail": "{'reason': 'fsck-missing-reference', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "non-commit branch target rejected",
+      "pass": true,
+      "detail": "{'reason': 'branch-target-kind', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "case-colliding refs rejected",
+      "pass": true,
+      "detail": "{'reason': 'ref-collision', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "prefix-colliding refs rejected",
+      "pass": true,
+      "detail": "{'reason': 'ref-collision', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "noncurrent annotated-tag binding mismatch",
+      "pass": true,
+      "detail": "{'reason': 'tag-name', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "nonunborn missing HEAD target rejected",
+      "pass": true,
+      "detail": "{'reason': 'missing-head-target', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "HEAD invalid syntax rejected",
+      "pass": true,
+      "detail": "{'reason': 'HEAD', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "enabled staging missing index",
+      "pass": true,
+      "detail": "{'reason': 'missing-index', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "malformed index refused",
+      "pass": true,
+      "detail": "{'reason': 'index-envelope', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "valid but stale index base refused",
+      "pass": true,
+      "detail": "{'reason': 'stale-index', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "wrong prepared commit parent refused",
+      "pass": true,
+      "detail": "{'reason': 'prepared-commit', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "neutral index without staging allowed",
+      "pass": true,
+      "detail": "{'objects': '0', 'reachable': '0', 'unreachable': '0', 'loose': 0, 'packed': 0, 'go_stdout_equal': True}"
+    },
+    {
+      "name": "nonneutral index without staging refused",
+      "pass": true,
+      "detail": "{'reason': 'unexpected-index', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "unknown reflog namespace fail closed",
+      "pass": true,
+      "detail": "{'reason': 'fsck-unsupported-reflog', 'go_oracle_reject': False}"
+    },
+    {
+      "name": "active recovery journal unsupported fail closed",
+      "pass": true,
+      "detail": "{'reason': 'fsck-recovery-required', 'go_oracle_reject': False}"
+    },
+    {
+      "name": "legacy worktree.lock refused",
+      "pass": true,
+      "detail": "{'reason': 'fsck-legacy-lock', 'go_oracle_reject': False}"
+    },
+    {
+      "name": "legacy write.lock refused",
+      "pass": true,
+      "detail": "{'reason': 'fsck-legacy-lock', 'go_oracle_reject': False}"
+    },
+    {
+      "name": "held worktree.guard refused without writes",
+      "pass": true,
+      "detail": "{'reason': 'fsck-guard-locked', 'go_oracle_reject': False}"
+    },
+    {
+      "name": "held write.guard refused without writes",
+      "pass": true,
+      "detail": "{'reason': 'fsck-guard-locked', 'go_oracle_reject': False}"
+    },
+    {
+      "name": "unreachable canonical tree case aliases remain stored valid",
+      "pass": true,
+      "detail": "{'objects': '4', 'reachable': '0', 'unreachable': '4', 'loose': 4, 'packed': 0, 'go_stdout_equal': True}"
+    },
+    {
+      "name": "effective head tree path collision refused",
+      "pass": true,
+      "detail": "{'reason': 'fsck-path-alias', 'go_oracle_reject': True}"
+    },
+    {
+      "name": "structural depth limit independent of forest memoization",
+      "pass": true,
+      "detail": "{'reason': 'graph-limit', 'go_oracle_reject': False}"
+    }
+  ],
+  "timing_claim": false
+}

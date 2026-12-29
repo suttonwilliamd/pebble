@@ -2,7 +2,7 @@ namespace pv2
 
 pub fn run_cli(args: [str]) -> u8 needs {std.sys.Fs,std.sys.Stdio,std.os.Libc} fails {CodecError,std.sys.IoError} {
     if args.len() < 2 {
-        std.sys.Stdio.eprintln("usage: pv2 <id|roundtrip|verify|parse-id> <path-or-id> [id] | pv2 new-id <kind-name> <payload-file> | pv2 <verify-graph|copy-object|get-ref|resolve> <repo> <id-or-ref> | pv2 <head|list-refs|history> <repo> [revision]")
+        std.sys.Stdio.eprintln("usage: pv2 <id|roundtrip|verify|parse-id> <path-or-id> [id] | pv2 new-id <kind-name> <payload-file> | pv2 <verify-graph|copy-object|get-ref|resolve> <repo> <id-or-ref> | pv2 <head|list-refs|history> <repo> [revision] | pv2 <fsck|fsck-inventory> <repo>")
         return 2
     }
     if args[0] == "parse-id" {
@@ -22,6 +22,23 @@ pub fn run_cli(args: [str]) -> u8 needs {std.sys.Fs,std.sys.Stdio,std.os.Libc} f
         let payload = std.sys.Fs.read_regular_bounded(args[2],limit)?
         let id = new_id(kind,payload.view_of())?
         std.sys.Stdio.write_out("${id_text(id)?}\n")?
+        return 0
+    }
+    if args[0]=="fsck"||args[0]=="fsck-inventory"{
+        require(args.len()==2,"usage")?
+        let r=full_fsck(args[1])?
+        if args[0]=="fsck"{
+            std.sys.Stdio.write_out("Verified ${r.ids.len()} stored objects and all references\n")?
+        }else{
+            let unreachable=r.ids.len()-r.reachable.len()
+            let duplicates=r.loose_copies+r.packed_copies-r.ids.len()
+            let out="schema\t1\nobjects\t${r.ids.len()}\nloose-copies\t${r.loose_copies}\npacked-copies\t${r.packed_copies}\nduplicate-copies\t$duplicates\nreachable\t${r.reachable.len()}\nunreachable\t$unreachable\nrefs\t${r.refs}\npacks\t${r.packs}\nmissing-derived-indexes\t${r.missing_indexes}\ninvalid-derived-indexes\t${r.invalid_indexes}\ncatalog\t${r.catalog}\nindex-state\t${r.index_state}\nreflogs\tunsupported-not-present\n"
+            for id in r.ids{
+                let state=if r.reachable.contains(id){"reachable"}else{"unreachable"}
+                out.push("object\t${id_text(id)?}\t$state\n")
+            }
+            std.sys.Stdio.write_out(out)?
+        }
         return 0
     }
     if args[0] == "verify-graph" {

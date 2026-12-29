@@ -1,0 +1,108 @@
+30 workspace members, 26 executable roots, 25 test packages, 66 test definitions
+blood 0.0.26 (#9278c48e, store vintage #33f2e756)
+ok: check
+query-v2 test scope=local
+pebble.addworkflow.arbitrary bounded bundle bytes survive roundtrip (depth 0, Direct) native
+  pass cases=8
+pebble.difflog.maximal unequal binary runs match simple reference (depth 0, Direct) native
+  pass cases=8
+pebble.ingest.optimized ROCK boundary matches literal policy (depth 0, Direct) native
+  pass cases=8
+pebble.inspection.iterative globstar DP agrees with literal recursion (depth 0, Direct) native
+  pass cases=8
+pebble.staging.arbitrary typed index state roundtrip (depth 0, Direct) native
+  pass cases=8
+pebble.transport.arbitrary shuffled slot layouts remain sorted (depth 0, Direct) native
+  pass cases=8
+pv2.chunk roundtrip and typed address property (depth 0, Direct) native
+  pass cases=8
+pv2.ref typed address roundtrip across random digests (depth 0, Direct) native
+  pass cases=8
+pv2.zlib bounded stream reports exact consumed bytes (depth 0, Direct) native
+  pass cases=8
+ok listed=0 picked=66 executed=66 passed=66 failed=0 skipped=0 refused=0
+ok listed=0 picked=66 executed=66 passed=66 failed=0 skipped=0 refused=0
+reconcile-preview/main.blood:6:1: advice lint[large_copy_struct] (pebble.reconcile.Entry): `@derive(Copy)` struct `pebble.reconcile.Entry` is 80 bytes (limit 64 bytes) | fix: remove `Copy` from `@derive(...)` so values move instead of copying implicitly (parameters borrow by default), or allow `large_copy_struct` in blood-lint.json
+Building native format-cli (workspace)
+ok: built pv2cli.main -> <isolated-checkout>/blood-port/format/pv2-codec
+Building native repo-foundation (workspace)
+ok: built pebble.repo.main -> <isolated-checkout>/blood-port/repo-foundation/pebble-repo
+Building native durability (workspace)
+ok: built pebble.durability.main -> <isolated-checkout>/blood-port/durability/pebble-durability
+Building native pack-writer (workspace)
+ok: built pebble.packwriter.main -> <isolated-checkout>/blood-port/pack-writer/pebble-packwriter
+Building native ref-writer (workspace)
+ok: built pebble.refwriter.main -> <isolated-checkout>/blood-port/ref-writer/pebble-refwriter
+Building native ingest (closure-reduced)
+ok: built pebble.ingest.main -> <isolated-checkout>/blood-port/ingest/pebble-ingest-plan
+Building native staging (closure-reduced)
+ok: built pebble.staging.main -> <isolated-checkout>/blood-port/staging/pebble-stageplan
+Building native pack-append-cli (workspace)
+ok: built pebble.packappendcli.main -> <isolated-checkout>/blood-port/pack-append/pebble-packappend
+Building native packed-ref-writer (workspace)
+ok: built pebble.packedref.main -> <isolated-checkout>/blood-port/packed-ref-writer/pebble-packedref
+Building native stage-transport (closure-reduced)
+ok: built pebble.transport.main -> <isolated-checkout>/blood-port/stage-transport/pebble-stage-transport
+Building native stage-writer-cli (workspace)
+ok: built pebble.stagewritercli.main -> <isolated-checkout>/blood-port/stage-writer/pebble-stagewriter
+Building native add-workflow (workspace)
+ok: built pebble.addworkflow.main -> <isolated-checkout>/blood-port/add-workflow/pebble-native-add
+Building native commit-intent-cli (workspace)
+ok: built pebble.commitintentcli.main -> <isolated-checkout>/blood-port/commit-intent/pebble-commitintent
+Building native commit-writer (workspace)
+ok: built pebble.commitwriter.main -> <isolated-checkout>/blood-port/commit-writer/pebble-commitwriter
+Building native inspection (closure-reduced)
+ok: built pebble.inspection.main -> <isolated-checkout>/blood-port/inspection/pebble-inspect
+Building native restore-preview (workspace)
+ok: built pebble.restorepreview.main -> <isolated-checkout>/blood-port/restore-preview/pebble-restorepreview
+Building native diff-log (workspace)
+ok: built pebble.difflog.main -> <isolated-checkout>/blood-port/diff-log/pebble-diff-log
+Building native single-restore (workspace)
+ok: built pebble.singlerestore.main -> <isolated-checkout>/blood-port/single-restore/pebble-singlerestore
+Building native nested-restore (workspace)
+ok: built pebble.nestedrestore.main -> <isolated-checkout>/blood-port/nested-restore/pebble-nestedrestore
+Building native guarded-checkout (workspace)
+ok: built pebble.guardedcheckout.main -> <isolated-checkout>/blood-port/guarded-checkout/pebble-guardedcheckout
+Building native commit-workflow (workspace)
+ok: built pebble.commitworkflow.main -> <isolated-checkout>/blood-port/commit-workflow/pebble-native-commit
+Building native public-cli (workspace)
+ok: built pebble.publiccli.main -> <isolated-checkout>/blood-port/public-cli/pebble-blood
+Building native reconcile-preview (workspace)
+ok: built pebble.reconcile.main -> <isolated-checkout>/blood-port/reconcile-preview/pebble-reconcile-preview
+Building native planner (workspace)
+ok: built tp01.main -> <isolated-checkout>/blood-port/planner/tp01
+Building native retention-receipt (workspace)
+ok: built pebble.retentionreceipt.main -> <isolated-checkout>/blood-port/retention-receipt/pebble-retentionreceipt
+Building native hunt-graph (workspace)
+ok: built pebble.huntgraph.main -> <isolated-checkout>/blood-port/hunt-graph/pebble-hunt-graph
+{
+  "upstream_corpus_sha256": "00b6dbee0d9ebe8b31dd6a8be8d830772b19b8fb01abb692f1ef496faaf5bb62",
+  "scope_counts": {
+    "valid": 101,
+    "invalid": 42,
+    "address": 2,
+    "graph_deferred": 8,
+    "protocol_deferred": 31,
+    "marker_deferred": 6,
+    "extra": 11
+  },
+  "pass": 164,
+  "tested": 164
+}
+PASS: 37 disposable scenarios; Go cross-tool tests skipped
+PASS: 42 disposable scenarios, typed failures, no-clobber and process locks; Go tests skipped
+Pebble Blood experimental native bundle (Linux)
+init | discover  (current directory)
+add <repo> <external-intent-dir> [--file leaf | --delete missing-leaf]...
+resume-add <repo> <external-intent-dir>
+commit <repo> <external-intent-dir> <author> <email> <committer> <committer-email> <seconds> <nanos> <offset> <message>
+resume-commit <repo> <external-intent-dir> | resume-prepared <repo>
+status <repo> [--staged|--unstaged] | show <repo> [rev] [-- file]
+diff <repo> [--staged] [rev [rev]] [-- path...] | log <repo> [rev]
+head | list-refs | history | resolve | get-ref | verify-graph <repo> [argument]
+fsck <repo> | fsck-inventory <repo>
+ref <repo> <name> <expected-id|-> <target-id>
+restore <repo> <rev> <regular-leaf> | recover-root <repo> | recover-nested <repo>
+checkout <repo> <existing-short-branch> | recover-checkout <repo>
+Guarded checkout supports same tree or up to 32 clean root regular replacements (128 MiB combined).
+No implicit add-all, general checkout, merges, remotes, or production qualification.
