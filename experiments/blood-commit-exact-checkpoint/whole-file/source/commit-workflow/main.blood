@@ -1,0 +1,235 @@
+namespace pebble.commitworkflow
+
+priv fn worktree_guard(meta:std.os.DirFd,uncertain:bool) needs {std.os.Libc} fails {PublishError}{
+    for name in ["worktree.lock","worktree-journal"]{
+        let _=meta.fstatat_bytes(name,NOFOLLOW) catch {std.os.Errno{code}=>{if code==2{continue};fail error("guard","worktree-state-stat",uncertain,code)}}
+        fail error("guard","worktree-recovery-or-legacy-lock",uncertain,0)
+    }
+}
+priv fn worktree_pin(meta:std.os.DirFd,lock:std.os.Fd,uncertain:bool) needs {std.os.Libc} fails {PublishError}{
+    let held=lock.fstat() catch {std.os.Errno{code}=>fail error("pins","worktree-guard-stat",uncertain,code)}
+    let named=meta.fstatat_bytes("worktree.guard",NOFOLLOW) catch {std.os.Errno{code}=>fail error("pins","worktree-guard-stat",uncertain,code)}
+    require(ordinary(named) && same_inode(held,named),"pins","worktree-guard-replaced",uncertain)?
+    worktree_guard(meta,uncertain)?
+}
+
+pub enum Intent {New{identity:pv2.Identity},Resume,Exact{bundle:CommitBundle}}
+priv struct Proof {marker:Old,head:Old,index:Old,branch:Old,leaf:str,refs:Vec<pv2.RefEntry>}
+priv fn collect(path:str,meta:std.os.DirFd,refs:std.os.DirFd,plan:pebble.commitintent.CommitPlan)->Proof needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let marker=old_value(meta,"format",128)?
+    let head=old_value(meta,"HEAD",4102)?
+    let index=old_value(meta,"index",8192)?
+    require(marker.exists&&head.exists&&index.exists,"cas","metadata-missing",false)?
+    let name=pv2.parse_head(head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    require(name==plan.head&&std.enc.hex_32(std.crypto.sha256(index.bytes.view_of()))==plan.fingerprint,"cas","head-index-changed",false)?
+    let leaf=pv2.ref_filename(name) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let branch=old_value(refs,leaf,pv2.MAX_REF_BYTES)?
+    let decoded=if branch.exists{
+        let p=pv2.parse_ref(branch.bytes.view_of(),leaf) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        require(p.name==name,"cas","ref-name",false)?
+        p.id
+    }else{pebble.staging.zero()}
+    let expected=if plan.mode=="consumed"{plan.id}else{plan.base}
+    require(decoded==expected,"cas","stale-base",false)?
+    let entries=catalog(path)?
+    if expected==pebble.staging.zero(){
+        require(name=="heads/main"&&entries.is_empty(),"cas","unborn-head",false)?
+    }else{require(find(entries,name)==.Some(expected),"cas","ref-catalog-mismatch",false)?}
+    let state=pebble.staging.decode_index(index.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let .Some(s)=state else{fail error("cas","nothing-staged",false,0)}
+    let next=if plan.mode=="new"{pebble.staging.zero()}else{plan.id}
+    require(s.head==plan.head&&s.base==plan.base&&s.tree==plan.tree&&s.next==next,"cas","index-intent-mismatch",false)?
+    if plan.mode!="new"{require(std.bytes.cmp(index.bytes.view_of(),plan.prepared.view_of())==.Equal,"cas","prepared-index-mismatch",false)?}
+    Proof{marker:move marker,head:move head,index:move index,branch:move branch,leaf:move leaf,refs:move entries}
+}
+priv fn pin_meta(meta:std.os.DirFd,refs:std.os.DirFd,p:Proof,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let result=try{
+        require(same_old(p.marker,old_value(meta,"format",128)?)&&same_old(p.head,old_value(meta,"HEAD",4102)?)&&same_old(p.index,old_value(meta,"index",8192)?)&&same_old(p.branch,old_value(refs,p.leaf,pv2.MAX_REF_BYTES)?),"cas","metadata-changed",false)?
+    }
+    result? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+}
+priv fn all_pins(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,e:Existing,caps:pv2.StoreCaps,p:Proof,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    worktree_pin(meta,wt,uncertain)?
+    check_pins(path,root,meta,objects,writer,uncertain)?
+    refs_pin(meta,refs,uncertain)?
+    pin_meta(meta,refs,p,uncertain)?
+    check_exact_physical(meta,objects,e,caps,uncertain)?
+    pv2.require_ref_catalog_at(refs,p.refs) catch {pv2.CodecError{rule}=>fail error("cas",rule,uncertain,0)}
+    check_exact_physical(meta,objects,e,caps,uncertain)?
+    worktree_pin(meta,wt,uncertain)?
+    check_pins(path,root,meta,objects,writer,uncertain)?
+    refs_pin(meta,refs,uncertain)?
+    pin_meta(meta,refs,p,uncertain)?
+}
+priv fn branch_wire(name:str,id:pv2.ID)->std.bytes.Bytes{
+    let b=std.bytes.Bytes.with_capacity(37+name.len())
+    b.push_u32_be(name.len().to_u32());b.push_str(name);b.push_byte(id.kind);b.push_bytes(id.digest)
+    b
+}
+priv fn new_catalog(old:Vec<pv2.RefEntry>,name:str,id:pv2.ID)->Vec<pv2.RefEntry>{
+    let out:Vec<pv2.RefEntry>=[]
+    for x in old{if x.name!=name{out.push(pv2.RefEntry{name:x.name.clone(),id:x.id})}}
+    out.push(pv2.RefEntry{name:name.clone(),id})
+    out.sort_by {a,b=>std.bytes.cmp(a.name,b.name)}
+    out
+}
+
+// Publish exactly one metadata file using caller's guarded proof. All file
+// and directory barriers occur here, but caller controls the transaction
+// order and updates the expected proof before next phase.
+priv fn publish_local(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,e:Existing,caps:pv2.StoreCaps,p:Proof,dir:std.os.DirFd,leaf:str,old:Old,wire:[u8],label:str,fault:Fault,already_uncertain:bool)->Old needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    let staged=stage(dir,leaf,wire,label,fault) catch {PublishError{stage,reason,uncertain,native_code}=>fail error(stage,reason,uncertain||already_uncertain,native_code)}
+    let result=try{
+        hook(fault,"$label-before",already_uncertain)?
+        all_pins(path,root,meta,objects,refs,wt,writer,e,caps,p,already_uncertain)?
+        let candidate=old_value(dir,staged.temp,8192)?
+        require(candidate.exists&&std.bytes.cmp(candidate.bytes.view_of(),wire)==.Equal,label,"staged-bytes-changed",already_uncertain)?
+        let stamp=write_metadata(dir,staged,old) catch {PublishError{stage,reason,uncertain,native_code}=>fail error(stage,reason,uncertain||already_uncertain,native_code)}
+        hook(fault,"$label-visible",true)?
+        dir_sync(dir,true)?
+        hook(fault,"$label-durable",true)?
+        assert_visible(dir,staged,stamp)?
+        let published=old_value(dir,leaf,8192) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+        let .Some(actual_stamp)=published.stamp else{fail error(label,"published-stat-missing",true,0)}
+        require(published.exists&&stable(stamp,actual_stamp)&&std.bytes.cmp(published.bytes.view_of(),wire)==.Equal,label,"published-bytes-or-identity-changed",true)?
+        published
+    }
+    let cleanup=try cleanup_stage(dir,staged.temp,staged.stamp)
+    let out=result? catch {PublishError{stage:where,reason,uncertain,native_code}=>fail error("$label/$where",reason,uncertain||already_uncertain,native_code)}
+    cleanup? catch {PublishError{stage,reason,native_code,..}=>fail error("$label/$stage",reason,true,native_code)}
+    out
+}
+priv fn locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,i:Intent,fault:Fault)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    let caps=guard(meta)?
+    require(caps.staging,"guard","staging-enabled-required",false)?
+    worktree_pin(meta,wt,false)?
+    check_pins(path,root,meta,objects,writer,false)?
+    refs_pin(meta,refs,false)?
+    empty_loose(objects)?
+    let e=open_existing(meta,caps)?
+    // No independent locking wrappers: this API only constructs/reads
+    // immutable plan bytes under caller's already acquired guards.
+    let plan=match i{
+        .New{identity}=>pebble.commitintent.plan(path,identity) catch {pv2.CodecError{rule}=>fail codec(rule)},
+        .Resume=>pebble.commitintent.resume(path) catch {pv2.CodecError{rule}=>fail codec(rule)},
+        .Exact{bundle}=>{
+            require(bound_dirs(root,meta)?==bundle.binding,"intent","wrong-repository",false)?
+            let snap=pebble.staging.inspect(path) catch {pv2.CodecError{rule}=>fail codec(rule)}
+            if snap.state=="neutral"{
+                require(snap.head==bundle.head&&snap.current==bundle.id,"intent","stale-or-already-cleaned",false)?
+                let .Some(stored)=e.objects.get_view(bundle.id) else{fail codec("commit-object-not-published")}
+                require(std.bytes.cmp(stored.view_of(),bundle.wire.view_of())==.Equal,"intent","commit-object-mismatch",false)?
+                let _=pv2.verify_loose_graph(path,bundle.id) catch {pv2.CodecError{rule}=>fail codec(rule)}
+                let marker=old_value(meta,"format",128)?
+                let head=old_value(meta,"HEAD",4102)?
+                let index=old_value(meta,"index",8192)?
+                let leaf=pv2.ref_filename(bundle.head) catch {pv2.CodecError{rule}=>fail codec(rule)}
+                let branch=old_value(refs,leaf,pv2.MAX_REF_BYTES)?
+                require(marker.exists&&head.exists&&index.exists&&branch.exists&&std.bytes.cmp(index.bytes.view_of(),pebble.staging.NEUTRAL)==.Equal,"intent","complete-metadata-mismatch",true)?
+                let head_name=pv2.parse_head(head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+                let ref=pv2.parse_ref(branch.bytes.view_of(),leaf) catch {pv2.CodecError{rule}=>fail codec(rule)}
+                require(head_name==bundle.head&&ref.name==bundle.head&&ref.id==bundle.id,"intent","complete-ref-mismatch",true)?
+                let entries=catalog(path)?
+                require(find(entries,bundle.head)==.Some(bundle.id),"intent","complete-ref-catalog-mismatch",true)?
+                let proof=Proof{marker:move marker,head:move head,index:move index,branch:move branch,leaf:move leaf,refs:move entries}
+                let roots:Vec<pv2.ID>=[bundle.id]
+                for entry in proof.refs{roots.push(entry.id)}
+                pin_closure(e,roots)?
+                all_pins(path,root,meta,objects,refs,wt,writer,e,caps,proof,true)?
+                let syncs=reaffirm_all(meta,e,fault)?
+                reaffirm(meta,"format",proof.marker,fault)?;syncs+=1
+                reaffirm(meta,"HEAD",proof.head,fault)?;syncs+=1
+                reaffirm(meta,"index",proof.index,fault)?;syncs+=1
+                reaffirm(refs,proof.leaf,proof.branch,fault)?;syncs+=1
+                dir_sync(meta,true)?;dir_sync(refs,true)?
+                all_pins(path,root,meta,objects,refs,wt,writer,e,caps,proof,true)?
+                return Outcome{file_syncs:syncs,directory_syncs:3,mode:"already-complete",commit:bundle.id}
+            }
+            current_plan(path,bundle)?
+        },
+    }
+    let p=collect(path,meta,refs,plan)?
+    // Require intent's exact object already published to the same pinned
+    // raw snapshot; publication of immutable data is a separate step.
+    let .Some(stored)=e.objects.get_view(plan.id) else{fail error("intent","commit-object-not-published",false,0)}
+    require(std.bytes.cmp(stored.view_of(),plan.wire.view_of())==.Equal,"intent","commit-object-mismatch",false)?
+    let _=pv2.verify_loose_graph(path,plan.id) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let roots:Vec<pv2.ID>=[plan.id,plan.tree]
+    if plan.base!=pebble.staging.zero(){roots.push(plan.base)}
+    for entry in p.refs{roots.push(entry.id)}
+    pin_closure(e,roots)?
+    check_exact_physical(meta,objects,e,caps,false)?
+    let prospective=new_catalog(p.refs,plan.head,plan.id)
+    pv2.verify_ref_entries_at(meta,objects,prospective,caps) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    check_exact_physical(meta,objects,e,caps,false)?
+    // Reaffirm all physical pack/index/catalog, plus currently pinned local
+    // metadata; visible previous bytes alone never establish durability.
+    let syncs=reaffirm_all(meta,e,fault)?
+    reaffirm(meta,"format",p.marker,fault)?;syncs+=1
+    reaffirm(meta,"HEAD",p.head,fault)?;syncs+=1
+    reaffirm(meta,"index",p.index,fault)?;syncs+=1
+    if p.branch.exists{reaffirm(refs,p.leaf,p.branch,fault)?;syncs+=1}
+    dir_sync(meta,false)?
+    dir_sync(refs,false)?
+    let dirs:u64=3
+    all_pins(path,root,meta,objects,refs,wt,writer,e,caps,p,false)?
+    // Prepared index is the durable journal. For explicit resume, existing
+    // exact prepared metadata was freshly reaffirmed above.
+    if plan.mode=="new"{
+        hook(fault,"commit-publish",false)?
+        let index=publish_local(path,root,meta,objects,refs,wt,writer,e,caps,p,meta,"index",p.index,plan.prepared.view_of(),"prepare",fault,false)?
+        p.index=move index
+        syncs+=1;dirs+=1
+    }
+    if plan.mode!="consumed"{
+        hook(fault,"commit-prepared",true)?
+        all_pins(path,root,meta,objects,refs,wt,writer,e,caps,p,true)?
+        let wire=branch_wire(plan.head,plan.id)
+        let published=publish_local(path,root,meta,objects,refs,wt,writer,e,caps,p,refs,p.leaf,p.branch,wire.view_of(),"ref",fault,true)?
+        p.branch=move published
+        p.refs=new_catalog(p.refs,plan.head,plan.id)
+        syncs+=1;dirs+=1
+    }
+    // Ref is positively acknowledged / exact consumed Next. Never clear
+    // index unless both branch and prepared index remain exact.
+    hook(fault,"commit-published",true)?
+    all_pins(path,root,meta,objects,refs,wt,writer,e,caps,p,true)?
+    let neutral=pebble.staging.NEUTRAL
+    let index=publish_local(path,root,meta,objects,refs,wt,writer,e,caps,p,meta,"index",p.index,neutral,"cleanup",fault,true)?
+    p.index=move index
+    syncs+=1;dirs+=1
+    all_pins(path,root,meta,objects,refs,wt,writer,e,caps,p,true)?
+    Outcome{file_syncs:syncs,directory_syncs:dirs,mode:plan.mode.clone(),commit:plan.id}
+}
+pub fn commit(path:str,i:Intent,fault:Fault)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    let root=open_root(path)?
+    defer std.os.DirFd.close_quiet(move root)
+    let meta=open_child(root,".pebble")?
+    defer std.os.DirFd.close_quiet(move meta)
+    let objects=open_child(meta,"objects")?
+    defer std.os.DirFd.close_quiet(move objects)
+    let refs=open_child(meta,"refs")?
+    defer std.os.DirFd.close_quiet(move refs)
+    let caps=guard(meta)?
+    require(caps.staging,"guard","staging-enabled-required",false)?
+    worktree_guard(meta,false)?
+    let wt=acquire(meta,"worktree.guard")?
+    let result=try{
+        hook(fault,"worktree-locked",false)?
+        worktree_pin(meta,wt,false)?
+        let writer=acquire(meta,"write.guard")?
+        let result=try{
+            hook(fault,"writer-locked",false)?
+            locked(path,root,meta,objects,refs,wt,writer,i,fault)?
+        }
+        let released=try release(move writer)
+        let out=result?
+        released?
+        out
+    }
+    let released=try release(move wt)
+    let out=result?
+    released?
+    hook(fault,"release",true)?
+    out
+}

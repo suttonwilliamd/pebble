@@ -1,0 +1,320 @@
+namespace pv2
+
+// Verified read-only refs and ordered history. Local metadata format comes
+// from pinned Go storev2/refs.go and queries.go; revision grammar follows
+// repository/revision.go. No creation, writes, locks, recovery, or tag peeling.
+pub const MAX_REF_BYTES:u64=4+4096+33
+
+pub struct RefEntry {pub name:str,pub id:ID}
+
+pub fn ref_filename(name:str) -> str fails {CodecError} {
+    require(valid_ref(name),"ref")?
+    "${std.enc.hex_32(std.crypto.sha256(name))}.ref"
+}
+
+pub fn parse_ref(data:[u8],filename:str) -> RefEntry fails {CodecError} {
+    require(data.len()>=37 && data.len()<=MAX_REF_BYTES,"ref-metadata-length")?
+    let r=std.bytes.Reader.new(data)
+    let length=read_u32(mut r)?.to_u64()
+    require(length<=4096 && data.len()==4+length+33,"ref-metadata-length")?
+    let name=read_utf8(mut r,length)?
+    require(valid_ref(name),"ref-name-address")?
+    require(ref_filename(name)?==filename,"ref-name-address")?
+    let id=read_link(mut r,0)?
+    require(r.is_empty(),"ref-metadata-length")?
+    require(!name.starts_with("heads/") || id.kind==5,"branch-target-kind")?
+    RefEntry{name:move name,id}
+}
+
+pub fn parse_head(data:[u8]) -> str fails {CodecError} {
+    require(data.len()<=4102,"HEAD-length")?
+    let text=std.text.from_utf8_slice(data) catch {std.Malformed{..}=>fail CodecError{rule:"HEAD"}}
+    require(text.starts_with("ref: heads/") && text.ends_with("\n"),"HEAD")?
+    let name=text[5..text.len()-1].clone()
+    require(valid_ref(name),"HEAD")?
+    name
+}
+
+priv fn read_head_at(meta:std.os.DirFd) -> str needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    let data=read_at(meta,"HEAD",4102,4102,"missing-head")?
+    parse_head(data.view_of())?
+}
+
+priv fn read_ref_at(refs:std.os.DirFd,filename:str) -> RefEntry needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    require(filename.len()==68 && filename.ends_with(".ref") && std.enc.is_lower_hex(filename[..64]),"ref-name-address")?
+    let data=read_at(refs,filename,MAX_REF_BYTES,MAX_REF_BYTES,"ref-not-found")?
+    parse_ref(data.view_of(),filename)?
+}
+
+priv fn exact_ref_at(refs:std.os.DirFd,name:str) -> RefEntry needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    let ref=read_ref_at(refs,ref_filename(name)?)?
+    require(ref.name==name,"ref-name-address")?
+    ref
+}
+
+priv fn ref_catalog_raw(refs:std.os.DirFd) -> Vec<RefEntry> needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    let directory=open_child(refs,".")?
+    defer std.os.DirFd.close_quiet(move directory)
+    let cursor=std.os.DirCursor.new()
+    let buffer=std.bytes.Bytes.new()
+    let count:u64=0
+    let out:Vec<RefEntry>=[]
+    loop {
+        let next=cursor.next(directory,mut buffer,32768) catch {std.os.Errno{..}=>fail CodecError{rule:"io"}}
+        let .Some(entry)=next else {break}
+        count+=1
+        require(count<=MAX_GRAPH_OBJECTS,"graph-limit")?
+        require(entry.name_off<=buffer.len() && entry.name_len<=buffer.len()-entry.name_off,"ref-dirent")?
+        let raw=buffer.view_of()[entry.name_off..entry.name_off+entry.name_len]
+        let st=refs.fstatat_bytes(raw,256) catch {std.os.Errno{..}=>fail CodecError{rule:"io"}}
+        require((std.sys.stat_mode(st)&61440)==32768,"unsafe-object-path")?
+        // Match Go: ordinary temporary publication files are invisible.
+        if raw.len()>=12 && std.bytes.cmp(raw[..12],".pebble-tmp-")==.Equal {continue}
+        let filename=std.text.from_utf8_slice(raw) catch {std.Malformed{..}=>fail CodecError{rule:"ref-name-address"}}
+        out.push(read_ref_at(refs,filename)?)
+    }
+    // Case collisions and prefix/file-descendant collisions are forbidden
+    // within each namespace; branch and tag with same short name are valid
+    // but ambiguous for unqualified revision resolution.
+    let names=Set.new<str>()
+    for entry in out {
+        let key=std.text.ascii_lower_str(entry.name)
+        require(!names.contains(key),"ref-collision")?
+        names.insert(move key)
+    }
+    for entry in out {
+        let key=std.text.ascii_lower_str(entry.name)
+        let parts=key.split("/")
+        let prefix=""
+        for i in 0..parts.len()-1 {
+            if i!=0 {prefix.push("/")}
+            prefix.push(parts[i])
+            require(!names.contains(prefix),"ref-collision")?
+        }
+    }
+    out.sort_by {a,b=>std.bytes.cmp(a.name,b.name)}
+    out
+}
+
+priv fn tag_binding(entry:RefEntry,graph:VerifiedGraph) fails {CodecError} {
+    if entry.name.starts_with("tags/") && entry.id.kind==6 {
+        let idx=node_index(graph.index,entry.id)?
+        require(graph.nodes[idx].tag_name==entry.name[5..],"tag-name")?
+    }
+}
+
+priv struct VerifiedCatalog {pub refs:Vec<RefEntry>,pub graph:VerifiedGraph}
+
+priv fn verified_catalog(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,packs:Vec<PackInfo>,caps:StoreCaps) -> VerifiedCatalog needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    let entries=ref_catalog_raw(refs)?
+    let roots:Vec<ID>=[]
+    for entry in entries {roots.push(entry.id)}
+    let graph=verify_roots(meta,objects,packs,roots,caps)?
+    for entry in entries {tag_binding(entry,graph)?}
+    VerifiedCatalog{refs:move entries,graph:move graph}
+}
+
+// Transaction-only raw catalogue equality: this is NOT a semantic verification
+// result. The caller must separately establish a full graph proof covering
+// the exact expected roots and prove the complete physical bytes unchanged.
+pub fn require_ref_catalog_at(refs:std.os.DirFd,expected:Vec<RefEntry>) needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    let actual=ref_catalog_raw(refs)?
+    require(actual.len()==expected.len(),"ref-catalog-changed")?
+    for i in 0..actual.len(){require(actual[i].name==expected[i].name&&actual[i].id==expected[i].id,"ref-catalog-changed")?}
+}
+
+// Full strict semantic verification of an explicit, prospective catalogue.
+// Never publishes a ref or provides an assertion about live ref membership.
+pub fn verify_ref_entries_at(meta:std.os.DirFd,objects:std.os.DirFd,entries:Vec<RefEntry>,caps:StoreCaps) needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    let packs=scan_packs(meta)?
+    let roots:Vec<ID>=[]
+    for entry in entries {roots.push(entry.id)}
+    let graph=verify_roots(meta,objects,packs,roots,caps)?
+    for entry in entries {tag_binding(entry,graph)?}
+}
+
+pub fn list_refs(root_path:str) -> Vec<RefEntry> needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    let root=open_root(root_path)?
+    defer std.os.DirFd.close_quiet(move root)
+    let meta=open_child(root,".pebble")?
+    defer std.os.DirFd.close_quiet(move meta)
+    let caps=guard_meta(meta)?
+    let objects=open_child(meta,"objects")?
+    defer std.os.DirFd.close_quiet(move objects)
+    let refs=open_child(meta,"refs")?
+    defer std.os.DirFd.close_quiet(move refs)
+    let packs=scan_packs(meta)?
+    let catalog=verified_catalog(meta,objects,refs,packs,caps)?
+    move catalog.refs
+}
+
+pub fn get_ref(root_path:str,name:str) -> ID needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    let root=open_root(root_path)?
+    defer std.os.DirFd.close_quiet(move root)
+    let meta=open_child(root,".pebble")?
+    defer std.os.DirFd.close_quiet(move meta)
+    let caps=guard_meta(meta)?
+    let objects=open_child(meta,"objects")?
+    defer std.os.DirFd.close_quiet(move objects)
+    let refs=open_child(meta,"refs")?
+    defer std.os.DirFd.close_quiet(move refs)
+    let entry=exact_ref_at(refs,name)?
+    let packs=scan_packs(meta)?
+    let graph=verify_roots(meta,objects,packs,[entry.id],caps)?
+    tag_binding(entry,graph)?
+    entry.id
+}
+
+pub struct HeadState {pub name:str,pub target:Option<ID>}
+
+// Current symbolic HEAD resolution mirrors Repository.current: only entirely
+// unborn heads/main may be absent. A missing object is not an unborn branch.
+priv fn current_ref(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,packs:Vec<PackInfo>,caps:StoreCaps,name:str) -> Option<ID> needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    let entry=exact_ref_at(refs,name) catch {
+        CodecError{rule}=>{
+            if rule!="ref-not-found" {fail CodecError{rule:move rule}}
+            let catalog=verified_catalog(meta,objects,refs,packs,caps)?
+            require(name=="heads/main" && catalog.refs.is_empty(),"missing-head-target")?
+            return .None
+        }
+    }
+    .Some(entry.id)
+}
+
+pub fn read_head(root_path:str) -> HeadState needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    let root=open_root(root_path)?
+    defer std.os.DirFd.close_quiet(move root)
+    let meta=open_child(root,".pebble")?
+    defer std.os.DirFd.close_quiet(move meta)
+    let caps=guard_meta(meta)?
+    let objects=open_child(meta,"objects")?
+    defer std.os.DirFd.close_quiet(move objects)
+    let refs=open_child(meta,"refs")?
+    defer std.os.DirFd.close_quiet(move refs)
+    let name=read_head_at(meta)?
+    let packs=scan_packs(meta)?
+    let target=current_ref(meta,objects,refs,packs,caps,name)?
+    if target is .Some(id) {let _=verify_roots(meta,objects,packs,[id],caps)?}
+    HeadState{name:move name,target}
+}
+
+priv struct Resolved {pub id:ID,pub graph:VerifiedGraph}
+
+priv fn resolve_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,packs:Vec<PackInfo>,caps:StoreCaps,head_name:str,revision:str) -> Resolved needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    let split:u64=0
+    while split<revision.len() && revision.byte(split)!=94 && revision.byte(split)!=126 {split+=1}
+    require(split>0,"missing-revision")?
+    // split is either end or an ASCII ^/~ boundary.
+    let base=revision[..split]
+    let id=ID{kind:0,digest:[0;32]}
+    let graph=if base=="HEAD" {
+        let .Some(target)=current_ref(meta,objects,refs,packs,caps,head_name)? else {fail CodecError{rule:"not-commit-revision"}}
+        id=target
+        require(id.kind==5,"not-commit-revision")?
+        verify_roots(meta,objects,packs,[id],caps)?
+    } else if base.starts_with("pv2:") {
+        id=parse_id(base)?
+        require(id.kind==5,"not-commit-revision")?
+        verify_roots(meta,objects,packs,[id],caps)?
+    } else {
+        let catalog=verified_catalog(meta,objects,refs,packs,caps)?
+        let exact=base.starts_with("heads/") || base.starts_with("tags/")
+        let branch="heads/$base"
+        let tag="tags/$base"
+        let matches:u64=0
+        for entry in catalog.refs {
+            if (exact && entry.name==base) || (!exact && (entry.name==branch || entry.name==tag)) {
+                matches+=1
+                id=entry.id
+            }
+        }
+        require(matches==1,"missing-or-ambiguous-revision")?
+        require(id.kind==5,"not-commit-revision")?
+        move catalog.graph
+    }
+    let at=split
+    let steps:u64=0
+    while at<revision.len() {
+        let op=revision.byte(at)
+        require(op==94 || op==126,"revision-syntax")?
+        at+=1
+        let count:u64=0
+        let digits:u64=0
+        while at<revision.len() && revision.byte(at)>=48 && revision.byte(at)<=57 {
+            count=count*10+revision.byte(at).to_u64()-48
+            require(count<=MAX_GRAPH_OBJECTS,"graph-limit")?
+            digits+=1
+            at+=1
+        }
+        if digits==0 {count=1}
+        let iterations=if op==94 && count>0 {1} else {count}
+        for j in 0..iterations {
+            steps+=1
+            require(steps<=MAX_GRAPH_OBJECTS,"graph-limit")?
+            let idx=node_index(graph.index,id)?
+            let parent=if op==94 {count} else {1}
+            require(graph.nodes[idx].kind==5 && parent<graph.nodes[idx].edges.len(),"missing-parent")?
+            id=graph.nodes[idx].edges[parent].id
+        }
+    }
+    Resolved{id,graph:move graph}
+}
+
+pub fn resolve_revision(root_path:str,revision:str) -> ID needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    let root=open_root(root_path)?
+    defer std.os.DirFd.close_quiet(move root)
+    let meta=open_child(root,".pebble")?
+    defer std.os.DirFd.close_quiet(move meta)
+    let caps=guard_meta(meta)?
+    let objects=open_child(meta,"objects")?
+    defer std.os.DirFd.close_quiet(move objects)
+    let refs=open_child(meta,"refs")?
+    defer std.os.DirFd.close_quiet(move refs)
+    let head=read_head_at(meta)?
+    let packs=scan_packs(meta)?
+    resolve_at(meta,objects,refs,packs,caps,head,revision)?.id
+}
+
+pub struct HistoryEntry {pub id:ID,pub parents:Vec<ID>,pub identity:Identity}
+
+pub fn revision_history(root_path:str,revision:Option<str>) -> Vec<HistoryEntry> needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    let root=open_root(root_path)?
+    defer std.os.DirFd.close_quiet(move root)
+    let meta=open_child(root,".pebble")?
+    defer std.os.DirFd.close_quiet(move meta)
+    let caps=guard_meta(meta)?
+    let objects=open_child(meta,"objects")?
+    defer std.os.DirFd.close_quiet(move objects)
+    let refs=open_child(meta,"refs")?
+    defer std.os.DirFd.close_quiet(move refs)
+    let head=read_head_at(meta)?
+    let packs=scan_packs(meta)?
+    let selected=if revision is .Some(r) {r.clone()} else {
+        if current_ref(meta,objects,refs,packs,caps,head)?.is_none() {return []}
+        "HEAD"
+    }
+    let resolved=resolve_at(meta,objects,refs,packs,caps,head,selected)?
+    let pending:Vec<ID>=[resolved.id]
+    let seen=Set.new<ID>()
+    let out:Vec<HistoryEntry>=[]
+    let budget=resolved.graph.budget
+    while !pending.is_empty() {
+        let id=pending.pop() catch {std.NotFound=>fail CodecError{rule:"internal-history-stack"}}
+        if seen.contains(id) {continue}
+        require(seen.len()<MAX_GRAPH_OBJECTS,"graph-limit")?
+        seen.insert(id)
+        let idx=node_index(resolved.graph.index,id)?
+        require(resolved.graph.nodes[idx].kind==5,"not-commit-revision")?
+        let obj=load_object(meta,objects,packs,id,mut budget)?
+        let rec=move obj.record
+        let parents:Vec<ID>=[]
+        for i in 1..rec.edges.len() {parents.push(rec.edges[i].id)}
+        let i=parents.len()
+        while i>0 {
+            i-=1
+            pending.push(parents[i])
+        }
+        out.push(HistoryEntry{id,parents:move parents,identity:move rec.identity})
+    }
+    out
+}

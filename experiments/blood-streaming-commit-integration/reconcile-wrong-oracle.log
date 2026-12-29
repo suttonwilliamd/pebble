@@ -1,0 +1,11 @@
+Traceback (most recent call last):
+  File "<PINNED-FIXTURES>/reconcile-preview/verify_native.py", line 114, in <module>
+    if __name__=="__main__":main()
+                            ^^^^^^
+  File "<PINNED-FIXTURES>/reconcile-preview/verify_native.py", line 80, in main
+    g=json.loads(run([go,"reconcile","preview","--target",t,"--topic",s,"--json"],dst)[0])
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<PINNED-FIXTURES>/reconcile-preview/verify_native.py", line 18, in run
+    assert r.returncode in allowed,(cmd,r.returncode,r.stdout,r.stderr)
+           ^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: ([PosixPath('<GO-REFERENCE>'), 'reconcile', 'preview', '--target', 'main', '--topic', 'clean-topic', '--json'], 1, b'', b'Error: unknown command "reconcile"; run pebble help\n')

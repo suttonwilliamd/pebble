@@ -114,6 +114,25 @@ priv fn verified_catalog(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirF
     VerifiedCatalog{refs:move entries,graph:move graph}
 }
 
+// Transaction-only raw catalogue equality: this is NOT a semantic verification
+// result. The caller must separately establish a full graph proof covering
+// the exact expected roots and prove the complete physical bytes unchanged.
+pub fn require_ref_catalog_at(refs:std.os.DirFd,expected:Vec<RefEntry>) needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    let actual=ref_catalog_raw(refs)?
+    require(actual.len()==expected.len(),"ref-catalog-changed")?
+    for i in 0..actual.len(){require(actual[i].name==expected[i].name&&actual[i].id==expected[i].id,"ref-catalog-changed")?}
+}
+
+// Full strict semantic verification of an explicit, prospective catalogue.
+// Never publishes a ref or provides an assertion about live ref membership.
+pub fn verify_ref_entries_at(meta:std.os.DirFd,objects:std.os.DirFd,entries:Vec<RefEntry>,caps:StoreCaps) needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    let packs=scan_packs(meta)?
+    let roots:Vec<ID>=[]
+    for entry in entries {roots.push(entry.id)}
+    let graph=verify_roots(meta,objects,packs,roots,caps)?
+    for entry in entries {tag_binding(entry,graph)?}
+}
+
 pub fn list_refs(root_path:str) -> Vec<RefEntry> needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
     let root=open_root(root_path)?
     defer std.os.DirFd.close_quiet(move root)

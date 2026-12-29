@@ -1,0 +1,13 @@
+Traceback (most recent call last):
+  File "<SOURCE>/blood-port/restore-preview/test_integration.py", line 176, in <module>
+    if __name__=="__main__":main()
+                            ^^^^^^
+  File "<SOURCE>/blood-port/restore-preview/test_integration.py", line 73, in main
+    rc=call(repo,"reconstruct","old",".",out)
+       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<SOURCE>/blood-port/restore-preview/test_integration.py", line 59, in call
+    check(rc,code,args)
+  File "<SOURCE>/blood-port/restore-preview/test_integration.py", line 7, in check
+    assert rc.returncode==code,(desc,rc.returncode,rc.stdout,rc.stderr)
+           ^^^^^^^^^^^^^^^^^^^
+AssertionError: (('reconstruct', 'old', '.', PosixPath('<TEMP-FIXTURE>/external-old')), 1, b'', b'output-inside-repository dev=39 ino=1 git=true pebble=false\n')

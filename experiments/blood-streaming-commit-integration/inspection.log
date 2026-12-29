@@ -1,0 +1,52 @@
+PASS unborn native status creates no worktree guard 
+PASS unborn show file failure 
+PASS native staged initial all 
+PASS native staged initial --staged 
+PASS native staged initial --unstaged 
+PASS native clean first commit all 
+PASS native clean first commit --staged 
+PASS native clean first commit --unstaged 
+PASS literal native HEAD a.txt 
+PASS literal native HEAD bin.dat 
+PASS literal native HEAD run 
+PASS literal native HEAD link 
+PASS literal native HEAD dangling 
+PASS literal native HEAD üñî.txt 
+PASS literal native HEAD empty 
+PASS native first commit header and full patch 
+PASS complex XY/ignore status all 
+PASS complex XY/ignore status --staged 
+PASS complex XY/ignore status --unstaged 
+PASS revision binary HEAD 
+PASS revision binary HEAD~1 
+PASS revision binary HEAD^1 
+PASS revision binary pv2:commit:sha256:7f28094437be92b274560f9a6c2460cf1af758b3dee335d56e9741b095fbb076 
+PASS revision binary pv2:commit:sha256:722d36fabe1f23a3a1ff5cf5697c2b114715f249ab4280a15f9d58fcb7e17ebc 
+PASS revision binary side 
+PASS revision binary heads/side 
+PASS revision binary v1 
+PASS revision binary tags/v1 
+PASS native second commit exact full patch 
+PASS native historical first patch 
+PASS absent path rejection 
+PASS invalid revision rejection 
+PASS file/directory transition all 
+PASS file/directory transition --staged 
+PASS file/directory transition --unstaged 
+PASS literal untracked external link all 
+PASS literal untracked external link --staged 
+PASS literal untracked external link --unstaged 
+PASS status rejects case-alias 
+PASS status rejects fifo 
+PASS status rejects ignore-symlink 
+PASS status rejects recovery 
+PASS literal show remains read-only during pending recovery 
+PASS show rejects corrupt packed data 
+PASS status rejects corrupt packed data 
+PASS status honors existing worktree guard without mutation 
+PASS actual Go loose repository clean all 
+PASS actual Go loose repository clean --staged 
+PASS actual Go loose repository clean --unstaged 
+PASS actual Go loose binary 
+PASS actual Go loose commit patch 
+51/51 passed

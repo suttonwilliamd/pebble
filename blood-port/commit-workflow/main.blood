@@ -53,9 +53,12 @@ priv fn all_pins(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.Dir
     check_pins(path,root,meta,objects,writer,uncertain)?
     refs_pin(meta,refs,uncertain)?
     pin_meta(meta,refs,p,uncertain)?
-    check_physical(meta,objects,e,caps,uncertain)?
-    let actual=catalog(path) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
-    require(equal_catalog(p.refs,actual),"cas","ref-catalog-changed",uncertain)?
+    check_exact_physical(meta,objects,e,caps,uncertain)?
+    pv2.require_ref_catalog_at(refs,p.refs) catch {pv2.CodecError{rule}=>fail error("cas",rule,uncertain,0)}
+    check_exact_physical(meta,objects,e,caps,uncertain)?
+    worktree_pin(meta,wt,uncertain)?
+    check_pins(path,root,meta,objects,writer,uncertain)?
+    refs_pin(meta,refs,uncertain)?
     pin_meta(meta,refs,p,uncertain)?
 }
 priv fn branch_wire(name:str,id:pv2.ID)->std.bytes.Bytes{
@@ -155,6 +158,10 @@ priv fn locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd
     if plan.base!=pebble.staging.zero(){roots.push(plan.base)}
     for entry in p.refs{roots.push(entry.id)}
     pin_closure(e,roots)?
+    check_exact_physical(meta,objects,e,caps,false)?
+    let prospective=new_catalog(p.refs,plan.head,plan.id)
+    pv2.verify_ref_entries_at(meta,objects,prospective,caps) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    check_exact_physical(meta,objects,e,caps,false)?
     // Reaffirm all physical pack/index/catalog, plus currently pinned local
     // metadata; visible previous bytes alone never establish durability.
     let syncs=reaffirm_all(meta,e,fault)?

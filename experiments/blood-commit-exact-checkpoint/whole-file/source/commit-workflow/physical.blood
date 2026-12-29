@@ -1,0 +1,562 @@
+namespace pebble.commitworkflow
+
+extern service Native {
+    fn rename_noreplace(from_fd:i32, from:std.ffi.CStr, to_fd:i32, to:std.ffi.CStr, flags:u32) -> i32 fails {std.os.Errno} = "renameat2"
+}
+
+// Linux x86-64 (native, not WASM/Windows). The same O_ constants also hold
+// for aarch64 Linux but this prototype's integration tests run on x86-64.
+priv const READ_SAFE:i32 = 657408 // O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC
+priv const CREATE_NEW:i32 = 655553 // O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC
+priv const OPEN_GUARD:i32 = 657474 // O_RDWR|O_CREAT|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC
+priv const NOFOLLOW:i32 = 256 // AT_SYMLINK_NOFOLLOW
+priv const NOREPLACE:u32 = 1
+priv const MODE_FILE:u16 = 32768
+priv const MODE_MASK:u16 = 61440
+priv const TEMP_PREFIX:str = ".pebble-tmp-"
+
+pub struct PublishError {
+    pub stage:str,
+    pub reason:str,
+    pub uncertain:bool,
+    pub native_code:i32,
+}
+
+pub struct Outcome {
+    pub file_syncs:u64,
+    pub directory_syncs:u64,
+    pub mode:str,
+    pub commit:pv2.ID,
+}
+
+pub struct Fault {
+    pub fail_at:str,
+    pub pause_at:str,
+}
+
+pub fn no_fault() -> Fault { Fault{fail_at:"",pause_at:""} }
+
+priv fn error(stage:str,reason:str,uncertain:bool,code:i32) -> PublishError {
+    PublishError{stage:stage.clone(),reason:reason.clone(),uncertain,native_code:code}
+}
+
+priv fn require(ok:bool,stage:str,reason:str,uncertain:bool) fails {PublishError} {
+    if !ok {fail error(stage,reason,uncertain,0)}
+}
+
+priv fn ordinary(st:std.sys.CStat) -> bool { (std.sys.stat_mode(st)&MODE_MASK) == MODE_FILE }
+priv fn same_inode(a:std.sys.CStat,b:std.sys.CStat)->bool {
+    std.sys.stat_dev(a)==std.sys.stat_dev(b) && std.sys.stat_ino(a)==std.sys.stat_ino(b)
+}
+priv fn stable(a:std.sys.CStat,b:std.sys.CStat)->bool {
+    same_inode(a,b) && std.sys.stat_size(a)==std.sys.stat_size(b) &&
+        std.sys.stat_meta(a).modified.ns==std.sys.stat_meta(b).modified.ns &&
+        std.sys.stat_meta(a).changed.ns==std.sys.stat_meta(b).changed.ns
+}
+
+priv fn open_root(path:str) -> std.os.DirFd from {} needs {std.os.Libc} fails {PublishError} {
+    require(std.os.target() is .Linux,"open","unsupported-platform",false)?
+    require(!path.is_empty() && std.bytes.find_byte(path,0,path.len(),0)==path.len(),"open","unsafe-repository-path",false)?
+    let base = if path.starts_with("/") {"/"} else {"."}
+    let current=std.os.DirFd.open_dir_nofollow(base) catch {std.os.Errno{code}=>fail error("open","unsafe-repository-path",false,code)}
+    for part in path.split("/") {
+        if part.is_empty() || part == "." {continue}
+        let next=current.open_dir_at_nofollow(part) catch {
+            std.os.Errno{code}=>{
+                std.os.DirFd.close_quiet(move current)
+                fail error("open","unsafe-repository-path",false,code)
+            }
+        }
+        std.os.DirFd.close_quiet(move current)
+        current=move next
+    }
+    current
+}
+
+priv fn open_child(dir:std.os.DirFd,name:str) -> std.os.DirFd from {} needs {std.os.Libc} fails {PublishError} {
+    dir.open_dir_at_nofollow(name) catch {std.os.Errno{code}=>fail error("open","unsafe-repository-path",false,code)}
+}
+
+priv fn read_meta(dir:std.os.DirFd,name:str,max:u64) -> std.bytes.Bytes needs {std.os.Libc,std.sys.Fs} fails {PublishError} {
+    let fd=dir.open_at_bytes(name,READ_SAFE,0) catch {std.os.Errno{code}=>fail error("guard","metadata-open",false,code)}
+    defer std.os.close_quiet(move fd)
+    let st=fd.fstat() catch {std.os.Errno{code}=>fail error("guard","metadata-stat",false,code)}
+    require(ordinary(st),"guard","metadata-not-regular",false)?
+    let data=std.sys.Fs.read_regular_bounded_fd(fd,max) catch {std.sys.IoError{..}=>fail error("guard","metadata-read",false,0)}
+    let current=dir.fstatat_bytes(name,NOFOLLOW) catch {std.os.Errno{code}=>fail error("guard","metadata-changed",false,code)}
+    require(stable(st,current),"guard","metadata-changed",false)?
+    data
+}
+
+priv fn legacy_absent(meta:std.os.DirFd) needs {std.os.Libc} fails {PublishError} {
+    let _st=meta.fstatat_bytes("write.lock",NOFOLLOW) catch {
+        std.os.Errno{code}=>{
+            if code==2 {return}
+            fail error("guard","legacy-lock-stat",false,code)
+        }
+    }
+    fail error("guard","legacy-lock-present",false,0)
+}
+
+priv fn guard(meta:std.os.DirFd) -> pv2.StoreCaps needs {std.os.Libc,std.sys.Fs} fails {PublishError} {
+    legacy_absent(meta)?
+    let raw=read_meta(meta,"format",128)?
+    let caps=pv2.marker_caps(raw.view_of()) catch {pv2.CodecError{rule}=>fail error("guard",rule,false,0)}
+    let refs=open_child(meta,"refs")?
+    std.os.DirFd.close_quiet(move refs)
+    caps
+}
+
+priv fn acquire(meta:std.os.DirFd,guard_name:str) -> std.os.Fd from {} needs {std.os.Libc} fails {PublishError} {
+    legacy_absent(meta)?
+    let fd=meta.open_at_bytes(guard_name,OPEN_GUARD,384) catch {std.os.Errno{code}=>fail error("lock","writer-guard-open",false,code)}
+    let checked=try {
+        let own=fd.fstat() catch {std.os.Errno{code}=>fail error("lock","writer-guard-stat",false,code)}
+        require(ordinary(own),"lock","invalid-writer-guard",false)?
+        let named=meta.fstatat_bytes(guard_name,NOFOLLOW) catch {std.os.Errno{code}=>fail error("lock","writer-guard-stat",false,code)}
+        require(same_inode(own,named),"lock","writer-guard-replaced",false)?
+        let _=std.os.Libc.flock(fd.borrow().raw_fd(),6) catch {std.os.Errno{code}=>fail error("lock","guard-locked",false,code)}
+        let after=meta.fstatat_bytes(guard_name,NOFOLLOW) catch {std.os.Errno{code}=>fail error("lock","writer-guard-stat",false,code)}
+        require(same_inode(own,after),"lock","writer-guard-replaced",false)?
+        ()
+    }
+    checked? catch {PublishError{stage,reason,uncertain,native_code}=>{
+        std.os.close_quiet(move fd)
+        fail PublishError{stage,reason,uncertain,native_code}
+    }}
+    move fd
+}
+
+priv fn release(move fd:std.os.Fd) needs {std.os.Libc} fails {PublishError} {
+    let unlocked=try std.os.Libc.flock(fd.borrow().raw_fd(),8)
+    let closed=try std.os.close(move fd)
+    unlocked? catch {std.os.Errno{code}=>fail error("release","writer-unlock",true,code)}
+    closed? catch {std.os.Errno{code}=>fail error("release","writer-close",true,code)}
+}
+
+priv fn check_pins(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,lock:std.os.Fd,uncertain:bool) needs {std.os.Libc} fails {PublishError} {
+    let named_root=open_root(path) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+    defer std.os.DirFd.close_quiet(move named_root)
+    let root_st=root.borrow().fstat() catch {std.os.Errno{code}=>fail error("pins","root-stat",uncertain,code)}
+    let named_root_st=named_root.borrow().fstat() catch {std.os.Errno{code}=>fail error("pins","root-stat",uncertain,code)}
+    require(same_inode(root_st,named_root_st),"pins","root-replaced",uncertain)?
+    let meta_st=meta.borrow().fstat() catch {std.os.Errno{code}=>fail error("pins","meta-stat",uncertain,code)}
+    let named_meta=root.fstatat_bytes(".pebble",NOFOLLOW) catch {std.os.Errno{code}=>fail error("pins","meta-stat",uncertain,code)}
+    require(same_inode(meta_st,named_meta),"pins","metadata-replaced",uncertain)?
+    let objects_st=objects.borrow().fstat() catch {std.os.Errno{code}=>fail error("pins","objects-stat",uncertain,code)}
+    let named_objects=meta.fstatat_bytes("objects",NOFOLLOW) catch {std.os.Errno{code}=>fail error("pins","objects-stat",uncertain,code)}
+    require(same_inode(objects_st,named_objects),"pins","objects-replaced",uncertain)?
+    let lock_st=lock.fstat() catch {std.os.Errno{code}=>fail error("pins","lock-stat",uncertain,code)}
+    let named_lock=meta.fstatat_bytes("write.guard",NOFOLLOW) catch {std.os.Errno{code}=>fail error("pins","lock-stat",uncertain,code)}
+    require(same_inode(lock_st,named_lock),"pins","writer-guard-replaced",uncertain)?
+}
+
+priv fn hook(fault:Fault,stage:str,uncertain:bool) needs {std.sys.Stdio} fails {PublishError} {
+    if fault.pause_at==stage {
+        std.sys.Stdio.write_out("PAUSED $stage\n") catch {std.sys.IoError{..}=>fail error(stage,"fault-pause-output",uncertain,0)}
+        let bytes=std.bytes.Bytes.new()
+        let count=std.sys.Stdio.read_in_max(mut bytes,1) catch {std.sys.IoError{..}=>fail error(stage,"fault-pause-input",uncertain,0)}
+        require(count==1,stage,"fault-pause-eof",uncertain)?
+    }
+    if fault.fail_at==stage {fail error(stage,"injected-failure",uncertain,0)}
+}
+
+priv fn file_sync(fd:std.os.Fd,stage:str,uncertain:bool) needs {std.os.Libc} fails {PublishError} {
+    let _=std.os.Libc.fsync(fd.borrow().raw_fd()) catch {std.os.Errno{code}=>fail error(stage,"file-sync",uncertain,code)}
+}
+
+priv fn final_identity(dir:std.os.DirFd,name:str,identity:std.sys.CStat,size:u64,uncertain:bool) -> std.sys.CStat needs {std.os.Libc} fails {PublishError} {
+    let named=dir.fstatat_bytes(name,NOFOLLOW) catch {std.os.Errno{code}=>fail error("object-check","object-stat",uncertain,code)}
+    require(ordinary(named) && same_inode(identity,named) && std.sys.stat_size(named) == size.to_i64(),"object-check","object-replaced-or-resized",uncertain)?
+    named
+}
+
+priv fn dir_sync(dir:std.os.DirFd,uncertain:bool) needs {std.os.Libc} fails {PublishError} {
+    dir.sync() catch {std.os.Errno{code}=>fail error("namespace-sync","directory-sync",uncertain,code)}
+}
+
+priv fn cleanup_stage(objects:std.os.DirFd,temp:str,identity:std.sys.CStat) needs {std.os.Libc} fails {PublishError} {
+    let named=objects.fstatat_bytes(temp,NOFOLLOW) catch {
+        std.os.Errno{code}=>{
+            if code==2 {return}
+            fail error("cleanup","stage-stat",false,code)
+        }
+    }
+    require(same_inode(identity,named),"cleanup","stage-replaced",false)?
+    objects.unlink_at(temp,0) catch {std.os.Errno{code}=>fail error("cleanup","stage-unlink",false,code)}
+}
+
+priv struct Stage {
+    temp:str,
+    leaf:str,
+    stamp:std.sys.CStat,
+    size:u64,
+}
+priv fn stage(meta:std.os.DirFd,leaf:str,wire:[u8],label:str,fault:Fault)->Stage needs {std.os.Libc,std.sys.Random,std.sys.Stdio} fails {PublishError} {
+    let random=std.sys.Random.bytes(16) catch {std.os.Errno{code}=>fail error(label,"random",false,code)}
+    let temp="${TEMP_PREFIX}${std.enc.hex_str(random)}"
+    let fd=meta.open_at_bytes(temp,CREATE_NEW,384) catch {std.os.Errno{code}=>fail error(label,"exclusive-create",false,code)}
+    let own=fd.fstat() catch {std.os.Errno{code}=>{std.os.close_quiet(move fd);fail error(label,"stat",false,code)}}
+    let result=try {
+        if fault.fail_at=="$label-write" {
+            std.os.write_all(fd,wire[..wire.len()/2]) catch {std.os.Errno{code}=>fail error(label,"partial-write",false,code)}
+        }
+        hook(fault,"$label-write",false)?
+        std.os.write_all(fd,wire) catch {std.os.Errno{code}=>fail error(label,"write-all",false,code)}
+        let before=fd.fstat() catch {std.os.Errno{code}=>fail error(label,"stat",false,code)}
+        require(std.sys.stat_size(before)==wire.len().to_i64(),"stage","size",false)?
+        hook(fault,"$label-sync",false)?
+        file_sync(fd,label,false)?
+        let after=fd.fstat() catch {std.os.Errno{code}=>fail error(label,"stat",false,code)}
+        require(stable(before,after),label,"stage-changed",false)?
+        hook(fault,"$label-close",false)?
+        after
+    }
+    let closed=try std.os.close(move fd)
+    let final=try {
+        let stamp=result?
+        closed? catch {std.os.Errno{code}=>fail error(label,"close",false,code)}
+        Stage{temp:temp.clone(),leaf:leaf.clone(),stamp,size:wire.len()}
+    }
+    final? catch {PublishError{stage,reason,uncertain,native_code}=>{
+        cleanup_stage(meta,temp,own)?
+        fail PublishError{stage,reason,uncertain,native_code}
+    }}
+}
+
+priv fn assert_visible(meta:std.os.DirFd,s:Stage,stamp:std.sys.CStat) needs {std.os.Libc} fails {PublishError} {
+    let actual=final_identity(meta,s.leaf,s.stamp,s.size,true)?
+    require(stable(actual,stamp),"ack","published-changed",true)?
+}
+
+
+priv fn codec(rule:str)->PublishError {error("validate",rule,false,0)}
+priv fn refs_pin(meta:std.os.DirFd,refs:std.os.DirFd,uncertain:bool) needs {std.os.Libc} fails {PublishError} {
+    let a=refs.borrow().fstat() catch {std.os.Errno{code}=>fail error("pins","refs-stat",uncertain,code)}
+    let b=meta.fstatat_bytes("refs",NOFOLLOW) catch {std.os.Errno{code}=>fail error("pins","refs-stat",uncertain,code)}
+    require(same_inode(a,b),"pins","refs-replaced",uncertain)?
+}
+priv fn catalog(path:str)->Vec<pv2.RefEntry> needs {std.os.Libc,std.sys.Fs} fails {PublishError} {
+    pv2.list_refs(path) catch {pv2.CodecError{rule}=>fail codec(rule)}
+}
+priv fn find(entries:Vec<pv2.RefEntry>,name:str)->Option<pv2.ID> {
+    for entry in entries {if entry.name==name {return .Some(entry.id)}}
+    .None
+}
+priv fn equal_catalog(a:Vec<pv2.RefEntry>,b:Vec<pv2.RefEntry>)->bool {
+    if a.len()!=b.len(){return false}
+    for i in 0..a.len() {if a[i].name!=b[i].name || a[i].id!=b[i].id{return false}}
+    true
+}
+priv struct Old {
+    exists:bool,
+    bytes:std.bytes.Bytes,
+    stamp:Option<std.sys.CStat>,
+}
+priv fn old_value(dir:std.os.DirFd,leaf:str,max:u64)->Old needs {std.os.Libc,std.sys.Fs} fails {PublishError} {
+    let fd=dir.open_at_bytes(leaf,READ_SAFE,0) catch {std.os.Errno{code}=>{
+        if code==2{return Old{exists:false,bytes:std.bytes.Bytes.new(),stamp:.None}}
+        fail error("cas","metadata-open",false,code)
+    }}
+    let result=try {
+        let st=fd.fstat() catch {std.os.Errno{code}=>fail error("cas","metadata-stat",false,code)}
+        require(ordinary(st),"cas","metadata-not-regular",false)?
+        let data=std.sys.Fs.read_regular_bounded_fd(fd,max) catch {std.sys.IoError{..}=>fail error("cas","metadata-read",false,0)}
+        let named=dir.fstatat_bytes(leaf,NOFOLLOW) catch {std.os.Errno{code}=>fail error("cas","metadata-stat",false,code)}
+        require(stable(st,named),"cas","metadata-changed",false)?
+        Old{exists:true,bytes:move data,stamp:.Some(st)}
+    }
+    let closed=try std.os.close(move fd)
+    let out=result?
+    closed? catch {std.os.Errno{code}=>fail error("cas","metadata-close",false,code)}
+    out
+}
+priv fn same_old(a:Old,b:Old)->bool {
+    if a.exists!=b.exists{return false}
+    if !a.exists{return true}
+    let .Some(x)=a.stamp else {return false}
+    let .Some(y)=b.stamp else {return false}
+    stable(x,y)&&std.bytes.cmp(a.bytes.view_of(),b.bytes.view_of())==.Equal
+}
+
+priv fn magic(mut b:std.bytes.Bytes,prefix:str) {
+    b.push_str(prefix)
+    b.push_byte(0)
+    b.push_byte(1)
+}
+priv fn checked(mut b:std.bytes.Bytes) {
+    let sum=std.crypto.sha256(b.view_of())
+    b.push_bytes(sum)
+}
+
+priv fn empty_loose(objects:std.os.DirFd) needs {std.os.Libc} fails {PublishError} {
+    let scan=open_child(objects,".")?
+    defer std.os.DirFd.close_quiet(move scan)
+    let cursor=std.os.DirCursor.new()
+    let buffer=std.bytes.Bytes.new()
+    loop {
+        let next=cursor.next(scan,mut buffer,32768) catch {std.os.Errno{code}=>fail error("guard","object-list",false,code)}
+        let .Some(entry)=next else {break}
+        require(entry.name_off<=buffer.len() && entry.name_len<=buffer.len()-entry.name_off,"guard","invalid-dirent",false)?
+        let name=buffer.view_of()[entry.name_off..entry.name_off+entry.name_len]
+        require(std.bytes.cmp(name,".")==.Equal || std.bytes.cmp(name,"..")==.Equal,"guard","nonempty-loose-store",false)?
+    }
+}
+
+priv const MAX_OLD_BYTES:u64=67108864
+priv const MAX_EXISTING_PACKS:u64=128
+priv struct Names {packs:Vec<str>,indexes:Vec<str>,catalog:bool}
+priv fn names(meta:std.os.DirFd)->Names needs {std.os.Libc} fails {PublishError} {
+    let scan=open_child(meta,".")?
+    defer std.os.DirFd.close_quiet(move scan)
+    let cursor=std.os.DirCursor.new()
+    let buffer=std.bytes.Bytes.new()
+    let packs:Vec<str>=[]
+    let indexes:Vec<str>=[]
+    let catalog=false
+    let count:u64=0
+    loop {
+        let next=cursor.next(scan,mut buffer,32768) catch {std.os.Errno{code}=>fail error("guard","metadata-list",false,code)}
+        let .Some(entry)=next else {break}
+        count+=1
+        require(count<=100000,"guard","metadata-limit",false)?
+        require(entry.name_off<=buffer.len()&&entry.name_len<=buffer.len()-entry.name_off,"guard","invalid-dirent",false)?
+        let raw=buffer.view_of()[entry.name_off..entry.name_off+entry.name_len]
+        if raw.len()<5||std.bytes.cmp(raw[..5],"pack-")!=.Equal {continue}
+        let st=meta.fstatat_bytes(raw,NOFOLLOW) catch {std.os.Errno{code}=>fail error("guard","pack-stat",false,code)}
+        require(ordinary(st),"guard","pack-not-regular",false)?
+        let name=std.text.from_utf8_slice(raw) catch {std.Malformed=>fail error("guard","pack-filename",false,0)}
+        if name=="pack-catalog" {catalog=true;continue}
+        require(name.len()>=69&&std.enc.is_lower_hex(name[5..69]),"guard","pack-filename",false)?
+        let stem=name[5..69].clone()
+        if name[69..]==".pack" {packs.push(stem)}
+        else if name[69..]==".idx" {indexes.push(stem)}
+        else {fail error("guard","pack-filename",false,0)}
+        require(packs.len()<=MAX_EXISTING_PACKS && indexes.len()<=MAX_EXISTING_PACKS,"guard","pack-limit",false)?
+    }
+    packs.sort_by {a,b=>std.bytes.cmp(a,b)}
+    indexes.sort_by {a,b=>std.bytes.cmp(a,b)}
+    for n in indexes{require(packs.contains(n),"guard","orphan-index",false)?}
+    Names{packs:move packs,indexes:move indexes,catalog}
+}
+priv fn names_equal(a:Names,b:Names)->bool {
+    if a.catalog!=b.catalog || a.packs.len()!=b.packs.len() || a.indexes.len()!=b.indexes.len(){return false}
+    for i in 0..a.packs.len(){if a.packs[i]!=b.packs[i]{return false}}
+    for i in 0..a.indexes.len(){if a.indexes[i]!=b.indexes[i]{return false}}
+    true
+}
+priv struct ExistingPack {
+    name:str,
+    pack:Old,
+    index:Old,
+    expected_index:std.bytes.Bytes,
+    count:u64,
+}
+priv struct Existing {
+    ns:Names,
+    packs:Vec<ExistingPack>,
+    catalog:Old,
+    objects:Map<pv2.ID,std.bytes.Bytes>,
+    physical_count:u64,
+    bytes:u64,
+}
+priv fn valid_checksum(wire:[u8])->bool {
+    if wire.len()<32{return false}
+    let end=wire.len()-32
+    std.bytes.cmp(wire[end..],std.crypto.sha256(wire[..end]))==.Equal
+}
+priv fn pack_header(data:[u8],magic:str)->bool {
+    data.len()>=12&&std.bytes.cmp(data[..6],magic)==.Equal&&data[6]==0&&data[7]==1
+}
+priv fn check_catalog(old:Old,ns:Names) fails {PublishError} {
+    require(old.exists,"validate","catalog-missing-repair-required",false)?
+    let data=old.bytes.view_of()
+    require(data.len()>=44&&pack_header(data,"PBCATL")&&valid_checksum(data),"validate","catalog-checksum-version",false)?
+    let r=std.bytes.Reader.new(data[8..])
+    let .Some(count)=r.u32_be() else{fail error("validate","catalog-count",false,0)}
+    require(count.to_u64()==ns.packs.len() && count.to_u64()<=MAX_EXISTING_PACKS && data.len()==44+count.to_u64()*32,"validate","catalog-count",false)?
+    let previous=""
+    for i in 0..count.to_u64(){
+        let .Some(digest)=r.take(32) else{fail error("validate","catalog-length",false,0)}
+        let name=std.enc.hex_str(digest)
+        require(ns.packs.contains(name)&&(i==0||std.bytes.cmp(previous,name)==.Less),"validate","catalog-membership",false)?
+        previous=move name
+    }
+}
+priv fn scan_raw(meta:std.os.DirFd,name:str,mut objects:Map<pv2.ID,std.bytes.Bytes>,mut remaining:u64,caps:pv2.StoreCaps)->ExistingPack needs {std.os.Libc,std.sys.Fs} fails {PublishError} {
+    let leaf="pack-$name.pack"
+    let pack=old_value(meta,leaf,remaining)?
+    require(pack.exists,"validate","missing-pack",false)?
+    let data=pack.bytes.view_of()
+    require(data.len()>=44&&data.len()<=remaining&&pack_header(data,"PBPACK")&&valid_checksum(data),"validate","pack-checksum-version",false)?
+    let end=data.len()-32
+    require(std.enc.hex_str(data[end..])==name,"validate","pack-address",false)?
+    remaining-=data.len()
+    let r=std.bytes.Reader.new(data[8..end])
+    let .Some(count32)=r.u32_be() else{fail error("validate","pack-count",false,0)}
+    let count=count32.to_u64()
+    require(count>0&&count<=pv2.MAX_PACK_OBJECTS&&count<=r.remaining()/51,"validate","pack-count",false)?
+    let index=std.bytes.Bytes.with_capacity(76+count*58)
+    magic(mut index,"PBINDX")
+    index.push_u32_be(count32)
+    index.push_bytes(data[end..])
+    let previous=std.bytes.Bytes.new()
+    for i in 0..count{
+        let .Some(rh)=r.take(50) else{fail error("validate","record-header",false,0)}
+        let address=rh[..33]
+        require(i==0||std.bytes.cmp(previous.view_of(),address)==.Less,"validate","pack-order",false)?
+        previous.clear();previous.push_bytes(address)
+        require(rh[33]==0,"validate","raw-pack-only",false)?
+        let lengths=std.bytes.Reader.new(rh[34..])
+        let .Some(raw)=lengths.u64_be() else{fail error("validate","record-length",false,0)}
+        let .Some(stored)=lengths.u64_be() else{fail error("validate","record-length",false,0)}
+        require(raw==stored&&raw>0&&raw<=r.remaining(),"validate","record-length",false)?
+        let offset=r.pos()+8
+        let .Some(wire)=r.take(raw) else{fail error("validate","record-truncated",false,0)}
+        let rec=pv2.decode(wire) catch {pv2.CodecError{rule}=>fail error("validate",rule,false,0)}
+        let digest=std.crypto.sha256(wire)
+        require(address[0]==rec.kind && std.bytes.cmp(address[1..],digest)==.Equal,"validate","record-address",false)?
+        if rec.kind==4{for edge in rec.edges{require(edge.mode<2||caps.filesystem,"guard","filesystem-capability",false)?}}
+        require(rec.identity.committer.is_empty()||caps.staging,"guard","staging-capability",false)?
+        let id=pv2.ID{kind:rec.kind,digest}
+        if objects.get_view(id) is .Some(old){
+            require(std.bytes.cmp(old.view_of(),wire)==.Equal,"validate","immutable-conflict",false)?
+        }else{
+            let bytes=std.bytes.Bytes.with_capacity(raw)
+            bytes.push_bytes(wire);objects.insert(id,move bytes)
+        }
+        index.push_bytes(rh);index.push_u64_be(offset)
+    }
+    require(r.remaining()==0,"validate","pack-trailing",false)?
+    checked(mut index)
+    let old_index=old_value(meta,"pack-$name.idx",76+count*58)?
+    require(old_index.exists,"validate","index-missing-repair-required",false)?
+    if old_index.exists{
+        require(std.bytes.cmp(old_index.bytes.view_of(),index.view_of())==.Equal,"validate","index-conflict",false)?
+    }
+    ExistingPack{name:name.clone(),pack:move pack,index:move old_index,expected_index:move index,count}
+}
+priv fn open_existing(meta:std.os.DirFd,caps:pv2.StoreCaps)->Existing needs {std.os.Libc,std.sys.Fs} fails {PublishError} {
+    let ns=names(meta)?
+    require(!ns.packs.is_empty(),"validate","packed-store-required",false)?
+    let oldcat=old_value(meta,"pack-catalog",44+32*MAX_EXISTING_PACKS)?
+    require(oldcat.exists==ns.catalog,"guard","catalog-changed",false)?
+    check_catalog(oldcat,ns)?
+    let objects=Map.new<pv2.ID,std.bytes.Bytes>()
+    let remaining=MAX_OLD_BYTES
+    let count:u64=0
+    let packs:Vec<ExistingPack>=[]
+    for name in ns.packs{
+        let p=scan_raw(meta,name,mut objects,mut remaining,caps)?
+        require(p.index.exists==ns.indexes.contains(name),"guard","index-changed",false)?
+        require(p.count<=pv2.MAX_PACK_OBJECTS-count,"validate","pack-count-limit",false)?
+        count+=p.count
+        packs.push(move p)
+    }
+    Existing{ns:move ns,packs:move packs,catalog:move oldcat,objects:move objects,physical_count:count,bytes:MAX_OLD_BYTES-remaining}
+}
+priv fn check_old_at(meta:std.os.DirFd,leaf:str,old:Old,uncertain:bool) needs {std.os.Libc} fails {PublishError} {
+    let named=meta.fstatat_bytes(leaf,NOFOLLOW) catch {std.os.Errno{code}=>{
+        if code==2&&!old.exists{return}
+        fail error("pins","physical-changed",uncertain,code)
+    }}
+    let .Some(stamp)=old.stamp else{fail error("pins","physical-changed",uncertain,0)}
+    require(old.exists&&ordinary(named)&&stable(stamp,named),"pins","physical-changed",uncertain)?
+}
+priv fn reaffirm(meta:std.os.DirFd,leaf:str,old:Old,fault:Fault) needs {std.os.Libc,std.sys.Stdio} fails {PublishError} {
+    let .Some(stamp)=old.stamp else{fail error("reaffirm","missing",false,0)}
+    let fd=meta.open_at_bytes(leaf,READ_SAFE,0) catch {std.os.Errno{code}=>fail error("reaffirm","open",false,code)}
+    let result=try {
+        let current=fd.fstat() catch {std.os.Errno{code}=>fail error("reaffirm","stat",false,code)}
+        require(ordinary(current)&&stable(stamp,current),"reaffirm","physical-changed",false)?
+        hook(fault,"old-file-sync",false)?
+        file_sync(fd,"old-file-sync",false)?
+        check_old_at(meta,leaf,old,false)?
+    }
+    let closed=try std.os.close(move fd)
+    result?
+    closed? catch {std.os.Errno{code}=>fail error("reaffirm","close",false,code)}
+}
+priv fn validate_existing(meta:std.os.DirFd,e:Existing,uncertain:bool) needs {std.os.Libc} fails {PublishError} {
+    for p in e.packs {
+        check_old_at(meta,"pack-${p.name}.pack",p.pack,uncertain)?
+        check_old_at(meta,"pack-${p.name}.idx",p.index,uncertain)?
+    }
+    check_old_at(meta,"pack-catalog",e.catalog,uncertain)?
+}
+
+
+priv fn read_record(existing:Existing,id:pv2.ID)->pv2.Record fails {PublishError} {
+    let .Some(value)=existing.objects.get_view(id) else{fail codec("missing-object")}
+    pv2.decode(value.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+}
+// Ensure every graph dependency verified by the shared semantic reader is
+// physically present in THIS descriptor-pinned, fully validated raw snapshot.
+// The typed SHA-256 address binds the identical wire bytes in both traversals.
+priv fn pin_closure(existing:Existing,roots:Vec<pv2.ID>) fails {PublishError} {
+    let seen=Set.new<pv2.ID>()
+    let pending:Vec<pv2.ID>=[]
+    for id in roots{pending.push(id)}
+    let edges:u64=0
+    while !pending.is_empty(){
+        let id=pending.pop() catch {std.NotFound=>fail codec("stack")}
+        if seen.contains(id){continue}
+        require(seen.len()<pv2.MAX_GRAPH_OBJECTS,"graph","graph-limit",false)?
+        seen.insert(id)
+        let rec=read_record(existing,id)?
+        require(rec.edges.len()<=pv2.MAX_GRAPH_EDGES-edges,"graph","graph-limit",false)?
+        edges+=rec.edges.len()
+        for edge in rec.edges{pending.push(edge.id)}
+    }
+}
+priv fn reaffirm_all(meta:std.os.DirFd,e:Existing,fault:Fault)->u64 needs {std.os.Libc,std.sys.Stdio} fails {PublishError} {
+    let count:u64=0
+    for p in e.packs{
+        reaffirm(meta,"pack-${p.name}.pack",p.pack,fault)?
+        reaffirm(meta,"pack-${p.name}.idx",p.index,fault)?
+        count+=2
+    }
+    reaffirm(meta,"pack-catalog",e.catalog,fault)?
+    count+=1
+    hook(fault,"packs-barrier",false)?
+    dir_sync(meta,false)?
+    count
+}
+priv fn check_physical(meta:std.os.DirFd,objects:std.os.DirFd,e:Existing,caps:pv2.StoreCaps,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError} {
+    let cur=guard(meta) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+    require(cur.filesystem==caps.filesystem&&cur.staging==caps.staging,"guard","capabilities-changed",uncertain)?
+    empty_loose(objects) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+    let current=names(meta) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+    require(names_equal(e.ns,current),"pins","pack-namespace-changed",uncertain)?
+    validate_existing(meta,e,uncertain)?
+}
+// Fresh physical byte equality against the initially strictly decoded,
+// descriptor-pinned snapshot. Never rely solely on timestamps. Every pack,
+// index and catalogue is reread in full, including physically duplicate records.
+priv fn check_exact_physical(meta:std.os.DirFd,objects:std.os.DirFd,e:Existing,caps:pv2.StoreCaps,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError} {
+    check_physical(meta,objects,e,caps,uncertain)?
+    let result=try {
+        for p in e.packs{
+            require(same_old(p.pack,old_value(meta,"pack-${p.name}.pack",p.pack.bytes.len())?),"pins","physical-bytes-changed",false)?
+            require(same_old(p.index,old_value(meta,"pack-${p.name}.idx",p.index.bytes.len())?),"pins","physical-bytes-changed",false)?
+        }
+        require(same_old(e.catalog,old_value(meta,"pack-catalog",e.catalog.bytes.len())?),"pins","physical-bytes-changed",false)?
+    }
+    result? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+    check_physical(meta,objects,e,caps,uncertain)?
+}
+
+priv fn write_metadata(dir:std.os.DirFd,s:Stage,old:Old)->std.sys.CStat needs {std.os.Libc,Native} fails {PublishError} {
+    let current=dir.fstatat_bytes(s.temp,NOFOLLOW) catch {std.os.Errno{code}=>fail error("publish","stage-stat",false,code)}
+    require(ordinary(current)&&stable(s.stamp,current),"publish","stage-changed",false)?
+    provide {std.mem.Arena} {
+        let from=std.ffi.CStr.from_str(s.temp) catch {std.Malformed=>fail error("publish","stage-name",false,0)}
+        let to=std.ffi.CStr.from_str(s.leaf) catch {std.Malformed=>fail error("publish","leaf-name",false,0)}
+        // Replacing existing metadata is atomic and serialized by the
+        // persistent writer guard. Against noncooperating writers, Linux has
+        // no file-content CAS rename; the caller rechecks old identity/bytes.
+        let flags=if old.exists {0u32}else{NOREPLACE}
+        let _=Native.rename_noreplace(dir.raw_fd(),from,dir.raw_fd(),to,flags) catch {std.os.Errno{code}=>fail error("publish","atomic-rename",false,code)}
+    }
+    final_identity(dir,s.leaf,s.stamp,s.size,true)?
+}
