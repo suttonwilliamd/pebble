@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Pebble Studio — collaboration concept</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a href="#main" class="skip">Skip to main content</a>
+<header class="topbar">
+  <a class="wordmark" href="#review" aria-label="Pebble Studio review"><span class="stone" aria-hidden="true">◈</span> <span>pebble<span class="dim">.</span><small>STUDIO</small></span></a>
+  <span class="environment">LOCAL CONCEPT · SYNTHETIC DATA</span>
+  <button id="reset" type="button" class="quiet">Reset demo</button>
+</header>
+<div class="layout">
+  <aside class="sidebar" aria-label="Workspace navigation">
+    <div class="side-repo"><div class="repo-avatar" aria-hidden="true">N</div><div><small>HARBOR LAB / REPOSITORY</small><strong>Northstar</strong></div></div>
+    <nav id="nav" aria-label="Repository sections">
+      <button data-view="overview"><span aria-hidden="true">⌂</span> Overview</button>
+      <button data-view="files"><span aria-hidden="true">⌘</span> Files</button>
+      <button data-view="review"><span aria-hidden="true">◇</span> Change review <span class="nav-count">17</span></button>
+      <button data-view="conflicts"><span aria-hidden="true">⇄</span> Conflict workbench <span id="conflict-count" class="nav-count">2</span></button>
+      <button data-view="checks"><span aria-hidden="true">✓</span> Checks &amp; queue</button>
+      <button data-view="issues"><span aria-hidden="true">□</span> Issues</button>
+      <button data-view="workspaces"><span aria-hidden="true">▥</span> Workspaces</button>
+      <button data-view="activity"><span aria-hidden="true">↶</span> Activity &amp; recovery</button>
+    </nav>
+    <div class="sidebar-foot"><span class="status-dot"></span> Demo workspace<br><small>Browser-only model. No repository connected.</small></div>
+  </aside>
+  <main id="main" tabindex="-1">
+    <div class="breadcrumb"><span>Harbor Lab</span> / Northstar <span class="tiny-pill">PRIVATE (sample)</span></div>
+    <section id="view" aria-labelledby="view-title"></section>
+    <p class="footnote">Concept interface · no live Pebble or Git operation · all identities, files, checks and measurements are illustrative.</p>
+  </main>
+</div>
+<div id="announcement" class="toast" role="status" aria-live="polite"></div>
+<noscript>JavaScript is needed only to run the offline workflow model. No network requests or repository operations are used.</noscript>
+<script src="model.js"></script><script src="app.js"></script>
+</body></html>

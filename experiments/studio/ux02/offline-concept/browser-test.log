@@ -1,0 +1,5 @@
+Command: CHROMIUM_PATH=/tmp/chromium SCREENSHOTS=1 node test-browser.cjs
+Final run (exit 0).
+PASS browser 1440px: no horizontal overflow on key views, accessible control labels, asset map, inventory, text filter, escaped comment, conflict choices, stale gates, download, simulated queue/publish, issues/workspaces/activity, reset, zero remote requests/errors.
+PASS browser 390px: no horizontal overflow on key views, accessible control labels, asset map, inventory, text filter, escaped comment, conflict choices, stale gates, download, simulated queue/publish, issues/workspaces/activity, reset, zero remote requests/errors.
+First run using /usr/bin/chromium wrapper failed to launch (underlying binary absent); environment-provided /tmp/chromium worked. First actual 390px review layout overflowed to 1160px, diagnosed sidebar grid intrinsic width; styles.css adds min-width:0 and minmax(0,1fr) for narrow layout. Both final tests passed after fix. Not a full accessibility audit or real-device test. Screenshots show end-of-flow reset.

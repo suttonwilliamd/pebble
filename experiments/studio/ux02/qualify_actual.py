@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Future exclusive-slot release gate. Generates only its own disposable fixture."""
+import argparse, hashlib, http.client, json, os, re, selectors, subprocess, sys, time
+from pathlib import Path
+from urllib.parse import urlencode
+import adapter as a
+import structured
+from make_fixture import construct
+from fixture_data import values
+
+def snap(root):
+    out={}
+    for p in [root,*sorted(root.rglob("*"))]:
+        st=p.lstat();rel=str(p.relative_to(root))
+        kind="dir" if p.is_dir() and not p.is_symlink() else "symlink" if p.is_symlink() else "file"
+        digest=os.readlink(p) if kind=="symlink" else hashlib.sha256(p.read_bytes()).hexdigest() if kind=="file" else None
+        out[rel]={"kind":kind,"inode":st.st_ino,"dev":st.st_dev,"mode":st.st_mode,"size":st.st_size,"mtime_ns":st.st_mtime_ns,"ctime_ns":st.st_ctime_ns,"nlink":st.st_nlink,"content":digest}
+    return out
+
+def qualify(with_browser=False):
+    fid=construct();base=a.fixture_dir(fid);fixture=a.ReadOnlyFixture(fid)
+    before=snap(base)
+    p=subprocess.Popen([sys.executable,"-B",str(a.HERE/"server.py"),"--fixture-id",fid,"--i-understand-local-fixture-only"],
+                       cwd=a.HERE,env=a.safe_env(fixture.home),stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+                       start_new_session=True)
+    checks=[];evidence={}
+    def check(name,condition):
+        if not condition:raise AssertionError(name)
+        checks.append(name)
+    try:
+        # The server emits precisely one startup line only after native metadata qualification.
+        with selectors.DefaultSelector() as sel:
+            sel.register(p.stdout,selectors.EVENT_READ)
+            if not sel.select(90):raise RuntimeError("HTTP adapter did not report ready")
+        line=p.stdout.readline().decode("utf-8","strict")
+        m=re.fullmatch(r"READ-ONLY SYNTHETIC FIXTURE: http://127\.0\.0\.1:(\d+)/ \(no auth; do not expose remotely\)\n",line)
+        if not m:raise RuntimeError("Unexpected startup response")
+        port=int(m.group(1));assert 0<port<=65535
+        def request(path,query=None,method="GET",headers=None):
+            target=path+("?"+urlencode(query) if query is not None else "")
+            conn=http.client.HTTPConnection("127.0.0.1",port,timeout=90)
+            try:
+                conn.request(method,target,headers=headers or {})
+                r=conn.getresponse();body=r.read(4*1024*1024);status=r.status;rh=dict(r.getheaders())
+                check("no-store and safe headers for "+path,rh.get("Cache-Control")=="no-store" and "frame-ancestors 'none'" in rh.get("Content-Security-Policy","") and rh.get("X-Content-Type-Options")=="nosniff")
+                return status,body
+            finally:conn.close()
+        def ok(path,query=None):
+            status,body=request(path,query)
+            check(path+" successful actual read",status==200)
+            d=json.loads(body);check(path+" versioned response",d["schema"]=="pebble-studio-read-v1");return d["data"]
+        def direct(verb,*args):
+            # Independent direct public launcher invocation, same exact pinned fixture.
+            out,err=a.bounded_process([str(fixture.bin/"pebble-blood"),verb,str(fixture.repo),*args],fixture.repo,a.safe_env(fixture.home))
+            check("direct "+verb+" silent stderr",err==b"")
+            evidence.setdefault("direct_reads",[]).append({"verb":verb,"args":list(args),"stdout_sha256":hashlib.sha256(out).hexdigest(),"stdout_bytes":len(out)})
+            return out
+        ids=fixture.manifest["history"]
+        metadata=ok("/api/repository")
+        check("actual HEAD parser parity",metadata["head"]==a.parse_head(direct("head")))
+        check("actual refs parser parity",metadata["refs"]==a.parse_refs(direct("list-refs")))
+        check("actual history parser parity",metadata["history_newest_first"]==a.parse_history(direct("history",ids[0]))==ids)
+        for idx,rev in enumerate(reversed(ids)):
+            cm=ok("/api/commit-meta",{"revision":rev})
+            check("structured commit direct parity",cm==structured.commit(direct("commit-meta",rev),rev))
+            check("exact independently known identity",cm["author"]=="Demo Author" and cm["email"]=="demo@example.invalid" and cm["committer"]=="Demo Committer" and cm["committer_email"]=="commit@example.invalid" and cm["seconds_bits"]==str(1700000000+idx) and cm["nanos"]==idx and cm["message"]=="Synthetic revision "+str(idx) and cm["offset"]=="+0000")
+            check("exact known parent order",cm["parents"]==([] if idx==0 else [ids[1]]))
+            pages=[]
+            for start in (0,2,4):
+                tp=ok("/api/tree-page",{"revision":rev,"start":str(start),"limit":"2"})
+                check("structured tree direct parity",tp==structured.tree_page(direct("tree-page",rev,str(start),"2"),rev,start,2))
+                check("tree bound to commit",tp["tree"]==cm["tree"])
+                pages+=tp["entries"]
+            check("full native tree paging order and fixture lengths",[(e["path"],e["kind"],int(e["length"])) for e in pages]==[(k,"regular",len(v)) for k,v in sorted(values(idx).items())])
+            check("actual exact revision resolves",a.parse_resolve(direct("resolve",rev))==rev)
+            check("actual ordered history",ok("/api/history",{"revision":rev})["history_newest_first"]==a.parse_history(direct("history",rev)))
+            for path,verb in (("/api/log","log"),("/api/show","show")):
+                out=ok(path,{"revision":rev});raw=direct(verb,rev)
+                check("actual opaque native "+verb+" unchanged",out["text"].encode()==raw and out["sha256"]==hashlib.sha256(raw).hexdigest())
+            for leaf,data in values(idx).items():
+                out=ok("/api/file",{"revision":rev,"path":leaf});raw=direct("show",rev,"--",leaf)
+                check("actual historical bytes and native output "+leaf,raw==data and out["sha256"]==hashlib.sha256(data).hexdigest() and out["byte_length"]==len(data))
+                if out["representation"]=="utf8-text":check("exact display text",out["text"].encode()==raw)
+                else:check("binary prefix actual",out["prefix_hex"]==raw[:32].hex())
+        for aa,bb in ((ids[1],ids[0]),(ids[0],ids[1]),(ids[0],ids[0])):
+            out=ok("/api/diff",{"base":aa,"target":bb});raw=direct("diff",aa,bb)
+            check("actual immutable diff byte parity",out["text"].encode()==raw)
+        for path in ("/","/styles.css","/app.js","/favicon.svg"):
+            check("static asset "+path,request(path)[0]==200)
+        for path,query,method,headers,status in (
+            ("/api/repository",None,"POST",None,405),
+            ("/api/tree-page",{"revision":ids[0],"start":"0","limit":"65"},"GET",None,400),
+            ("/api/tree-page",{"revision":ids[0],"start":"00","limit":"2"},"GET",None,400),
+            ("/api/tree-page",{"revision":"HEAD","start":"0","limit":"2"},"GET",None,400),
+            ("/api/commit-meta",{"revision":ids[0]},"POST",None,405),("/api/add",None,"GET",None,404),("/adapter.py",None,"GET",None,404),
+            ("/api/file",{"revision":ids[0],"path":"../secret"},"GET",None,400),
+            ("/api/file",{"revision":ids[0],"path":"assets/other.bin"},"GET",None,400),
+            ("/api/log",{"revision":"HEAD~1"},"GET",None,400),
+            ("/api/log",{"revision":"pv2:commit:sha256:"+"0"*64},"GET",None,404),
+            ("/api/diff",{"base":ids[0]},"GET",None,400),
+            ("/api/repository",{"repo":"/etc"},"GET",None,400),
+            ("/api/repository",None,"GET",{"Host":"evil.example"},403),
+            ("/api/repository",None,"GET",{"Origin":"http://evil.example"},403),
+            ("/api/repository",None,"GET",{"Sec-Fetch-Site":"cross-site"},403)):
+            check("blocked "+method+" "+path+" "+str(query or headers or ""),request(path,query,method,headers)[0]==status)
+        if with_browser:
+            env={"PATH":os.environ.get("PATH","/usr/bin:/bin"),"HOME":os.environ.get("HOME","/tmp"),"CHROMIUM_PATH":os.environ.get("CHROMIUM_PATH","/tmp/chromium")}
+            # Browser test runs only inside this explicit release gate.
+            r=subprocess.run(["node",str(a.HERE/"test_browser.cjs"),f"http://127.0.0.1:{port}/"],cwd=a.HERE,env={**env, "NODE_PATH":os.environ.get("NODE_PATH","")},capture_output=True,timeout=180)
+            print(r.stdout.decode("utf-8","replace"),flush=True);print(r.stderr.decode("utf-8","replace"),file=sys.stderr,flush=True)
+            check("desktop and mobile actual browser interactions",r.returncode==0)
+            evidence["browser_stdout"]=r.stdout.decode("utf-8","replace")
+    finally:
+        if p.poll() is None:p.terminate()
+        try:p.communicate(timeout=5)
+        except subprocess.TimeoutExpired:p.kill();p.communicate()
+    after=snap(base)
+    check("fixture repository and container files/dirs unchanged by service and direct reads (excluding atime)",before==after)
+    evidence.update({"fixture_id":fid,"source_revision":a.SOURCE_REVISION,"actual_native_and_http_verified":True,
+                     "history":fixture.manifest["history"],"checks":checks,"browser_requested":with_browser,
+                     "scope":"fresh disposable synthetic fixture, actual public native reads; not general untrusted repository/auth/production"})
+    outdir=a.HERE/"qualification";outdir.mkdir(mode=0o700,exist_ok=True)
+    out=outdir/(fid+".json");out.write_text(json.dumps(evidence,indent=2)+"\n")
+    print(json.dumps({"qualified":True,"fixture_id":fid,"checks":len(checks),"report":str(out),"sha256":hashlib.sha256(out.read_bytes()).hexdigest()}))
+    return evidence
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--execute-native-fixture-only",action="store_true",required=True)
+    p.add_argument("--browser",action="store_true",help="Also run Chromium desktop/mobile when slot reserved.")
+    args=p.parse_args();qualify(args.browser)
+if __name__=="__main__":main()
