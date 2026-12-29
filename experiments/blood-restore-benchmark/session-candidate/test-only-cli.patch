@@ -1,0 +1,15 @@
+--- a/format/main.blood
++++ b/format/main.blood
+@@ -5,6 +5,12 @@
+         std.sys.Stdio.eprintln("usage: pv2 <id|roundtrip|verify|parse-id> <path-or-id> [id] | pv2 new-id <kind-name> <payload-file> | pv2 <verify-graph|copy-object|get-ref|resolve> <repo> <id-or-ref> | pv2 <head|list-refs|history> <repo> [revision]")
+         return 2
+     }
++    if args[0]=="materialize-manifest" {
++        require(args.len()==3,"usage")?
++        let b=materialize_manifest(args[1],parse_id(args[2])?,67108864)?
++        std.sys.Stdio.write_out(b.view_of())?
++        return 0
++    }
+     if args[0] == "parse-id" {
+         require(args.len() == 2,"usage")?
+         let id = parse_id(args[1])?

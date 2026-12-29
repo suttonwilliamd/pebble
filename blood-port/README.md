@@ -35,4 +35,6 @@ The first bounded native init/add/commit prototype is operational. It is not yet
 
 The first [bounded native benchmark](../experiments/blood-native-first/REPORT.md) verifies all nine histories and shows 7.78x initial and 3.27x repeat add+commit speedup relative to original Go on that workload. Git is faster on measured medians.
 
+The guarded root/nested restore materialization now uses an operation-local validated pack session: [paired 1 MiB restore qualification](../experiments/blood-restore-benchmark/session-candidate/REPORT.md) reports a 2.79x speedup (1.009 to 0.362 s) over the previous Blood helper without removing transaction integrity checkpoints; it is not a cross-language speed claim. The [earlier matched four-way restore comparison](../experiments/blood-restore-benchmark/REPORT.md) still shows Git leading.
+
 Next: broader guarded checkout/restore/recovery, scalable ingestion, measured native performance improvements, Git interop and remaining workflow parity. Preserve useful behavior and deliberate compatibility while improving designs that actually benefit developers. See tickets for gates. Do not use the partial CLI implementations on valuable or untrusted repositories.

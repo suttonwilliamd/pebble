@@ -310,20 +310,7 @@ priv fn select(path:str,s:Snapshot,source:pv2.ID,leaf:str)->Selection needs {std
 }
 priv struct Target{data:std.bytes.Bytes,mode:u8}
 priv fn target_bytes(path:str,e:pv2.Edge)->Target needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
-    let m=pv2.read_loose(path,e.id) catch {pv2.CodecError{rule}=>fail codec(rule)}
-    require(m.record.kind==3&&m.record.total<=LIMIT,"source","manifest-limit",false)?
-    let b=std.bytes.Bytes.with_capacity(m.record.total)
-    for page in m.record.edges{
-        let p=pv2.read_loose(path,page.id) catch {pv2.CodecError{rule}=>fail codec(rule)}
-        let len:u64=0
-        for edge in p.record.edges{
-            let chunk=pv2.read_loose(path,edge.id) catch {pv2.CodecError{rule}=>fail codec(rule)}
-            require(chunk.record.kind==1&&chunk.record.chunk.len()==edge.length&&edge.length<=m.record.total-b.len(),"source","chunk-length",false)?
-            b.push_bytes(chunk.record.chunk.view_of());len+=edge.length
-        }
-        require(len==page.length,"source","page-length",false)?
-    }
-    require(b.len()==m.record.total&&std.crypto.sha256(b.view_of())==m.record.checksum,"source","manifest-digest",false)?
+    let b=pv2.materialize_manifest(path,e.id,LIMIT) catch {pv2.CodecError{rule}=>fail codec(rule)}
     require(e.mode<2,"source","regular-target-required",false)?
     Target{data:move b,mode:e.mode}
 }
