@@ -1,0 +1,42 @@
+namespace pebble.segmentadmission
+// IV04b bounded immutable in-memory frame archive. Index is a lookup hint;
+// demanded frames always independently content-address checked by frame_read.
+// Strict contiguous sorted index and file bounds checked before any lookup.
+priv const MAX_ARCHIVE:u64=67108864
+priv const INDEX_ENTRY:u64=45
+@derive(Copy)
+priv struct ArchiveEntry{a:pebble.integritycodec.Address,offset:u64,length:u64}
+priv struct FrameArchive{data:std.bytes.Bytes,entries:Vec<ArchiveEntry>}
+priv fn addr_less(a:pebble.integritycodec.Address,b:pebble.integritycodec.Address)->bool{a.kind<b.kind||(a.kind==b.kind&&std.bytes.cmp(a.digest,b.digest)==.Less)}
+priv fn open_archive(path:str)->FrameArchive needs{std.os.Libc,std.sys.Fs} fails{Error}{
+    let parts=path.split("/");need(parts.len()>0,"archive-path")?;let leaf=parts[parts.len()-1];need(!leaf.is_empty()&&leaf!="."&&leaf!="..","archive-path")?
+    let parent=if path.starts_with("/"){"/"}else{"."}
+    for i in 0..parts.len()-1{let p=parts[i];if p.is_empty()||p=="."{continue};need(p!="..","archive-path")?;if parent!="/"{parent.push("/")};parent.push(p)}
+    let d=open_fixture(parent)?;defer std.os.DirFd.close_quiet(move d)
+    let fd=d.open_at_bytes(leaf,READ_SAFE,0) catch{_=>fail Error{rule:"archive-open"}};defer std.os.close_quiet(move fd)
+    let st=fd.fstat() catch{_=>fail Error{rule:"archive-stat"}};need((std.sys.stat_mode(st)&61440)==32768&&std.sys.stat_nlink(st)==1&&std.sys.stat_size(st)>=12&&std.sys.stat_size(st).to_u64()<=MAX_ARCHIVE,"archive-file")?
+    let data=std.sys.Fs.read_regular_bounded_fd(fd,MAX_ARCHIVE) catch{_=>fail Error{rule:"archive-read"}}
+    let after=fd.fstat() catch{_=>fail Error{rule:"archive-stat"}};let named=d.fstatat_bytes(leaf,256) catch{_=>fail Error{rule:"archive-stat"}};need(stable(st,after)&&stable(st,named)&&data.len()==std.sys.stat_size(st).to_u64(),"archive-rebound")?
+    parse_archive(move data)?
+}
+priv fn parse_archive(move data:std.bytes.Bytes)->FrameArchive fails{Error}{
+    let bytes=data.view_of();need(bytes.len()>=12&&bytes.len()<=MAX_ARCHIVE&&std.bytes.cmp(bytes[..8],"PBIV04I1")==.Equal,"archive-magic")?
+    let count=read32(bytes[8..12])?.to_u64();need(count>0&&count<=200000&&count<=(bytes.len()-12)/(INDEX_ENTRY+42),"archive-count")?
+    let end=12+count*INDEX_ENTRY;let next=end;let prior:Option<pebble.integritycodec.Address>=.None;let entries:Vec<ArchiveEntry>=[]
+    for i in 0..count{
+        let start=12+i*INDEX_ENTRY;let a=pebble.integritycodec.Address{kind:bytes[start],digest:digest(bytes[start+1..start+33])?}
+        need(a.kind>=1&&a.kind<=7&&a.digest!=[0;32],"archive-address")?
+        if prior is .Some(p){need(addr_less(p,a),"archive-order")?};prior=.Some(a)
+        let offset=read64(bytes[start+33..start+41])?;let length=read32(bytes[start+41..start+45])?.to_u64()
+        need(offset==next&&offset<=bytes.len()&&length>=42&&length<=pebble.integritycodec.LIMIT+42&&length<=bytes.len()-offset,"archive-frame-bounds")?
+        next+=length;entries.push(ArchiveEntry{a,offset,length})
+    }
+    need(next==bytes.len(),"archive-trailing")?
+    FrameArchive{data:move data,entries:move entries}
+}
+priv fn archive_frame(index:FrameArchive,a:pebble.integritycodec.Address)->std.bytes.Bytes fails{Error}{
+    let lo:u64=0;let hi=index.entries.len()
+    while lo<hi{let mid=lo+(hi-lo)/2;if addr_less(index.entries[mid].a,a){lo=mid+1}else{hi=mid}}
+    need(lo<index.entries.len()&&index.entries[lo].a==a,"archive-missing-frame")?
+    let e=index.entries[lo];let b=std.bytes.Bytes.with_capacity(e.length);b.push_bytes(index.data.view_of()[e.offset..e.offset+e.length]);b
+}

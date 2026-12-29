@@ -1,0 +1,145 @@
+namespace pebble.segmentadmission
+// IV03b cooperative, read-only, explicitly enumerated fixture pack directory.
+// No filesystem mutation, loose objects, ref/index, external authority, or
+// protected namespace claim. Atomic snapshot against hostile writers is not
+// asserted: hashes anchor actual bytes and repeated stamps fail closed.
+priv const MAX_SET:u64=134217728
+priv const MAX_COPIES:u64=30000
+priv const MAX_SEGMENTS:u64=128
+priv const MAX_RECONSTRUCT:u64=536870912
+priv const READ_SAFE:i32=657408
+priv struct PackName{name:str,stamp:std.sys.CStat}
+priv fn stable(a:std.sys.CStat,b:std.sys.CStat)->bool{
+    std.sys.stat_dev(a)==std.sys.stat_dev(b)&&std.sys.stat_ino(a)==std.sys.stat_ino(b)&&std.sys.stat_size(a)==std.sys.stat_size(b)&&std.sys.stat_mode(a)==std.sys.stat_mode(b)&&std.sys.stat_nlink(a)==std.sys.stat_nlink(b)&&std.sys.stat_meta(a).modified.ns==std.sys.stat_meta(b).modified.ns&&std.sys.stat_meta(a).changed.ns==std.sys.stat_meta(b).changed.ns
+}
+priv fn open_fixture(path:str)->std.os.DirFd from{} needs{std.os.Libc} fails{Error}{
+    need(std.os.target() is .Linux&&!path.is_empty(),"path")?
+    let d=std.os.DirFd.open_dir_nofollow(if path.starts_with("/"){"/"}else{"."}) catch{_=>fail Error{rule:"path"}}
+    for part in path.split("/"){
+        if part.is_empty()||part=="."{continue}
+        if part==".."{std.os.DirFd.close_quiet(move d);fail Error{rule:"path"}}
+        let next=d.open_dir_at_nofollow(part) catch{_=>{std.os.DirFd.close_quiet(move d);fail Error{rule:"path"}}};std.os.DirFd.close_quiet(move d);d=move next
+    };move d
+}
+priv fn snapshot(d:std.os.DirFd)->Vec<PackName> needs{std.os.Libc} fails{Error}{
+    let scan=d.open_dir_at_nofollow(".") catch{_=>fail Error{rule:"namespace"}};defer std.os.DirFd.close_quiet(move scan)
+    let c=std.os.DirCursor.new();let b=std.bytes.Bytes.new();let ns:Vec<PackName>=[]
+    loop{
+        let next=c.next(scan,mut b,32768) catch{_=>fail Error{rule:"namespace"}};let .Some(e)=next else{break}
+        need(e.name_off<=b.len()&&e.name_len<=b.len()-e.name_off,"namespace")?
+        let raw=b.view_of()[e.name_off..e.name_off+e.name_len]
+        if std.bytes.cmp(raw,".")==.Equal||std.bytes.cmp(raw,"..")==.Equal{continue}
+        let name=std.text.from_utf8_slice(raw) catch{_=>fail Error{rule:"namespace"}}
+        need(ns.len()<MAX_SEGMENTS&&name.len()==74&&name.starts_with("pack-")&&name.ends_with(".pack")&&std.enc.is_lower_hex(name[5..69]),"foreign-pack-namespace")?
+        let stamp=d.fstatat_bytes(raw,256) catch{_=>fail Error{rule:"namespace-stat"}}
+        need((std.sys.stat_mode(stamp)&61440)==32768&&std.sys.stat_nlink(stamp)==1,"unsafe-pack")?
+        ns.push(PackName{name:move name,stamp})
+    }
+    ns.sort_by{a,b=>std.bytes.cmp(a.name,b.name)};ns
+}
+priv fn file(d:std.os.DirFd,p:PackName,budget:u64)->std.bytes.Bytes needs{std.os.Libc,std.sys.Fs} fails{Error}{
+    let fd=d.open_at_bytes(p.name,READ_SAFE,0) catch{_=>fail Error{rule:"pack-open"}};defer std.os.close_quiet(move fd)
+    let st=fd.fstat() catch{_=>fail Error{rule:"pack-stat"}}
+    need(stable(st,p.stamp)&&std.sys.stat_size(st)>=0&&std.sys.stat_size(st).to_u64()<=std.num.min(MAX_PHYSICAL,budget),"pack-size-or-rebound")?
+    let data=std.sys.Fs.read_regular_bounded_fd(fd,std.num.min(MAX_PHYSICAL,budget)) catch{_=>fail Error{rule:"pack-read"}}
+    let after=fd.fstat() catch{_=>fail Error{rule:"pack-stat"}};let named=d.fstatat_bytes(p.name,256) catch{_=>fail Error{rule:"pack-stat"}}
+    need(stable(st,after)&&stable(st,named)&&data.len()==std.sys.stat_size(st).to_u64(),"pack-rebound")?;data
+}
+priv fn hex_digest(s:str)->[u8;32] fails{Error}{
+    need(s.len()==64&&std.enc.is_lower_hex(s),"pack-digest")?;let x:[u8;32]=[0;32];let n=std.enc.hex_decode(s,mut x) catch{_=>fail Error{rule:"pack-digest"}};need(n==32,"pack-digest")?;x
+}
+priv fn id_key(id:pv2.ID)->std.bytes.Bytes{let k=std.bytes.Bytes.new();k.push_byte(id.kind);k.push_bytes(id.digest);k}
+priv fn checked_record(w:[u8])->pv2.Record fails{Error}{pv2.decode(w) catch{pv2.CodecError{rule}=>fail Error{rule}}}
+priv struct Obj{id:pv2.ID,raw:std.bytes.Bytes,rec:pv2.Record,segment:pebble.integritycodec.Address,range:pebble.integritycodec.Address,offset:u64,stored:u64,codec:u8}
+@derive(Copy)
+priv struct CopyRef{id:pv2.ID,segment:pebble.integritycodec.Address,range:pebble.integritycodec.Address}
+priv fn idx(index:Map<pv2.ID,u64>,id:pv2.ID)->u64 fails{Error}{let .Some(i)=index.get_view(id) else{fail Error{rule:"missing-child"}};i}
+@derive(Copy)
+priv struct Visit{i:u64,next:u64}
+priv fn semantic(objs:Vec<Obj>,index:Map<pv2.ID,u64>,caps:pv2.StoreCaps)->u64 fails{Error}{
+    semantic_delta(objs,index,caps,objs.len())?
+}
+priv fn semantic_delta(objs:Vec<Obj>,index:Map<pv2.ID,u64>,caps:pv2.StoreCaps,new_count:u64)->u64 fails{Error}{
+    let state:Vec<u8>=[];for i in 0..objs.len(){state.push(if i<new_count{0}else{2})}
+    let reconstructed:u64=0
+    for start in 0..new_count{
+        if state[start]==2{continue}
+        let stack:Vec<Visit>=[Visit{i:start,next:0}];state[start]=1
+        while !stack.is_empty(){
+            let head=stack.len()-1;let f=stack[head];let node=objs[f.i];let rec=node.rec
+            if f.next<rec.edges.len(){
+                let e=rec.edges[f.next];stack[head].next+=1;let child=idx(index,e.id)?
+                need(state[child]!=1,"cycle")?
+                if state[child]==0{need(stack.len()<4096,"depth")?;state[child]=1;stack.push(Visit{i:child,next:0})}
+                continue
+            }
+            if rec.kind==2{
+                for e in rec.edges{let ch=objs[idx(index,e.id)?].rec;need(ch.kind==1&&ch.chunk.len()==e.length,"chunk-length")?}
+            }else if rec.kind==3{
+                need(rec.total<=MAX_RECONSTRUCT-reconstructed,"semantic-budget")?
+                let h=std.crypto.Sha256.new();let total:u64=0
+                for i in 0..rec.edges.len(){let e=rec.edges[i];let page=objs[idx(index,e.id)?].rec;need(page.kind==2&&page.total==e.length&&(i+1==rec.edges.len()||page.edges.len()==pv2.PAGE_ENTRIES),"page-length-or-partition")?
+                    for c in page.edges{let chunk=objs[idx(index,c.id)?].rec;need(chunk.kind==1&&chunk.chunk.len()==c.length&&c.length<=rec.total-total,"chunk-length")?;h.update(chunk.chunk.view_of());total+=c.length}
+                }
+                need(total==rec.total&&h.finish()==rec.checksum,"manifest-checksum")?;reconstructed+=total
+            }else if rec.kind==4{
+                for e in rec.edges{let m=objs[idx(index,e.id)?].rec;need(m.kind==3,"tree-target")?
+                    if e.mode>=2{
+                        need(caps.filesystem&&m.total>0&&m.total<=65535,"link-capability-or-length")?
+                        for p in m.edges{let page=objs[idx(index,p.id)?].rec;for c in page.edges{let b=objs[idx(index,c.id)?].rec.chunk;need(std.bytes.find_byte(b.view_of(),0,b.len(),0)==b.len(),"link-nul")?}}
+                    }
+                }
+            }else if rec.kind==5{need(rec.identity.committer.is_empty()||caps.staging,"committer-capability")?}
+            state[f.i]=2;let _=stack.pop() catch{_=>fail Error{rule:"stack"}}
+        }
+    };reconstructed
+}
+priv fn leaf_item(scope:u8,key:std.bytes.Bytes,value:pebble.integritycodec.Address,mut nodes:Vec<std.bytes.Bytes>)->Item fails{Error}{
+    let l=pebble.integritycodec.Leaf{scope,value_domain:1,key:key.clone(),value_kind:value.kind,value:value.digest}
+    let kd=pebble.integritycodec.key_digest(l) catch{pebble.integritycodec.Error{rule}=>fail Error{rule}}
+    let w=wire(pebble.integritycodec.Record.Leaf{v:move l})?;let a=address(w.view_of())?;nodes.push(move w);Item{key:kd,leaf:a}
+}
+priv fn packset(args:Vec<str>)->u8 needs{std.os.Libc,std.sys.Fs,std.sys.Stdio} fails{Error,std.sys.IoError}{
+    let policy=args[2];need(policy=="bare"||policy=="filesystem"||policy=="staging"||policy=="both","policy")?
+    let caps=pv2.StoreCaps{filesystem:policy=="filesystem"||policy=="both",staging:policy=="staging"||policy=="both"}
+    let d=open_fixture(args[1])?;defer std.os.DirFd.close_quiet(move d);let initial=d.borrow().fstat() catch{_=>fail Error{rule:"directory-stat"}};let ns=snapshot(d)?
+    need(ns.len()>0&&args.len()==ns.len()+3,"namespace-count")?
+    let objects:Vec<Obj>=[];let index=Map.new<pv2.ID,u64>();let copies:Vec<CopyRef>=[];let descs:Vec<std.bytes.Bytes>=[];let segment_items:Vec<Item>=[];let nodes:Vec<std.bytes.Bytes>=[]
+    let physical:u64=0;let inflated:u64=0
+    for i in 0..ns.len(){
+        let p=ns[i];let expected=hex_digest(args[i+3])?;need(p.name=="pack-${args[i+3]}.pack","namespace-digest-list")?
+        let data=file(d,p,MAX_SET-physical)?;physical+=data.len()
+        let a=admit_full(data.view_of(),expected,true,MAX_SET-inflated)?;inflated+=a.raw_total
+        let sa=address(a.descriptor.view_of())?;let k=std.bytes.Bytes.new();k.push_bytes(std.crypto.sha256(data.view_of()))
+        segment_items.push(leaf_item(2,k,sa,mut nodes)?);descs.push(a.descriptor.clone())
+        need(a.ranges.len()<=MAX_COPIES-copies.len(),"copy-budget")?
+        for j in 0..a.ranges.len(){
+            let rw=a.ranges[j];let ra=address(rw.view_of())?
+            let rec=pebble.integritycodec.decode(rw.view_of()) catch{pebble.integritycodec.Error{rule}=>fail Error{rule}}
+            let .Range{v:r}=rec else{fail Error{rule:"range"}};let raw=a.records[j]
+            copies.push(CopyRef{id:r.object,segment:sa,range:ra})
+            if index.contains(r.object){let prev=objects[idx(index,r.object)?];need(std.bytes.cmp(prev.raw.view_of(),raw.view_of())==.Equal,"duplicate-bytes")?}
+            else{let decoded=checked_record(raw.view_of())?;index.insert(r.object,objects.len());objects.push(Obj{id:r.object,raw:raw.clone(),rec:move decoded,segment:sa,range:ra,offset:r.offset,stored:r.stored,codec:r.codec})}
+        }
+    }
+    let reconstructed=semantic(objects,index,caps)?
+    let ordered:Vec<u64>=[];for i in 0..objects.len(){ordered.push(i)}
+    ordered.sort_by{a,b=>if less(objects[a].id,objects[b].id){.Less}else if objects[a].id==objects[b].id{.Equal}else{.Greater}}
+    let object_items:Vec<Item>=[];let receipts:Vec<std.bytes.Bytes>=[]
+    for i in ordered{
+        let o=objects[i];let deps:Vec<pv2.ID>=[];let seen=Set.new<pv2.ID>();for e in o.rec.edges{if !seen.contains(e.id){seen.insert(e.id);deps.push(e.id)}}
+        deps.sort_by{a,b=>if less(a,b){.Less}else if a==b{.Equal}else{.Greater}}
+        let hash=std.crypto.Sha256.new();hash.update("PBIV03-semantic-envelope-v1\0");hash.update(o.raw.view_of())
+        let w=wire(pebble.integritycodec.Record.Receipt{v:pebble.integritycodec.Receipt{object:o.id,segment:o.segment,range:o.range,offset:o.offset,stored:o.stored,raw:o.raw.len(),codec:o.codec,validator:1,summary:hash.finish(),dependencies:move deps}})?
+        let a=address(w.view_of())?;object_items.push(leaf_item(1,id_key(o.id),a,mut nodes)?);receipts.push(move w)
+    }
+    let objects_root=root(object_items,1,mut nodes)?;let segments_root=root(segment_items,2,mut nodes)?
+    let after=snapshot(d)?;let fresh=open_fixture(args[1])?;defer std.os.DirFd.close_quiet(move fresh)
+    let last=fresh.borrow().fstat() catch{_=>fail Error{rule:"directory-stat"}};need(stable(initial,last),"directory-rebound")?;let rebound=snapshot(fresh)?;need(after.len()==ns.len()&&rebound.len()==ns.len(),"namespace-changed")?
+    for i in 0..ns.len(){need(after[i].name==ns[i].name&&rebound[i].name==ns[i].name&&stable(after[i].stamp,ns[i].stamp)&&stable(rebound[i].stamp,ns[i].stamp),"namespace-changed")?}
+    std.sys.Stdio.write_out("ok ${objects.len()} ${copies.len()} ${descs.len()} $physical $inflated $reconstructed ${std.enc.hex_32(objects_root.digest)} ${objects_root.kind} ${std.enc.hex_32(segments_root.digest)} ${segments_root.kind}\n")?
+    for w in descs{std.sys.Stdio.write_out("segment ${std.enc.hex_str(w.view_of())}\n")?}
+    for c in copies{std.sys.Stdio.write_out("copy ${c.id.kind} ${std.enc.hex_32(c.id.digest)} ${std.enc.hex_32(c.segment.digest)} ${std.enc.hex_32(c.range.digest)}\n")?}
+    for w in receipts{std.sys.Stdio.write_out("receipt ${std.enc.hex_str(w.view_of())}\n")?}
+    for w in nodes{std.sys.Stdio.write_out("node ${std.enc.hex_str(w.view_of())}\n")?};0
+}
