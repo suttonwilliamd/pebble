@@ -1,0 +1,328 @@
+diff --git a/blood-port/git-export-plan/README.md b/blood-port/git-export-plan/README.md
+index c7e0a93..3f84436 100644
+--- a/blood-port/git-export-plan/README.md
++++ b/blood-port/git-export-plan/README.md
+@@ -1,6 +1,6 @@
+ # Native Blood unsigned Git export plan (experimental)
+ 
+-pebble-git-export-plan plan <verified-v2-repo> emits a deterministic binary plan on stdout. It does **not** execute Git, contact a network, create a Git repo, update references, change a worktree, repair objects, or perform import. Redirect the binary stream only to a new external path if wanted. A later explicit exporter could verify and atomically publish this plan; production publication, migration acceptance, and import are separate work. No fallback to Go inside the executable.
++pebble-git-export-plan plan <verified-v2-repo> emits a deterministic binary plan on stdout. It does **not** execute Git, contact a network, create a Git repo, update references, change a worktree, repair objects, or perform import. Redirect the binary stream only to a new external path if wanted. The explicit experimental export command below now verifies and atomically publishes the internally generated plan; production migration acceptance and native import remain separate work. No fallback to Go inside the executable.
+ 
+ ## PBGITPLAN v1 byte format
+ 
+@@ -25,3 +25,12 @@ The planner rejects noncommit or native annotated-tag refs (instead of silently
+ Use existing pinned Blood 0.0.26 / Clang19. Independent new workspace member depending only on existing format package. Copy git-export-plan directory into existing blood-port/ and add workspace/build/test inventory entries separately when integrating; do not modify existing package source. For isolated qualification create sibling format/ and git-export-plan/ directories, copy exact base format/*.blood files, and root workspace.blood with Workspace { members: ["format","git-export-plan"] }. Run blood check --all-errors --offline, blood test pebble_git_export_plan --engine native --offline, blood lint, then inside git-export-plan/ run blood build --release --offline pebble.gitexportplan.main -o /path/to/new/planner. No old Go or Git executable required by planner.
+ 
+ Test-only Python driver test_export_plan.py creates independent synthetic native/Go/Git repositories, compares raw plan output with actual original Go bare export, independently reconstructs new disposable bare repo using **stock Git CLI** hash-object/update-ref and compares every object body/address, checks strict Git fsck, checks original Git imported history equality where supported, and validates corrupt/unstable refusal. This is only a test oracle, not production code. Compile pause shim with cc -shared -fPIC -O2 plan_pause.c -ldl -o plan_pause.so and pass paths to exact pinned old Go, stock Git, current native bundle, planner, shim and report. Optional --fixtures-out records generated synthetic example binary plans in fresh directory. Five observed races pause at third worktree.guard open, after initial pins and semantic export (second full physical verification begins), mutate only disposable fixture and require zero stdout and no native state mutation.
++
++
++## Explicit native local bare export (experimental)
++
++`pebble-git-export-plan export <verified-v2-repo> <existing-absolute-parent> <new-bare-leaf>`
++
++The source is read-only. A new private hidden sibling is created only after the full original PBGITPLAN computation passes. The requested leaf must not exist, may not be .git or a private draft name, and its descriptor-anchored parent may not lie inside the source repository. The parent path must be absolute, no symlink or dot-dot traversal. No arbitrary external plan is accepted. Native exporter writes a standard Git SHA-1 bare repository, ordinary loose objects with deterministic zlib/DEFLATE stored blocks (not compressed), exact symbolic HEAD, packed refs, and private `pebble-export-map` containing source typed commit ID mappings and disclosed nanosecond normalizations bound to original plan checksum. Git-compatible object hashes, raw bodies and ref targets are checked before publication; all files are fsynced and read back against their exact SHA-256 and identity, directory namespace checked and fsynced. Full strict source plan is independently regenerated before publication; exact byte equality is required. Source and destination parent identities rechecked. A single same-parent Linux renameat2(RENAME_NOREPLACE) publishes private stage only to absent final leaf. Parent directory and visible stage checked/synced before success. Error before visibility leaves private draft unchanged, no overwrite or recursive auto-deletion; if publication may have occurred, exit 3 and explicit uncertain status. A user can inspect the destination instead of blindly retrying under the same name. Actual SIGKILL before/after visibility can leave a draft or valid visible export, with no acknowledgement; this is not proof of power-loss persistence. Same-UID noncooperating transient mutation remains outside the authority guarantee. No Git process or network, no import, no working-tree checkout. Stock Git verifies exact object bytes/refs/HEAD and strict fsck independently in qualification.
++
++The planner's existing bounds and normalization disclosures remain. Stored zlib is intentionally uncompressed for simple bounded native materialization, not a storage or speed claim. No automatic delivery into a live repository; explicit new bare destination only.
+diff --git a/blood-port/git-export-plan/main.blood b/blood-port/git-export-plan/main.blood
+index 6a9857e..62a05f4 100644
+--- a/blood-port/git-export-plan/main.blood
++++ b/blood-port/git-export-plan/main.blood
+@@ -332,14 +332,15 @@ priv fn uncoupled_plan(root:str)->std.bytes.Bytes needs {std.os.Libc,std.sys.Fs}
+     let checksum=std.crypto.sha256(out.view_of());out.push_bytes(checksum)
+     out
+ }
+-priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {pv2.CodecError,std.sys.IoError}{
+-    pv2.require(args.len()==2&&args[0]=="plan","usage: pebble-git-export-plan plan <verified-v2-repo>")?
++priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.sys.Random,PublishNative} fails {pv2.CodecError,std.sys.IoError}{
++    if args.len()==4&&args[0]=="export"{return publish_git(args[1],args[2],args[3])?}
++    pv2.require(args.len()==2&&args[0]=="plan","usage: pebble-git-export-plan plan <verified-v2-repo> | export <verified-v2-repo> <existing-absolute-parent> <new-bare-leaf>")?
+     let plan=uncoupled_plan(args[1])?
+     std.sys.Stdio.write_out(plan.view_of())?
+     0
+ }
+-pub fn main()->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.sys.Env} fails {std.sys.IoError}{
+-    run(std.os.args()) catch {pv2.CodecError{rule}=>{std.sys.Stdio.eprintln(rule);1},_=>?}
++pub fn main()->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.sys.Env,std.sys.Random} fails {std.sys.IoError}{
++    provide {PublishNative}{run(std.os.args()) catch {pv2.CodecError{rule}=>{std.sys.Stdio.eprintln(rule);1},_=>?}}
+ }
+ test "Git reference blob and empty tree object identities"{
+     assert std.enc.hex_str(git_id(1,"test content\n")?)=="d670460b4b4aece5915caf5c68d12f560a9fe3e4"
+diff --git a/blood-port/git-export-plan/package.blood b/blood-port/git-export-plan/package.blood
+index d86af18..9aba458 100644
+--- a/blood-port/git-export-plan/package.blood
++++ b/blood-port/git-export-plan/package.blood
+@@ -1 +1 @@
+-Package {name:"pebble_git_export_plan",version:"0.1.0",entry:"pebble.gitexportplan.main",deps:[Dep{name:"pv2",source:.Path{path:"../format"},allow_ffi:true}],ffi:Ffi{}}
++Package {name:"pebble_git_export_plan",version:"0.1.0",entry:"pebble.gitexportplan.main",deps:[Dep{name:"pv2",source:.Path{path:"../format"},allow_ffi:true}],ffi:Ffi{symbols:["renameat2"]}}
+diff --git a/blood-port/git-export-plan/publisher.blood b/blood-port/git-export-plan/publisher.blood
+new file mode 100644
+index 0000000..aaacee0
+--- /dev/null
++++ b/blood-port/git-export-plan/publisher.blood
+@@ -0,0 +1,266 @@
++namespace pebble.gitexportplan
++
++extern service PublishNative {
++    fn rename_noreplace(from_fd:i32,from:std.ffi.CStr,to_fd:i32,to:std.ffi.CStr,flags:u32)->i32 fails {std.os.Errno} = "renameat2"
++}
++priv const P_CREATE:i32=655553
++priv struct PublicationFile {path:str,pin:FilePin}
++priv struct PublicationDir {path:str,dev:u64,inode:u64}
++priv struct Publication {files:Vec<PublicationFile>,dirs:Vec<PublicationDir>,paths:Set<str>}
++priv struct DestName {parent:str,leaf:str}
++priv fn same_dir(a:std.sys.Stat,b:std.sys.Stat)->bool{a.dev==b.dev&&a.inode==b.inode}
++priv fn safe_dest_leaf(s:str)->bool{
++    !s.is_empty()&&s.len()<=180&&s!="."&&s!=".."&&std.text.ascii_lower_str(s)!=".git"&&!s.starts_with(".pebble-export-")&&std.bytes.find_byte(s,0,s.len(),0)==s.len()&&!s.contains("/")&&!s.contains("\\")&&!s.contains(":")
++}
++priv fn no_dest(dir:std.os.DirFd,name:str) needs {std.os.Libc} fails {pv2.CodecError}{
++    let _=dir.fstatat_bytes(name,256) catch {std.os.Errno{code}=>{if code==2{return};fail pv2.CodecError{rule:"git-destination-stat"}}}
++    fail pv2.CodecError{rule:"git-destination-exists"}
++}
++priv fn outside_source(parent:std.os.DirFd,source:std.sys.Stat) needs {std.os.Libc} fails {pv2.CodecError}{
++    let d=child(parent,".")?
++    for _ in 0..1024{
++        let st=stamp(d) catch {pv2.CodecError{rule}=>{std.os.DirFd.close_quiet(move d);fail pv2.CodecError{rule:move rule}}}
++        if same_dir(st,source){std.os.DirFd.close_quiet(move d);fail pv2.CodecError{rule:"git-destination-inside-source"}}
++        let up=child(d,"..") catch {pv2.CodecError{rule}=>{std.os.DirFd.close_quiet(move d);fail pv2.CodecError{rule:move rule}}}
++        std.os.DirFd.close_quiet(move d)
++        let next=stamp(up) catch {pv2.CodecError{rule}=>{std.os.DirFd.close_quiet(move up);fail pv2.CodecError{rule:move rule}}}
++        if same_dir(st,next){std.os.DirFd.close_quiet(move up);return}
++        d=move up
++    }
++    std.os.DirFd.close_quiet(move d);fail pv2.CodecError{rule:"git-destination-depth"}
++}
++priv fn wr_dir(root:std.os.DirFd,path:str)->std.os.DirFd from {} needs {std.os.Libc} fails {pv2.CodecError}{
++    let d=child(root,".")?
++    for piece in path.split("/"){
++        if piece.is_empty(){continue}
++        let next=child(d,piece) catch {pv2.CodecError{rule}=>{std.os.DirFd.close_quiet(move d);fail pv2.CodecError{rule:move rule}}}
++        std.os.DirFd.close_quiet(move d);d=move next
++    }
++    d
++}
++priv fn split_leaf(path:str)->DestName{
++    let pieces=path.split("/")
++    let prefix=""
++    for i in 0..pieces.len()-1{if i>0{prefix.push("/")};prefix.push(pieces[i])}
++    DestName{parent:move prefix,leaf:pieces[pieces.len()-1].clone()}
++}
++priv fn sync_dir(d:std.os.DirFd) needs {std.os.Libc} fails {pv2.CodecError}{
++    d.sync() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-directory-sync"}}
++}
++priv fn make_dir(root:std.os.DirFd,path:str,mut state:Publication) needs {std.os.Libc} fails {pv2.CodecError}{
++    pv2.require(state.paths.insert(path.clone()),"git-duplicate-output")?
++    let n=split_leaf(path)
++    let d=wr_dir(root,n.parent)?;defer std.os.DirFd.close_quiet(move d)
++    d.mkdir_at_bytes(n.leaf,448) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-directory-create"}}
++    let opened=child(d,n.leaf)?;defer std.os.DirFd.close_quiet(move opened)
++    let st=stamp(opened)?
++    pv2.require((st.mode&61440)==16384&&(st.mode&63)==0,"git-directory-private")?
++    state.dirs.push(PublicationDir{path:path.clone(),dev:st.dev,inode:st.inode})
++    sync_dir(d)?
++}
++priv fn make_file(root:std.os.DirFd,path:str,data:[u8],mut state:Publication) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
++    pv2.require(state.paths.insert(path.clone()),"git-duplicate-output")?
++    let n=split_leaf(path)
++    let d=wr_dir(root,n.parent)?;defer std.os.DirFd.close_quiet(move d)
++    let fd=d.open_at_bytes(n.leaf,P_CREATE,384) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-file-create"}}
++    let written=try{
++        std.os.write_all(fd,data) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-file-write"}}
++        let _=std.os.Libc.fsync(fd.borrow().raw_fd()) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-file-sync"}}
++        std.sys.stat_meta(fd.fstat() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-file-stat"}})
++    }
++    let closed=try std.os.close(move fd)
++    let st=written?
++    closed? catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-file-close"}}
++    let .Some(pin)=file_pin(d,n.leaf,data.len())? else{fail pv2.CodecError{rule:"git-file-missing"}}
++    pv2.require(st==pin.stamp&&pin.sum==std.crypto.sha256(data)&&pin.stamp.len==data.len()&&(pin.stamp.mode&63)==0,"git-file-readback")?
++    state.files.push(PublicationFile{path:path.clone(),pin:move pin})
++    sync_dir(d)?
++}
++// Deterministic DEFLATE stored blocks within the zlib wrapper; Git reads
++// these directly. No external compressor or Git process in the exporter.
++priv fn zlib_stored(data:[u8])->std.bytes.Bytes{
++    let out=std.bytes.Bytes.with_capacity(data.len()+data.len()/65535*5+16)
++    out.push_byte(120);out.push_byte(1)
++    let off:u64=0
++    loop{
++        let n=std.num.min(65535u64,data.len()-off)
++        let last=off+n==data.len()
++        out.push_byte(if last{1}else{0})
++        let inv=65535-n
++        out.push_byte((n&255).to_u8());out.push_byte((n>>8).to_u8())
++        out.push_byte((inv&255).to_u8());out.push_byte((inv>>8).to_u8())
++        out.push_bytes(data[off..off+n]);off+=n
++        if last{break}
++    }
++    let a:u32=1;let b:u32=0
++    for x in data{a=(a+x.to_u32())%65521;b=(b+a)%65521}
++    out.push_u32_be((b<<16)|a);out
++}
++priv fn take_u32(mut r:std.bytes.Reader)->u64 fails {pv2.CodecError}{
++    let .Some(n)=r.u32_be() else{fail pv2.CodecError{rule:"git-plan-truncated"}}
++    n.to_u64()
++}
++priv fn take_u64(mut r:std.bytes.Reader)->u64 fails {pv2.CodecError}{
++    let .Some(n)=r.u64_be() else{fail pv2.CodecError{rule:"git-plan-truncated"}}
++    n
++}
++priv fn take_str(mut r:std.bytes.Reader)->str fails {pv2.CodecError}{
++    let n=take_u32(mut r)?;pv2.require(n<=4096,"git-plan-string")?
++    let .Some(raw)=r.take(n) else{fail pv2.CodecError{rule:"git-plan-truncated"}}
++    std.text.from_utf8_slice(raw) catch {std.Malformed{..}=>fail pv2.CodecError{rule:"git-plan-string"}}
++}
++priv fn take_hash(mut r:std.bytes.Reader)->[u8;20] fails {pv2.CodecError}{
++    let .Some(raw)=r.take(20) else{fail pv2.CodecError{rule:"git-plan-truncated"}}
++    let out:[u8;20]=[0;20]
++    for i in 0..20{out[i]=raw[i]};out
++}
++priv fn build_git(root:std.os.DirFd,wire:[u8])->Publication needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
++    pv2.require(wire.len()>=42&&std.bytes.cmp(wire[..10],"PBGITPLAN\0")==.Equal,"git-plan-magic")?
++    let limit=wire.len()-32;pv2.require(std.bytes.cmp(wire[limit..],std.crypto.sha256(wire[..limit]))==.Equal,"git-plan-checksum")?
++    let r=std.bytes.Reader.new(wire[10..limit])
++    pv2.require(take_u32(mut r)?==1,"git-plan-version")?
++    let losses=take_u32(mut r)?
++    let head=take_str(mut r)?
++    pv2.require(head.starts_with("refs/heads/"),"git-plan-head")?
++    let ref_count=take_u32(mut r)?;pv2.require(ref_count>0&&ref_count<=MAX_OBJECTS,"git-plan-ref-count")?
++    let refs=std.bytes.Bytes.new();refs.push_str("# pack-refs with: sorted \n")
++    let heads=Set.new<str>();let targets=Set.new<str>();let prior=""
++    for _ in 0..ref_count{
++        let name=take_str(mut r)?;let hash=std.enc.hex_str(take_hash(mut r)?)
++        pv2.require((name.starts_with("refs/heads/")||name.starts_with("refs/tags/"))&&std.bytes.cmp(prior,name)==.Less&&heads.insert(name.clone()),"git-plan-ref-order")?
++        prior=move name;targets.insert(hash.clone());refs.push_str("$hash $prior\n")
++    }
++    pv2.require(heads.contains(head),"git-plan-head")?
++    let mappings=take_u32(mut r)?;pv2.require(mappings>0&&mappings<=MAX_COMMITS&&losses<=mappings,"git-plan-mapping-count")?
++    let map=std.bytes.Bytes.new();let plan_sum=std.enc.hex_str(wire[limit..])
++    map.push_str("PBGITEXPORT 1\nplan-sha256\t$plan_sum\nnanosecond-losses\t$losses\n")
++    let prev=""
++    for _ in 0..mappings{
++        let id=take_str(mut r)?;let hash=std.enc.hex_str(take_hash(mut r)?)
++        pv2.require(pv2.parse_id(id)?.kind==5&&std.bytes.cmp(prev,id)==.Less,"git-plan-map-order")?
++        prev=move id;targets.insert(hash.clone());map.push_str("$prev\t$hash\n")
++    }
++    let n=take_u32(mut r)?;pv2.require(n>0&&n<=MAX_OBJECTS,"git-plan-count")?
++    let state=Publication{files:[],dirs:[],paths:Set.new<str>()}
++    for path in ["objects","objects/info","objects/pack","refs","refs/heads","refs/tags"]{make_dir(root,path,mut state)?}
++    let dirs=Set.new<str>();let commits=Set.new<str>();let prev_hash="";let available=MAX_BYTES
++    for _ in 0..n{
++        let .Some(kind)=r.u8() else{fail pv2.CodecError{rule:"git-plan-truncated"}}
++        let hash=take_hash(mut r)?;let hex=std.enc.hex_str(hash)
++        let length=take_u64(mut r)?;pv2.require(length<=available&&length<=MAX_BYTES&&std.bytes.cmp(prev_hash,hex)==.Less,"git-plan-object-bounds")?
++        let .Some(body)=r.take(length) else{fail pv2.CodecError{rule:"git-plan-truncated"}}
++        pv2.require(git_id(kind,body)?==hash,"git-plan-object-hash")?
++        prev_hash=hex.clone();available-=length
++        if kind==3{commits.insert(hex.clone())}
++        let fan=hex[..2].clone();let tail=hex[2..].clone()
++        if dirs.insert(fan.clone()){make_dir(root,"objects/$fan",mut state)?}
++        let raw=std.bytes.Bytes.with_capacity(length+48);let kind_name=kind_text(kind)?
++        raw.push_str("$kind_name $length\0");raw.push_bytes(body)
++        let compressed=zlib_stored(raw.view_of())
++        make_file(root,"objects/$fan/$tail",compressed.view_of(),mut state)?
++    }
++    pv2.require(r.is_empty(),"git-plan-trailing")?
++    for t in targets.items_view(){pv2.require(commits.contains(t),"git-plan-ref-target")?}
++    make_file(root,"HEAD","ref: $head\n",mut state)?
++    make_file(root,"config","[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = true\n",mut state)?
++    make_file(root,"packed-refs",refs.view_of(),mut state)?
++    make_file(root,"pebble-export-map",map.view_of(),mut state)?
++    sync_dir(root)?;state
++}
++priv fn scan_names(dir:std.os.DirFd,prefix:str,mut observed:Set<str>) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
++    let scan=child(dir,".")?;defer std.os.DirFd.close_quiet(move scan)
++    let cursor=std.os.DirCursor.new();let buf=std.bytes.Bytes.new()
++    loop{
++        let next=cursor.next(scan,mut buf,32768) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-stage-scan"}}
++        let .Some(e)=next else{break}
++        pv2.require(e.name_off<=buf.len()&&e.name_len<=buf.len()-e.name_off,"git-stage-dirent")?
++        let raw=buf.view_of()[e.name_off..e.name_off+e.name_len]
++        if std.bytes.cmp(raw,".")==.Equal||std.bytes.cmp(raw,"..")==.Equal{continue}
++        let name=std.text.from_utf8_slice(raw) catch {std.Malformed{..}=>fail pv2.CodecError{rule:"git-stage-name"}}
++        let path=if prefix.is_empty(){name.clone()}else{"$prefix/$name"}
++        pv2.require(observed.len()<MAX_OBJECTS+512&&observed.insert(path.clone()),"git-stage-inventory")?
++        let st=dir.fstatat_bytes(name,256) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-stage-stat"}}
++        let mode=std.sys.stat_mode(st)&61440
++        if mode==16384{
++            pv2.require(path.split("/").len()<=4,"git-stage-depth")?
++            let d=child(dir,name)?;defer std.os.DirFd.close_quiet(move d);scan_names(d,path,mut observed)?
++        }else{pv2.require(mode==32768,"git-stage-unsafe-file")?}
++    }
++}
++priv fn verify_stage(root:std.os.DirFd,state:Publication) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
++    let found=Set.new<str>();scan_names(root,"",mut found)?
++    pv2.require(found.len()==state.paths.len(),"git-stage-inventory")?
++    for p in found.items_view(){pv2.require(state.paths.contains(p),"git-stage-extra-file")?}
++    for d in state.dirs{
++        let opened=wr_dir(root,d.path)?;defer std.os.DirFd.close_quiet(move opened)
++        let st=stamp(opened)?
++        pv2.require(st.dev==d.dev&&st.inode==d.inode&&(st.mode&63)==0,"git-stage-dir-rebound")?
++        sync_dir(opened)?
++    }
++    for f in state.files{
++        let n=split_leaf(f.path)
++        let dir=wr_dir(root,n.parent)?;defer std.os.DirFd.close_quiet(move dir)
++        let .Some(actual)=file_pin(dir,n.leaf,f.pin.stamp.len)? else{fail pv2.CodecError{rule:"git-stage-file-missing"}}
++        pv2.require(actual.stamp==f.pin.stamp&&actual.sum==f.pin.sum,"git-stage-file-changed")?
++    }
++    let again=Set.new<str>();scan_names(root,"",mut again)?
++    pv2.require(again.len()==state.paths.len(),"git-stage-inventory")?
++    for p in again.items_view(){pv2.require(state.paths.contains(p),"git-stage-extra-file")?}
++    sync_dir(root)?
++}
++priv fn publish_git(source:str,parent_path:str,leaf:str)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,PublishNative} fails {pv2.CodecError,std.sys.IoError}{
++    pv2.require(safe_dest_leaf(leaf)&&parent_path.starts_with("/")&&!parent_path.split("/").contains(".."),"git-destination-path")?
++    let source_dir=open_root(source)?;defer std.os.DirFd.close_quiet(move source_dir)
++    let source_id=stamp(source_dir)?
++    let parent=open_root(parent_path)?;defer std.os.DirFd.close_quiet(move parent)
++    let parent_id=stamp(parent)?
++    outside_source(parent,source_id)?;no_dest(parent,leaf)?
++    let plan=uncoupled_plan(source)?
++    let random=std.sys.Random.bytes(16) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-stage-random"}}
++    let hex=std.enc.hex_str(random);let stage_name=".pebble-export-$hex"
++    parent.mkdir_at_bytes(stage_name,448) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-stage-create"}}
++    let stage=child(parent,stage_name)?;defer std.os.DirFd.close_quiet(move stage)
++    let stage_id=stamp(stage)?
++    pv2.require((stage_id.mode&63)==0,"git-stage-private")?
++    sync_dir(parent)?
++    let staged=build_git(stage,plan.view_of())?
++    // Fresh independent full source proof and complete exact destination
++    // inventory before the atomic no-clobber publication.
++    let again=uncoupled_plan(source)?
++    pv2.require(std.bytes.cmp(plan.view_of(),again.view_of())==.Equal,"git-source-changed-before-export")?
++    verify_stage(stage,staged)?
++    let named_parent=open_root(parent_path)?;defer std.os.DirFd.close_quiet(move named_parent)
++    let named_stage=child(parent,stage_name)?;defer std.os.DirFd.close_quiet(move named_stage)
++    pv2.require(same_dir(stamp(named_parent)?,parent_id)&&same_dir(stamp(named_stage)?,stage_id),"git-stage-or-parent-rebound")?
++    outside_source(named_parent,source_id)?;no_dest(parent,leaf)?
++    let named_source=open_root(source)?;defer std.os.DirFd.close_quiet(move named_source)
++    pv2.require(same_dir(stamp(named_source)?,source_id),"git-source-rebound")?
++    let renamed=try{provide {std.mem.Arena}{
++        let from=std.ffi.CStr.from_str(stage_name) catch {std.Malformed=>fail pv2.CodecError{rule:"git-stage-name"}}
++        let to=std.ffi.CStr.from_str(leaf) catch {std.Malformed=>fail pv2.CodecError{rule:"git-destination-name"}}
++        let _=PublishNative.rename_noreplace(parent.raw_fd(),from,parent.raw_fd(),to,1) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-publish-no-clobber"}}
++    }}
++    // A syscall error might follow visibility. Only a reobserved original
++    // draft at its exact private inode supports ordinary previsibility refusal.
++    renamed? catch {pv2.CodecError{rule}=>{
++        let present=try{let d=child(parent,stage_name)?;defer std.os.DirFd.close_quiet(move d);same_dir(stamp(d)?,stage_id)}
++        let old=present? catch {pv2.CodecError{..}=>false}
++        if old{fail pv2.CodecError{rule:move rule}}
++        std.sys.Stdio.eprintln("git-publication-uncertain: rename");return 3
++    }}
++    let result=try{
++        let visible=child(parent,leaf)?;defer std.os.DirFd.close_quiet(move visible)
++        pv2.require(same_dir(stamp(visible)?,stage_id),"git-visible-rebound")?
++        sync_dir(parent)?
++        verify_stage(visible,staged)?
++        let named=open_root(parent_path)?;defer std.os.DirFd.close_quiet(move named)
++        let found=child(named,leaf)?;defer std.os.DirFd.close_quiet(move found)
++        pv2.require(same_dir(stamp(named)?,parent_id)&&same_dir(stamp(found)?,stage_id),"git-published-rebound")?
++    }
++    result? catch {pv2.CodecError{rule}=>{std.sys.Stdio.eprintln("git-publication-uncertain: $rule");return 3}}
++    std.sys.Stdio.write_out("OK Git bare export\n")?
++    0
++}
++test "zlib stored block known vector"{
++    assert std.enc.hex_str(zlib_stored("abc").view_of())=="7801010300fcff616263024d0127"
++}

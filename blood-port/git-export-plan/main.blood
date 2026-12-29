@@ -332,14 +332,15 @@ priv fn uncoupled_plan(root:str)->std.bytes.Bytes needs {std.os.Libc,std.sys.Fs}
     let checksum=std.crypto.sha256(out.view_of());out.push_bytes(checksum)
     out
 }
-priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {pv2.CodecError,std.sys.IoError}{
-    pv2.require(args.len()==2&&args[0]=="plan","usage: pebble-git-export-plan plan <verified-v2-repo>")?
+priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.sys.Random,PublishNative} fails {pv2.CodecError,std.sys.IoError}{
+    if args.len()==4&&args[0]=="export"{return publish_git(args[1],args[2],args[3])?}
+    pv2.require(args.len()==2&&args[0]=="plan","usage: pebble-git-export-plan plan <verified-v2-repo> | export <verified-v2-repo> <existing-absolute-parent> <new-bare-leaf>")?
     let plan=uncoupled_plan(args[1])?
     std.sys.Stdio.write_out(plan.view_of())?
     0
 }
-pub fn main()->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.sys.Env} fails {std.sys.IoError}{
-    run(std.os.args()) catch {pv2.CodecError{rule}=>{std.sys.Stdio.eprintln(rule);1},_=>?}
+pub fn main()->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.sys.Env,std.sys.Random} fails {std.sys.IoError}{
+    provide {PublishNative}{run(std.os.args()) catch {pv2.CodecError{rule}=>{std.sys.Stdio.eprintln(rule);1},_=>?}}
 }
 test "Git reference blob and empty tree object identities"{
     assert std.enc.hex_str(git_id(1,"test content\n")?)=="d670460b4b4aece5915caf5c68d12f560a9fe3e4"
