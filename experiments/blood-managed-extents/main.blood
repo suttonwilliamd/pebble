@@ -1,0 +1,75 @@
+namespace pebble.extent
+// Experimental, not a v2 object id. Equal-length, one-leaf overwrite only.
+// The caller must retain the independently qualified prior root.
+const BLOCK:u64=65536
+const MAX:u64=134217728
+struct Error{rule:str}
+fn need(ok:bool,rule:str) fails{Error}{if !ok{fail Error{rule:rule.clone()}}}
+fn read64(s:[u8])->u64 fails{Error}{let r=std.bytes.Reader.new(s);let .Some(n)=r.u64_be() else{fail Error{rule:"truncated"}};n}
+fn digest(s:[u8])->[u8;32] fails{Error}{need(s.len()==32,"digest")?;let d:[u8;32]=[0;32];for i in 0..32{d[i]=s[i]};d}
+fn count(n:u64)->u64{(n+BLOCK-1)/BLOCK}
+fn leaf(index:u64,b:[u8])->[u8;32]{
+    let frame=std.bytes.Bytes.new();frame.push_u64_be(index);frame.push_u64_be(b.len())
+    let h=std.crypto.Sha256.new();h.update("PBEXT1-leaf\0");h.update(frame.view_of());h.update(b);h.finish()
+}
+fn branch(start:u64,n:u64,l:[u8;32],r:[u8;32])->[u8;32]{
+    let b=std.bytes.Bytes.new();b.push_u64_be(start);b.push_u64_be(n);b.push_bytes(l);b.push_bytes(r)
+    let h=std.crypto.Sha256.new();h.update("PBEXT1-branch\0");h.update(b.view_of());h.finish()
+}
+fn outer(total:u64,t:[u8;32])->[u8;32]{
+    let b=std.bytes.Bytes.new();b.push_u64_be(total);b.push_u64_be(BLOCK);b.push_bytes(t)
+    let h=std.crypto.Sha256.new();h.update("PBEXT1-root\0");h.update(b.view_of());h.finish()
+}
+fn tree(b:[u8],start:u64,n:u64)->[u8;32]{
+    if n==0{return std.crypto.sha256("PBEXT1-empty\0")}
+    if n==1{return leaf(start,b)}
+    let left=n/2;let split=left*BLOCK
+    branch(start,n,tree(b[..split],start,left),tree(b[split..],start+left,n-left))
+}
+pub fn full(b:[u8])->[u8;32] fails{Error}{
+    need(b.len()<=MAX,"asset-limit")?;outer(b.len(),tree(b,0,count(b.len())))
+}
+@derive(Copy)
+struct Pair{old:[u8;32],next:[u8;32]}
+fn fold(start:u64,n:u64,index:u64,p:[u8],mut at:u64,x:Pair)->Pair fails{Error}{
+    if n==1{need(start==index,"proof-index")?;return x}
+    need(at<=p.len()&&p.len()-at>=32,"short-proof")?
+    let sib=digest(p[at..at+32])?;at+=32
+    let k=n/2
+    if index<start+k{
+        let a=fold(start,k,index,p,mut at,x)?
+        return Pair{old:branch(start,n,a.old,sib),next:branch(start,n,a.next,sib)}
+    }
+    let a=fold(start+k,n-k,index,p,mut at,x)?
+    Pair{old:branch(start,n,sib,a.old),next:branch(start,n,sib,a.next)}
+}
+// Exact request: 8 magic, 8 total, 8 index, 8 offset, 8 patch length,
+// 8 old length, 8 proof length, then old leaf, patch bytes, proof.
+pub fn patch(expected:[u8;32],r:[u8])->std.bytes.Bytes fails{Error}{
+    need(r.len()>=56&&std.bytes.cmp(r[..8],"PBEXT1\0\0")==.Equal,"request-magic")?
+    let total=read64(r[8..16])?;let i=read64(r[16..24])?;let off=read64(r[24..32])?
+    let plen=read64(r[32..40])?;let olen=read64(r[40..48])?;let prooflen=read64(r[48..56])?
+    need(total>0&&total<=MAX&&i<count(total),"asset-index")?
+    let remaining=total-i*BLOCK
+    let len=if remaining<BLOCK{remaining}else{BLOCK}
+    need(olen==len&&off<len&&plen>0&&plen<=len-off&&prooflen<=32*11&&prooflen%32==0,"request-bounds")?
+    need(r.len()==56+olen+plen+prooflen,"request-length")?
+    let old=r[56..56+olen];let p=r[56+olen..56+olen+plen];let proof=r[56+olen+plen..]
+    let updated=std.bytes.Bytes.with_capacity(len);updated.push_bytes(old[..off]);updated.push_bytes(p);updated.push_bytes(old[off+plen..])
+    let at:u64=0;let pair=fold(0,count(total),i,proof,mut at,Pair{old:leaf(i,old),next:leaf(i,updated.view_of())})?
+    need(at==proof.len()&&outer(total,pair.old)==expected,"old-root-or-proof")?
+    let out=std.bytes.Bytes.with_capacity(32+len);out.push_bytes(outer(total,pair.next));out.push_bytes(updated.view_of());out
+}
+fn run(args:Vec<str>)->u8 needs{std.os.Libc,std.sys.Fs,std.sys.Stdio} fails{Error,std.sys.IoError}{
+    if args.len()==2&&args[0]=="root"{
+        let b=std.sys.Fs.read_regular_bounded(args[1],MAX)?;std.sys.Stdio.write_out(full(b.view_of())?)?;return 0
+    }
+    if args.len()==3&&args[0]=="patch" {
+        let hex=args[1];need(hex.len()==64&&std.enc.is_lower_hex(hex),"expected-digest")?
+        let expected:[u8;32]=[0;32];let n=std.enc.hex_decode(hex,mut expected) catch{_=>fail Error{rule:"expected-digest"}};need(n==32,"expected-digest")?
+        let b=std.sys.Fs.read_regular_bounded(args[2],56+2*BLOCK+32*11)?
+        let out=patch(expected,b.view_of())?;std.sys.Stdio.write_out(out.view_of())?;return 0
+    }
+    std.sys.Stdio.eprintln("experiment: root FILE | patch EXPECTED_ROOT_HEX REQUEST");2
+}
+pub fn main()->u8 needs{std.os.Libc,std.sys.Env,std.sys.Fs,std.sys.Stdio}{run(std.os.args()) catch{Error{rule}=>{std.sys.Stdio.eprintln(rule);1},std.sys.IoError{..}=>{std.sys.Stdio.eprintln("io");1}}}
