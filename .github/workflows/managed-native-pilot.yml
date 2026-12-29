@@ -6,6 +6,7 @@ on:
     branches: [blood-rewrite]
     paths:
       - 'experiments/blood-managed-cli-pilot/**'
+      - 'experiments/blood-managed-git-bridge/**'
       - '.github/workflows/managed-native-pilot.yml'
   workflow_dispatch:
 
@@ -92,3 +93,13 @@ jobs:
             --go-reference "$RUNNER_TEMP/managed-go-reference" \
             --work "$work" --report "$RUNNER_TEMP/managed-pilot-report.json"
           cat "$RUNNER_TEMP/managed-pilot-report.json"
+      - name: Qualify explicit Git-to-managed-to-Git roundtrip
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd experiments/blood-managed-git-bridge
+          work=$(mktemp -d /tmp/pebble-managed-git-bridge-ci.XXXXXX)
+          python3 check_bridge.py ../blood-managed-cli-pilot/pebble-managed \
+            "$work/fixture" "$RUNNER_TEMP/managed-bridge-report.json" \
+            --oracle-dir ../blood-managed-cli-pilot
+          cat "$RUNNER_TEMP/managed-bridge-report.json"
