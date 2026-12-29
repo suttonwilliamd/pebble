@@ -1,0 +1,126 @@
+namespace pebble.segmentadmission
+
+// IV03a physical admission only. No live repository commands, authority,
+// semantic graph admission, or durable publication. Cap fixture bytes and total
+// inflated bytes explicitly; every physical entry is checked before output.
+pub const MAX_PHYSICAL:u64=67108864
+pub const MAX_RAW:u64=268435456
+pub struct Error{pub rule:str}
+priv fn need(ok:bool,rule:str) fails{Error}{if !ok{fail Error{rule:rule.clone()}}}
+priv fn digest(s:[u8])->[u8;32] fails{Error}{need(s.len()==32,"digest")?;let d:[u8;32]=[0;32];for i in 0..32{d[i]=s[i]};d}
+priv fn read32(s:[u8])->u32 fails{Error}{let r=std.bytes.Reader.new(s);let .Some(n)=r.u32_be() else{fail Error{rule:"truncated"}};n}
+priv fn read64(s:[u8])->u64 fails{Error}{let r=std.bytes.Reader.new(s);let .Some(n)=r.u64_be() else{fail Error{rule:"truncated"}};n}
+priv fn less(a:pv2.ID,b:pv2.ID)->bool{a.kind<b.kind||(a.kind==b.kind&&std.bytes.cmp(a.digest,b.digest)==.Less)}
+priv fn bit(d:[u8;32],i:u64)->u8{(d[i/8]>>(7-i%8).to_u8())&1}
+priv fn masked(d:[u8;32],n:u64)->[u8;32]{let x:[u8;32]=[0;32];for i in 0..n{if bit(d,i)!=0{x[i/8]|=1u8<<(7-i%8).to_u8()}};x}
+priv fn wire(r:pebble.integritycodec.Record)->std.bytes.Bytes fails{Error}{pebble.integritycodec.encode(r) catch{pebble.integritycodec.Error{rule}=>fail Error{rule}}}
+priv fn address(w:[u8])->pebble.integritycodec.Address fails{Error}{pebble.integritycodec.address(w) catch{pebble.integritycodec.Error{rule}=>fail Error{rule}}}
+@derive(Copy)
+priv struct Item{key:[u8;32],leaf:pebble.integritycodec.Address}
+priv fn root(xs:Vec<Item>,mut nodes:Vec<std.bytes.Bytes>)->pebble.integritycodec.Address fails{Error}{
+    need(!xs.is_empty(),"empty")?;if xs.len()==1{return xs[0].leaf}
+    let first=xs[0].key;let n:u64=0
+    while n<256{let common=true;for x in xs{if bit(x.key,n)!=bit(first,n){common=false;break}};if !common{break};n+=1}
+    need(n<256,"duplicate-key-digest")?
+    let left:Vec<Item>=[];let right:Vec<Item>=[]
+    for x in xs{if bit(x.key,n)==0{left.push(x)}else{right.push(x)}}
+    let l=root(left,mut nodes)?;let r=root(right,mut nodes)?
+    let w=wire(pebble.integritycodec.Record.Branch{v:pebble.integritycodec.Branch{scope:5,prefix_bits:n.to_u32(),prefix:masked(first,n),left:l,right:r}})?
+    let a=address(w.view_of())?;nodes.push(move w);a
+}
+priv fn decode_stored(id:pv2.ID,codec:u8,raw:u64,bytes:[u8])->std.bytes.Bytes fails{Error}{
+    let stored=bytes.len()
+    need(codec<=1&&raw>=pv2.HEADER_SIZE&&stored>0&&stored<=raw+65536&&(codec!=0||stored==raw),"record-bounds")?
+    let _=pv2.header(id.kind,raw-pv2.HEADER_SIZE) catch{pv2.CodecError{rule}=>fail Error{rule}}
+    let decoded=if codec==0{let b=std.bytes.Bytes.with_capacity(raw);b.push_bytes(bytes);b}else{
+        let output:Vec<u8>=[];let opts=std.compress.deflate.Options{max_out:raw,max_blocks:stored*8,size_hint:raw}
+        let res=std.compress.deflate.inflate_zlib_consumed_into(bytes,opts,mut output) catch{_=>fail Error{rule:"zlib"}}
+        need(res.written==raw&&res.consumed==stored&&output.len()==raw,"zlib-length")?;std.bytes.Bytes.from_vec(move output)
+    }
+    let rec=pv2.decode(decoded.view_of()) catch{pv2.CodecError{rule}=>fail Error{rule}}
+    let encoded=pv2.encode(rec) catch{pv2.CodecError{rule}=>fail Error{rule}}
+    need(decoded.len()==raw&&std.bytes.cmp(decoded.view_of(),encoded.view_of())==.Equal&&std.crypto.sha256(decoded.view_of())==id.digest&&decoded.view_of()[4]==id.kind,"canonical-typed-address")?
+    decoded
+}
+pub struct Admission{pub descriptor:std.bytes.Bytes,pub ranges:Vec<std.bytes.Bytes>,pub nodes:Vec<std.bytes.Bytes>}
+pub fn admit(data:[u8],expected:[u8;32])->Admission fails{Error}{
+    need(data.len()>=44&&data.len()<=MAX_PHYSICAL,"physical-length")?
+    let end=data.len()-32
+    need(std.bytes.cmp(data[..8],"PBPACK\0\x01")==.Equal,"magic")?
+    let pack_digest=std.crypto.sha256(data[..end])
+    need(pack_digest==expected&&std.bytes.cmp(data[end..],pack_digest)==.Equal,"pack-checksum")?
+    let n=read32(data[8..12])?.to_u64();need(n>0&&n<=100000&&n<=(end-12)/51,"count")?
+    let at:u64=12;let previous:Option<pv2.ID>=.None;let total:u64=0
+    let entries:Vec<Item>=[];let ranges:Vec<std.bytes.Bytes>=[];let nodes:Vec<std.bytes.Bytes>=[]
+    for _ in 0..n{
+        need(at<=end&&50<=end-at,"record-header")?
+        let id=pv2.ID{kind:data[at],digest:digest(data[at+1..at+33])?};let codec=data[at+33]
+        let raw=read64(data[at+34..at+42])?;let stored=read64(data[at+42..at+50])?;at+=50
+        if previous is .Some(p){need(less(p,id),"order-or-duplicate")?};previous=.Some(id)
+        need(pv2.native_kind(id.kind)&&id.digest!=[0;32],"typed-id")?
+        need(raw>=pv2.HEADER_SIZE&&raw<=MAX_RAW-total,"raw-budget")?
+        let _=pv2.header(id.kind,raw-pv2.HEADER_SIZE) catch{pv2.CodecError{rule}=>fail Error{rule}}
+        need(codec<=1&&stored>0&&stored<=end-at&&stored<=raw+65536&&(codec!=0||stored==raw),"record-bounds")?
+        let bytes=data[at..at+stored]
+        let _=decode_stored(id,codec,raw,bytes)?
+        let rw=wire(pebble.integritycodec.Record.Range{v:pebble.integritycodec.Range{object:id,offset:at,stored,raw,codec,stored_sha:std.crypto.sha256(bytes)}})?
+        let ra=address(rw.view_of())?;let k=std.bytes.Bytes.new();k.push_byte(id.kind);k.push_bytes(id.digest)
+        let leaf=pebble.integritycodec.Leaf{scope:5,key:move k,value_domain:1,value_kind:7,value:ra.digest}
+        let key=pebble.integritycodec.key_digest(leaf) catch{pebble.integritycodec.Error{rule}=>fail Error{rule}}
+        let lw=wire(pebble.integritycodec.Record.Leaf{v:move leaf})?;let la=address(lw.view_of())?
+        entries.push(Item{key,leaf:la});ranges.push(move rw);nodes.push(move lw)
+        at+=stored;total+=raw
+    }
+    need(at==end,"trailing")?
+    let inventory=root(entries,mut nodes)?
+    // Descriptor commits complete physical bytes, including checksum footer.
+    // Pack's existing name is SHA256(body), separately checked above.
+    let descriptor=wire(pebble.integritycodec.Record.Segment{v:pebble.integritycodec.Segment{digest:std.crypto.sha256(data),length:data.len(),count:n.to_u32(),inventory,seal_kind:0,seal:[0;32],validator:1}})?
+    Admission{descriptor:move descriptor,ranges:move ranges,nodes:move nodes}
+}
+// Caller supplies an independently retained descriptor address; this helper
+// proves only the exact supplied descriptor and authenticates physical bytes.
+// Whole demanded segment is read/hashes, not whole historical repository.
+pub fn demand(data:[u8],expected:pebble.integritycodec.Address,descriptor:[u8],range:[u8],proof:[u8])->std.bytes.Bytes fails{Error}{
+    need(expected.kind==1&&address(descriptor)?==expected,"descriptor-address")?
+    let seg_record=pebble.integritycodec.decode(descriptor) catch{pebble.integritycodec.Error{rule}=>fail Error{rule}}
+    let .Segment{v:s}=seg_record else{fail Error{rule:"descriptor"}}
+    let range_record=pebble.integritycodec.decode(range) catch{pebble.integritycodec.Error{rule}=>fail Error{rule}}
+    let .Range{v:r}=range_record else{fail Error{rule:"range"}}
+    need(s.validator==1&&s.seal_kind==0&&s.length==data.len()&&data.len()>=44&&data.len()<=MAX_PHYSICAL,"segment-policy")?
+    need(std.crypto.sha256(data)==s.digest,"segment-physical-digest")?
+    let end=data.len()-32
+    need(std.bytes.cmp(data[..8],"PBPACK\0\x01")==.Equal&&std.bytes.cmp(data[end..],std.crypto.sha256(data[..end]))==.Equal&&read32(data[8..12])?==s.count,"segment-framing")?
+    let k=std.bytes.Bytes.new();k.push_byte(r.object.kind);k.push_bytes(r.object.digest)
+    let ra=address(range)?
+    let leaf=pebble.integritycodec.Leaf{scope:5,key:move k,value_domain:1,value_kind:7,value:ra.digest}
+    let nodes=pebble.integritycodec.decode_proof(proof) catch{pebble.integritycodec.Error{rule}=>fail Error{rule}}
+    let found=pebble.integritycodec.prove_value(s.inventory,leaf,nodes) catch{pebble.integritycodec.Error{rule}=>fail Error{rule}}
+    need(found,"inventory-range-proof")?
+    need(r.offset>=62&&r.offset<=end&&r.stored<=end-r.offset,"range-bounds")?
+    let h=r.offset-50
+    need(data[h]==r.object.kind&&std.bytes.cmp(data[h+1..h+33],r.object.digest)==.Equal&&data[h+33]==r.codec&&read64(data[h+34..h+42])?==r.raw&&read64(data[h+42..h+50])?==r.stored,"range-header")?
+    let stored=data[r.offset..r.offset+r.stored]
+    need(std.crypto.sha256(stored)==r.stored_sha,"stored-digest")?
+    decode_stored(r.object,r.codec,r.raw,stored)?
+}
+priv fn run(args:Vec<str>)->u8 needs{std.sys.Fs,std.sys.Stdio} fails{Error,std.sys.IoError}{
+    if args.len()==6&&args[0]=="demand"{
+        let expected=pebble.integritycodec.parse_address(args[2]) catch{pebble.integritycodec.Error{rule}=>fail Error{rule}}
+        let p=std.sys.Fs.read_regular_bounded(args[1],MAX_PHYSICAL)?
+        let d=std.sys.Fs.read_regular_bounded(args[3],pebble.integritycodec.LIMIT+42)?
+        let r=std.sys.Fs.read_regular_bounded(args[4],pebble.integritycodec.LIMIT+42)?
+        let proof=std.sys.Fs.read_regular_bounded(args[5],pebble.integritycodec.MAX_PROOF)?
+        let raw=demand(p.view_of(),expected,d.view_of(),r.view_of(),proof.view_of())?
+        std.sys.Stdio.write_out(raw.view_of())?;return 0
+    }
+    if args.len()!=2{std.sys.Stdio.eprintln("experimental IV03a: <pack file> <expected pack body sha256>");return 2}
+    let hex=args[1];need(hex.len()==64&&std.enc.is_lower_hex(hex),"expected-digest")?
+    let expected:[u8;32]=[0;32];let count=std.enc.hex_decode(hex,mut expected) catch{_=>fail Error{rule:"expected-digest"}};need(count==32,"expected-digest")?
+    let b=std.sys.Fs.read_regular_bounded(args[0],MAX_PHYSICAL)?;let a=admit(b.view_of(),expected)?
+    std.sys.Stdio.write_out("segment ${std.enc.hex_str(a.descriptor.view_of())}\n")?
+    for w in a.ranges{std.sys.Stdio.write_out("range ${std.enc.hex_str(w.view_of())}\n")?}
+    for w in a.nodes{std.sys.Stdio.write_out("node ${std.enc.hex_str(w.view_of())}\n")?}
+    0
+}
+pub fn main()->u8 needs{std.os.Libc,std.sys.Env,std.sys.Fs,std.sys.Stdio}{run(std.os.args()) catch{Error{rule}=>{std.sys.Stdio.eprintln(rule);1},std.sys.IoError{..}=>{std.sys.Stdio.eprintln("io");1}}}
