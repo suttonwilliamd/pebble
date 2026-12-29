@@ -1,0 +1,226 @@
+{
+  "passed": 44,
+  "total": 44,
+  "results": [
+    {
+      "name": "staged status",
+      "pass": true,
+      "detail": "(0, b'On branch main\\nAM a\\nA  binary\\nA  link\\nA  run\\nA  sub/b\\n', b'', 0, b'On branch main\\nAM a\\nA  binary\\nA  link\\nA  run\\nA  sub/b\\n', b'')"
+    },
+    {
+      "name": "working status",
+      "pass": true,
+      "detail": "(0, b'On branch main\\n?? .pebbleignore\\nAM a\\nA  binary\\nA  link\\nA  run\\nA  sub/b\\n', b'', 0, b'On branch main\\n?? .pebbleignore\\nAM a\\nA  binary\\nA  link\\nA  run\\nA  sub/b\\n', b'')"
+    },
+    {
+      "name": "working diff",
+      "pass": true,
+      "detail": "(0, b'diff --pebble \"a\"\\nold mode regular\\nnew mode regular\\n--- \"a/a\"\\n+++ \"b/a\"\\n@@ -1,1 +1,1 @@\\n-A\\n+B\\n', b'', 0, b'diff --pebble \"a\"\\nold mode regular\\nnew mode regular\\n--- \"a/a\"\\n+++ \"b/a\"\\n@@ -1,1 +1,1 @@\\n-A\\n+B\\n', b'')"
+    },
+    {
+      "name": "staged diff",
+      "pass": true,
+      "detail": "(0, b'diff --pebble \"a\"\\nold mode absent\\nnew mode regular\\n--- \"/dev/null\"\\n+++ \"b/a\"\\n@@ -0,0 +1,1 @@\\n+A\\ndiff --pebble \"binary\"\\nold mode absent\\nnew mode regular\\nold binary absent\\nnew binary size=3 sha256=f742b965f156c10374bc23aea96e3a8aff8facd6fc079defeaa30219ad86f211\\nregion old offset=0 length=0 new offset=', b'', 0, b'diff --pebble \"a\"\\nold mode absent\\nnew mode regular\\n--- \"/dev/null\"\\n+++ \"b/a\"\\n@@ -0,0 +1,1 @@\\n+A\\ndiff --pebble \"binary\"\\nold mode absent\\nnew mode regular\\nold binary absent\\nnew binary size=3 sha256=f742b965f156c10374bc23aea96e3a8aff8facd6fc079defeaa30219ad86f211\\nregion old offset=0 length=0 new offset=', b'')"
+    },
+    {
+      "name": "exact precomputed canonical intent ID",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "native stage A/work B commits only A",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "binary stdout survives native exec",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "log exact Unicode-safe metadata",
+      "pass": true,
+      "detail": "(0, b'commit pv2:commit:sha256:072f3640bbdc793c084ba1669e7a91afaaa2ab7d9a8cae5b946070f58390769e\\nAuthor: Alice <alice@example.invalid>\\nDate:   Wed Dec 31 23:59:59.123456789 1969 -0000\\n\\n    message; literal $(echo not-a-shell)\\n\\nCommitter: Bob <bob@example.invalid>\\n\\n', b'', 0, b'commit pv2:commit:sha256:072f3640bbdc793c084ba1669e7a91afaaa2ab7d9a8cae5b946070f58390769e\\nAuthor: Alice <alice@example.invalid>\\nDate:   Wed Dec 31 23:59:59.123456789 1969 -0000\\n\\n    message; literal $(echo not-a-shell)\\n\\nCommitter: Bob <bob@example.invalid>\\n\\n', b'')"
+    },
+    {
+      "name": "show commit exact",
+      "pass": true,
+      "detail": "(0, b'commit pv2:commit:sha256:072f3640bbdc793c084ba1669e7a91afaaa2ab7d9a8cae5b946070f58390769e\\nAuthor: Alice <alice@example.invalid>\\nDate:   Wed Dec 31 23:59:59.123456789 1969 -0000\\n\\n    message; literal $(echo not-a-shell)\\n\\nCommitter: Bob <bob@example.invalid>\\n\\ndiff --pebble \"a\"\\nold mode absent\\nnew mode', b'', 0, b'commit pv2:commit:sha256:072f3640bbdc793c084ba1669e7a91afaaa2ab7d9a8cae5b946070f58390769e\\nAuthor: Alice <alice@example.invalid>\\nDate:   Wed Dec 31 23:59:59.123456789 1969 -0000\\n\\n    message; literal $(echo not-a-shell)\\n\\nCommitter: Bob <bob@example.invalid>\\n\\ndiff --pebble \"a\"\\nold mode absent\\nnew mode', b'')"
+    },
+    {
+      "name": "status after commit",
+      "pass": true,
+      "detail": "(0, b'On branch main\\n?? .pebbleignore\\n M a\\n', b'', 0, b'On branch main\\n?? .pebbleignore\\n M a\\n', b'')"
+    },
+    {
+      "name": "completed exact intent retry no duplicate",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "existing external commit intent cannot overwrite",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "read refs, HEAD, history, resolve",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "second commit and exact parent history",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "old intent cannot silently recommit after subsequent history",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "revision pair diff",
+      "pass": true,
+      "detail": "(0, b'diff --pebble \"a\"\\nold mode regular\\nnew mode regular\\n--- \"a/a\"\\n+++ \"b/a\"\\n@@ -1,1 +1,1 @@\\n-A\\n+B\\ndiff --pebble \"sub/b\"\\nold mode regular\\nnew mode regular\\n--- \"a/sub/b\"\\n+++ \"b/sub/b\"\\n@@ -1,1 +1,1 @@\\n-nested A\\n+nested B\\n', b'', 0, b'diff --pebble \"a\"\\nold mode regular\\nnew mode regular\\n--- \"a/a\"\\n+++ \"b/a\"\\n@@ -1,1 +1,1 @@\\n-A\\n+B\\ndiff --pebble \"sub/b\"\\nold mode regular\\nnew mode regular\\n--- \"a/sub/b\"\\n+++ \"b/sub/b\"\\n@@ -1,1 +1,1 @@\\n-nested A\\n+nested B\\n', b'')"
+    },
+    {
+      "name": "old parent log",
+      "pass": true,
+      "detail": "(0, b'commit pv2:commit:sha256:072f3640bbdc793c084ba1669e7a91afaaa2ab7d9a8cae5b946070f58390769e\\nAuthor: Alice <alice@example.invalid>\\nDate:   Wed Dec 31 23:59:59.123456789 1969 -0000\\n\\n    message; literal $(echo not-a-shell)\\n\\nCommitter: Bob <bob@example.invalid>\\n\\n', b'', 0, b'commit pv2:commit:sha256:072f3640bbdc793c084ba1669e7a91afaaa2ab7d9a8cae5b946070f58390769e\\nAuthor: Alice <alice@example.invalid>\\nDate:   Wed Dec 31 23:59:59.123456789 1969 -0000\\n\\n    message; literal $(echo not-a-shell)\\n\\nCommitter: Bob <bob@example.invalid>\\n\\n', b'')"
+    },
+    {
+      "name": "Go fsck native history",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "root-leaf restore routed",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "anchored nested restore routed",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Go fsck after native restore",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "unsupported merge explicit, no mutation",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "incomplete restore usage fails",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "no PATH injection",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "missing matching helper fails explicitly",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "exact retry --fail=after-bundle",
+      "pass": true,
+      "detail": "(b'ERROR uncertain=false stage=after-bundle reason=injected-failure errno=0\\n', b'')"
+    },
+    {
+      "name": "exact retry --fail=before-pack",
+      "pass": true,
+      "detail": "(b'ERROR uncertain=false stage=before-pack reason=injected-failure errno=0\\n', b'')"
+    },
+    {
+      "name": "exact retry --pack-fail=pack-visible",
+      "pass": true,
+      "detail": "(b'ERROR uncertain=true stage=pack-pack-visible reason=injected-failure errno=0\\n', b'')"
+    },
+    {
+      "name": "exact retry --fail=after-pack",
+      "pass": true,
+      "detail": "(b'ERROR uncertain=true stage=after-pack reason=injected-failure errno=0\\n', b'')"
+    },
+    {
+      "name": "exact retry --commit-fail=prepare-durable",
+      "pass": true,
+      "detail": "(b'ERROR uncertain=true stage=prepare/prepare-durable reason=injected-failure errno=0\\n', b'')"
+    },
+    {
+      "name": "exact retry --commit-fail=ref-visible",
+      "pass": true,
+      "detail": "(b'ERROR uncertain=true stage=ref/ref-visible reason=injected-failure errno=0\\n', b'')"
+    },
+    {
+      "name": "exact retry --commit-fail=cleanup-visible",
+      "pass": true,
+      "detail": "(b'ERROR uncertain=true stage=cleanup/cleanup-visible reason=injected-failure errno=0\\n', b'')"
+    },
+    {
+      "name": "exact retry --commit-fail=release",
+      "pass": true,
+      "detail": "(b'ERROR uncertain=true stage=release reason=injected-failure errno=0\\n', b'')"
+    },
+    {
+      "name": "SIGKILL exact resume after-bundle",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "SIGKILL exact resume after-pack",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "stale exact intent cannot commit changed stage",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "bound intent refuses another repository",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "tampered exact intent refused",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "intent inside worktree refused",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "symlink intent refused",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "invalid fault flag before mutation",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "stale fork retains valid Go store",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "live competing stage after old pack refuses under guarded exact-plan CAS",
+      "pass": true,
+      "detail": "(b'', b'ERROR uncertain=false stage=intent reason=stale-index-or-commit-intent errno=0\\n')"
+    },
+    {
+      "name": "non-UTF8 argument explicitly refused",
+      "pass": true,
+      "detail": ""
+    }
+  ]
+}

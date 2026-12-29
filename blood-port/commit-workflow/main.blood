@@ -153,14 +153,24 @@ priv fn locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd
     // raw snapshot; publication of immutable data is a separate step.
     let .Some(stored)=e.objects.get_view(plan.id) else{fail error("intent","commit-object-not-published",false,0)}
     require(std.bytes.cmp(stored.view_of(),plan.wire.view_of())==.Equal,"intent","commit-object-mismatch",false)?
-    let _=pv2.verify_loose_graph(path,plan.id) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let prospective=new_catalog(p.refs,plan.head,plan.id)
+    // Exact single prospective branch: the individual commit proof and
+    // prospective catalogue proof have the same canonical root and limits;
+    // branch entries have no tag binding. Use the anchored catalogue proof
+    // once. Both original raw physical equality checkpoints stay below.
+    // Preserve independent semantic verification for every other shape.
+    let shared=prospective.len()==1&&prospective[0].name==plan.head&&prospective[0].id==plan.id&&plan.id.kind==5
+    if shared{
+        pv2.verify_ref_entries_at(meta,objects,prospective,caps) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    }else{
+        let _=pv2.verify_loose_graph(path,plan.id) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    }
     let roots:Vec<pv2.ID>=[plan.id,plan.tree]
     if plan.base!=pebble.staging.zero(){roots.push(plan.base)}
     for entry in p.refs{roots.push(entry.id)}
     pin_closure(e,roots)?
     check_exact_physical(meta,objects,e,caps,false)?
-    let prospective=new_catalog(p.refs,plan.head,plan.id)
-    pv2.verify_ref_entries_at(meta,objects,prospective,caps) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    if !shared{pv2.verify_ref_entries_at(meta,objects,prospective,caps) catch {pv2.CodecError{rule}=>fail codec(rule)}}
     check_exact_physical(meta,objects,e,caps,false)?
     // Reaffirm all physical pack/index/catalog, plus currently pinned local
     // metadata; visible previous bytes alone never establish durability.
