@@ -16,7 +16,7 @@ claim of equal bundle timings without measuring.
 
 With Blood 0.0.26 and Clang compatible with the pinned workspace, build
 the existing native roots per their READMEs, plus commit-workflow and
-public-cli. A matching build needs these ten executables:
+public-cli. A matching build needs these eleven executables:
 
 ```
 public-cli/pebble-blood
@@ -29,6 +29,7 @@ format/pv2-codec
 packed-ref-writer/pebble-packedref
 single-restore/pebble-singlerestore
 nested-restore/pebble-nestedrestore
+guarded-checkout/pebble-guardedcheckout
 ```
 
 ```sh
@@ -37,6 +38,7 @@ blood lint pebble_public
 blood test pebble_public --engine native
 (cd public-cli && blood build --release -o pebble-blood)
 (cd commit-workflow && blood build --release -o pebble-native-commit)
+(cd guarded-checkout && blood build --release -o pebble-guardedcheckout)
 sh public-cli/install-bundle.sh /some/new/trusted/bundle-directory
 ```
 
@@ -76,16 +78,32 @@ pebble-blood ref <repo> <name> <expected-id|-> <new-id>
 pebble-blood restore <repo> <revision> <regular-leaf>
 pebble-blood recover-root <repo>
 pebble-blood recover-nested <repo>
+pebble-blood checkout <repo> <existing-short-branch>
+pebble-blood recover-checkout <repo>
 ```
 
 Restore routes a root leaf to the already-qualified single-leaf helper
-and a nested path to the existing-parent version. Both only support
-qualified single regular-file operations and refuse unsafe originals,
-unsupported links/transitions, whole trees, missing parents. Explicit
+and a nested path to the existing-parent version. Root-level restore
+supports the previously qualified regular or literal-link leaf; nested
+restore requires a regular leaf with existing ordinary parents. Both
+refuse unsafe originals, unsupported links/transitions, whole trees, or
+missing parents. Explicit
 recovery command must match journal operation; do not guess or run one
-then another on a live repository. No checkout, merge, remote, full fsck,
-branch switch, unqualified mutation, implicit add-all, or general Git
-replacement claim. Unsupported commands fail with explicit message and
+then another on a live repository. Checkout is a separate guarded operation:
+switch to an existing short branch name only (not a tag, arbitrary
+revision or detached HEAD), committed HEAD and verified staging-v1 index
+required. It supports an identical committed tree without touching working
+files, or exactly one changed root-portable regular leaf present in both
+trees, where the live original is clean. It preserves unrelated dirty
+tracked and untracked content, refuses substantive staged changes,
+additions/deletions, changed symlinks, nested or multi-path changes and
+foreign live replacements. Only an exact matching Go v5 checkout journal
+can be resumed with recover-checkout; existing recover-root and
+recover-nested still handle specific v4 restore journals only. A generic
+recover command is not supported, and no automatic fallback/reconciliation
+is performed. See guarded-checkout/README.md for precise bounds. No
+general checkout, merge, remote, full fsck, unqualified mutation,
+implicit add-all, or general Git replacement claim. Unsupported commands fail with explicit message and
 exit 2, missing installed helper exit 127. Native helper failure/status
 is retained (notably uncertainty exit 3). For an interrupted add/commit,
 use matching saved exact intent; never automatically recapture.
@@ -95,17 +113,20 @@ use matching saved exact intent; never automatically recapture.
 ```sh
 python3 public-cli/test_integration.py --go /path/to/pinned/go/pebble \
   --report public-cli/public-cli-results.json
+python3 public-cli/test_checkout.py --go /path/to/pinned/go/pebble \
+  --go-helper /path/to/go-restore-helper --report public-cli/checkout-results.json
 ```
 
 Tests create a fresh temporary native bundle and disposable repositories.
-44/44 checks pass against pinned Go b27e8fbd38d37e4f79c57dc45133321165f36f6e:
+The original 44 public CLI checks are retained against pinned Go b27e8fbd38d37e4f79c57dc45133321165f36f6e:
 native init/add/commit stage A / working B, deterministic exact object ID,
 second commit and parents, Go fsck, exact status/show/diff/log including
 non-UTF8 binary file contents, ref and historical restore, no PATH shell
 redirection/injection, unsupported command and missing helper, fault and
 SIGKILL exact-intent recovery, stale intent, live competing add, malformed
-external intent and non-UTF8 argument rejection. Two native unit tests
-and zero lint for both new packages. No actual user's repository or
+external intent and non-UTF8 argument rejection. Guarded checkout adds 46/46 independent public bundle integration checks
+and a route unit test. Both launcher native definitions pass, zero lint.
+The independent guarded-checkout helper remains unchanged. No actual user's repository or
 upstream source modified. Next consolidate existing helpers into
 in-process library APIs plus one program root (without duplicate writer
 implementation or nested service grants), expand command parity and

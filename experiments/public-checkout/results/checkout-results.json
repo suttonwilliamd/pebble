@@ -1,0 +1,236 @@
+{
+  "passed": 46,
+  "total": 46,
+  "results": [
+    {
+      "name": "installer exact eleven matching native executables",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "installer refuses existing destination",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "installer preflights checkout helper before mkdir",
+      "pass": true,
+      "detail": "b'Missing native build: guarded-checkout/pebble-guardedcheckout\\n'"
+    },
+    {
+      "name": "native raw packed history preflight",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "same-tree checkout preserves dirty selected and unrelated/untracked inodes",
+      "pass": true,
+      "detail": "b''"
+    },
+    {
+      "name": "same-tree checkout preserves missing tracked leaf",
+      "pass": true,
+      "detail": "b''"
+    },
+    {
+      "name": "single clean regular replacement, mode, branch and dirty unrelated preserved",
+      "pass": true,
+      "detail": "b''"
+    },
+    {
+      "name": "unsafe changed leaf refused dirty",
+      "pass": true,
+      "detail": "b'ERROR uncertain=false stage=checkout reason=tracked-path-edited-or-link errno=0\\n'"
+    },
+    {
+      "name": "unsafe changed leaf refused deleted",
+      "pass": true,
+      "detail": "b'ERROR uncertain=false stage=checkout reason=tracked-path-deleted errno=0\\n'"
+    },
+    {
+      "name": "unsafe changed leaf refused symlink",
+      "pass": true,
+      "detail": "b'ERROR uncertain=false stage=checkout reason=tracked-path-edited-or-link errno=0\\n'"
+    },
+    {
+      "name": "unsafe changed leaf refused directory",
+      "pass": true,
+      "detail": "b'ERROR uncertain=false stage=source reason=not-regular-or-link errno=0\\n'"
+    },
+    {
+      "name": "foreign directory untouched",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "unsafe changed leaf refused case-alias",
+      "pass": true,
+      "detail": "b'ERROR uncertain=false stage=guard reason=filesystem-alias errno=0\\n'"
+    },
+    {
+      "name": "substantive staged change refused even same tree",
+      "pass": true,
+      "detail": "b'ERROR uncertain=false stage=checkout reason=staged-changes errno=0\\n'"
+    },
+    {
+      "name": "unsupported branch selector no-such",
+      "pass": true,
+      "detail": "b'ERROR uncertain=false stage=checkout reason=missing-branch errno=0\\n'"
+    },
+    {
+      "name": "unsupported branch selector only-tag",
+      "pass": true,
+      "detail": "b'ERROR uncertain=false stage=checkout reason=missing-branch errno=0\\n'"
+    },
+    {
+      "name": "unsupported branch selector HEAD",
+      "pass": true,
+      "detail": "b'ERROR uncertain=false stage=checkout reason=missing-branch errno=0\\n'"
+    },
+    {
+      "name": "unsupported branch selector heads/old",
+      "pass": true,
+      "detail": "b'ERROR uncertain=false stage=checkout reason=missing-branch errno=0\\n'"
+    },
+    {
+      "name": "single path deletion transition refused",
+      "pass": true,
+      "detail": "b'ERROR uncertain=false stage=checkout reason=addition-or-deletion-unsupported errno=0\\n'"
+    },
+    {
+      "name": "single changed nested leaf refused",
+      "pass": true,
+      "detail": "b'ERROR uncertain=false stage=checkout reason=only-one-root-regular-replacement errno=0\\n'"
+    },
+    {
+      "name": "multiple changed tracked paths refused",
+      "pass": true,
+      "detail": "b'ERROR uncertain=false stage=checkout reason=only-one-root-regular-replacement errno=0\\n'"
+    },
+    {
+      "name": "public uncertainty propagated",
+      "pass": true,
+      "detail": "b'ERROR uncertain=true stage=journal-published reason=injected-failure errno=0\\n'"
+    },
+    {
+      "name": "exact v5 checkout journal",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "wrong public recovery refuses v5 recover-root",
+      "pass": true,
+      "detail": "b'ERROR uncertain=true stage=journal reason=invalid-json errno=0\\n'"
+    },
+    {
+      "name": "wrong public recovery refuses v5 recover-nested",
+      "pass": true,
+      "detail": "b'ERROR uncertain=true stage=journal reason=invalid-json errno=0\\n'"
+    },
+    {
+      "name": "wrong public recovery refuses v5 recover",
+      "pass": true,
+      "detail": "b'Unsupported command in this experimental bundle: recover\\n'"
+    },
+    {
+      "name": "public recover-checkout exact result",
+      "pass": true,
+      "detail": "b''"
+    },
+    {
+      "name": "old root v4 journal still published",
+      "pass": true,
+      "detail": "b'ERROR uncertain=true stage=journal-published reason=injected-failure errno=0\\n'"
+    },
+    {
+      "name": "root restore exact v4",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "checkout recovery refuses v4",
+      "pass": true,
+      "detail": "b'ERROR uncertain=true stage=journal reason=unsupported-or-corrupt-record errno=0\\n'"
+    },
+    {
+      "name": "old root recovery still succeeds",
+      "pass": true,
+      "detail": "b''"
+    },
+    {
+      "name": "native journal for old Go journal-published",
+      "pass": true,
+      "detail": "b'ERROR uncertain=true stage=journal-published reason=injected-failure errno=0\\n'"
+    },
+    {
+      "name": "original Go recovers native public v5 journal-published",
+      "pass": true,
+      "detail": "b''"
+    },
+    {
+      "name": "actual original Go creates v5 journal-published",
+      "pass": true,
+      "detail": "(b'=== RUN   TestWorktreeProcessHelper\\n', b'')"
+    },
+    {
+      "name": "public native recovers old Go v5 journal-published",
+      "pass": true,
+      "detail": "b''"
+    },
+    {
+      "name": "native journal for old Go install-published",
+      "pass": true,
+      "detail": "b'ERROR uncertain=true stage=install-published reason=injected-failure errno=0\\n'"
+    },
+    {
+      "name": "original Go recovers native public v5 install-published",
+      "pass": true,
+      "detail": "b''"
+    },
+    {
+      "name": "actual original Go creates v5 install-published",
+      "pass": true,
+      "detail": "(b'=== RUN   TestWorktreeProcessHelper\\n', b'')"
+    },
+    {
+      "name": "public native recovers old Go v5 install-published",
+      "pass": true,
+      "detail": "b''"
+    },
+    {
+      "name": "foreign-edit recovery fixture journal durable",
+      "pass": true,
+      "detail": "b'ERROR uncertain=true stage=journal-published reason=injected-failure errno=0\\n'"
+    },
+    {
+      "name": "foreign later file preserved, original preimage and journal retained",
+      "pass": true,
+      "detail": "b'ERROR uncertain=true stage=journal reason=retained-conflict errno=0\\n'"
+    },
+    {
+      "name": "exec-routed SIGKILL preserves durable checkout journal",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "public recovery after checkout SIGKILL",
+      "pass": true,
+      "detail": "b''"
+    },
+    {
+      "name": "checkout uses matching native installed helper, not PATH",
+      "pass": true,
+      "detail": "b''"
+    },
+    {
+      "name": "missing checkout helper exit127 without any fallback",
+      "pass": true,
+      "detail": "b'Bundle helper missing or cannot execute (errno 2); install matching native bundle beside this executable\\n'"
+    },
+    {
+      "name": "help advertises exact guarded checkout and recovery",
+      "pass": true,
+      "detail": ""
+    }
+  ]
+}

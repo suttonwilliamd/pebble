@@ -1,7 +1,7 @@
 namespace pebble.publiccli
 
 priv fn help()->u8 needs {std.sys.Stdio}{
-    std.sys.Stdio.eprintln("Pebble Blood experimental native bundle (Linux)\ninit | discover  (current directory)\nadd <repo> <external-intent-dir> [--file leaf | --delete missing-leaf]...\nresume-add <repo> <external-intent-dir>\ncommit <repo> <external-intent-dir> <author> <email> <committer> <committer-email> <seconds> <nanos> <offset> <message>\nresume-commit <repo> <external-intent-dir> | resume-prepared <repo>\nstatus <repo> [--staged|--unstaged] | show <repo> [rev] [-- file]\ndiff <repo> [--staged] [rev [rev]] [-- path...] | log <repo> [rev]\nhead | list-refs | history | resolve | get-ref | verify-graph <repo> [argument]\nref <repo> <name> <expected-id|-> <target-id>\nrestore <repo> <rev> <regular-leaf> | recover-root <repo> | recover-nested <repo>\nNo implicit add-all, checkout, merges, remotes, or production qualification.")
+    std.sys.Stdio.eprintln("Pebble Blood experimental native bundle (Linux)\ninit | discover  (current directory)\nadd <repo> <external-intent-dir> [--file leaf | --delete missing-leaf]...\nresume-add <repo> <external-intent-dir>\ncommit <repo> <external-intent-dir> <author> <email> <committer> <committer-email> <seconds> <nanos> <offset> <message>\nresume-commit <repo> <external-intent-dir> | resume-prepared <repo>\nstatus <repo> [--staged|--unstaged] | show <repo> [rev] [-- file]\ndiff <repo> [--staged] [rev [rev]] [-- path...] | log <repo> [rev]\nhead | list-refs | history | resolve | get-ref | verify-graph <repo> [argument]\nref <repo> <name> <expected-id|-> <target-id>\nrestore <repo> <rev> <regular-leaf> | recover-root <repo> | recover-nested <repo>\ncheckout <repo> <existing-short-branch> | recover-checkout <repo>\nGuarded checkout supports same tree or one clean root regular replacement only.\nNo implicit add-all, general checkout, merges, remotes, or production qualification.")
     0
 }
 priv struct Route {binary:str,verb:str}
@@ -18,8 +18,9 @@ priv fn route(args:Vec<str>)->Option<Route>{
     else if cmd=="restore"&&args.len()>=4{if args[3].contains("/"){"pebble-nestedrestore"}else{"pebble-singlerestore"}}
     else if cmd=="recover-nested"{"pebble-nestedrestore"}
     else if cmd=="recover-root"{"pebble-singlerestore"}
+    else if cmd=="checkout"||cmd=="recover-checkout"{"pebble-guardedcheckout"}
     else{return .None}
-    let v=if cmd=="resume-add"||cmd=="resume-commit"{"resume"}else if cmd=="recover-root"||cmd=="recover-nested"{"recover"}else if cmd=="enable-staging"{"enable"}else{cmd.clone()}
+    let v=if cmd=="resume-add"||cmd=="resume-commit"{"resume"}else if cmd=="recover-root"||cmd=="recover-nested"||cmd=="recover-checkout"{"recover"}else if cmd=="enable-staging"{"enable"}else{cmd.clone()}
     .Some(Route{binary:b,verb:v})
 }
 priv fn dispatch(args:Vec<str>)->u8 needs {std.sys.Stdio,std.sys.Env,std.sys.Process,std.sys.ProcSys} fails {std.sys.IoError,std.os.Errno,std.NotFound,std.Malformed}{
@@ -50,5 +51,14 @@ test "route native exact recovery and restore without shell"{
     assert r.binary=="pebble-native-commit"&&r.verb=="resume"
     let .Some(s)=route(["restore","repo","HEAD","nested/a"]) else{assert false;return}
     assert s.binary=="pebble-nestedrestore"
-    assert route(["checkout","HEAD"]) is .None
+    assert route(["merge","HEAD"]) is .None
+}
+test "route only explicit guarded v5 checkout recovery"{
+    let .Some(c)=route(["checkout","repo","old"]) else{assert false;return}
+    assert c.binary=="pebble-guardedcheckout"&&c.verb=="checkout"
+    let .Some(r)=route(["recover-checkout","repo"]) else{assert false;return}
+    assert r.binary=="pebble-guardedcheckout"&&r.verb=="recover"
+    let .Some(v4)=route(["recover-root","repo"]) else{assert false;return}
+    assert v4.binary=="pebble-singlerestore"&&v4.verb=="recover"
+    assert route(["recover","repo"]) is .None
 }

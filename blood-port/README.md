@@ -5,6 +5,7 @@ Goal: make Pebble a genuinely better version-control system for source and large
 - [Product workflows and adoption priorities](WORKFLOWS.md)
 - [Architecture and parity plan](PORT_PLAN.md)
 - [Acceptance tickets](TICKETS.md)
+- [Competitive workflow challenges and proposed differentiators](beyond-git/README.md)
 - [ROCK benchmark](../experiments/blood-rock/README.md)
 
 ## Implemented foundation
@@ -28,8 +29,8 @@ Goal: make Pebble a genuinely better version-control system for source and large
 - [Native diff and log](diff-log/README.md): 78 exact Go-output cases, including tracked-only working changes, staged and revision diffs, ordered merge history, and pending recovery reads.
 - [Guarded root-leaf restore](single-restore/README.md) and [nested existing-parent regular-file restore](nested-restore/README.md): 43 and 49 disposable transactions; exact Go v4 journal recovery in both directions, anchored directory identities, later foreign file changes fail closed. Directory transitions and broad checkout remain unsupported.
 - [Guarded checkout](guarded-checkout/README.md): same-tree branch switching and one clean regular-file replacement; exact Go v5 journal recovery in both directions.
-- [Native commit workflow](commit-workflow/README.md) and [public CLI bundle](public-cli/README.md): exact-intent commit/resume, one public command dispatches to ten native executables; no Go or Python fallback. Checkout remains a separate helper.
-- [Integrated workspace](WORKSPACE.md): 26 packages, 54 native test definitions, zero lint findings and 22 native release roots.
+- [Native commit workflow](commit-workflow/README.md) and [public CLI bundle](public-cli/README.md): exact-intent commit/resume, one public command dispatches to eleven native executables; no Go or Python fallback. The public bundle also routes bounded guarded checkout and explicit v5 recovery.
+- [Integrated workspace](WORKSPACE.md): 26 packages, 55 native test definitions, zero lint findings and 22 native release roots.
 
 The first bounded native init/add/commit prototype is operational. It is not yet a full command-compatible replacement for Go or Git.
 

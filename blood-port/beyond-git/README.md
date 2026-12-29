@@ -1,0 +1,11 @@
+# Where Git still wins and how Pebble could surpass it
+
+William's explicit goal is to find strong Git workflows, learn from them and design a better solution rather than merely reproduce Git or optimize isolated microbenchmarks. These are deliberately scoped proposals, not completed features. Git currently wins multiple end-to-end measurements and has mature collaboration and network functionality. Preserve correctness and verification; publish negative results too.
+
+| Challenge | Proposed differentiator | First evidence / ticket |
+|---|---|---|
+| Status, staging and large local assets | Opt-in authoritatively managed worktree generations and a separate Merkle extent format. Do not infer correctness from timestamps or incomplete events, never downgrade ordinary strict v2 repositories. | [Managed worktree design](managed-worktree/DESIGN.md), [tickets](managed-worktree/TICKETS.md), with isolated algorithmic feasibility models. WG-02 read-only captured-generation status first. |
+| Branch conflicts, collaboration, and review | Immutable named reconciliation plan with exact conflict triples, independent worktree-free resolution, candidate-bound CI and review, and guarded integration. Git already has merge-tree, worktree, rerere, ref CAS and host queues; the integrated workflow is the bet. | [Reconciliation plans](RECONCILIATION-PLANS.md). MR-01 read-only deterministic unique-base preview against Git oracle; broader semantics follow. |
+| Poor connectivity, binary transport and repository maintenance | Durable exact transfer plans with chunk-aware selection, resume/availability, pinned target revisions and generation-aware maintenance. Git partial clone, packs, LFS and GC are serious controls. | [Transfer and maintenance plans](TRANSFER_PLANS.md). TP-01 offline closure planner then fault-injected simulator. |
+
+Measure whole user tasks, including setup, synchronization, verification, file materialization and recovery. Compare same workloads against stock and relevant optimized Git configurations, maintain real checks and resource bounds, and clearly separate a model from an implementation. Keep existing v2 compatibility unless a proposed change expressly requires a new version. Do not present any design as a proven win until matched comparisons and correctness gates pass.

@@ -53,7 +53,7 @@ def main():
         must(p(repo,"restore","HEAD~1","a"));check("root-leaf restore routed",(repo/"a").read_bytes()==b"A\n")
         must(p(repo,"restore","HEAD~1","sub/b"));check("anchored nested restore routed",(repo/"sub/b").read_bytes()==b"nested A\n")
         check("Go fsck after native restore",g(repo,"fsck").returncode==0)
-        check("unsupported checkout explicit, no mutation",p(repo,"checkout","HEAD").returncode==2)
+        check("unsupported merge explicit, no mutation",p(repo,"merge","HEAD").returncode==2)
         bad=run(b,repo,"restore",repo,"HEAD");check("incomplete restore usage fails",bad.returncode!=0)
         spoof=t/"spoof";spoof.mkdir();(spoof/"pebble-inspect").write_text("#!/bin/sh\nexit 98\n");(spoof/"pebble-inspect").chmod(0o755)
         pathenv={**env,"PATH":str(spoof)}
