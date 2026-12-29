@@ -85,15 +85,18 @@ jobs:
           fi
           PEBBLE_TEST_RECOVERY_OLD_SOURCE="$old" PEBBLE_REQUIRE_RECOVERY_OLD_CONSUMER=1 \
             go test ./internal/repository ./cmd/pebble -run '^(TestAutomaticRecovery.*|TestFilesystemAutomaticRecovery.*|TestFilesystemNativeRenameAmbiguity)$' -count=1 -timeout=12m -v
-      # Go's timeout is per package process, not per test. Keep every test
-      # and the 12m limit, but budget the exhaustive checkout matrices apart
-      # from the remaining repository suite (no concurrent filesystem load).
-      - name: Test (serial exhaustive checkout matrices, then complement)
+      # Go's timeout is per package process, not per test. Independently
+      # budget the exhaustive checkout matrices, other recovery/restore
+      # tests, and the complementary suite; all tests still run serially
+      # with the same 12m per-package timeout.
+      - name: Test (serial checkout matrices, recovery, then complement)
         shell: bash
         run: |
           matrices='^TestCheckoutRecoveryEvery(Fault|Process)Boundary$'
+          recovery='^Test(Checkout|Restore|RevisionRestore|Recovery|AutomaticRecovery|FilesystemAutomaticRecovery)'
           go test -p 1 ./... -run "$matrices" -count=1 -timeout=12m -v
-          go test -p 1 ./... -skip "$matrices" -count=1 -timeout=12m -v
+          go test -p 1 ./... -run "$recovery" -skip "$matrices" -count=1 -timeout=12m -v
+          go test -p 1 ./... -skip "$recovery" -count=1 -timeout=12m -v
       - name: Race detection
         if: matrix.os == 'ubuntu-latest' && matrix.go == 'stable'
         run: go test -race ./...
