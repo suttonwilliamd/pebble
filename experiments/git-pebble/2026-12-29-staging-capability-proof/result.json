@@ -1,0 +1,5740 @@
+{
+  "dataset": {
+    "binary_bytes": 16777216,
+    "seed": 20261228,
+    "source_files": 64,
+    "selected_config_files": 1,
+    "files": 66,
+    "revisions_after_initial": 4,
+    "localized_edit_bytes": 4096,
+    "initial_asset_sha256": "7308d10c21d77e99446deae2aec2b7a174b7bb38587916c0a94051a2b8c12993",
+    "asset": "assets/scene.bin",
+    "source_change": "one line appended per revision"
+  },
+  "conditions": {
+    "blood_commit": "df8c20bff56cb1bdd34734c4570323f0fbd38cba",
+    "blood_remote_tree": "5314e808aabb5bae8a6cb4b2f497881b7263d018",
+    "blood_exact_source_tree": "c5f8d6331adc1d0a6707cf84a4d96b5cc7371fda",
+    "source_tree_scope": "Git SHA1 tree of all 140 blood-port *.blood source files; exact per-file SHA256 lists archived separately",
+    "blood_opt_in_large_tree": "f7993a2794be4ac7f2f416262555293101bc32ea",
+    "large_policy_original_patch_sha256": "fc0ea393095812f281660f0e907d530e47899d6e6feac61490ccc0d933a8c328",
+    "preflight_report_sha256": "64c5cb29a6944733c2e882d178371bb43f667b7fb5826c6c667547b22eeefacf",
+    "go_commit": "5e32fde099115f7ed3b3e0471e2812c6f0ead01b",
+    "go_tree": "bcdaa2e12c9516200b206deedb612fe75dfd2979",
+    "go_role": "frozen Go compatibility/reference benchmark; no new performance work",
+    "git_version": "git version 2.56.1",
+    "toolchain": "Blood0.0.26/Clang19 Linux native; actual public launcher/helper; Go1.24.4",
+    "kernel": "6.18.64",
+    "machine": "x86_64",
+    "binary_sha256": {
+      "blood-default": "d7617104897653cace5b1f0f5dfee262020197dbc2236e1198d4633299daefc5",
+      "blood-large": "d7617104897653cace5b1f0f5dfee262020197dbc2236e1198d4633299daefc5",
+      "go": "8dad2c503dbc031c2a559fccf2ece840b376b8f8dba0570d23febf4b5c6ad899",
+      "git": "97544cf49c1d8cd7e4963e396bea2b7a54c408992c7afbea6ecee013fe51a755"
+    },
+    "bundle_sha256": {
+      "blood-default": {
+        "pebble-blood": "d7617104897653cace5b1f0f5dfee262020197dbc2236e1198d4633299daefc5",
+        "pebble-diff-log": "9abaa396817f591b891def003888d695321dbe8c077e0947746f3e0308d78240",
+        "pebble-guardedcheckout": "70947cad722fbe5e26ccc3e762a9a19baf4d3bd8a17f744192c506fa2d422c59",
+        "pebble-inspect": "a57d962d12a54c6c1d6f66fd76efb292f5d3b7c7a9db83306e7e617aaa576ec0",
+        "pebble-native-add": "5d9b809a01fa63bff26db1aa92b573d46502f43fce8bbe03567e86c1b67dccdb",
+        "pebble-native-commit": "ab20b0f6febb4f13d3800809170746a6992221e0a9f76202c60ea4cd6a283aa9",
+        "pebble-nestedrestore": "a279bf287e09900e911faa2ef57969f745f403823430c838473f5047b11e3021",
+        "pebble-packedref": "877f661141903517a13e20c9de237b0a51c2686146e560885f8e82fc9b7851a9",
+        "pebble-repo": "33cc7061a64092dcca08f6758c2e14cb8aa4eb4da93e011f3ef29f56093d8b60",
+        "pebble-singlerestore": "43d3cd349c0e8ef85501c365ca145765750c26f48011f480d9e6b5a33391dd69",
+        "pv2-codec": "bb93deb73e041d72fbfe36810177618d6e753004d457b159c1af8554fdf952f1"
+      },
+      "blood-large": {
+        "pebble-blood": "d7617104897653cace5b1f0f5dfee262020197dbc2236e1198d4633299daefc5",
+        "pebble-diff-log": "9abaa396817f591b891def003888d695321dbe8c077e0947746f3e0308d78240",
+        "pebble-guardedcheckout": "70947cad722fbe5e26ccc3e762a9a19baf4d3bd8a17f744192c506fa2d422c59",
+        "pebble-inspect": "a57d962d12a54c6c1d6f66fd76efb292f5d3b7c7a9db83306e7e617aaa576ec0",
+        "pebble-native-add": "c19fd84b14deb59b505c2cf9f796f8fddb31e533fe2ac1934aba764cd96006bd",
+        "pebble-native-commit": "ab20b0f6febb4f13d3800809170746a6992221e0a9f76202c60ea4cd6a283aa9",
+        "pebble-nestedrestore": "a279bf287e09900e911faa2ef57969f745f403823430c838473f5047b11e3021",
+        "pebble-packedref": "877f661141903517a13e20c9de237b0a51c2686146e560885f8e82fc9b7851a9",
+        "pebble-repo": "33cc7061a64092dcca08f6758c2e14cb8aa4eb4da93e011f3ef29f56093d8b60",
+        "pebble-singlerestore": "43d3cd349c0e8ef85501c365ca145765750c26f48011f480d9e6b5a33391dd69",
+        "pv2-codec": "bb93deb73e041d72fbfe36810177618d6e753004d457b159c1af8554fdf952f1"
+      }
+    },
+    "planned_trials": 3,
+    "order": "deterministic random interleaving serialized variant order per trial; verification after each run outside operation timer; no forced cold cache or CPU pinning",
+    "time": "actual CLI startup and execution; external intent mkdir included for Blood; preparation/edit/metadata/verification excluded",
+    "op_timeout_s": 180,
+    "trial_budget_s": 600,
+    "verify_timeout_s": 180,
+    "native_full_fsck": "actual public fsck verifies published physical copies and semantic closure, refs and staging, including unreachable; Git full fsck has different object/connectivity semantics; no claim identical coverage; none checks arbitrary working bytes",
+    "storage": "repository metadata apparent and allocated incl retired archives, retained external intents separate and sum; no automatic or explicit compaction enabled; archived dirty bytes are already included in repository total; Git gc separately untimed after loose fsck",
+    "policies": {
+      "blood-default": "original regular ROCK 512-8192 bytes/window48",
+      "blood-large": "separate opt-in regular >=1MiB ROCK 64-256KiB/window48 otherwise original; not default",
+      "go": "adopted optimized large regular policy",
+      "git": "stock Git loose first, separately gc"
+    },
+    "cleanup": "first verified complete template per variant retained; later trial copies removed only after raw output and all verification frozen; failed partials retained and remaining measurements of that variant censored",
+    "candidate_source_before_publication": "unpublished capability candidate based on b4011cc5c3efb76a4c9e858027902316c850e058",
+    "original_raw_report_sha256": "80f661129233e3ef2b980eb198357c5975b5733f310abc9f5c09c11889431f36",
+    "source_attestation": "Exact two compiled source postimages checked against remote Git blob IDs, then blood-rewrite moved only after successful matched qualification. No timed numbers modified."
+  },
+  "trials": [
+    {
+      "tool": "go",
+      "trial": 1,
+      "phases": [
+        {
+          "ok": true,
+          "elapsed_s": 0.049693053,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "Initialized empty Pebble repository in <OUTPUT>/go-1/repo\n",
+          "stderr_tail": "",
+          "phase": "init",
+          "revision": null,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 2.6018017,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "add",
+          "revision": 0,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.409679371,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "[7a958386] initial\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 0,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.104175228,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 1,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.127583801,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "add",
+          "revision": 1,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.494240638,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "[c8b32101] edit 1\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 1,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.167245877,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 2,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.59517458,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "add",
+          "revision": 2,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.886733313,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "[ba7c83b8] edit 2\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 2,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.218477533,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 3,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.857374477,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "add",
+          "revision": 3,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.400083882,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "[ce82ee48] edit 3\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 3,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.262189176,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 4,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.9555088,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "add",
+          "revision": 4,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.891971303,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "[d51d5f0d] edit 4\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 4,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.836949399,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\nWorking tree clean\n",
+          "stderr_tail": "",
+          "phase": "status_clean",
+          "revision": null,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 6.965459101,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "Restored from HEAD: assets/scene.bin\n",
+          "stderr_tail": "",
+          "phase": "restore",
+          "revision": null,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.937282849,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "Verified 437 stored objects and all references\n",
+          "stderr_tail": "",
+          "phase": "fsck",
+          "revision": null,
+          "mandatory": true
+        }
+      ],
+      "native_commit_ids": [],
+      "committed_revisions": 5,
+      "history_complete": true,
+      "restore_verified": true,
+      "metadata_before_restore": {
+        "repository": {
+          "apparent_bytes": 17446375,
+          "allocated_bytes": 18853888,
+          "files": 443
+        },
+        "external_intents": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "retired_worktree_archives": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "repository_plus_external": {
+          "apparent_bytes": 17446375,
+          "allocated_bytes": 18853888,
+          "files": 443
+        },
+        "raw_pack_data_bytes": 0,
+        "pack_count": 0,
+        "pack_index_bytes": 0,
+        "retired_worktree_archive_bytes": 0
+      },
+      "metadata_after_restore": {
+        "repository": {
+          "apparent_bytes": 17446375,
+          "allocated_bytes": 18853888,
+          "files": 443
+        },
+        "external_intents": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "retired_worktree_archives": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "repository_plus_external": {
+          "apparent_bytes": 17446375,
+          "allocated_bytes": 18853888,
+          "files": 443
+        },
+        "raw_pack_data_bytes": 0,
+        "pack_count": 0,
+        "pack_index_bytes": 0,
+        "retired_worktree_archive_bytes": 0
+      },
+      "verification": {
+        "verified": true,
+        "scope": "synthetic loose fixture only; independent physical/typed graph/ordered historical file reconstruction, not a general fsck",
+        "partial_state_audit": false,
+        "active_journal": false,
+        "index_neutral": true,
+        "final_worktree_verified": true,
+        "typed_records": 437,
+        "ref_reachable": 437,
+        "ref_and_index_reachable": 437,
+        "verified_orphans": 0,
+        "physical_packs": 0,
+        "records_per_pack": [],
+        "physical_pack_bytes": 0,
+        "physical_loose_bytes": 17446232,
+        "historical_file_hash_checks": 330,
+        "staged_file_hash_checks": 0,
+        "native_commit_ids_newest_first": [
+          "pv2:commit:sha256:d51d5f0d3ff1b8c52ce3163d01d534a8439de9aff2b488758ce381cf9e9f190d",
+          "pv2:commit:sha256:ce82ee48607293566dc79238e82778700276938d8766cc09970800b1c137c5a0",
+          "pv2:commit:sha256:ba7c83b822575a4023640304836943856899f56020a4e9437deff9be37311eae",
+          "pv2:commit:sha256:c8b3210147d7724d7166c2fbf2c2ff69859bd999883248557f37a578199520c0",
+          "pv2:commit:sha256:7a95838671c1c49f51721c0261bbb6498d8ad76ba042220339ae03ad95266d06"
+        ],
+        "history_oldest_first": [
+          {
+            "revision": 0,
+            "commit": "pv2:commit:sha256:7a95838671c1c49f51721c0261bbb6498d8ad76ba042220339ae03ad95266d06",
+            "historical_files": 66,
+            "asset_sha256": "7308d10c21d77e99446deae2aec2b7a174b7bb38587916c0a94051a2b8c12993"
+          },
+          {
+            "revision": 1,
+            "commit": "pv2:commit:sha256:c8b3210147d7724d7166c2fbf2c2ff69859bd999883248557f37a578199520c0",
+            "historical_files": 66,
+            "asset_sha256": "c670c17d82281245fab0f8d3460cb96627a58becd0f653b14edbd3d432c6ad40"
+          },
+          {
+            "revision": 2,
+            "commit": "pv2:commit:sha256:ba7c83b822575a4023640304836943856899f56020a4e9437deff9be37311eae",
+            "historical_files": 66,
+            "asset_sha256": "503756f6c793fc0f8e7f449985a2ce296745e29fd59e275ea601d52a2302bf1c"
+          },
+          {
+            "revision": 3,
+            "commit": "pv2:commit:sha256:ce82ee48607293566dc79238e82778700276938d8766cc09970800b1c137c5a0",
+            "historical_files": 66,
+            "asset_sha256": "bfd0b04cda7fe4b1ef06a22e753523d56c3685b60c61a8669f190e32556cbbe7"
+          },
+          {
+            "revision": 4,
+            "commit": "pv2:commit:sha256:d51d5f0d3ff1b8c52ce3163d01d534a8439de9aff2b488758ce381cf9e9f190d",
+            "historical_files": 66,
+            "asset_sha256": "dafa01f55442753f7790648453cf6b55741b0161af3b36401329b150e1050ef5"
+          }
+        ],
+        "noncommit_records": 432,
+        "noncommit_address_payload_sha256": "2b31d9554c57e1ed8e62d62e4303b94b5e21457b6b6e434c5869419f6a5c5f77",
+        "actual_go_changed_history": {
+          "verified": true,
+          "historical_changed_file_hash_checks": 10,
+          "unchanged_source_file_checks": 63,
+          "final_restored_bytes_verified": true
+        },
+        "timed_full_fsck_verified": true,
+        "retired_dirty_verification": {
+          "archives": 0,
+          "dirty_preimage_hash_matches": 0,
+          "images": [],
+          "scope": "actual retained dirty bytes; archive counted already inside repository metadata; zero archives is not a claim of equivalent recovery semantics"
+        }
+      },
+      "template_retained": true
+    },
+    {
+      "tool": "blood-default",
+      "trial": 1,
+      "phases": [
+        {
+          "ok": true,
+          "elapsed_s": 0.038687536,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "Initialized empty Pebble repository in <OUTPUT>/blood-default-1/repo\n",
+          "stderr_tail": "",
+          "phase": "init",
+          "revision": null,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 2.408043578,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK staged reaffirmed=false file_syncs=9 directory_syncs=4\n",
+          "stderr_tail": "pack new=4096 reused=0\npack new=156 reused=0\n",
+          "phase": "add",
+          "revision": 0,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.096120193,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK mode=new commit=pv2:commit:sha256:10c1fbc3bbdddefc8aebe34524d01f8c485de481692c9655b37044b1a87c8a20 file_syncs=13 directory_syncs=6\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 0,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.296550061,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 1,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 3.332435268,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK staged reaffirmed=false file_syncs=14 directory_syncs=4\n",
+          "stderr_tail": "pack new=8 reused=4052\n",
+          "phase": "add",
+          "revision": 1,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.884153265,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK mode=new commit=pv2:commit:sha256:98a975a9542ae24eec3fb76241c7c3334fd6762c0f18601ea8fd3d6fe898f215 file_syncs=18 directory_syncs=6\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 1,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.479243148,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 2,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 4.162518285,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK staged reaffirmed=false file_syncs=18 directory_syncs=4\n",
+          "stderr_tail": "pack new=8 reused=4052\n",
+          "phase": "add",
+          "revision": 2,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 2.263846642,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK mode=new commit=pv2:commit:sha256:6fbcd80ddbc4e939546145e375ba11cb906e7ba1ac1669e14e85d34f37bbfd41 file_syncs=22 directory_syncs=6\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 2,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.795318482,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 3,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 4.36663168,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK staged reaffirmed=false file_syncs=22 directory_syncs=4\n",
+          "stderr_tail": "pack new=11 reused=4049\n",
+          "phase": "add",
+          "revision": 3,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 2.248906252,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK mode=new commit=pv2:commit:sha256:fad4384c078e6fd35e8d63e88967c5f6425b9bbe98b1415a8f36d4704a04af64 file_syncs=26 directory_syncs=6\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 3,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.351596182,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 4,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 4.116710881,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK staged reaffirmed=false file_syncs=26 directory_syncs=4\n",
+          "stderr_tail": "pack new=11 reused=4049\n",
+          "phase": "add",
+          "revision": 4,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 2.936636946,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK mode=new commit=pv2:commit:sha256:fb5be703515d6ee969bf3322d3840004a324ad325fe7f5f58ee87afe01ff5a12 file_syncs=30 directory_syncs=6\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 4,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.97932126,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\nWorking tree clean\n",
+          "stderr_tail": "",
+          "phase": "status_clean",
+          "revision": null,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 2.066373089,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK\n",
+          "stderr_tail": "",
+          "phase": "restore",
+          "revision": null,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.402277758,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "Verified 4295 stored objects and all references\n",
+          "stderr_tail": "",
+          "phase": "fsck",
+          "revision": null,
+          "mandatory": true
+        }
+      ],
+      "native_commit_ids": [
+        "pv2:commit:sha256:10c1fbc3bbdddefc8aebe34524d01f8c485de481692c9655b37044b1a87c8a20",
+        "pv2:commit:sha256:98a975a9542ae24eec3fb76241c7c3334fd6762c0f18601ea8fd3d6fe898f215",
+        "pv2:commit:sha256:6fbcd80ddbc4e939546145e375ba11cb906e7ba1ac1669e14e85d34f37bbfd41",
+        "pv2:commit:sha256:fad4384c078e6fd35e8d63e88967c5f6425b9bbe98b1415a8f36d4704a04af64",
+        "pv2:commit:sha256:fb5be703515d6ee969bf3322d3840004a324ad325fe7f5f58ee87afe01ff5a12"
+      ],
+      "committed_revisions": 5,
+      "history_complete": true,
+      "restore_verified": true,
+      "metadata_before_restore": {
+        "repository": {
+          "apparent_bytes": 17754929,
+          "allocated_bytes": 17862656,
+          "files": 29
+        },
+        "external_intents": {
+          "apparent_bytes": 85902799,
+          "allocated_bytes": 85983232,
+          "files": 10
+        },
+        "retired_worktree_archives": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "repository_plus_external": {
+          "apparent_bytes": 103657728,
+          "allocated_bytes": 103845888,
+          "files": 39
+        },
+        "raw_pack_data_bytes": 17504444,
+        "pack_count": 11,
+        "pack_index_bytes": 249946,
+        "retired_worktree_archive_bytes": 0
+      },
+      "metadata_after_restore": {
+        "repository": {
+          "apparent_bytes": 51311235,
+          "allocated_bytes": 51433472,
+          "files": 33
+        },
+        "external_intents": {
+          "apparent_bytes": 85902799,
+          "allocated_bytes": 85983232,
+          "files": 10
+        },
+        "retired_worktree_archives": {
+          "apparent_bytes": 33556306,
+          "allocated_bytes": 33570816,
+          "files": 4
+        },
+        "repository_plus_external": {
+          "apparent_bytes": 137214034,
+          "allocated_bytes": 137416704,
+          "files": 43
+        },
+        "raw_pack_data_bytes": 17504444,
+        "pack_count": 11,
+        "pack_index_bytes": 249946,
+        "retired_worktree_archive_bytes": 33556306
+      },
+      "native_fsck_supported": true,
+      "verification": {
+        "verified": true,
+        "scope": "synthetic packed fixture only; independent physical/typed graph/ordered historical file reconstruction, not a general fsck",
+        "partial_state_audit": false,
+        "active_journal": false,
+        "index_neutral": true,
+        "final_worktree_verified": true,
+        "typed_records": 4295,
+        "ref_reachable": 4295,
+        "ref_and_index_reachable": 4295,
+        "verified_orphans": 0,
+        "physical_packs": 11,
+        "records_per_pack": [
+          11,
+          8,
+          11,
+          4096,
+          1,
+          8,
+          156,
+          1,
+          1,
+          1,
+          1
+        ],
+        "physical_pack_bytes": 17504444,
+        "physical_loose_bytes": 0,
+        "historical_file_hash_checks": 330,
+        "staged_file_hash_checks": 0,
+        "native_commit_ids_newest_first": [
+          "pv2:commit:sha256:fb5be703515d6ee969bf3322d3840004a324ad325fe7f5f58ee87afe01ff5a12",
+          "pv2:commit:sha256:fad4384c078e6fd35e8d63e88967c5f6425b9bbe98b1415a8f36d4704a04af64",
+          "pv2:commit:sha256:6fbcd80ddbc4e939546145e375ba11cb906e7ba1ac1669e14e85d34f37bbfd41",
+          "pv2:commit:sha256:98a975a9542ae24eec3fb76241c7c3334fd6762c0f18601ea8fd3d6fe898f215",
+          "pv2:commit:sha256:10c1fbc3bbdddefc8aebe34524d01f8c485de481692c9655b37044b1a87c8a20"
+        ],
+        "history_oldest_first": [
+          {
+            "revision": 0,
+            "commit": "pv2:commit:sha256:10c1fbc3bbdddefc8aebe34524d01f8c485de481692c9655b37044b1a87c8a20",
+            "historical_files": 66,
+            "asset_sha256": "7308d10c21d77e99446deae2aec2b7a174b7bb38587916c0a94051a2b8c12993"
+          },
+          {
+            "revision": 1,
+            "commit": "pv2:commit:sha256:98a975a9542ae24eec3fb76241c7c3334fd6762c0f18601ea8fd3d6fe898f215",
+            "historical_files": 66,
+            "asset_sha256": "c670c17d82281245fab0f8d3460cb96627a58becd0f653b14edbd3d432c6ad40"
+          },
+          {
+            "revision": 2,
+            "commit": "pv2:commit:sha256:6fbcd80ddbc4e939546145e375ba11cb906e7ba1ac1669e14e85d34f37bbfd41",
+            "historical_files": 66,
+            "asset_sha256": "503756f6c793fc0f8e7f449985a2ce296745e29fd59e275ea601d52a2302bf1c"
+          },
+          {
+            "revision": 3,
+            "commit": "pv2:commit:sha256:fad4384c078e6fd35e8d63e88967c5f6425b9bbe98b1415a8f36d4704a04af64",
+            "historical_files": 66,
+            "asset_sha256": "bfd0b04cda7fe4b1ef06a22e753523d56c3685b60c61a8669f190e32556cbbe7"
+          },
+          {
+            "revision": 4,
+            "commit": "pv2:commit:sha256:fb5be703515d6ee969bf3322d3840004a324ad325fe7f5f58ee87afe01ff5a12",
+            "historical_files": 66,
+            "asset_sha256": "dafa01f55442753f7790648453cf6b55741b0161af3b36401329b150e1050ef5"
+          }
+        ],
+        "noncommit_records": 4290,
+        "noncommit_address_payload_sha256": "2b1534173b9fee8b42b6b8d4fd34f3b40377a31183f54e89aa98104fdccf269c",
+        "exact_intent_checks": [
+          {
+            "records": 4252,
+            "physical_frame_parts": 2,
+            "bundle_bytes": 17228616,
+            "batch_sha256": "d6821c4a762f54ba636431ba434ef78d207f0ae119b3ed375b9c482ed033aa18",
+            "records_by_kind": {
+              "1": 4116,
+              "2": 69,
+              "3": 66,
+              "4": 1
+            },
+            "revision": 0,
+            "commit_bytes": 325,
+            "commit_id": "pv2:commit:sha256:10c1fbc3bbdddefc8aebe34524d01f8c485de481692c9655b37044b1a87c8a20"
+          },
+          {
+            "records": 4060,
+            "physical_frame_parts": 1,
+            "bundle_bytes": 17168088,
+            "batch_sha256": "06cf725a005e2c4e4f70ce807670d1cd1402444e7ddd644342743b5d4518fa09",
+            "records_by_kind": {
+              "1": 4052,
+              "2": 5,
+              "3": 2,
+              "4": 1
+            },
+            "revision": 1,
+            "commit_bytes": 357,
+            "commit_id": "pv2:commit:sha256:98a975a9542ae24eec3fb76241c7c3334fd6762c0f18601ea8fd3d6fe898f215"
+          },
+          {
+            "records": 4060,
+            "physical_frame_parts": 1,
+            "bundle_bytes": 17168101,
+            "batch_sha256": "619d8ac151026495cf060ea53b8548678dc03e0fa743b60554b87bf094c8b610",
+            "records_by_kind": {
+              "1": 4052,
+              "2": 5,
+              "3": 2,
+              "4": 1
+            },
+            "revision": 2,
+            "commit_bytes": 357,
+            "commit_id": "pv2:commit:sha256:6fbcd80ddbc4e939546145e375ba11cb906e7ba1ac1669e14e85d34f37bbfd41"
+          },
+          {
+            "records": 4060,
+            "physical_frame_parts": 1,
+            "bundle_bytes": 17168114,
+            "batch_sha256": "6530173d1838b3c86d35070ff1d04ad3cfc2ec838f963d807dae187ae65624ac",
+            "records_by_kind": {
+              "1": 4052,
+              "2": 5,
+              "3": 2,
+              "4": 1
+            },
+            "revision": 3,
+            "commit_bytes": 357,
+            "commit_id": "pv2:commit:sha256:fad4384c078e6fd35e8d63e88967c5f6425b9bbe98b1415a8f36d4704a04af64"
+          },
+          {
+            "records": 4060,
+            "physical_frame_parts": 1,
+            "bundle_bytes": 17168127,
+            "batch_sha256": "7b1465a98c59d6199fd299268fd8d2f76bea9e7d0d17999437e2e554b20430af",
+            "records_by_kind": {
+              "1": 4052,
+              "2": 5,
+              "3": 2,
+              "4": 1
+            },
+            "revision": 4,
+            "commit_bytes": 357,
+            "commit_id": "pv2:commit:sha256:fb5be703515d6ee969bf3322d3840004a324ad325fe7f5f58ee87afe01ff5a12"
+          }
+        ],
+        "timed_full_fsck_verified": true,
+        "retired_dirty_verification": {
+          "archives": 1,
+          "dirty_preimage_hash_matches": 2,
+          "images": [
+            {
+              "slot": "old-000000",
+              "bytes": 16777216,
+              "sha256": "78887ab95fd4558d3ecccdf43944fd559d65c8979f3eb1cb201aba8882cc88a6"
+            },
+            {
+              "slot": "before-000000",
+              "bytes": 16777216,
+              "sha256": "78887ab95fd4558d3ecccdf43944fd559d65c8979f3eb1cb201aba8882cc88a6"
+            }
+          ],
+          "scope": "actual retained dirty bytes; archive counted already inside repository metadata; zero archives is not a claim of equivalent recovery semantics"
+        }
+      },
+      "template_retained": true
+    },
+    {
+      "tool": "blood-large",
+      "trial": 1,
+      "phases": [
+        {
+          "ok": true,
+          "elapsed_s": 0.024672391,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "Initialized empty Pebble repository in <OUTPUT>/blood-large-1/repo\n",
+          "stderr_tail": "",
+          "phase": "init",
+          "revision": null,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.049629519,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK staged reaffirmed=false file_syncs=7 directory_syncs=4\n",
+          "stderr_tail": "pack new=402 reused=0\n",
+          "phase": "add",
+          "revision": 0,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.771317365,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK mode=new commit=pv2:commit:sha256:98907b2ac56d161c2870dde3bb2b54f094cb66e4b6c2e6962cb79d0497841e80 file_syncs=11 directory_syncs=6\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 0,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.161891724,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 1,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 2.398012863,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK staged reaffirmed=false file_syncs=12 directory_syncs=4\n",
+          "stderr_tail": "pack new=8 reused=202\n",
+          "phase": "add",
+          "revision": 1,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.646093246,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK mode=new commit=pv2:commit:sha256:1ebd04baf2acd7c8a5486226bba5f1b80150aa530e2e5fe2790bd8784688bab8 file_syncs=16 directory_syncs=6\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 1,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.299687093,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 2,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 2.520252138,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK staged reaffirmed=false file_syncs=16 directory_syncs=4\n",
+          "stderr_tail": "pack new=7 reused=203\n",
+          "phase": "add",
+          "revision": 2,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.358828277,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK mode=new commit=pv2:commit:sha256:8112fffb66784abcd588904ffb1c0b2dc20babd75fdd3b2f9f46a7d423bfd8a0 file_syncs=20 directory_syncs=6\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 2,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.34343054,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 3,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 2.451055551,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK staged reaffirmed=false file_syncs=20 directory_syncs=4\n",
+          "stderr_tail": "pack new=7 reused=203\n",
+          "phase": "add",
+          "revision": 3,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.952025928,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK mode=new commit=pv2:commit:sha256:02e06040d3f7a3014ff92d09a7c1b05f91e8a54eaa7ce59e57c9880893a43e4e file_syncs=24 directory_syncs=6\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 3,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.357883755,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 4,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 2.559563263,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK staged reaffirmed=false file_syncs=24 directory_syncs=4\n",
+          "stderr_tail": "pack new=8 reused=202\n",
+          "phase": "add",
+          "revision": 4,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 2.276402602,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK mode=new commit=pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f file_syncs=28 directory_syncs=6\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 4,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.577763963,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\nWorking tree clean\n",
+          "stderr_tail": "",
+          "phase": "status_clean",
+          "revision": null,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.916958728,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK\n",
+          "stderr_tail": "",
+          "phase": "restore",
+          "revision": null,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.346124287,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "Verified 437 stored objects and all references\n",
+          "stderr_tail": "",
+          "phase": "fsck",
+          "revision": null,
+          "mandatory": true
+        }
+      ],
+      "native_commit_ids": [
+        "pv2:commit:sha256:98907b2ac56d161c2870dde3bb2b54f094cb66e4b6c2e6962cb79d0497841e80",
+        "pv2:commit:sha256:1ebd04baf2acd7c8a5486226bba5f1b80150aa530e2e5fe2790bd8784688bab8",
+        "pv2:commit:sha256:8112fffb66784abcd588904ffb1c0b2dc20babd75fdd3b2f9f46a7d423bfd8a0",
+        "pv2:commit:sha256:02e06040d3f7a3014ff92d09a7c1b05f91e8a54eaa7ce59e57c9880893a43e4e",
+        "pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f"
+      ],
+      "committed_revisions": 5,
+      "history_complete": true,
+      "restore_verified": true,
+      "metadata_before_restore": {
+        "repository": {
+          "apparent_bytes": 17495135,
+          "allocated_bytes": 17592320,
+          "files": 27
+        },
+        "external_intents": {
+          "apparent_bytes": 84073984,
+          "allocated_bytes": 84164608,
+          "files": 10
+        },
+        "retired_worktree_archives": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "repository_plus_external": {
+          "apparent_bytes": 101569119,
+          "allocated_bytes": 101756928,
+          "files": 37
+        },
+        "raw_pack_data_bytes": 17468522,
+        "pack_count": 10,
+        "pack_index_bytes": 26106,
+        "retired_worktree_archive_bytes": 0
+      },
+      "metadata_after_restore": {
+        "repository": {
+          "apparent_bytes": 51051445,
+          "allocated_bytes": 51163136,
+          "files": 31
+        },
+        "external_intents": {
+          "apparent_bytes": 84073984,
+          "allocated_bytes": 84164608,
+          "files": 10
+        },
+        "retired_worktree_archives": {
+          "apparent_bytes": 33556310,
+          "allocated_bytes": 33570816,
+          "files": 4
+        },
+        "repository_plus_external": {
+          "apparent_bytes": 135125429,
+          "allocated_bytes": 135327744,
+          "files": 41
+        },
+        "raw_pack_data_bytes": 17468522,
+        "pack_count": 10,
+        "pack_index_bytes": 26106,
+        "retired_worktree_archive_bytes": 33556310
+      },
+      "native_fsck_supported": true,
+      "verification": {
+        "verified": true,
+        "scope": "synthetic packed fixture only; independent physical/typed graph/ordered historical file reconstruction, not a general fsck",
+        "partial_state_audit": false,
+        "active_journal": false,
+        "index_neutral": true,
+        "final_worktree_verified": true,
+        "typed_records": 437,
+        "ref_reachable": 437,
+        "ref_and_index_reachable": 437,
+        "verified_orphans": 0,
+        "physical_packs": 10,
+        "records_per_pack": [
+          1,
+          402,
+          1,
+          8,
+          7,
+          7,
+          1,
+          8,
+          1,
+          1
+        ],
+        "physical_pack_bytes": 17468522,
+        "physical_loose_bytes": 0,
+        "historical_file_hash_checks": 330,
+        "staged_file_hash_checks": 0,
+        "native_commit_ids_newest_first": [
+          "pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f",
+          "pv2:commit:sha256:02e06040d3f7a3014ff92d09a7c1b05f91e8a54eaa7ce59e57c9880893a43e4e",
+          "pv2:commit:sha256:8112fffb66784abcd588904ffb1c0b2dc20babd75fdd3b2f9f46a7d423bfd8a0",
+          "pv2:commit:sha256:1ebd04baf2acd7c8a5486226bba5f1b80150aa530e2e5fe2790bd8784688bab8",
+          "pv2:commit:sha256:98907b2ac56d161c2870dde3bb2b54f094cb66e4b6c2e6962cb79d0497841e80"
+        ],
+        "history_oldest_first": [
+          {
+            "revision": 0,
+            "commit": "pv2:commit:sha256:98907b2ac56d161c2870dde3bb2b54f094cb66e4b6c2e6962cb79d0497841e80",
+            "historical_files": 66,
+            "asset_sha256": "7308d10c21d77e99446deae2aec2b7a174b7bb38587916c0a94051a2b8c12993"
+          },
+          {
+            "revision": 1,
+            "commit": "pv2:commit:sha256:1ebd04baf2acd7c8a5486226bba5f1b80150aa530e2e5fe2790bd8784688bab8",
+            "historical_files": 66,
+            "asset_sha256": "c670c17d82281245fab0f8d3460cb96627a58becd0f653b14edbd3d432c6ad40"
+          },
+          {
+            "revision": 2,
+            "commit": "pv2:commit:sha256:8112fffb66784abcd588904ffb1c0b2dc20babd75fdd3b2f9f46a7d423bfd8a0",
+            "historical_files": 66,
+            "asset_sha256": "503756f6c793fc0f8e7f449985a2ce296745e29fd59e275ea601d52a2302bf1c"
+          },
+          {
+            "revision": 3,
+            "commit": "pv2:commit:sha256:02e06040d3f7a3014ff92d09a7c1b05f91e8a54eaa7ce59e57c9880893a43e4e",
+            "historical_files": 66,
+            "asset_sha256": "bfd0b04cda7fe4b1ef06a22e753523d56c3685b60c61a8669f190e32556cbbe7"
+          },
+          {
+            "revision": 4,
+            "commit": "pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f",
+            "historical_files": 66,
+            "asset_sha256": "dafa01f55442753f7790648453cf6b55741b0161af3b36401329b150e1050ef5"
+          }
+        ],
+        "noncommit_records": 432,
+        "noncommit_address_payload_sha256": "2b31d9554c57e1ed8e62d62e4303b94b5e21457b6b6e434c5869419f6a5c5f77",
+        "exact_intent_checks": [
+          {
+            "records": 402,
+            "physical_frame_parts": 1,
+            "bundle_bytes": 16862853,
+            "batch_sha256": "d6f3cfb437bff1927651994a2c666c2662ebcc38b4e78e7cde6666f3f8a12558",
+            "records_by_kind": {
+              "1": 269,
+              "2": 66,
+              "3": 66,
+              "4": 1
+            },
+            "revision": 0,
+            "commit_bytes": 325,
+            "commit_id": "pv2:commit:sha256:98907b2ac56d161c2870dde3bb2b54f094cb66e4b6c2e6962cb79d0497841e80"
+          },
+          {
+            "records": 210,
+            "physical_frame_parts": 1,
+            "bundle_bytes": 16802325,
+            "batch_sha256": "6da63897c9b45662d5ecb34d58c966bf8c1e966f2e0c6123372ff410da3e363e",
+            "records_by_kind": {
+              "1": 205,
+              "2": 2,
+              "3": 2,
+              "4": 1
+            },
+            "revision": 1,
+            "commit_bytes": 357,
+            "commit_id": "pv2:commit:sha256:1ebd04baf2acd7c8a5486226bba5f1b80150aa530e2e5fe2790bd8784688bab8"
+          },
+          {
+            "records": 210,
+            "physical_frame_parts": 1,
+            "bundle_bytes": 16802338,
+            "batch_sha256": "33c9fbe58dd46eb43230e21e18b0f55e0c58bcc9c2e051919f50e8dbe2f2c5b8",
+            "records_by_kind": {
+              "1": 205,
+              "2": 2,
+              "3": 2,
+              "4": 1
+            },
+            "revision": 2,
+            "commit_bytes": 357,
+            "commit_id": "pv2:commit:sha256:8112fffb66784abcd588904ffb1c0b2dc20babd75fdd3b2f9f46a7d423bfd8a0"
+          },
+          {
+            "records": 210,
+            "physical_frame_parts": 1,
+            "bundle_bytes": 16802351,
+            "batch_sha256": "c04668245d59b66d913060c6219875a404b8098aad5991ee34694bb877620b6e",
+            "records_by_kind": {
+              "1": 205,
+              "2": 2,
+              "3": 2,
+              "4": 1
+            },
+            "revision": 3,
+            "commit_bytes": 357,
+            "commit_id": "pv2:commit:sha256:02e06040d3f7a3014ff92d09a7c1b05f91e8a54eaa7ce59e57c9880893a43e4e"
+          },
+          {
+            "records": 210,
+            "physical_frame_parts": 1,
+            "bundle_bytes": 16802364,
+            "batch_sha256": "afacd82561332b6d61a38108803438fdb1b8b9944c6d2ed32282e1369682658b",
+            "records_by_kind": {
+              "1": 205,
+              "2": 2,
+              "3": 2,
+              "4": 1
+            },
+            "revision": 4,
+            "commit_bytes": 357,
+            "commit_id": "pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f"
+          }
+        ],
+        "timed_full_fsck_verified": true,
+        "retired_dirty_verification": {
+          "archives": 1,
+          "dirty_preimage_hash_matches": 2,
+          "images": [
+            {
+              "slot": "old-000000",
+              "bytes": 16777216,
+              "sha256": "78887ab95fd4558d3ecccdf43944fd559d65c8979f3eb1cb201aba8882cc88a6"
+            },
+            {
+              "slot": "before-000000",
+              "bytes": 16777216,
+              "sha256": "78887ab95fd4558d3ecccdf43944fd559d65c8979f3eb1cb201aba8882cc88a6"
+            }
+          ],
+          "scope": "actual retained dirty bytes; archive counted already inside repository metadata; zero archives is not a claim of equivalent recovery semantics"
+        }
+      },
+      "template_retained": true
+    },
+    {
+      "tool": "git",
+      "trial": 1,
+      "phases": [
+        {
+          "ok": true,
+          "elapsed_s": 0.109077452,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "Initialized empty Git repository in <OUTPUT>/git-1/repo/.git/\n",
+          "stderr_tail": "",
+          "phase": "init",
+          "revision": null,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.980060097,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "add",
+          "revision": 0,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.014321427,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "te mode 100644 src/file041.py\n create mode 100644 src/file042.py\n create mode 100644 src/file043.py\n create mode 100644 src/file044.py\n create mode 100644 src/file045.py\n create mode 100644 src/file046.py\n create mode 100644 src/file047.py\n create mode 100644 src/file048.py\n create mode 100644 src/file049.py\n create mode 100644 src/file050.py\n create mode 100644 src/file051.py\n create mode 100644 src/file052.py\n create mode 100644 src/file053.py\n create mode 100644 src/file054.py\n create mode 100644 src/file055.py\n create mode 100644 src/file056.py\n create mode 100644 src/file057.py\n create mode 100644 src/file058.py\n create mode 100644 src/file059.py\n create mode 100644 src/file060.py\n create mode 100644 src/file061.py\n create mode 100644 src/file062.py\n create mode 100644 src/file063.py\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 0,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.090138451,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": " M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 1,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.826395112,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "add",
+          "revision": 1,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.354070029,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "[main 33eb09a] edit 1\n 2 files changed, 1 insertion(+)\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 1,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.099303563,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": " M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 2,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.645580409,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "add",
+          "revision": 2,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.059166098,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "[main 2ab6ca7] edit 2\n 2 files changed, 1 insertion(+)\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 2,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.086666927,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": " M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 3,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.720195803,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "add",
+          "revision": 3,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.292003735,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "[main d1c39c4] edit 3\n 2 files changed, 1 insertion(+)\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 3,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.048611399,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": " M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 4,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.553935803,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "add",
+          "revision": 4,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.070638675,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "[main e6dbfb8] edit 4\n 2 files changed, 1 insertion(+)\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 4,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.00576632,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "status_clean",
+          "revision": null,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.076155688,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "restore",
+          "revision": null,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.431516557,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "fsck",
+          "revision": null,
+          "mandatory": true
+        }
+      ],
+      "native_commit_ids": [],
+      "committed_revisions": 5,
+      "history_complete": true,
+      "restore_verified": true,
+      "metadata_before_restore": {
+        "repository": {
+          "apparent_bytes": 83966922,
+          "allocated_bytes": 84770816,
+          "files": 117
+        },
+        "external_intents": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "retired_worktree_archives": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "repository_plus_external": {
+          "apparent_bytes": 83966922,
+          "allocated_bytes": 84770816,
+          "files": 117
+        }
+      },
+      "metadata_after_restore": {
+        "repository": {
+          "apparent_bytes": 83966922,
+          "allocated_bytes": 84770816,
+          "files": 117
+        },
+        "external_intents": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "retired_worktree_archives": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "repository_plus_external": {
+          "apparent_bytes": 83966922,
+          "allocated_bytes": 84770816,
+          "files": 117
+        }
+      },
+      "verification": {
+        "verified": true,
+        "historical_file_hash_checks": 330,
+        "final_worktree_verified": true,
+        "scope": "actual Git archive, 66 file hashes for each of 5 revisions, worktree final bytes and rev-list independent of timed full fsck",
+        "timed_full_fsck_verified": true,
+        "retired_dirty_verification": {
+          "archives": 0,
+          "dirty_preimage_hash_matches": 0,
+          "scope": "Git has no Pebble retired archive"
+        },
+        "git_objects_before_gc": "count: 94\nsize: 82316\nin-pack: 0\npacks: 0\nsize-pack: 0\nprune-packable: 0\ngarbage: 0\nsize-garbage: 0\n",
+        "git_gc_metadata_after_untimed": {
+          "apparent_bytes": 16854876,
+          "allocated_bytes": 16998400,
+          "files": 29
+        },
+        "git_objects_after_gc": "count: 0\nsize: 0\nin-pack: 94\npacks: 1\nsize-pack: 16424\nprune-packable: 0\ngarbage: 0\nsize-garbage: 0\n"
+      },
+      "template_retained": true
+    },
+    {
+      "tool": "blood-default",
+      "trial": 2,
+      "phases": [
+        {
+          "ok": true,
+          "elapsed_s": 0.026789109,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "Initialized empty Pebble repository in <OUTPUT>/blood-default-2/repo\n",
+          "stderr_tail": "",
+          "phase": "init",
+          "revision": null,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 2.191106001,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK staged reaffirmed=false file_syncs=9 directory_syncs=4\n",
+          "stderr_tail": "pack new=4096 reused=0\npack new=156 reused=0\n",
+          "phase": "add",
+          "revision": 0,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.335382456,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK mode=new commit=pv2:commit:sha256:10c1fbc3bbdddefc8aebe34524d01f8c485de481692c9655b37044b1a87c8a20 file_syncs=13 directory_syncs=6\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 0,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.271774077,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 1,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 3.256345112,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK staged reaffirmed=false file_syncs=14 directory_syncs=4\n",
+          "stderr_tail": "pack new=8 reused=4052\n",
+          "phase": "add",
+          "revision": 1,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.892344355,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK mode=new commit=pv2:commit:sha256:98a975a9542ae24eec3fb76241c7c3334fd6762c0f18601ea8fd3d6fe898f215 file_syncs=18 directory_syncs=6\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 1,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.347204808,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 2,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 3.206113537,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK staged reaffirmed=false file_syncs=18 directory_syncs=4\n",
+          "stderr_tail": "pack new=8 reused=4052\n",
+          "phase": "add",
+          "revision": 2,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 2.617373146,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK mode=new commit=pv2:commit:sha256:6fbcd80ddbc4e939546145e375ba11cb906e7ba1ac1669e14e85d34f37bbfd41 file_syncs=22 directory_syncs=6\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 2,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.385507045,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 3,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 4.091820719,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK staged reaffirmed=false file_syncs=22 directory_syncs=4\n",
+          "stderr_tail": "pack new=11 reused=4049\n",
+          "phase": "add",
+          "revision": 3,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 2.459222232,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK mode=new commit=pv2:commit:sha256:fad4384c078e6fd35e8d63e88967c5f6425b9bbe98b1415a8f36d4704a04af64 file_syncs=26 directory_syncs=6\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 3,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.329770747,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 4,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 3.128898438,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK staged reaffirmed=false file_syncs=26 directory_syncs=4\n",
+          "stderr_tail": "pack new=11 reused=4049\n",
+          "phase": "add",
+          "revision": 4,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 2.693870463,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK mode=new commit=pv2:commit:sha256:fb5be703515d6ee969bf3322d3840004a324ad325fe7f5f58ee87afe01ff5a12 file_syncs=30 directory_syncs=6\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 4,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.391949933,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\nWorking tree clean\n",
+          "stderr_tail": "",
+          "phase": "status_clean",
+          "revision": null,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 2.226557427,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK\n",
+          "stderr_tail": "",
+          "phase": "restore",
+          "revision": null,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.412449559,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "Verified 4295 stored objects and all references\n",
+          "stderr_tail": "",
+          "phase": "fsck",
+          "revision": null,
+          "mandatory": true
+        }
+      ],
+      "native_commit_ids": [
+        "pv2:commit:sha256:10c1fbc3bbdddefc8aebe34524d01f8c485de481692c9655b37044b1a87c8a20",
+        "pv2:commit:sha256:98a975a9542ae24eec3fb76241c7c3334fd6762c0f18601ea8fd3d6fe898f215",
+        "pv2:commit:sha256:6fbcd80ddbc4e939546145e375ba11cb906e7ba1ac1669e14e85d34f37bbfd41",
+        "pv2:commit:sha256:fad4384c078e6fd35e8d63e88967c5f6425b9bbe98b1415a8f36d4704a04af64",
+        "pv2:commit:sha256:fb5be703515d6ee969bf3322d3840004a324ad325fe7f5f58ee87afe01ff5a12"
+      ],
+      "committed_revisions": 5,
+      "history_complete": true,
+      "restore_verified": true,
+      "metadata_before_restore": {
+        "repository": {
+          "apparent_bytes": 17754929,
+          "allocated_bytes": 17866752,
+          "files": 29
+        },
+        "external_intents": {
+          "apparent_bytes": 85902799,
+          "allocated_bytes": 85999616,
+          "files": 10
+        },
+        "retired_worktree_archives": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "repository_plus_external": {
+          "apparent_bytes": 103657728,
+          "allocated_bytes": 103866368,
+          "files": 39
+        },
+        "raw_pack_data_bytes": 17504444,
+        "pack_count": 11,
+        "pack_index_bytes": 249946,
+        "retired_worktree_archive_bytes": 0
+      },
+      "metadata_after_restore": {
+        "repository": {
+          "apparent_bytes": 51311236,
+          "allocated_bytes": 51441664,
+          "files": 33
+        },
+        "external_intents": {
+          "apparent_bytes": 85902799,
+          "allocated_bytes": 85999616,
+          "files": 10
+        },
+        "retired_worktree_archives": {
+          "apparent_bytes": 33556307,
+          "allocated_bytes": 33574912,
+          "files": 4
+        },
+        "repository_plus_external": {
+          "apparent_bytes": 137214035,
+          "allocated_bytes": 137441280,
+          "files": 43
+        },
+        "raw_pack_data_bytes": 17504444,
+        "pack_count": 11,
+        "pack_index_bytes": 249946,
+        "retired_worktree_archive_bytes": 33556307
+      },
+      "native_fsck_supported": true,
+      "verification": {
+        "verified": true,
+        "scope": "synthetic packed fixture only; independent physical/typed graph/ordered historical file reconstruction, not a general fsck",
+        "partial_state_audit": false,
+        "active_journal": false,
+        "index_neutral": true,
+        "final_worktree_verified": true,
+        "typed_records": 4295,
+        "ref_reachable": 4295,
+        "ref_and_index_reachable": 4295,
+        "verified_orphans": 0,
+        "physical_packs": 11,
+        "records_per_pack": [
+          11,
+          8,
+          11,
+          4096,
+          1,
+          8,
+          156,
+          1,
+          1,
+          1,
+          1
+        ],
+        "physical_pack_bytes": 17504444,
+        "physical_loose_bytes": 0,
+        "historical_file_hash_checks": 330,
+        "staged_file_hash_checks": 0,
+        "native_commit_ids_newest_first": [
+          "pv2:commit:sha256:fb5be703515d6ee969bf3322d3840004a324ad325fe7f5f58ee87afe01ff5a12",
+          "pv2:commit:sha256:fad4384c078e6fd35e8d63e88967c5f6425b9bbe98b1415a8f36d4704a04af64",
+          "pv2:commit:sha256:6fbcd80ddbc4e939546145e375ba11cb906e7ba1ac1669e14e85d34f37bbfd41",
+          "pv2:commit:sha256:98a975a9542ae24eec3fb76241c7c3334fd6762c0f18601ea8fd3d6fe898f215",
+          "pv2:commit:sha256:10c1fbc3bbdddefc8aebe34524d01f8c485de481692c9655b37044b1a87c8a20"
+        ],
+        "history_oldest_first": [
+          {
+            "revision": 0,
+            "commit": "pv2:commit:sha256:10c1fbc3bbdddefc8aebe34524d01f8c485de481692c9655b37044b1a87c8a20",
+            "historical_files": 66,
+            "asset_sha256": "7308d10c21d77e99446deae2aec2b7a174b7bb38587916c0a94051a2b8c12993"
+          },
+          {
+            "revision": 1,
+            "commit": "pv2:commit:sha256:98a975a9542ae24eec3fb76241c7c3334fd6762c0f18601ea8fd3d6fe898f215",
+            "historical_files": 66,
+            "asset_sha256": "c670c17d82281245fab0f8d3460cb96627a58becd0f653b14edbd3d432c6ad40"
+          },
+          {
+            "revision": 2,
+            "commit": "pv2:commit:sha256:6fbcd80ddbc4e939546145e375ba11cb906e7ba1ac1669e14e85d34f37bbfd41",
+            "historical_files": 66,
+            "asset_sha256": "503756f6c793fc0f8e7f449985a2ce296745e29fd59e275ea601d52a2302bf1c"
+          },
+          {
+            "revision": 3,
+            "commit": "pv2:commit:sha256:fad4384c078e6fd35e8d63e88967c5f6425b9bbe98b1415a8f36d4704a04af64",
+            "historical_files": 66,
+            "asset_sha256": "bfd0b04cda7fe4b1ef06a22e753523d56c3685b60c61a8669f190e32556cbbe7"
+          },
+          {
+            "revision": 4,
+            "commit": "pv2:commit:sha256:fb5be703515d6ee969bf3322d3840004a324ad325fe7f5f58ee87afe01ff5a12",
+            "historical_files": 66,
+            "asset_sha256": "dafa01f55442753f7790648453cf6b55741b0161af3b36401329b150e1050ef5"
+          }
+        ],
+        "noncommit_records": 4290,
+        "noncommit_address_payload_sha256": "2b1534173b9fee8b42b6b8d4fd34f3b40377a31183f54e89aa98104fdccf269c",
+        "exact_intent_checks": [
+          {
+            "records": 4252,
+            "physical_frame_parts": 2,
+            "bundle_bytes": 17228616,
+            "batch_sha256": "d6821c4a762f54ba636431ba434ef78d207f0ae119b3ed375b9c482ed033aa18",
+            "records_by_kind": {
+              "1": 4116,
+              "2": 69,
+              "3": 66,
+              "4": 1
+            },
+            "revision": 0,
+            "commit_bytes": 325,
+            "commit_id": "pv2:commit:sha256:10c1fbc3bbdddefc8aebe34524d01f8c485de481692c9655b37044b1a87c8a20"
+          },
+          {
+            "records": 4060,
+            "physical_frame_parts": 1,
+            "bundle_bytes": 17168088,
+            "batch_sha256": "06cf725a005e2c4e4f70ce807670d1cd1402444e7ddd644342743b5d4518fa09",
+            "records_by_kind": {
+              "1": 4052,
+              "2": 5,
+              "3": 2,
+              "4": 1
+            },
+            "revision": 1,
+            "commit_bytes": 357,
+            "commit_id": "pv2:commit:sha256:98a975a9542ae24eec3fb76241c7c3334fd6762c0f18601ea8fd3d6fe898f215"
+          },
+          {
+            "records": 4060,
+            "physical_frame_parts": 1,
+            "bundle_bytes": 17168101,
+            "batch_sha256": "619d8ac151026495cf060ea53b8548678dc03e0fa743b60554b87bf094c8b610",
+            "records_by_kind": {
+              "1": 4052,
+              "2": 5,
+              "3": 2,
+              "4": 1
+            },
+            "revision": 2,
+            "commit_bytes": 357,
+            "commit_id": "pv2:commit:sha256:6fbcd80ddbc4e939546145e375ba11cb906e7ba1ac1669e14e85d34f37bbfd41"
+          },
+          {
+            "records": 4060,
+            "physical_frame_parts": 1,
+            "bundle_bytes": 17168114,
+            "batch_sha256": "6530173d1838b3c86d35070ff1d04ad3cfc2ec838f963d807dae187ae65624ac",
+            "records_by_kind": {
+              "1": 4052,
+              "2": 5,
+              "3": 2,
+              "4": 1
+            },
+            "revision": 3,
+            "commit_bytes": 357,
+            "commit_id": "pv2:commit:sha256:fad4384c078e6fd35e8d63e88967c5f6425b9bbe98b1415a8f36d4704a04af64"
+          },
+          {
+            "records": 4060,
+            "physical_frame_parts": 1,
+            "bundle_bytes": 17168127,
+            "batch_sha256": "7b1465a98c59d6199fd299268fd8d2f76bea9e7d0d17999437e2e554b20430af",
+            "records_by_kind": {
+              "1": 4052,
+              "2": 5,
+              "3": 2,
+              "4": 1
+            },
+            "revision": 4,
+            "commit_bytes": 357,
+            "commit_id": "pv2:commit:sha256:fb5be703515d6ee969bf3322d3840004a324ad325fe7f5f58ee87afe01ff5a12"
+          }
+        ],
+        "timed_full_fsck_verified": true,
+        "retired_dirty_verification": {
+          "archives": 1,
+          "dirty_preimage_hash_matches": 2,
+          "images": [
+            {
+              "slot": "old-000000",
+              "bytes": 16777216,
+              "sha256": "78887ab95fd4558d3ecccdf43944fd559d65c8979f3eb1cb201aba8882cc88a6"
+            },
+            {
+              "slot": "before-000000",
+              "bytes": 16777216,
+              "sha256": "78887ab95fd4558d3ecccdf43944fd559d65c8979f3eb1cb201aba8882cc88a6"
+            }
+          ],
+          "scope": "actual retained dirty bytes; archive counted already inside repository metadata; zero archives is not a claim of equivalent recovery semantics"
+        }
+      },
+      "template_retained": false
+    },
+    {
+      "tool": "blood-large",
+      "trial": 2,
+      "phases": [
+        {
+          "ok": true,
+          "elapsed_s": 0.035299066,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "Initialized empty Pebble repository in <OUTPUT>/blood-large-2/repo\n",
+          "stderr_tail": "",
+          "phase": "init",
+          "revision": null,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.894142413,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK staged reaffirmed=false file_syncs=7 directory_syncs=4\n",
+          "stderr_tail": "pack new=402 reused=0\n",
+          "phase": "add",
+          "revision": 0,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.740174215,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK mode=new commit=pv2:commit:sha256:98907b2ac56d161c2870dde3bb2b54f094cb66e4b6c2e6962cb79d0497841e80 file_syncs=11 directory_syncs=6\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 0,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.395592872,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 1,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 2.487972128,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK staged reaffirmed=false file_syncs=12 directory_syncs=4\n",
+          "stderr_tail": "pack new=8 reused=202\n",
+          "phase": "add",
+          "revision": 1,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.912022428,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK mode=new commit=pv2:commit:sha256:1ebd04baf2acd7c8a5486226bba5f1b80150aa530e2e5fe2790bd8784688bab8 file_syncs=16 directory_syncs=6\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 1,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.261486217,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 2,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 3.484478073,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK staged reaffirmed=false file_syncs=16 directory_syncs=4\n",
+          "stderr_tail": "pack new=7 reused=203\n",
+          "phase": "add",
+          "revision": 2,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.1149287,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK mode=new commit=pv2:commit:sha256:8112fffb66784abcd588904ffb1c0b2dc20babd75fdd3b2f9f46a7d423bfd8a0 file_syncs=20 directory_syncs=6\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 2,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.358278428,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 3,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 2.747905463,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK staged reaffirmed=false file_syncs=20 directory_syncs=4\n",
+          "stderr_tail": "pack new=7 reused=203\n",
+          "phase": "add",
+          "revision": 3,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.723055625,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK mode=new commit=pv2:commit:sha256:02e06040d3f7a3014ff92d09a7c1b05f91e8a54eaa7ce59e57c9880893a43e4e file_syncs=24 directory_syncs=6\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 3,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.318417536,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 4,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 3.605842345,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK staged reaffirmed=false file_syncs=24 directory_syncs=4\n",
+          "stderr_tail": "pack new=8 reused=202\n",
+          "phase": "add",
+          "revision": 4,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.966244689,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK mode=new commit=pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f file_syncs=28 directory_syncs=6\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 4,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.461452358,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\nWorking tree clean\n",
+          "stderr_tail": "",
+          "phase": "status_clean",
+          "revision": null,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.029652966,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK\n",
+          "stderr_tail": "",
+          "phase": "restore",
+          "revision": null,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.381506456,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "Verified 437 stored objects and all references\n",
+          "stderr_tail": "",
+          "phase": "fsck",
+          "revision": null,
+          "mandatory": true
+        }
+      ],
+      "native_commit_ids": [
+        "pv2:commit:sha256:98907b2ac56d161c2870dde3bb2b54f094cb66e4b6c2e6962cb79d0497841e80",
+        "pv2:commit:sha256:1ebd04baf2acd7c8a5486226bba5f1b80150aa530e2e5fe2790bd8784688bab8",
+        "pv2:commit:sha256:8112fffb66784abcd588904ffb1c0b2dc20babd75fdd3b2f9f46a7d423bfd8a0",
+        "pv2:commit:sha256:02e06040d3f7a3014ff92d09a7c1b05f91e8a54eaa7ce59e57c9880893a43e4e",
+        "pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f"
+      ],
+      "committed_revisions": 5,
+      "history_complete": true,
+      "restore_verified": true,
+      "metadata_before_restore": {
+        "repository": {
+          "apparent_bytes": 17495135,
+          "allocated_bytes": 17592320,
+          "files": 27
+        },
+        "external_intents": {
+          "apparent_bytes": 84073984,
+          "allocated_bytes": 84172800,
+          "files": 10
+        },
+        "retired_worktree_archives": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "repository_plus_external": {
+          "apparent_bytes": 101569119,
+          "allocated_bytes": 101765120,
+          "files": 37
+        },
+        "raw_pack_data_bytes": 17468522,
+        "pack_count": 10,
+        "pack_index_bytes": 26106,
+        "retired_worktree_archive_bytes": 0
+      },
+      "metadata_after_restore": {
+        "repository": {
+          "apparent_bytes": 51051445,
+          "allocated_bytes": 51167232,
+          "files": 31
+        },
+        "external_intents": {
+          "apparent_bytes": 84073984,
+          "allocated_bytes": 84172800,
+          "files": 10
+        },
+        "retired_worktree_archives": {
+          "apparent_bytes": 33556310,
+          "allocated_bytes": 33574912,
+          "files": 4
+        },
+        "repository_plus_external": {
+          "apparent_bytes": 135125429,
+          "allocated_bytes": 135340032,
+          "files": 41
+        },
+        "raw_pack_data_bytes": 17468522,
+        "pack_count": 10,
+        "pack_index_bytes": 26106,
+        "retired_worktree_archive_bytes": 33556310
+      },
+      "native_fsck_supported": true,
+      "verification": {
+        "verified": true,
+        "scope": "synthetic packed fixture only; independent physical/typed graph/ordered historical file reconstruction, not a general fsck",
+        "partial_state_audit": false,
+        "active_journal": false,
+        "index_neutral": true,
+        "final_worktree_verified": true,
+        "typed_records": 437,
+        "ref_reachable": 437,
+        "ref_and_index_reachable": 437,
+        "verified_orphans": 0,
+        "physical_packs": 10,
+        "records_per_pack": [
+          1,
+          402,
+          1,
+          8,
+          7,
+          7,
+          1,
+          8,
+          1,
+          1
+        ],
+        "physical_pack_bytes": 17468522,
+        "physical_loose_bytes": 0,
+        "historical_file_hash_checks": 330,
+        "staged_file_hash_checks": 0,
+        "native_commit_ids_newest_first": [
+          "pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f",
+          "pv2:commit:sha256:02e06040d3f7a3014ff92d09a7c1b05f91e8a54eaa7ce59e57c9880893a43e4e",
+          "pv2:commit:sha256:8112fffb66784abcd588904ffb1c0b2dc20babd75fdd3b2f9f46a7d423bfd8a0",
+          "pv2:commit:sha256:1ebd04baf2acd7c8a5486226bba5f1b80150aa530e2e5fe2790bd8784688bab8",
+          "pv2:commit:sha256:98907b2ac56d161c2870dde3bb2b54f094cb66e4b6c2e6962cb79d0497841e80"
+        ],
+        "history_oldest_first": [
+          {
+            "revision": 0,
+            "commit": "pv2:commit:sha256:98907b2ac56d161c2870dde3bb2b54f094cb66e4b6c2e6962cb79d0497841e80",
+            "historical_files": 66,
+            "asset_sha256": "7308d10c21d77e99446deae2aec2b7a174b7bb38587916c0a94051a2b8c12993"
+          },
+          {
+            "revision": 1,
+            "commit": "pv2:commit:sha256:1ebd04baf2acd7c8a5486226bba5f1b80150aa530e2e5fe2790bd8784688bab8",
+            "historical_files": 66,
+            "asset_sha256": "c670c17d82281245fab0f8d3460cb96627a58becd0f653b14edbd3d432c6ad40"
+          },
+          {
+            "revision": 2,
+            "commit": "pv2:commit:sha256:8112fffb66784abcd588904ffb1c0b2dc20babd75fdd3b2f9f46a7d423bfd8a0",
+            "historical_files": 66,
+            "asset_sha256": "503756f6c793fc0f8e7f449985a2ce296745e29fd59e275ea601d52a2302bf1c"
+          },
+          {
+            "revision": 3,
+            "commit": "pv2:commit:sha256:02e06040d3f7a3014ff92d09a7c1b05f91e8a54eaa7ce59e57c9880893a43e4e",
+            "historical_files": 66,
+            "asset_sha256": "bfd0b04cda7fe4b1ef06a22e753523d56c3685b60c61a8669f190e32556cbbe7"
+          },
+          {
+            "revision": 4,
+            "commit": "pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f",
+            "historical_files": 66,
+            "asset_sha256": "dafa01f55442753f7790648453cf6b55741b0161af3b36401329b150e1050ef5"
+          }
+        ],
+        "noncommit_records": 432,
+        "noncommit_address_payload_sha256": "2b31d9554c57e1ed8e62d62e4303b94b5e21457b6b6e434c5869419f6a5c5f77",
+        "exact_intent_checks": [
+          {
+            "records": 402,
+            "physical_frame_parts": 1,
+            "bundle_bytes": 16862853,
+            "batch_sha256": "d6f3cfb437bff1927651994a2c666c2662ebcc38b4e78e7cde6666f3f8a12558",
+            "records_by_kind": {
+              "1": 269,
+              "2": 66,
+              "3": 66,
+              "4": 1
+            },
+            "revision": 0,
+            "commit_bytes": 325,
+            "commit_id": "pv2:commit:sha256:98907b2ac56d161c2870dde3bb2b54f094cb66e4b6c2e6962cb79d0497841e80"
+          },
+          {
+            "records": 210,
+            "physical_frame_parts": 1,
+            "bundle_bytes": 16802325,
+            "batch_sha256": "6da63897c9b45662d5ecb34d58c966bf8c1e966f2e0c6123372ff410da3e363e",
+            "records_by_kind": {
+              "1": 205,
+              "2": 2,
+              "3": 2,
+              "4": 1
+            },
+            "revision": 1,
+            "commit_bytes": 357,
+            "commit_id": "pv2:commit:sha256:1ebd04baf2acd7c8a5486226bba5f1b80150aa530e2e5fe2790bd8784688bab8"
+          },
+          {
+            "records": 210,
+            "physical_frame_parts": 1,
+            "bundle_bytes": 16802338,
+            "batch_sha256": "33c9fbe58dd46eb43230e21e18b0f55e0c58bcc9c2e051919f50e8dbe2f2c5b8",
+            "records_by_kind": {
+              "1": 205,
+              "2": 2,
+              "3": 2,
+              "4": 1
+            },
+            "revision": 2,
+            "commit_bytes": 357,
+            "commit_id": "pv2:commit:sha256:8112fffb66784abcd588904ffb1c0b2dc20babd75fdd3b2f9f46a7d423bfd8a0"
+          },
+          {
+            "records": 210,
+            "physical_frame_parts": 1,
+            "bundle_bytes": 16802351,
+            "batch_sha256": "c04668245d59b66d913060c6219875a404b8098aad5991ee34694bb877620b6e",
+            "records_by_kind": {
+              "1": 205,
+              "2": 2,
+              "3": 2,
+              "4": 1
+            },
+            "revision": 3,
+            "commit_bytes": 357,
+            "commit_id": "pv2:commit:sha256:02e06040d3f7a3014ff92d09a7c1b05f91e8a54eaa7ce59e57c9880893a43e4e"
+          },
+          {
+            "records": 210,
+            "physical_frame_parts": 1,
+            "bundle_bytes": 16802364,
+            "batch_sha256": "afacd82561332b6d61a38108803438fdb1b8b9944c6d2ed32282e1369682658b",
+            "records_by_kind": {
+              "1": 205,
+              "2": 2,
+              "3": 2,
+              "4": 1
+            },
+            "revision": 4,
+            "commit_bytes": 357,
+            "commit_id": "pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f"
+          }
+        ],
+        "timed_full_fsck_verified": true,
+        "retired_dirty_verification": {
+          "archives": 1,
+          "dirty_preimage_hash_matches": 2,
+          "images": [
+            {
+              "slot": "old-000000",
+              "bytes": 16777216,
+              "sha256": "78887ab95fd4558d3ecccdf43944fd559d65c8979f3eb1cb201aba8882cc88a6"
+            },
+            {
+              "slot": "before-000000",
+              "bytes": 16777216,
+              "sha256": "78887ab95fd4558d3ecccdf43944fd559d65c8979f3eb1cb201aba8882cc88a6"
+            }
+          ],
+          "scope": "actual retained dirty bytes; archive counted already inside repository metadata; zero archives is not a claim of equivalent recovery semantics"
+        }
+      },
+      "template_retained": false
+    },
+    {
+      "tool": "go",
+      "trial": 2,
+      "phases": [
+        {
+          "ok": true,
+          "elapsed_s": 0.084935844,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "Initialized empty Pebble repository in <OUTPUT>/go-2/repo\n",
+          "stderr_tail": "",
+          "phase": "init",
+          "revision": null,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.383295777,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "add",
+          "revision": 0,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.291972228,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "[e26e4259] initial\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 0,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.155731488,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 1,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.594280497,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "add",
+          "revision": 1,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.671835059,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "[41af380b] edit 1\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 1,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.214422519,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 2,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.745964731,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "add",
+          "revision": 2,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.291967838,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "[dd16a23b] edit 2\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 2,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.266958331,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 3,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.345251735,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "add",
+          "revision": 3,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.050052589,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "[8ae4f333] edit 3\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 3,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.209459347,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 4,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.628517077,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "add",
+          "revision": 4,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.837093175,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "[288f1fd8] edit 4\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 4,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.253482474,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\nWorking tree clean\n",
+          "stderr_tail": "",
+          "phase": "status_clean",
+          "revision": null,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 5.296380078,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "Restored from HEAD: assets/scene.bin\n",
+          "stderr_tail": "",
+          "phase": "restore",
+          "revision": null,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.530396886,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "Verified 437 stored objects and all references\n",
+          "stderr_tail": "",
+          "phase": "fsck",
+          "revision": null,
+          "mandatory": true
+        }
+      ],
+      "native_commit_ids": [],
+      "committed_revisions": 5,
+      "history_complete": true,
+      "restore_verified": true,
+      "metadata_before_restore": {
+        "repository": {
+          "apparent_bytes": 17446375,
+          "allocated_bytes": 18853888,
+          "files": 443
+        },
+        "external_intents": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "retired_worktree_archives": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "repository_plus_external": {
+          "apparent_bytes": 17446375,
+          "allocated_bytes": 18853888,
+          "files": 443
+        },
+        "raw_pack_data_bytes": 0,
+        "pack_count": 0,
+        "pack_index_bytes": 0,
+        "retired_worktree_archive_bytes": 0
+      },
+      "metadata_after_restore": {
+        "repository": {
+          "apparent_bytes": 17446375,
+          "allocated_bytes": 18853888,
+          "files": 443
+        },
+        "external_intents": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "retired_worktree_archives": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "repository_plus_external": {
+          "apparent_bytes": 17446375,
+          "allocated_bytes": 18853888,
+          "files": 443
+        },
+        "raw_pack_data_bytes": 0,
+        "pack_count": 0,
+        "pack_index_bytes": 0,
+        "retired_worktree_archive_bytes": 0
+      },
+      "verification": {
+        "verified": true,
+        "scope": "synthetic loose fixture only; independent physical/typed graph/ordered historical file reconstruction, not a general fsck",
+        "partial_state_audit": false,
+        "active_journal": false,
+        "index_neutral": true,
+        "final_worktree_verified": true,
+        "typed_records": 437,
+        "ref_reachable": 437,
+        "ref_and_index_reachable": 437,
+        "verified_orphans": 0,
+        "physical_packs": 0,
+        "records_per_pack": [],
+        "physical_pack_bytes": 0,
+        "physical_loose_bytes": 17446232,
+        "historical_file_hash_checks": 330,
+        "staged_file_hash_checks": 0,
+        "native_commit_ids_newest_first": [
+          "pv2:commit:sha256:288f1fd8ff4e1d2be10636715300628e7340615d241ec8e3c257cc7dcd6a3940",
+          "pv2:commit:sha256:8ae4f3336a0d82d02ae3f710b5acf7c3e5edd92949098799667ddfb3297355c5",
+          "pv2:commit:sha256:dd16a23b9d4905e35f1c9290418967b02da1f3e4da6de1a98a7ae6d070abbafa",
+          "pv2:commit:sha256:41af380b0cf149dd88f615ab06a3739be531d4c62235d388b6bc3b22f8ebb1bf",
+          "pv2:commit:sha256:e26e42590014bc64966fe897183c84c01705d250d3da898a03134ed305c312b7"
+        ],
+        "history_oldest_first": [
+          {
+            "revision": 0,
+            "commit": "pv2:commit:sha256:e26e42590014bc64966fe897183c84c01705d250d3da898a03134ed305c312b7",
+            "historical_files": 66,
+            "asset_sha256": "7308d10c21d77e99446deae2aec2b7a174b7bb38587916c0a94051a2b8c12993"
+          },
+          {
+            "revision": 1,
+            "commit": "pv2:commit:sha256:41af380b0cf149dd88f615ab06a3739be531d4c62235d388b6bc3b22f8ebb1bf",
+            "historical_files": 66,
+            "asset_sha256": "c670c17d82281245fab0f8d3460cb96627a58becd0f653b14edbd3d432c6ad40"
+          },
+          {
+            "revision": 2,
+            "commit": "pv2:commit:sha256:dd16a23b9d4905e35f1c9290418967b02da1f3e4da6de1a98a7ae6d070abbafa",
+            "historical_files": 66,
+            "asset_sha256": "503756f6c793fc0f8e7f449985a2ce296745e29fd59e275ea601d52a2302bf1c"
+          },
+          {
+            "revision": 3,
+            "commit": "pv2:commit:sha256:8ae4f3336a0d82d02ae3f710b5acf7c3e5edd92949098799667ddfb3297355c5",
+            "historical_files": 66,
+            "asset_sha256": "bfd0b04cda7fe4b1ef06a22e753523d56c3685b60c61a8669f190e32556cbbe7"
+          },
+          {
+            "revision": 4,
+            "commit": "pv2:commit:sha256:288f1fd8ff4e1d2be10636715300628e7340615d241ec8e3c257cc7dcd6a3940",
+            "historical_files": 66,
+            "asset_sha256": "dafa01f55442753f7790648453cf6b55741b0161af3b36401329b150e1050ef5"
+          }
+        ],
+        "noncommit_records": 432,
+        "noncommit_address_payload_sha256": "2b31d9554c57e1ed8e62d62e4303b94b5e21457b6b6e434c5869419f6a5c5f77",
+        "actual_go_changed_history": {
+          "verified": true,
+          "historical_changed_file_hash_checks": 10,
+          "unchanged_source_file_checks": 63,
+          "final_restored_bytes_verified": true
+        },
+        "timed_full_fsck_verified": true,
+        "retired_dirty_verification": {
+          "archives": 0,
+          "dirty_preimage_hash_matches": 0,
+          "images": [],
+          "scope": "actual retained dirty bytes; archive counted already inside repository metadata; zero archives is not a claim of equivalent recovery semantics"
+        }
+      },
+      "template_retained": false
+    },
+    {
+      "tool": "git",
+      "trial": 2,
+      "phases": [
+        {
+          "ok": true,
+          "elapsed_s": 0.008004508,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "Initialized empty Git repository in <OUTPUT>/git-2/repo/.git/\n",
+          "stderr_tail": "",
+          "phase": "init",
+          "revision": null,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.295027777,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "add",
+          "revision": 0,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.021028874,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "te mode 100644 src/file041.py\n create mode 100644 src/file042.py\n create mode 100644 src/file043.py\n create mode 100644 src/file044.py\n create mode 100644 src/file045.py\n create mode 100644 src/file046.py\n create mode 100644 src/file047.py\n create mode 100644 src/file048.py\n create mode 100644 src/file049.py\n create mode 100644 src/file050.py\n create mode 100644 src/file051.py\n create mode 100644 src/file052.py\n create mode 100644 src/file053.py\n create mode 100644 src/file054.py\n create mode 100644 src/file055.py\n create mode 100644 src/file056.py\n create mode 100644 src/file057.py\n create mode 100644 src/file058.py\n create mode 100644 src/file059.py\n create mode 100644 src/file060.py\n create mode 100644 src/file061.py\n create mode 100644 src/file062.py\n create mode 100644 src/file063.py\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 0,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.080387896,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": " M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 1,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.945421422,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "add",
+          "revision": 1,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.147803116,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "[main 74f3261] edit 1\n 2 files changed, 1 insertion(+)\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 1,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.093165549,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": " M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 2,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.38342129,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "add",
+          "revision": 2,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.216495971,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "[main 4550ab0] edit 2\n 2 files changed, 1 insertion(+)\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 2,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.09482384,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": " M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 3,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.481144439,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "add",
+          "revision": 3,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.378321178,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "[main c9a8eff] edit 3\n 2 files changed, 1 insertion(+)\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 3,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.087034909,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": " M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 4,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.066248166,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "add",
+          "revision": 4,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.051118346,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "[main ef68832] edit 4\n 2 files changed, 1 insertion(+)\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 4,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.005741621,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "status_clean",
+          "revision": null,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.147231261,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "restore",
+          "revision": null,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.53771433,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "fsck",
+          "revision": null,
+          "mandatory": true
+        }
+      ],
+      "native_commit_ids": [],
+      "committed_revisions": 5,
+      "history_complete": true,
+      "restore_verified": true,
+      "metadata_before_restore": {
+        "repository": {
+          "apparent_bytes": 83966919,
+          "allocated_bytes": 84779008,
+          "files": 117
+        },
+        "external_intents": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "retired_worktree_archives": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "repository_plus_external": {
+          "apparent_bytes": 83966919,
+          "allocated_bytes": 84779008,
+          "files": 117
+        }
+      },
+      "metadata_after_restore": {
+        "repository": {
+          "apparent_bytes": 83966919,
+          "allocated_bytes": 84779008,
+          "files": 117
+        },
+        "external_intents": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "retired_worktree_archives": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "repository_plus_external": {
+          "apparent_bytes": 83966919,
+          "allocated_bytes": 84779008,
+          "files": 117
+        }
+      },
+      "verification": {
+        "verified": true,
+        "historical_file_hash_checks": 330,
+        "final_worktree_verified": true,
+        "scope": "actual Git archive, 66 file hashes for each of 5 revisions, worktree final bytes and rev-list independent of timed full fsck",
+        "timed_full_fsck_verified": true,
+        "retired_dirty_verification": {
+          "archives": 0,
+          "dirty_preimage_hash_matches": 0,
+          "scope": "Git has no Pebble retired archive"
+        },
+        "git_objects_before_gc": "count: 94\nsize: 82316\nin-pack: 0\npacks: 0\nsize-pack: 0\nprune-packable: 0\ngarbage: 0\nsize-garbage: 0\n",
+        "git_gc_metadata_after_untimed": {
+          "apparent_bytes": 16854878,
+          "allocated_bytes": 16998400,
+          "files": 29
+        },
+        "git_objects_after_gc": "count: 0\nsize: 0\nin-pack: 94\npacks: 1\nsize-pack: 16424\nprune-packable: 0\ngarbage: 0\nsize-garbage: 0\n"
+      },
+      "template_retained": false
+    },
+    {
+      "tool": "blood-large",
+      "trial": 3,
+      "phases": [
+        {
+          "ok": true,
+          "elapsed_s": 0.051478453,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "Initialized empty Pebble repository in <OUTPUT>/blood-large-3/repo\n",
+          "stderr_tail": "",
+          "phase": "init",
+          "revision": null,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.662454227,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK staged reaffirmed=false file_syncs=7 directory_syncs=4\n",
+          "stderr_tail": "pack new=402 reused=0\n",
+          "phase": "add",
+          "revision": 0,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.645068842,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK mode=new commit=pv2:commit:sha256:98907b2ac56d161c2870dde3bb2b54f094cb66e4b6c2e6962cb79d0497841e80 file_syncs=11 directory_syncs=6\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 0,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.206383661,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 1,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 3.519177096,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK staged reaffirmed=false file_syncs=12 directory_syncs=4\n",
+          "stderr_tail": "pack new=8 reused=202\n",
+          "phase": "add",
+          "revision": 1,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.989495833,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK mode=new commit=pv2:commit:sha256:1ebd04baf2acd7c8a5486226bba5f1b80150aa530e2e5fe2790bd8784688bab8 file_syncs=16 directory_syncs=6\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 1,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.211565329,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 2,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 2.830264588,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK staged reaffirmed=false file_syncs=16 directory_syncs=4\n",
+          "stderr_tail": "pack new=7 reused=203\n",
+          "phase": "add",
+          "revision": 2,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.123976191,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK mode=new commit=pv2:commit:sha256:8112fffb66784abcd588904ffb1c0b2dc20babd75fdd3b2f9f46a7d423bfd8a0 file_syncs=20 directory_syncs=6\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 2,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.256858286,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 3,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 3.360303935,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK staged reaffirmed=false file_syncs=20 directory_syncs=4\n",
+          "stderr_tail": "pack new=7 reused=203\n",
+          "phase": "add",
+          "revision": 3,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.671674313,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK mode=new commit=pv2:commit:sha256:02e06040d3f7a3014ff92d09a7c1b05f91e8a54eaa7ce59e57c9880893a43e4e file_syncs=24 directory_syncs=6\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 3,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.288801773,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 4,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 2.863861982,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK staged reaffirmed=false file_syncs=24 directory_syncs=4\n",
+          "stderr_tail": "pack new=8 reused=202\n",
+          "phase": "add",
+          "revision": 4,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.919232513,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK mode=new commit=pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f file_syncs=28 directory_syncs=6\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 4,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.344217176,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\nWorking tree clean\n",
+          "stderr_tail": "",
+          "phase": "status_clean",
+          "revision": null,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.916711926,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK\n",
+          "stderr_tail": "",
+          "phase": "restore",
+          "revision": null,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.391055536,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "Verified 437 stored objects and all references\n",
+          "stderr_tail": "",
+          "phase": "fsck",
+          "revision": null,
+          "mandatory": true
+        }
+      ],
+      "native_commit_ids": [
+        "pv2:commit:sha256:98907b2ac56d161c2870dde3bb2b54f094cb66e4b6c2e6962cb79d0497841e80",
+        "pv2:commit:sha256:1ebd04baf2acd7c8a5486226bba5f1b80150aa530e2e5fe2790bd8784688bab8",
+        "pv2:commit:sha256:8112fffb66784abcd588904ffb1c0b2dc20babd75fdd3b2f9f46a7d423bfd8a0",
+        "pv2:commit:sha256:02e06040d3f7a3014ff92d09a7c1b05f91e8a54eaa7ce59e57c9880893a43e4e",
+        "pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f"
+      ],
+      "committed_revisions": 5,
+      "history_complete": true,
+      "restore_verified": true,
+      "metadata_before_restore": {
+        "repository": {
+          "apparent_bytes": 17495135,
+          "allocated_bytes": 17592320,
+          "files": 27
+        },
+        "external_intents": {
+          "apparent_bytes": 84073984,
+          "allocated_bytes": 84172800,
+          "files": 10
+        },
+        "retired_worktree_archives": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "repository_plus_external": {
+          "apparent_bytes": 101569119,
+          "allocated_bytes": 101765120,
+          "files": 37
+        },
+        "raw_pack_data_bytes": 17468522,
+        "pack_count": 10,
+        "pack_index_bytes": 26106,
+        "retired_worktree_archive_bytes": 0
+      },
+      "metadata_after_restore": {
+        "repository": {
+          "apparent_bytes": 51051445,
+          "allocated_bytes": 51167232,
+          "files": 31
+        },
+        "external_intents": {
+          "apparent_bytes": 84073984,
+          "allocated_bytes": 84172800,
+          "files": 10
+        },
+        "retired_worktree_archives": {
+          "apparent_bytes": 33556310,
+          "allocated_bytes": 33574912,
+          "files": 4
+        },
+        "repository_plus_external": {
+          "apparent_bytes": 135125429,
+          "allocated_bytes": 135340032,
+          "files": 41
+        },
+        "raw_pack_data_bytes": 17468522,
+        "pack_count": 10,
+        "pack_index_bytes": 26106,
+        "retired_worktree_archive_bytes": 33556310
+      },
+      "native_fsck_supported": true,
+      "verification": {
+        "verified": true,
+        "scope": "synthetic packed fixture only; independent physical/typed graph/ordered historical file reconstruction, not a general fsck",
+        "partial_state_audit": false,
+        "active_journal": false,
+        "index_neutral": true,
+        "final_worktree_verified": true,
+        "typed_records": 437,
+        "ref_reachable": 437,
+        "ref_and_index_reachable": 437,
+        "verified_orphans": 0,
+        "physical_packs": 10,
+        "records_per_pack": [
+          1,
+          402,
+          1,
+          8,
+          7,
+          7,
+          1,
+          8,
+          1,
+          1
+        ],
+        "physical_pack_bytes": 17468522,
+        "physical_loose_bytes": 0,
+        "historical_file_hash_checks": 330,
+        "staged_file_hash_checks": 0,
+        "native_commit_ids_newest_first": [
+          "pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f",
+          "pv2:commit:sha256:02e06040d3f7a3014ff92d09a7c1b05f91e8a54eaa7ce59e57c9880893a43e4e",
+          "pv2:commit:sha256:8112fffb66784abcd588904ffb1c0b2dc20babd75fdd3b2f9f46a7d423bfd8a0",
+          "pv2:commit:sha256:1ebd04baf2acd7c8a5486226bba5f1b80150aa530e2e5fe2790bd8784688bab8",
+          "pv2:commit:sha256:98907b2ac56d161c2870dde3bb2b54f094cb66e4b6c2e6962cb79d0497841e80"
+        ],
+        "history_oldest_first": [
+          {
+            "revision": 0,
+            "commit": "pv2:commit:sha256:98907b2ac56d161c2870dde3bb2b54f094cb66e4b6c2e6962cb79d0497841e80",
+            "historical_files": 66,
+            "asset_sha256": "7308d10c21d77e99446deae2aec2b7a174b7bb38587916c0a94051a2b8c12993"
+          },
+          {
+            "revision": 1,
+            "commit": "pv2:commit:sha256:1ebd04baf2acd7c8a5486226bba5f1b80150aa530e2e5fe2790bd8784688bab8",
+            "historical_files": 66,
+            "asset_sha256": "c670c17d82281245fab0f8d3460cb96627a58becd0f653b14edbd3d432c6ad40"
+          },
+          {
+            "revision": 2,
+            "commit": "pv2:commit:sha256:8112fffb66784abcd588904ffb1c0b2dc20babd75fdd3b2f9f46a7d423bfd8a0",
+            "historical_files": 66,
+            "asset_sha256": "503756f6c793fc0f8e7f449985a2ce296745e29fd59e275ea601d52a2302bf1c"
+          },
+          {
+            "revision": 3,
+            "commit": "pv2:commit:sha256:02e06040d3f7a3014ff92d09a7c1b05f91e8a54eaa7ce59e57c9880893a43e4e",
+            "historical_files": 66,
+            "asset_sha256": "bfd0b04cda7fe4b1ef06a22e753523d56c3685b60c61a8669f190e32556cbbe7"
+          },
+          {
+            "revision": 4,
+            "commit": "pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f",
+            "historical_files": 66,
+            "asset_sha256": "dafa01f55442753f7790648453cf6b55741b0161af3b36401329b150e1050ef5"
+          }
+        ],
+        "noncommit_records": 432,
+        "noncommit_address_payload_sha256": "2b31d9554c57e1ed8e62d62e4303b94b5e21457b6b6e434c5869419f6a5c5f77",
+        "exact_intent_checks": [
+          {
+            "records": 402,
+            "physical_frame_parts": 1,
+            "bundle_bytes": 16862853,
+            "batch_sha256": "d6f3cfb437bff1927651994a2c666c2662ebcc38b4e78e7cde6666f3f8a12558",
+            "records_by_kind": {
+              "1": 269,
+              "2": 66,
+              "3": 66,
+              "4": 1
+            },
+            "revision": 0,
+            "commit_bytes": 325,
+            "commit_id": "pv2:commit:sha256:98907b2ac56d161c2870dde3bb2b54f094cb66e4b6c2e6962cb79d0497841e80"
+          },
+          {
+            "records": 210,
+            "physical_frame_parts": 1,
+            "bundle_bytes": 16802325,
+            "batch_sha256": "6da63897c9b45662d5ecb34d58c966bf8c1e966f2e0c6123372ff410da3e363e",
+            "records_by_kind": {
+              "1": 205,
+              "2": 2,
+              "3": 2,
+              "4": 1
+            },
+            "revision": 1,
+            "commit_bytes": 357,
+            "commit_id": "pv2:commit:sha256:1ebd04baf2acd7c8a5486226bba5f1b80150aa530e2e5fe2790bd8784688bab8"
+          },
+          {
+            "records": 210,
+            "physical_frame_parts": 1,
+            "bundle_bytes": 16802338,
+            "batch_sha256": "33c9fbe58dd46eb43230e21e18b0f55e0c58bcc9c2e051919f50e8dbe2f2c5b8",
+            "records_by_kind": {
+              "1": 205,
+              "2": 2,
+              "3": 2,
+              "4": 1
+            },
+            "revision": 2,
+            "commit_bytes": 357,
+            "commit_id": "pv2:commit:sha256:8112fffb66784abcd588904ffb1c0b2dc20babd75fdd3b2f9f46a7d423bfd8a0"
+          },
+          {
+            "records": 210,
+            "physical_frame_parts": 1,
+            "bundle_bytes": 16802351,
+            "batch_sha256": "c04668245d59b66d913060c6219875a404b8098aad5991ee34694bb877620b6e",
+            "records_by_kind": {
+              "1": 205,
+              "2": 2,
+              "3": 2,
+              "4": 1
+            },
+            "revision": 3,
+            "commit_bytes": 357,
+            "commit_id": "pv2:commit:sha256:02e06040d3f7a3014ff92d09a7c1b05f91e8a54eaa7ce59e57c9880893a43e4e"
+          },
+          {
+            "records": 210,
+            "physical_frame_parts": 1,
+            "bundle_bytes": 16802364,
+            "batch_sha256": "afacd82561332b6d61a38108803438fdb1b8b9944c6d2ed32282e1369682658b",
+            "records_by_kind": {
+              "1": 205,
+              "2": 2,
+              "3": 2,
+              "4": 1
+            },
+            "revision": 4,
+            "commit_bytes": 357,
+            "commit_id": "pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f"
+          }
+        ],
+        "timed_full_fsck_verified": true,
+        "retired_dirty_verification": {
+          "archives": 1,
+          "dirty_preimage_hash_matches": 2,
+          "images": [
+            {
+              "slot": "old-000000",
+              "bytes": 16777216,
+              "sha256": "78887ab95fd4558d3ecccdf43944fd559d65c8979f3eb1cb201aba8882cc88a6"
+            },
+            {
+              "slot": "before-000000",
+              "bytes": 16777216,
+              "sha256": "78887ab95fd4558d3ecccdf43944fd559d65c8979f3eb1cb201aba8882cc88a6"
+            }
+          ],
+          "scope": "actual retained dirty bytes; archive counted already inside repository metadata; zero archives is not a claim of equivalent recovery semantics"
+        }
+      },
+      "template_retained": false
+    },
+    {
+      "tool": "go",
+      "trial": 3,
+      "phases": [
+        {
+          "ok": true,
+          "elapsed_s": 0.057556141,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "Initialized empty Pebble repository in <OUTPUT>/go-3/repo\n",
+          "stderr_tail": "",
+          "phase": "init",
+          "revision": null,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 4.50050027,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "add",
+          "revision": 0,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.453135998,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "[08fb52dd] initial\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 0,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.112708909,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 1,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.171697257,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "add",
+          "revision": 1,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.831709897,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "[45dc9ae3] edit 1\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 1,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.173051392,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 2,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.324926257,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "add",
+          "revision": 2,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.675319964,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "[19b48ca2] edit 2\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 2,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.161589725,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 3,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.528602403,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "add",
+          "revision": 3,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.228565432,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "[f4fe38a8] edit 3\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 3,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.581492075,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 4,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.136270103,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "add",
+          "revision": 4,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.672456502,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "[e1f0b078] edit 4\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 4,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.309483368,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\nWorking tree clean\n",
+          "stderr_tail": "",
+          "phase": "status_clean",
+          "revision": null,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 5.688217364,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "Restored from HEAD: assets/scene.bin\n",
+          "stderr_tail": "",
+          "phase": "restore",
+          "revision": null,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.052250811,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "Verified 437 stored objects and all references\n",
+          "stderr_tail": "",
+          "phase": "fsck",
+          "revision": null,
+          "mandatory": true
+        }
+      ],
+      "native_commit_ids": [],
+      "committed_revisions": 5,
+      "history_complete": true,
+      "restore_verified": true,
+      "metadata_before_restore": {
+        "repository": {
+          "apparent_bytes": 17446375,
+          "allocated_bytes": 18853888,
+          "files": 443
+        },
+        "external_intents": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "retired_worktree_archives": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "repository_plus_external": {
+          "apparent_bytes": 17446375,
+          "allocated_bytes": 18853888,
+          "files": 443
+        },
+        "raw_pack_data_bytes": 0,
+        "pack_count": 0,
+        "pack_index_bytes": 0,
+        "retired_worktree_archive_bytes": 0
+      },
+      "metadata_after_restore": {
+        "repository": {
+          "apparent_bytes": 17446375,
+          "allocated_bytes": 18853888,
+          "files": 443
+        },
+        "external_intents": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "retired_worktree_archives": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "repository_plus_external": {
+          "apparent_bytes": 17446375,
+          "allocated_bytes": 18853888,
+          "files": 443
+        },
+        "raw_pack_data_bytes": 0,
+        "pack_count": 0,
+        "pack_index_bytes": 0,
+        "retired_worktree_archive_bytes": 0
+      },
+      "verification": {
+        "verified": true,
+        "scope": "synthetic loose fixture only; independent physical/typed graph/ordered historical file reconstruction, not a general fsck",
+        "partial_state_audit": false,
+        "active_journal": false,
+        "index_neutral": true,
+        "final_worktree_verified": true,
+        "typed_records": 437,
+        "ref_reachable": 437,
+        "ref_and_index_reachable": 437,
+        "verified_orphans": 0,
+        "physical_packs": 0,
+        "records_per_pack": [],
+        "physical_pack_bytes": 0,
+        "physical_loose_bytes": 17446232,
+        "historical_file_hash_checks": 330,
+        "staged_file_hash_checks": 0,
+        "native_commit_ids_newest_first": [
+          "pv2:commit:sha256:e1f0b078101924cb6d59921afaccd5d4a9a4c975fc7bb9acce69875b2ceceac1",
+          "pv2:commit:sha256:f4fe38a85f2d6dbcf95a6e243e1112b60b5e0ce96c5fcfcc7a43e1cf14048d71",
+          "pv2:commit:sha256:19b48ca2ec3140fdebfb6d4299e2881cfb84b9934c1f220070cd7ea05f46f376",
+          "pv2:commit:sha256:45dc9ae341b5344c5eeea1f444de96235dd3a5cd9cd9dc42cbcfcdf2a5619708",
+          "pv2:commit:sha256:08fb52ddf33ab5a322a2e23b7ac11e8a349d66cfe5b7c4af945e2c758e2cf14b"
+        ],
+        "history_oldest_first": [
+          {
+            "revision": 0,
+            "commit": "pv2:commit:sha256:08fb52ddf33ab5a322a2e23b7ac11e8a349d66cfe5b7c4af945e2c758e2cf14b",
+            "historical_files": 66,
+            "asset_sha256": "7308d10c21d77e99446deae2aec2b7a174b7bb38587916c0a94051a2b8c12993"
+          },
+          {
+            "revision": 1,
+            "commit": "pv2:commit:sha256:45dc9ae341b5344c5eeea1f444de96235dd3a5cd9cd9dc42cbcfcdf2a5619708",
+            "historical_files": 66,
+            "asset_sha256": "c670c17d82281245fab0f8d3460cb96627a58becd0f653b14edbd3d432c6ad40"
+          },
+          {
+            "revision": 2,
+            "commit": "pv2:commit:sha256:19b48ca2ec3140fdebfb6d4299e2881cfb84b9934c1f220070cd7ea05f46f376",
+            "historical_files": 66,
+            "asset_sha256": "503756f6c793fc0f8e7f449985a2ce296745e29fd59e275ea601d52a2302bf1c"
+          },
+          {
+            "revision": 3,
+            "commit": "pv2:commit:sha256:f4fe38a85f2d6dbcf95a6e243e1112b60b5e0ce96c5fcfcc7a43e1cf14048d71",
+            "historical_files": 66,
+            "asset_sha256": "bfd0b04cda7fe4b1ef06a22e753523d56c3685b60c61a8669f190e32556cbbe7"
+          },
+          {
+            "revision": 4,
+            "commit": "pv2:commit:sha256:e1f0b078101924cb6d59921afaccd5d4a9a4c975fc7bb9acce69875b2ceceac1",
+            "historical_files": 66,
+            "asset_sha256": "dafa01f55442753f7790648453cf6b55741b0161af3b36401329b150e1050ef5"
+          }
+        ],
+        "noncommit_records": 432,
+        "noncommit_address_payload_sha256": "2b31d9554c57e1ed8e62d62e4303b94b5e21457b6b6e434c5869419f6a5c5f77",
+        "actual_go_changed_history": {
+          "verified": true,
+          "historical_changed_file_hash_checks": 10,
+          "unchanged_source_file_checks": 63,
+          "final_restored_bytes_verified": true
+        },
+        "timed_full_fsck_verified": true,
+        "retired_dirty_verification": {
+          "archives": 0,
+          "dirty_preimage_hash_matches": 0,
+          "images": [],
+          "scope": "actual retained dirty bytes; archive counted already inside repository metadata; zero archives is not a claim of equivalent recovery semantics"
+        }
+      },
+      "template_retained": false
+    },
+    {
+      "tool": "blood-default",
+      "trial": 3,
+      "phases": [
+        {
+          "ok": true,
+          "elapsed_s": 0.040392752,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "Initialized empty Pebble repository in <OUTPUT>/blood-default-3/repo\n",
+          "stderr_tail": "",
+          "phase": "init",
+          "revision": null,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 3.737491648,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK staged reaffirmed=false file_syncs=9 directory_syncs=4\n",
+          "stderr_tail": "pack new=4096 reused=0\npack new=156 reused=0\n",
+          "phase": "add",
+          "revision": 0,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.443580724,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK mode=new commit=pv2:commit:sha256:10c1fbc3bbdddefc8aebe34524d01f8c485de481692c9655b37044b1a87c8a20 file_syncs=13 directory_syncs=6\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 0,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.373374848,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 1,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 2.947114525,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK staged reaffirmed=false file_syncs=14 directory_syncs=4\n",
+          "stderr_tail": "pack new=8 reused=4052\n",
+          "phase": "add",
+          "revision": 1,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.692075192,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK mode=new commit=pv2:commit:sha256:98a975a9542ae24eec3fb76241c7c3334fd6762c0f18601ea8fd3d6fe898f215 file_syncs=18 directory_syncs=6\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 1,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.330722741,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 2,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 4.245487121,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK staged reaffirmed=false file_syncs=18 directory_syncs=4\n",
+          "stderr_tail": "pack new=8 reused=4052\n",
+          "phase": "add",
+          "revision": 2,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 1.729877096,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK mode=new commit=pv2:commit:sha256:6fbcd80ddbc4e939546145e375ba11cb906e7ba1ac1669e14e85d34f37bbfd41 file_syncs=22 directory_syncs=6\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 2,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.317627513,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 3,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 3.851924478,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK staged reaffirmed=false file_syncs=22 directory_syncs=4\n",
+          "stderr_tail": "pack new=11 reused=4049\n",
+          "phase": "add",
+          "revision": 3,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 3.163049273,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK mode=new commit=pv2:commit:sha256:fad4384c078e6fd35e8d63e88967c5f6425b9bbe98b1415a8f36d4704a04af64 file_syncs=26 directory_syncs=6\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 3,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.792214712,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\n M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 4,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 4.837735431,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK staged reaffirmed=false file_syncs=26 directory_syncs=4\n",
+          "stderr_tail": "pack new=11 reused=4049\n",
+          "phase": "add",
+          "revision": 4,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 2.83634989,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK mode=new commit=pv2:commit:sha256:fb5be703515d6ee969bf3322d3840004a324ad325fe7f5f58ee87afe01ff5a12 file_syncs=30 directory_syncs=6\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 4,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.43584937,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "On branch main\nWorking tree clean\n",
+          "stderr_tail": "",
+          "phase": "status_clean",
+          "revision": null,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 2.00744081,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "OK\n",
+          "stderr_tail": "",
+          "phase": "restore",
+          "revision": null,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.40291624,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "Verified 4295 stored objects and all references\n",
+          "stderr_tail": "",
+          "phase": "fsck",
+          "revision": null,
+          "mandatory": true
+        }
+      ],
+      "native_commit_ids": [
+        "pv2:commit:sha256:10c1fbc3bbdddefc8aebe34524d01f8c485de481692c9655b37044b1a87c8a20",
+        "pv2:commit:sha256:98a975a9542ae24eec3fb76241c7c3334fd6762c0f18601ea8fd3d6fe898f215",
+        "pv2:commit:sha256:6fbcd80ddbc4e939546145e375ba11cb906e7ba1ac1669e14e85d34f37bbfd41",
+        "pv2:commit:sha256:fad4384c078e6fd35e8d63e88967c5f6425b9bbe98b1415a8f36d4704a04af64",
+        "pv2:commit:sha256:fb5be703515d6ee969bf3322d3840004a324ad325fe7f5f58ee87afe01ff5a12"
+      ],
+      "committed_revisions": 5,
+      "history_complete": true,
+      "restore_verified": true,
+      "metadata_before_restore": {
+        "repository": {
+          "apparent_bytes": 17754929,
+          "allocated_bytes": 17866752,
+          "files": 29
+        },
+        "external_intents": {
+          "apparent_bytes": 85902799,
+          "allocated_bytes": 85999616,
+          "files": 10
+        },
+        "retired_worktree_archives": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "repository_plus_external": {
+          "apparent_bytes": 103657728,
+          "allocated_bytes": 103866368,
+          "files": 39
+        },
+        "raw_pack_data_bytes": 17504444,
+        "pack_count": 11,
+        "pack_index_bytes": 249946,
+        "retired_worktree_archive_bytes": 0
+      },
+      "metadata_after_restore": {
+        "repository": {
+          "apparent_bytes": 51311236,
+          "allocated_bytes": 51441664,
+          "files": 33
+        },
+        "external_intents": {
+          "apparent_bytes": 85902799,
+          "allocated_bytes": 85999616,
+          "files": 10
+        },
+        "retired_worktree_archives": {
+          "apparent_bytes": 33556307,
+          "allocated_bytes": 33574912,
+          "files": 4
+        },
+        "repository_plus_external": {
+          "apparent_bytes": 137214035,
+          "allocated_bytes": 137441280,
+          "files": 43
+        },
+        "raw_pack_data_bytes": 17504444,
+        "pack_count": 11,
+        "pack_index_bytes": 249946,
+        "retired_worktree_archive_bytes": 33556307
+      },
+      "native_fsck_supported": true,
+      "verification": {
+        "verified": true,
+        "scope": "synthetic packed fixture only; independent physical/typed graph/ordered historical file reconstruction, not a general fsck",
+        "partial_state_audit": false,
+        "active_journal": false,
+        "index_neutral": true,
+        "final_worktree_verified": true,
+        "typed_records": 4295,
+        "ref_reachable": 4295,
+        "ref_and_index_reachable": 4295,
+        "verified_orphans": 0,
+        "physical_packs": 11,
+        "records_per_pack": [
+          11,
+          8,
+          11,
+          4096,
+          1,
+          8,
+          156,
+          1,
+          1,
+          1,
+          1
+        ],
+        "physical_pack_bytes": 17504444,
+        "physical_loose_bytes": 0,
+        "historical_file_hash_checks": 330,
+        "staged_file_hash_checks": 0,
+        "native_commit_ids_newest_first": [
+          "pv2:commit:sha256:fb5be703515d6ee969bf3322d3840004a324ad325fe7f5f58ee87afe01ff5a12",
+          "pv2:commit:sha256:fad4384c078e6fd35e8d63e88967c5f6425b9bbe98b1415a8f36d4704a04af64",
+          "pv2:commit:sha256:6fbcd80ddbc4e939546145e375ba11cb906e7ba1ac1669e14e85d34f37bbfd41",
+          "pv2:commit:sha256:98a975a9542ae24eec3fb76241c7c3334fd6762c0f18601ea8fd3d6fe898f215",
+          "pv2:commit:sha256:10c1fbc3bbdddefc8aebe34524d01f8c485de481692c9655b37044b1a87c8a20"
+        ],
+        "history_oldest_first": [
+          {
+            "revision": 0,
+            "commit": "pv2:commit:sha256:10c1fbc3bbdddefc8aebe34524d01f8c485de481692c9655b37044b1a87c8a20",
+            "historical_files": 66,
+            "asset_sha256": "7308d10c21d77e99446deae2aec2b7a174b7bb38587916c0a94051a2b8c12993"
+          },
+          {
+            "revision": 1,
+            "commit": "pv2:commit:sha256:98a975a9542ae24eec3fb76241c7c3334fd6762c0f18601ea8fd3d6fe898f215",
+            "historical_files": 66,
+            "asset_sha256": "c670c17d82281245fab0f8d3460cb96627a58becd0f653b14edbd3d432c6ad40"
+          },
+          {
+            "revision": 2,
+            "commit": "pv2:commit:sha256:6fbcd80ddbc4e939546145e375ba11cb906e7ba1ac1669e14e85d34f37bbfd41",
+            "historical_files": 66,
+            "asset_sha256": "503756f6c793fc0f8e7f449985a2ce296745e29fd59e275ea601d52a2302bf1c"
+          },
+          {
+            "revision": 3,
+            "commit": "pv2:commit:sha256:fad4384c078e6fd35e8d63e88967c5f6425b9bbe98b1415a8f36d4704a04af64",
+            "historical_files": 66,
+            "asset_sha256": "bfd0b04cda7fe4b1ef06a22e753523d56c3685b60c61a8669f190e32556cbbe7"
+          },
+          {
+            "revision": 4,
+            "commit": "pv2:commit:sha256:fb5be703515d6ee969bf3322d3840004a324ad325fe7f5f58ee87afe01ff5a12",
+            "historical_files": 66,
+            "asset_sha256": "dafa01f55442753f7790648453cf6b55741b0161af3b36401329b150e1050ef5"
+          }
+        ],
+        "noncommit_records": 4290,
+        "noncommit_address_payload_sha256": "2b1534173b9fee8b42b6b8d4fd34f3b40377a31183f54e89aa98104fdccf269c",
+        "exact_intent_checks": [
+          {
+            "records": 4252,
+            "physical_frame_parts": 2,
+            "bundle_bytes": 17228616,
+            "batch_sha256": "d6821c4a762f54ba636431ba434ef78d207f0ae119b3ed375b9c482ed033aa18",
+            "records_by_kind": {
+              "1": 4116,
+              "2": 69,
+              "3": 66,
+              "4": 1
+            },
+            "revision": 0,
+            "commit_bytes": 325,
+            "commit_id": "pv2:commit:sha256:10c1fbc3bbdddefc8aebe34524d01f8c485de481692c9655b37044b1a87c8a20"
+          },
+          {
+            "records": 4060,
+            "physical_frame_parts": 1,
+            "bundle_bytes": 17168088,
+            "batch_sha256": "06cf725a005e2c4e4f70ce807670d1cd1402444e7ddd644342743b5d4518fa09",
+            "records_by_kind": {
+              "1": 4052,
+              "2": 5,
+              "3": 2,
+              "4": 1
+            },
+            "revision": 1,
+            "commit_bytes": 357,
+            "commit_id": "pv2:commit:sha256:98a975a9542ae24eec3fb76241c7c3334fd6762c0f18601ea8fd3d6fe898f215"
+          },
+          {
+            "records": 4060,
+            "physical_frame_parts": 1,
+            "bundle_bytes": 17168101,
+            "batch_sha256": "619d8ac151026495cf060ea53b8548678dc03e0fa743b60554b87bf094c8b610",
+            "records_by_kind": {
+              "1": 4052,
+              "2": 5,
+              "3": 2,
+              "4": 1
+            },
+            "revision": 2,
+            "commit_bytes": 357,
+            "commit_id": "pv2:commit:sha256:6fbcd80ddbc4e939546145e375ba11cb906e7ba1ac1669e14e85d34f37bbfd41"
+          },
+          {
+            "records": 4060,
+            "physical_frame_parts": 1,
+            "bundle_bytes": 17168114,
+            "batch_sha256": "6530173d1838b3c86d35070ff1d04ad3cfc2ec838f963d807dae187ae65624ac",
+            "records_by_kind": {
+              "1": 4052,
+              "2": 5,
+              "3": 2,
+              "4": 1
+            },
+            "revision": 3,
+            "commit_bytes": 357,
+            "commit_id": "pv2:commit:sha256:fad4384c078e6fd35e8d63e88967c5f6425b9bbe98b1415a8f36d4704a04af64"
+          },
+          {
+            "records": 4060,
+            "physical_frame_parts": 1,
+            "bundle_bytes": 17168127,
+            "batch_sha256": "7b1465a98c59d6199fd299268fd8d2f76bea9e7d0d17999437e2e554b20430af",
+            "records_by_kind": {
+              "1": 4052,
+              "2": 5,
+              "3": 2,
+              "4": 1
+            },
+            "revision": 4,
+            "commit_bytes": 357,
+            "commit_id": "pv2:commit:sha256:fb5be703515d6ee969bf3322d3840004a324ad325fe7f5f58ee87afe01ff5a12"
+          }
+        ],
+        "timed_full_fsck_verified": true,
+        "retired_dirty_verification": {
+          "archives": 1,
+          "dirty_preimage_hash_matches": 2,
+          "images": [
+            {
+              "slot": "old-000000",
+              "bytes": 16777216,
+              "sha256": "78887ab95fd4558d3ecccdf43944fd559d65c8979f3eb1cb201aba8882cc88a6"
+            },
+            {
+              "slot": "before-000000",
+              "bytes": 16777216,
+              "sha256": "78887ab95fd4558d3ecccdf43944fd559d65c8979f3eb1cb201aba8882cc88a6"
+            }
+          ],
+          "scope": "actual retained dirty bytes; archive counted already inside repository metadata; zero archives is not a claim of equivalent recovery semantics"
+        }
+      },
+      "template_retained": false
+    },
+    {
+      "tool": "git",
+      "trial": 3,
+      "phases": [
+        {
+          "ok": true,
+          "elapsed_s": 0.02099694,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "Initialized empty Git repository in <OUTPUT>/git-3/repo/.git/\n",
+          "stderr_tail": "",
+          "phase": "init",
+          "revision": null,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.829292466,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "add",
+          "revision": 0,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.034093868,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "te mode 100644 src/file041.py\n create mode 100644 src/file042.py\n create mode 100644 src/file043.py\n create mode 100644 src/file044.py\n create mode 100644 src/file045.py\n create mode 100644 src/file046.py\n create mode 100644 src/file047.py\n create mode 100644 src/file048.py\n create mode 100644 src/file049.py\n create mode 100644 src/file050.py\n create mode 100644 src/file051.py\n create mode 100644 src/file052.py\n create mode 100644 src/file053.py\n create mode 100644 src/file054.py\n create mode 100644 src/file055.py\n create mode 100644 src/file056.py\n create mode 100644 src/file057.py\n create mode 100644 src/file058.py\n create mode 100644 src/file059.py\n create mode 100644 src/file060.py\n create mode 100644 src/file061.py\n create mode 100644 src/file062.py\n create mode 100644 src/file063.py\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 0,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.084746003,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": " M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 1,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.865606391,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "add",
+          "revision": 1,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.08556898,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "[main d17584a] edit 1\n 2 files changed, 1 insertion(+)\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 1,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.055069085,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": " M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 2,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.673386567,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "add",
+          "revision": 2,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.032442376,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "[main 107c3ed] edit 2\n 2 files changed, 1 insertion(+)\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 2,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.049721312,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": " M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 3,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.615668022,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "add",
+          "revision": 3,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.117264909,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "[main 67a9ee4] edit 3\n 2 files changed, 1 insertion(+)\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 3,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.231026429,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": " M assets/scene.bin\n M src/file000.py\n",
+          "stderr_tail": "",
+          "phase": "status_dirty",
+          "revision": 4,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.670294776,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "add",
+          "revision": 4,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.036002558,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "[main b84814a] edit 4\n 2 files changed, 1 insertion(+)\n",
+          "stderr_tail": "",
+          "phase": "commit",
+          "revision": 4,
+          "mandatory": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.00708134,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "status_clean",
+          "revision": null,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.106733254,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "restore",
+          "revision": null,
+          "mandatory": true,
+          "semantic_ok": true
+        },
+        {
+          "ok": true,
+          "elapsed_s": 0.459831543,
+          "returncode": 0,
+          "timed_out": false,
+          "timeout_s": 180,
+          "stdout_tail": "",
+          "stderr_tail": "",
+          "phase": "fsck",
+          "revision": null,
+          "mandatory": true
+        }
+      ],
+      "native_commit_ids": [],
+      "committed_revisions": 5,
+      "history_complete": true,
+      "restore_verified": true,
+      "metadata_before_restore": {
+        "repository": {
+          "apparent_bytes": 83966921,
+          "allocated_bytes": 84774912,
+          "files": 117
+        },
+        "external_intents": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "retired_worktree_archives": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "repository_plus_external": {
+          "apparent_bytes": 83966921,
+          "allocated_bytes": 84774912,
+          "files": 117
+        }
+      },
+      "metadata_after_restore": {
+        "repository": {
+          "apparent_bytes": 83966921,
+          "allocated_bytes": 84774912,
+          "files": 117
+        },
+        "external_intents": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "retired_worktree_archives": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "repository_plus_external": {
+          "apparent_bytes": 83966921,
+          "allocated_bytes": 84774912,
+          "files": 117
+        }
+      },
+      "verification": {
+        "verified": true,
+        "historical_file_hash_checks": 330,
+        "final_worktree_verified": true,
+        "scope": "actual Git archive, 66 file hashes for each of 5 revisions, worktree final bytes and rev-list independent of timed full fsck",
+        "timed_full_fsck_verified": true,
+        "retired_dirty_verification": {
+          "archives": 0,
+          "dirty_preimage_hash_matches": 0,
+          "scope": "Git has no Pebble retired archive"
+        },
+        "git_objects_before_gc": "count: 94\nsize: 82316\nin-pack: 0\npacks: 0\nsize-pack: 0\nprune-packable: 0\ngarbage: 0\nsize-garbage: 0\n",
+        "git_gc_metadata_after_untimed": {
+          "apparent_bytes": 16859041,
+          "allocated_bytes": 17002496,
+          "files": 29
+        },
+        "git_objects_after_gc": "count: 0\nsize: 0\nin-pack: 94\npacks: 1\nsize-pack: 16428\nprune-packable: 0\ngarbage: 0\nsize-garbage: 0\n"
+      },
+      "template_retained": false
+    }
+  ],
+  "skipped": [],
+  "timing_complete": true,
+  "verified": true,
+  "canonical_noncommit_parity_by_trial": {
+    "1": {
+      "go": "2b31d9554c57e1ed8e62d62e4303b94b5e21457b6b6e434c5869419f6a5c5f77",
+      "blood-large": "2b31d9554c57e1ed8e62d62e4303b94b5e21457b6b6e434c5869419f6a5c5f77"
+    },
+    "2": {
+      "blood-large": "2b31d9554c57e1ed8e62d62e4303b94b5e21457b6b6e434c5869419f6a5c5f77",
+      "go": "2b31d9554c57e1ed8e62d62e4303b94b5e21457b6b6e434c5869419f6a5c5f77"
+    },
+    "3": {
+      "blood-large": "2b31d9554c57e1ed8e62d62e4303b94b5e21457b6b6e434c5869419f6a5c5f77",
+      "go": "2b31d9554c57e1ed8e62d62e4303b94b5e21457b6b6e434c5869419f6a5c5f77"
+    }
+  },
+  "summaries": {
+    "blood-default": {
+      "trial_count": 3,
+      "complete_history_trials": 3,
+      "fully_restored_trials": 3,
+      "metrics": {
+        "init_s": {
+          "successful_samples": 3,
+          "attempted": 3,
+          "censored_or_failed": 0,
+          "samples_s": [
+            0.038687536,
+            0.026789109,
+            0.040392752
+          ],
+          "median_s": 0.038687536,
+          "min_s": 0.026789109,
+          "max_s": 0.040392752
+        },
+        "initial_add_s": {
+          "successful_samples": 3,
+          "attempted": 3,
+          "censored_or_failed": 0,
+          "samples_s": [
+            2.408043578,
+            2.191106001,
+            3.737491648
+          ],
+          "median_s": 2.408043578,
+          "min_s": 2.191106001,
+          "max_s": 3.737491648
+        },
+        "initial_commit_s": {
+          "successful_samples": 3,
+          "attempted": 3,
+          "censored_or_failed": 0,
+          "samples_s": [
+            1.096120193,
+            1.335382456,
+            1.443580724
+          ],
+          "median_s": 1.335382456,
+          "min_s": 1.096120193,
+          "max_s": 1.443580724
+        },
+        "repeat_add_s": {
+          "successful_samples": 12,
+          "attempted": 12,
+          "censored_or_failed": 0,
+          "samples_s": [
+            3.332435268,
+            4.162518285,
+            4.36663168,
+            4.116710881,
+            3.256345112,
+            3.206113537,
+            4.091820719,
+            3.128898438,
+            2.947114525,
+            4.245487121,
+            3.851924478,
+            4.837735431
+          ],
+          "median_s": 3.9718725985,
+          "min_s": 2.947114525,
+          "max_s": 4.837735431
+        },
+        "repeat_commit_s": {
+          "successful_samples": 12,
+          "attempted": 12,
+          "censored_or_failed": 0,
+          "samples_s": [
+            1.884153265,
+            2.263846642,
+            2.248906252,
+            2.936636946,
+            1.892344355,
+            2.617373146,
+            2.459222232,
+            2.693870463,
+            1.692075192,
+            1.729877096,
+            3.163049273,
+            2.83634989
+          ],
+          "median_s": 2.361534437,
+          "min_s": 1.692075192,
+          "max_s": 3.163049273
+        },
+        "status_dirty_s": {
+          "successful_samples": 12,
+          "attempted": 12,
+          "censored_or_failed": 0,
+          "samples_s": [
+            0.296550061,
+            0.479243148,
+            0.795318482,
+            0.351596182,
+            0.271774077,
+            0.347204808,
+            0.385507045,
+            0.329770747,
+            0.373374848,
+            0.330722741,
+            0.317627513,
+            0.792214712
+          ],
+          "median_s": 0.349400495,
+          "min_s": 0.271774077,
+          "max_s": 0.795318482
+        },
+        "status_clean_s": {
+          "successful_samples": 3,
+          "attempted": 3,
+          "censored_or_failed": 0,
+          "samples_s": [
+            0.97932126,
+            0.391949933,
+            0.43584937
+          ],
+          "median_s": 0.43584937,
+          "min_s": 0.391949933,
+          "max_s": 0.97932126
+        },
+        "restore_s": {
+          "successful_samples": 3,
+          "attempted": 3,
+          "censored_or_failed": 0,
+          "samples_s": [
+            2.066373089,
+            2.226557427,
+            2.00744081
+          ],
+          "median_s": 2.066373089,
+          "min_s": 2.00744081,
+          "max_s": 2.226557427
+        },
+        "fsck_s": {
+          "successful_samples": 3,
+          "attempted": 3,
+          "censored_or_failed": 0,
+          "samples_s": [
+            0.402277758,
+            0.412449559,
+            0.40291624
+          ],
+          "median_s": 0.40291624,
+          "min_s": 0.402277758,
+          "max_s": 0.412449559
+        },
+        "initial_add_commit_s": {
+          "successful_pairs": 3,
+          "samples_s": [
+            3.504163771,
+            3.526488457,
+            5.181072372
+          ],
+          "median_s": 3.526488457,
+          "min_s": 3.504163771,
+          "max_s": 5.181072372
+        },
+        "repeat_add_commit_s": {
+          "successful_pairs": 12,
+          "samples_s": [
+            5.2165885329999995,
+            6.426364927,
+            6.6155379320000005,
+            7.0533478270000005,
+            5.1486894670000005,
+            5.823486683,
+            6.551042951,
+            5.822768901,
+            4.639189717,
+            5.975364217,
+            7.014973750999999,
+            7.674085321
+          ],
+          "median_s": 6.200864572,
+          "min_s": 4.639189717,
+          "max_s": 7.674085321
+        },
+        "metadata_before_restore_repository_medians": {
+          "apparent_bytes": 17754929,
+          "allocated_bytes": 17866752,
+          "files": 29
+        },
+        "metadata_before_restore_external_intent_medians": {
+          "apparent_bytes": 85902799,
+          "allocated_bytes": 85999616,
+          "files": 10
+        },
+        "metadata_after_restore_repository_medians": {
+          "apparent_bytes": 51311236,
+          "allocated_bytes": 51441664,
+          "files": 33
+        },
+        "metadata_after_restore_external_intent_medians": {
+          "apparent_bytes": 85902799,
+          "allocated_bytes": 85999616,
+          "files": 10
+        },
+        "metadata_before_restore_external_intents_medians": {
+          "apparent_bytes": 85902799,
+          "allocated_bytes": 85999616,
+          "files": 10
+        },
+        "metadata_before_restore_repository_plus_external_medians": {
+          "apparent_bytes": 103657728,
+          "allocated_bytes": 103866368,
+          "files": 39
+        },
+        "metadata_before_restore_retired_worktree_archives_medians": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "metadata_after_restore_external_intents_medians": {
+          "apparent_bytes": 85902799,
+          "allocated_bytes": 85999616,
+          "files": 10
+        },
+        "metadata_after_restore_repository_plus_external_medians": {
+          "apparent_bytes": 137214035,
+          "allocated_bytes": 137441280,
+          "files": 43
+        },
+        "metadata_after_restore_retired_worktree_archives_medians": {
+          "apparent_bytes": 33556307,
+          "allocated_bytes": 33574912,
+          "files": 4
+        }
+      }
+    },
+    "blood-large": {
+      "trial_count": 3,
+      "complete_history_trials": 3,
+      "fully_restored_trials": 3,
+      "metrics": {
+        "init_s": {
+          "successful_samples": 3,
+          "attempted": 3,
+          "censored_or_failed": 0,
+          "samples_s": [
+            0.024672391,
+            0.035299066,
+            0.051478453
+          ],
+          "median_s": 0.035299066,
+          "min_s": 0.024672391,
+          "max_s": 0.051478453
+        },
+        "initial_add_s": {
+          "successful_samples": 3,
+          "attempted": 3,
+          "censored_or_failed": 0,
+          "samples_s": [
+            1.049629519,
+            1.894142413,
+            1.662454227
+          ],
+          "median_s": 1.662454227,
+          "min_s": 1.049629519,
+          "max_s": 1.894142413
+        },
+        "initial_commit_s": {
+          "successful_samples": 3,
+          "attempted": 3,
+          "censored_or_failed": 0,
+          "samples_s": [
+            0.771317365,
+            0.740174215,
+            1.645068842
+          ],
+          "median_s": 0.771317365,
+          "min_s": 0.740174215,
+          "max_s": 1.645068842
+        },
+        "repeat_add_s": {
+          "successful_samples": 12,
+          "attempted": 12,
+          "censored_or_failed": 0,
+          "samples_s": [
+            2.398012863,
+            2.520252138,
+            2.451055551,
+            2.559563263,
+            2.487972128,
+            3.484478073,
+            2.747905463,
+            3.605842345,
+            3.519177096,
+            2.830264588,
+            3.360303935,
+            2.863861982
+          ],
+          "median_s": 2.7890850255,
+          "min_s": 2.398012863,
+          "max_s": 3.605842345
+        },
+        "repeat_commit_s": {
+          "successful_samples": 12,
+          "attempted": 12,
+          "censored_or_failed": 0,
+          "samples_s": [
+            1.646093246,
+            1.358828277,
+            1.952025928,
+            2.276402602,
+            0.912022428,
+            1.1149287,
+            1.723055625,
+            1.966244689,
+            0.989495833,
+            1.123976191,
+            1.671674313,
+            1.919232513
+          ],
+          "median_s": 1.6588837795,
+          "min_s": 0.912022428,
+          "max_s": 2.276402602
+        },
+        "status_dirty_s": {
+          "successful_samples": 12,
+          "attempted": 12,
+          "censored_or_failed": 0,
+          "samples_s": [
+            0.161891724,
+            0.299687093,
+            0.34343054,
+            0.357883755,
+            0.395592872,
+            0.261486217,
+            0.358278428,
+            0.318417536,
+            0.206383661,
+            0.211565329,
+            0.256858286,
+            0.288801773
+          ],
+          "median_s": 0.294244433,
+          "min_s": 0.161891724,
+          "max_s": 0.395592872
+        },
+        "status_clean_s": {
+          "successful_samples": 3,
+          "attempted": 3,
+          "censored_or_failed": 0,
+          "samples_s": [
+            0.577763963,
+            0.461452358,
+            0.344217176
+          ],
+          "median_s": 0.461452358,
+          "min_s": 0.344217176,
+          "max_s": 0.577763963
+        },
+        "restore_s": {
+          "successful_samples": 3,
+          "attempted": 3,
+          "censored_or_failed": 0,
+          "samples_s": [
+            1.916958728,
+            1.029652966,
+            1.916711926
+          ],
+          "median_s": 1.916711926,
+          "min_s": 1.029652966,
+          "max_s": 1.916958728
+        },
+        "fsck_s": {
+          "successful_samples": 3,
+          "attempted": 3,
+          "censored_or_failed": 0,
+          "samples_s": [
+            0.346124287,
+            0.381506456,
+            0.391055536
+          ],
+          "median_s": 0.381506456,
+          "min_s": 0.346124287,
+          "max_s": 0.391055536
+        },
+        "initial_add_commit_s": {
+          "successful_pairs": 3,
+          "samples_s": [
+            1.820946884,
+            2.634316628,
+            3.307523069
+          ],
+          "median_s": 2.634316628,
+          "min_s": 1.820946884,
+          "max_s": 3.307523069
+        },
+        "repeat_add_commit_s": {
+          "successful_pairs": 12,
+          "samples_s": [
+            4.0441061089999994,
+            3.879080415,
+            4.403081479,
+            4.835965865,
+            3.3999945560000002,
+            4.599406773,
+            4.470961088,
+            5.572087034,
+            4.508672929,
+            3.954240779,
+            5.031978248,
+            4.783094495
+          ],
+          "median_s": 4.4898170085,
+          "min_s": 3.3999945560000002,
+          "max_s": 5.572087034
+        },
+        "metadata_before_restore_repository_medians": {
+          "apparent_bytes": 17495135,
+          "allocated_bytes": 17592320,
+          "files": 27
+        },
+        "metadata_before_restore_external_intent_medians": {
+          "apparent_bytes": 84073984,
+          "allocated_bytes": 84172800,
+          "files": 10
+        },
+        "metadata_after_restore_repository_medians": {
+          "apparent_bytes": 51051445,
+          "allocated_bytes": 51167232,
+          "files": 31
+        },
+        "metadata_after_restore_external_intent_medians": {
+          "apparent_bytes": 84073984,
+          "allocated_bytes": 84172800,
+          "files": 10
+        },
+        "metadata_before_restore_external_intents_medians": {
+          "apparent_bytes": 84073984,
+          "allocated_bytes": 84172800,
+          "files": 10
+        },
+        "metadata_before_restore_repository_plus_external_medians": {
+          "apparent_bytes": 101569119,
+          "allocated_bytes": 101765120,
+          "files": 37
+        },
+        "metadata_before_restore_retired_worktree_archives_medians": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "metadata_after_restore_external_intents_medians": {
+          "apparent_bytes": 84073984,
+          "allocated_bytes": 84172800,
+          "files": 10
+        },
+        "metadata_after_restore_repository_plus_external_medians": {
+          "apparent_bytes": 135125429,
+          "allocated_bytes": 135340032,
+          "files": 41
+        },
+        "metadata_after_restore_retired_worktree_archives_medians": {
+          "apparent_bytes": 33556310,
+          "allocated_bytes": 33574912,
+          "files": 4
+        }
+      }
+    },
+    "go": {
+      "trial_count": 3,
+      "complete_history_trials": 3,
+      "fully_restored_trials": 3,
+      "metrics": {
+        "init_s": {
+          "successful_samples": 3,
+          "attempted": 3,
+          "censored_or_failed": 0,
+          "samples_s": [
+            0.049693053,
+            0.084935844,
+            0.057556141
+          ],
+          "median_s": 0.057556141,
+          "min_s": 0.049693053,
+          "max_s": 0.084935844
+        },
+        "initial_add_s": {
+          "successful_samples": 3,
+          "attempted": 3,
+          "censored_or_failed": 0,
+          "samples_s": [
+            2.6018017,
+            1.383295777,
+            4.50050027
+          ],
+          "median_s": 2.6018017,
+          "min_s": 1.383295777,
+          "max_s": 4.50050027
+        },
+        "initial_commit_s": {
+          "successful_samples": 3,
+          "attempted": 3,
+          "censored_or_failed": 0,
+          "samples_s": [
+            0.409679371,
+            0.291972228,
+            0.453135998
+          ],
+          "median_s": 0.409679371,
+          "min_s": 0.291972228,
+          "max_s": 0.453135998
+        },
+        "repeat_add_s": {
+          "successful_samples": 12,
+          "attempted": 12,
+          "censored_or_failed": 0,
+          "samples_s": [
+            1.127583801,
+            0.59517458,
+            0.857374477,
+            0.9555088,
+            0.594280497,
+            0.745964731,
+            1.345251735,
+            1.628517077,
+            1.171697257,
+            1.324926257,
+            1.528602403,
+            1.136270103
+          ],
+          "median_s": 1.1319269520000002,
+          "min_s": 0.594280497,
+          "max_s": 1.628517077
+        },
+        "repeat_commit_s": {
+          "successful_samples": 12,
+          "attempted": 12,
+          "censored_or_failed": 0,
+          "samples_s": [
+            0.494240638,
+            0.886733313,
+            1.400083882,
+            1.891971303,
+            1.671835059,
+            1.291967838,
+            1.050052589,
+            1.837093175,
+            0.831709897,
+            0.675319964,
+            1.228565432,
+            1.672456502
+          ],
+          "median_s": 1.2602666349999998,
+          "min_s": 0.494240638,
+          "max_s": 1.891971303
+        },
+        "status_dirty_s": {
+          "successful_samples": 12,
+          "attempted": 12,
+          "censored_or_failed": 0,
+          "samples_s": [
+            0.104175228,
+            0.167245877,
+            0.218477533,
+            0.262189176,
+            0.155731488,
+            0.214422519,
+            0.266958331,
+            0.209459347,
+            0.112708909,
+            0.173051392,
+            0.161589725,
+            0.581492075
+          ],
+          "median_s": 0.1912553695,
+          "min_s": 0.104175228,
+          "max_s": 0.581492075
+        },
+        "status_clean_s": {
+          "successful_samples": 3,
+          "attempted": 3,
+          "censored_or_failed": 0,
+          "samples_s": [
+            0.836949399,
+            0.253482474,
+            0.309483368
+          ],
+          "median_s": 0.309483368,
+          "min_s": 0.253482474,
+          "max_s": 0.836949399
+        },
+        "restore_s": {
+          "successful_samples": 3,
+          "attempted": 3,
+          "censored_or_failed": 0,
+          "samples_s": [
+            6.965459101,
+            5.296380078,
+            5.688217364
+          ],
+          "median_s": 5.688217364,
+          "min_s": 5.296380078,
+          "max_s": 6.965459101
+        },
+        "fsck_s": {
+          "successful_samples": 3,
+          "attempted": 3,
+          "censored_or_failed": 0,
+          "samples_s": [
+            0.937282849,
+            1.530396886,
+            1.052250811
+          ],
+          "median_s": 1.052250811,
+          "min_s": 0.937282849,
+          "max_s": 1.530396886
+        },
+        "initial_add_commit_s": {
+          "successful_pairs": 3,
+          "samples_s": [
+            3.0114810710000004,
+            1.675268005,
+            4.9536362679999995
+          ],
+          "median_s": 3.0114810710000004,
+          "min_s": 1.675268005,
+          "max_s": 4.9536362679999995
+        },
+        "repeat_add_commit_s": {
+          "successful_pairs": 12,
+          "samples_s": [
+            1.621824439,
+            1.481907893,
+            2.257458359,
+            2.847480103,
+            2.266115556,
+            2.037932569,
+            2.395304324,
+            3.465610252,
+            2.003407154,
+            2.0002462210000003,
+            2.7571678349999997,
+            2.808726605
+          ],
+          "median_s": 2.2617869575,
+          "min_s": 1.481907893,
+          "max_s": 3.465610252
+        },
+        "metadata_before_restore_repository_medians": {
+          "apparent_bytes": 17446375,
+          "allocated_bytes": 18853888,
+          "files": 443
+        },
+        "metadata_before_restore_external_intent_medians": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "metadata_after_restore_repository_medians": {
+          "apparent_bytes": 17446375,
+          "allocated_bytes": 18853888,
+          "files": 443
+        },
+        "metadata_after_restore_external_intent_medians": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "metadata_before_restore_external_intents_medians": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "metadata_before_restore_repository_plus_external_medians": {
+          "apparent_bytes": 17446375,
+          "allocated_bytes": 18853888,
+          "files": 443
+        },
+        "metadata_before_restore_retired_worktree_archives_medians": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "metadata_after_restore_external_intents_medians": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "metadata_after_restore_repository_plus_external_medians": {
+          "apparent_bytes": 17446375,
+          "allocated_bytes": 18853888,
+          "files": 443
+        },
+        "metadata_after_restore_retired_worktree_archives_medians": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        }
+      }
+    },
+    "git": {
+      "trial_count": 3,
+      "complete_history_trials": 3,
+      "fully_restored_trials": 3,
+      "metrics": {
+        "init_s": {
+          "successful_samples": 3,
+          "attempted": 3,
+          "censored_or_failed": 0,
+          "samples_s": [
+            0.109077452,
+            0.008004508,
+            0.02099694
+          ],
+          "median_s": 0.02099694,
+          "min_s": 0.008004508,
+          "max_s": 0.109077452
+        },
+        "initial_add_s": {
+          "successful_samples": 3,
+          "attempted": 3,
+          "censored_or_failed": 0,
+          "samples_s": [
+            0.980060097,
+            1.295027777,
+            0.829292466
+          ],
+          "median_s": 0.980060097,
+          "min_s": 0.829292466,
+          "max_s": 1.295027777
+        },
+        "initial_commit_s": {
+          "successful_samples": 3,
+          "attempted": 3,
+          "censored_or_failed": 0,
+          "samples_s": [
+            0.014321427,
+            0.021028874,
+            0.034093868
+          ],
+          "median_s": 0.021028874,
+          "min_s": 0.014321427,
+          "max_s": 0.034093868
+        },
+        "repeat_add_s": {
+          "successful_samples": 12,
+          "attempted": 12,
+          "censored_or_failed": 0,
+          "samples_s": [
+            0.826395112,
+            0.645580409,
+            0.720195803,
+            0.553935803,
+            0.945421422,
+            1.38342129,
+            1.481144439,
+            1.066248166,
+            0.865606391,
+            0.673386567,
+            0.615668022,
+            0.670294776
+          ],
+          "median_s": 0.7732954575,
+          "min_s": 0.553935803,
+          "max_s": 1.481144439
+        },
+        "repeat_commit_s": {
+          "successful_samples": 12,
+          "attempted": 12,
+          "censored_or_failed": 0,
+          "samples_s": [
+            0.354070029,
+            0.059166098,
+            0.292003735,
+            0.070638675,
+            0.147803116,
+            0.216495971,
+            0.378321178,
+            0.051118346,
+            0.08556898,
+            0.032442376,
+            0.117264909,
+            0.036002558
+          ],
+          "median_s": 0.1014169445,
+          "min_s": 0.032442376,
+          "max_s": 0.378321178
+        },
+        "status_dirty_s": {
+          "successful_samples": 12,
+          "attempted": 12,
+          "censored_or_failed": 0,
+          "samples_s": [
+            0.090138451,
+            0.099303563,
+            0.086666927,
+            0.048611399,
+            0.080387896,
+            0.093165549,
+            0.09482384,
+            0.087034909,
+            0.084746003,
+            0.055069085,
+            0.049721312,
+            0.231026429
+          ],
+          "median_s": 0.086850918,
+          "min_s": 0.048611399,
+          "max_s": 0.231026429
+        },
+        "status_clean_s": {
+          "successful_samples": 3,
+          "attempted": 3,
+          "censored_or_failed": 0,
+          "samples_s": [
+            0.00576632,
+            0.005741621,
+            0.00708134
+          ],
+          "median_s": 0.00576632,
+          "min_s": 0.005741621,
+          "max_s": 0.00708134
+        },
+        "restore_s": {
+          "successful_samples": 3,
+          "attempted": 3,
+          "censored_or_failed": 0,
+          "samples_s": [
+            0.076155688,
+            0.147231261,
+            0.106733254
+          ],
+          "median_s": 0.106733254,
+          "min_s": 0.076155688,
+          "max_s": 0.147231261
+        },
+        "fsck_s": {
+          "successful_samples": 3,
+          "attempted": 3,
+          "censored_or_failed": 0,
+          "samples_s": [
+            0.431516557,
+            0.53771433,
+            0.459831543
+          ],
+          "median_s": 0.459831543,
+          "min_s": 0.431516557,
+          "max_s": 0.53771433
+        },
+        "initial_add_commit_s": {
+          "successful_pairs": 3,
+          "samples_s": [
+            0.994381524,
+            1.316056651,
+            0.863386334
+          ],
+          "median_s": 0.994381524,
+          "min_s": 0.863386334,
+          "max_s": 1.316056651
+        },
+        "repeat_add_commit_s": {
+          "successful_pairs": 12,
+          "samples_s": [
+            1.180465141,
+            0.7047465070000001,
+            1.012199538,
+            0.624574478,
+            1.093224538,
+            1.599917261,
+            1.859465617,
+            1.117366512,
+            0.951175371,
+            0.705828943,
+            0.732932931,
+            0.7062973339999999
+          ],
+          "median_s": 0.9816874545000001,
+          "min_s": 0.624574478,
+          "max_s": 1.859465617
+        },
+        "metadata_before_restore_repository_medians": {
+          "apparent_bytes": 83966921,
+          "allocated_bytes": 84774912,
+          "files": 117
+        },
+        "metadata_before_restore_external_intent_medians": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "metadata_after_restore_repository_medians": {
+          "apparent_bytes": 83966921,
+          "allocated_bytes": 84774912,
+          "files": 117
+        },
+        "metadata_after_restore_external_intent_medians": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "metadata_before_restore_external_intents_medians": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "metadata_before_restore_repository_plus_external_medians": {
+          "apparent_bytes": 83966921,
+          "allocated_bytes": 84774912,
+          "files": 117
+        },
+        "metadata_before_restore_retired_worktree_archives_medians": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "metadata_after_restore_external_intents_medians": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "metadata_after_restore_repository_plus_external_medians": {
+          "apparent_bytes": 83966921,
+          "allocated_bytes": 84774912,
+          "files": 117
+        },
+        "metadata_after_restore_retired_worktree_archives_medians": {
+          "apparent_bytes": 0,
+          "allocated_bytes": 0,
+          "files": 0
+        },
+        "git_gc_metadata_after_untimed_medians": {
+          "apparent_bytes": 16854878,
+          "allocated_bytes": 16998400,
+          "files": 29
+        }
+      }
+    }
+  }
+}
