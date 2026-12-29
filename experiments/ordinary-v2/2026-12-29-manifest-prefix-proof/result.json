@@ -1,0 +1,117 @@
+{
+  "verified": true,
+  "adopted": false,
+  "verdict": "reject wall-time adoption; mixed paired results and modest median despite material measured digest work reduction",
+  "scope": "ordinary default16MiB v2 explicit selected sixth-edit, graph-local MPP vs same baseline; no Git/production/migration or diagnostic latency claim",
+  "source_patch_sha256": "502af793c031bec103c3b171e61eab5a8a3b1dee42aef77c6e5c4f7e1d9c7e7d",
+  "qualification_sha256": "7ac1e787e45418ec85d5a7bcd8ff5ef38524555c1f59901121f07ec2c61175e8",
+  "diagnostic_sha256": "b9bb69aab66ccf6b872ee61fd7dec9f34c637095420a2fd5857471183fdac46b",
+  "timing_sha256": "dbe64d7c963155bd5b53eba3cac15dc42d69a8301c074e8cbade85c7eaeb28a8",
+  "qualification_gates": {
+    "native_unit": 3,
+    "raw_strict_parity": 13,
+    "strict_original_graph_regression": 122,
+    "existing_add_regression": 59,
+    "existing_public_cli_regression": 44,
+    "matched_public_revisions": 3,
+    "historical_file_digests_each_variant": 12,
+    "candidate_release_builds": 2,
+    "native_typecheck_roots": 2
+  },
+  "diagnostic": {
+    "stage": {
+      "payload_bytes_before": 939972395,
+      "payload_bytes_after": 709840910,
+      "saved_bytes": 230131485,
+      "saved_fraction": 0.2448279185900986,
+      "graph_exclusive_user_cpu_us": {
+        "baseline": 2037994,
+        "candidate": 1189221,
+        "ratio": 0.5835252704374988
+      },
+      "raw_wait4_rss_kib": {
+        "baseline": 123340,
+        "candidate": 139264
+      }
+    },
+    "commit": {
+      "payload_bytes_before": 788833369,
+      "payload_bytes_after": 609842214,
+      "saved_bytes": 178991155,
+      "saved_fraction": 0.22690616552758938,
+      "graph_exclusive_user_cpu_us": {
+        "baseline": 1154678,
+        "candidate": 943010,
+        "ratio": 0.8166865567716715
+      },
+      "raw_wait4_rss_kib": {
+        "baseline": 56820,
+        "candidate": 139264
+      }
+    }
+  },
+  "timing_summary": {
+    "baseline": {
+      "stage_median_s": 4.766448416005005,
+      "commit_median_s": 2.1784957210038556,
+      "total_median_s": 6.998374460003106
+    },
+    "mpp": {
+      "stage_median_s": 4.4382171829929575,
+      "commit_median_s": 2.0675374760030536,
+      "total_median_s": 6.575902906988631
+    }
+  },
+  "paired_ratios": [
+    {
+      "order": [
+        "baseline",
+        "mpp"
+      ],
+      "stage_ratio": 0.9956811631916275,
+      "commit_ratio": 1.301798833634678,
+      "total_ratio": 1.0810373462189546
+    },
+    {
+      "order": [
+        "mpp",
+        "baseline"
+      ],
+      "stage_ratio": 1.0220738618795637,
+      "commit_ratio": 0.6641703492870389,
+      "total_ratio": 0.8882776415614817
+    },
+    {
+      "order": [
+        "baseline",
+        "mpp"
+      ],
+      "stage_ratio": 0.9208151124387961,
+      "commit_ratio": 0.9812668913623678,
+      "total_ratio": 0.9396329025505893
+    }
+  ],
+  "median_paired_ratios": {
+    "stage_ratio": 0.9956811631916275,
+    "commit_ratio": 0.9812668913623678,
+    "total_ratio": 0.9396329025505893
+  },
+  "exact_outputs": {
+    "stage_index_sha256": "eafe817e6b1498bf0c62efd6123d294a22e88facc3a09df4e3d13cf1aad6c5ee",
+    "stage_tree": "040fadb7cbc65f97aa8c2c35b80120d854e7a91a6a8066507dafa2df63de699523",
+    "batch_sha256": "44d28297ec6082979f74ee1bd522bcda26e0a676d9b354b7ac1b56ca1a33fc4d",
+    "batch_records": 4060,
+    "batch_bytes": 17166917,
+    "commit_id": "05fed491a8a837124c434242067adbaf032f1c883c878689c94385a11b8dbb4964",
+    "commit_wire_sha256": "fed491a8a837124c434242067adbaf032f1c883c878689c94385a11b8dbb4964",
+    "historical_file_hash_checks": 396,
+    "stage_historical_file_hash_checks": 330,
+    "staged_file_hash_checks": 66
+  },
+  "limitations": [
+    "Synthetic default 16MiB ordinary selected sixth-edit workflow; not Git, large-chunk, broad workload, or production claim.",
+    "Raw wait4 RSS includes launcher and inherits parent high-water in several trials; no confident candidate memory delta.",
+    "Phase diagnostics instrumented, not product wall latency.",
+    "Per-graph bounded state cache only in already-guarded write inspection; strict full fsck unmodified."
+  ]
+}

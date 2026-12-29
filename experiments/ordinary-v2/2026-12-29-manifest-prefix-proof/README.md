@@ -1,0 +1,11 @@
+# MPP01: graph-local manifest prefix proof experiment (rejected speed adoption)
+
+Ordinary Pebble Blood v2 default 16 MiB fixture, actual sixth selected edit. This is not an authority-format experiment, not Git comparison, and not production adoption.
+
+- Exact per-graph verified SHA state keyed by ordered typed manifest page prefix; retain all current cache/physical and virtual charges, final manifest digest, and independent graph checks. Strict original full fsck stays off this optimization.
+- Native release ADD and commit helpers passed 3 native SHA/cache tests, 13 raw packed/loose strict-parity cases, 122 original strict graph regressions, 59 existing ADD tests, 44 public fault/recovery cases, and actual three-revision raw output parity plus native and frozen-Go full fsck in staged and committed state.
+- Fresh matching phase-instrumented baseline/candidate: ADD actual digest input 939,972,395 → 709,840,910 bytes (24.48% less); commit 788,833,369 → 609,842,214 (22.69% less). Graph-exclusive user CPU dropped 2.038 → 1.189s and 1.155 → 0.943s respectively. Physical reads, raw object verification, virtual budgets, cache hits, writes and sync counts exact. Instrumentation is diagnostic only.
+- Three randomized blocked uninstrumented pairs: total ratios 1.0810, 0.8883, 0.9396; paired median 6.04% lower, one loss. Stage/commit paired medians 0.43%/1.87% lower and mixed. Median total by implementation 6.998s → 6.576s. No robust improvement; **reject speed adoption**. Raw wait4 RSS includes inherited parent/launcher high-water and is not a confident memory delta.
+- Every timed trial verified exact staged index/batch, commit identity, hashes and retained bytes; 330 old history + 66 staged-file hashes and 396 committed history hashes, native/frozen-Go full fsck, dirty unselected unchanged. No timing loss removed.
+
+Archive contains exact source patch, production source manifests, test-only profile overlay and prior dependencies, raw qualification/diagnostic/matched reports and stderr/logs. Binaries and synthetic repository/seed bytes omitted; exact SHA identities and reproducible fixture/oracle code retained. All archive entries normalized for reproducibility, with exact per-entry hashes in manifest.
