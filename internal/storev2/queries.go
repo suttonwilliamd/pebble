@@ -12,14 +12,14 @@ import (
 // ListRefs returns a verified snapshot of the ref catalog, sharing one bounded
 // graph walk across all roots. Callers must not infer physical object locations.
 func (s *Store) ListRefs(ctx context.Context) (map[string]ID, error) {
-	refs, _, err := s.verifiedRefs(ctx)
+	refs, _, err := s.verifiedRefs(ctx, false)
 	return refs, err
 }
 func (s *Store) VerifyRefs(ctx context.Context) (int, error) {
-	_, count, err := s.verifiedRefs(ctx)
+	_, count, err := s.verifiedRefs(ctx, true)
 	return count, err
 }
-func (s *Store) verifiedRefs(ctx context.Context) (map[string]ID, int, error) {
+func (s *Store) verifiedRefs(ctx context.Context, readSession bool) (map[string]ID, int, error) {
 	if err := s.guard(); err != nil {
 		return nil, 0, err
 	}
@@ -44,16 +44,29 @@ func (s *Store) verifiedRefs(ctx context.Context) (map[string]ID, int, error) {
 	}
 	buffer := buffers.Get().(*[32 << 10]byte)
 	defer buffers.Put(buffer)
-	g := s.graph(ctx, buffer[:])
-	for name, id := range refs {
-		if err := g.verify(id); err != nil {
-			return nil, 0, err
+	var count int
+	check := func(readCtx context.Context) error {
+		g := s.graph(readCtx, buffer[:])
+		for name, id := range refs {
+			if err := g.verify(id); err != nil {
+				return err
+			}
+			if err := tagBinding(name, id, g); err != nil {
+				return err
+			}
 		}
-		if err := tagBinding(name, id, g); err != nil {
-			return nil, 0, err
-		}
+		count = len(g.nodes)
+		return nil
 	}
-	return refs, len(g.nodes), nil
+	if readSession {
+		err = s.withPackedReadSession(ctx, buffer[:], check)
+	} else {
+		err = check(ctx)
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	return refs, count, nil
 }
 
 // HEAD is local symbolic metadata, not an object or a bypass around ref CAS.

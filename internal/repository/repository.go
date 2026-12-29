@@ -95,11 +95,17 @@ func (r *Repository) GetRefs() ([]Ref, error) {
 	return out, nil
 }
 func (r *Repository) current() (string, storev2.ID, error) {
+	return r.currentWithRef(r.GetRef)
+}
+func (r *Repository) currentForVerification() (string, storev2.ID, error) {
+	return r.currentWithRef(func(name string) (storev2.ID, error) { return r.store.VerifyReadRef(context.Background(), name) })
+}
+func (r *Repository) currentWithRef(getRef func(string) (storev2.ID, error)) (string, storev2.ID, error) {
 	head, err := r.GetHead()
 	if err != nil {
 		return "", storev2.ID{}, err
 	}
-	id, err := r.GetRef(head)
+	id, err := getRef(head)
 	if errors.Is(err, os.ErrNotExist) {
 		refs, e := r.store.ListRefs(context.Background())
 		if e != nil {
@@ -169,13 +175,19 @@ func (r *Repository) Verify() (int, error) {
 	if err := r.store.VerifyInventory(ctx, ids); err != nil {
 		return 0, err
 	}
-	if _, _, err := r.current(); err != nil {
+	if _, _, err := r.currentForVerification(); err != nil {
 		return 0, err
 	}
 	if _, err := r.store.VerifyRefs(ctx); err != nil {
 		return 0, err
 	}
-	if _, _, err := r.index(); err != nil {
+	// Preserve the second fresh HEAD/ref check at the index boundary; only
+	// fsck's read-only calls opt into the pack proof.
+	head, base, err := r.currentForVerification()
+	if err != nil {
+		return 0, err
+	}
+	if _, _, err = r.indexAt(head, base); err != nil {
 		return 0, err
 	}
 	return len(ids), nil

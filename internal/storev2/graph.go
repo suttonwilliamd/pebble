@@ -46,7 +46,7 @@ func (s *Store) Verify(ctx context.Context, root ID) error {
 	}
 	buffer := buffers.Get().(*[32 << 10]byte)
 	defer buffers.Put(buffer)
-	return s.graph(ctx, buffer[:]).verify(root)
+	return s.withPackedReadSession(ctx, buffer[:], func(readCtx context.Context) error { return s.graph(readCtx, buffer[:]).verify(root) })
 }
 
 // verify preserves fresh graph/content validation at every caller boundary.
@@ -57,6 +57,9 @@ func (s *Store) Verify(ctx context.Context, root ID) error {
 // writer guard and still reaffirm physical packs separately before publication.
 func (g *graph) verify(root ID) error {
 	original := g.ctx
+	if proof, ok := original.Value(packedReadKey{}).(*packedReadSession); ok && proof.store == g.store {
+		return g.verifyGraph(root)
+	}
 	if err := original.Err(); err != nil {
 		return err
 	}

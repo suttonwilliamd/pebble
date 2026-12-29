@@ -88,6 +88,16 @@ func (s *Store) refs(ctx context.Context) (_ map[string]ID, err error) {
 
 // GetRef returns a ref only after verifying its complete target graph.
 func (s *Store) GetRef(ctx context.Context, name string) (ID, error) {
+	return s.getRef(ctx, name, false)
+}
+
+// VerifyReadRef is a read-only verification entry point for fsck. It uses
+// a scoped packed read proof; ordinary GetRef, including writer-path pins,
+// retains its strict per-object pack checks and existing publication logic.
+func (s *Store) VerifyReadRef(ctx context.Context, name string) (ID, error) {
+	return s.getRef(ctx, name, true)
+}
+func (s *Store) getRef(ctx context.Context, name string, readSession bool) (ID, error) {
 	if !validRef(name) {
 		return ID{}, pe.InvalidInput("invalid v2 ref name")
 	}
@@ -103,11 +113,19 @@ func (s *Store) GetRef(ctx context.Context, name string) (ID, error) {
 	}
 	buffer := buffers.Get().(*[32 << 10]byte)
 	defer buffers.Put(buffer)
-	g := s.graph(ctx, buffer[:])
-	if err = g.verify(id); err != nil {
-		return ID{}, err
+	check := func(readCtx context.Context) error {
+		g := s.graph(readCtx, buffer[:])
+		if err := g.verify(id); err != nil {
+			return err
+		}
+		return tagBinding(name, id, g)
 	}
-	if err = tagBinding(name, id, g); err != nil {
+	if readSession {
+		err = s.withPackedReadSession(ctx, buffer[:], check)
+	} else {
+		err = check(ctx)
+	}
+	if err != nil {
 		return ID{}, err
 	}
 	return id, nil

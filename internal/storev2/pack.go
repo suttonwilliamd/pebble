@@ -37,6 +37,7 @@ type packEntry struct {
 type packInfo struct {
 	name    string
 	entries []packEntry
+	info    os.FileInfo
 }
 
 func idLess(a, b ID) bool {
@@ -167,6 +168,7 @@ func (s *Store) scanPack(ctx context.Context, name string, validate bool, buffer
 	if err != nil {
 		return p, err
 	}
+	p.info = info
 	if info.Size() < 44 || info.Size() > MaxPackBytes {
 		return p, invalid("pack size")
 	}
@@ -223,6 +225,10 @@ func (s *Store) scanPack(ctx context.Context, name string, validate bool, buffer
 				return p, err
 			}
 		}
+	}
+	final, err := f.Stat()
+	if err != nil || !sameFileStamp(info, final) {
+		return p, errors.Join(err, ErrConflict)
 	}
 	return p, nil
 }
@@ -325,6 +331,9 @@ func (s *Store) reaffirmPacks(ctx context.Context, buffer []byte) error {
 	return s.rebuildPacks(ctx, buffer)
 }
 func (s *Store) packed(ctx context.Context, id ID, wire, payload io.Writer, buffer []byte, budget *uint64) (*node, bool, error) {
+	if proof, ok := ctx.Value(packedReadKey{}).(*packedReadSession); ok && proof.store == s {
+		return proof.packed(ctx, id, wire, payload, buffer, budget)
+	}
 	names, err := s.packNames(ctx, true)
 	if err != nil {
 		return nil, false, err

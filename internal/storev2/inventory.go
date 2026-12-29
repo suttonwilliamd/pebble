@@ -131,33 +131,35 @@ func (s *Store) VerifyInventory(ctx context.Context, ids []ID) error {
 	}
 	buffer := buffers.Get().(*[32 << 10]byte)
 	defer buffers.Put(buffer)
-	selected := make(map[ID]bool, len(ids))
-	for _, id := range ids {
-		selected[id] = true
-	}
-	covered := make(map[ID]bool, len(selected))
-	// Inventory is kind/digest sorted: inspect high-level roots first.
-	// Unreferenced manifests/trees/chunks still become their own graph roots.
-	for i := len(ids) - 1; i >= 0; i-- {
-		if err := ctx.Err(); err != nil {
-			return err
+	return s.withPackedReadSession(ctx, buffer[:], func(readCtx context.Context) error {
+		selected := make(map[ID]bool, len(ids))
+		for _, id := range ids {
+			selected[id] = true
 		}
-		id := ids[i]
-		if covered[id] {
-			continue
-		}
-		g := s.graph(ctx, buffer[:])
-		g.depth = make(map[ID]int)
-		if err := g.verify(id); err != nil {
-			return err
-		}
-		if g.depth[id] <= MaxGraphDepth {
-			for child := range g.nodes {
-				if selected[child] {
-					covered[child] = true
+		covered := make(map[ID]bool, len(selected))
+		// Inventory is kind/digest sorted: inspect high-level roots first.
+		// Unreferenced manifests/trees/chunks still become their own graph roots.
+		for i := len(ids) - 1; i >= 0; i-- {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			id := ids[i]
+			if covered[id] {
+				continue
+			}
+			g := s.graph(readCtx, buffer[:])
+			g.depth = make(map[ID]int)
+			if err := g.verify(id); err != nil {
+				return err
+			}
+			if g.depth[id] <= MaxGraphDepth {
+				for child := range g.nodes {
+					if selected[child] {
+						covered[child] = true
+					}
 				}
 			}
 		}
-	}
-	return nil
+		return nil
+	})
 }

@@ -1,0 +1,837 @@
+--- a/internal/storev2/pack.go
++++ b/internal/storev2/pack.go
+@@ -37,6 +37,7 @@
+ type packInfo struct {
+ 	name    string
+ 	entries []packEntry
++	info    os.FileInfo
+ }
+ 
+ func idLess(a, b ID) bool {
+@@ -167,6 +168,7 @@
+ 	if err != nil {
+ 		return p, err
+ 	}
++	p.info = info
+ 	if info.Size() < 44 || info.Size() > MaxPackBytes {
+ 		return p, invalid("pack size")
+ 	}
+@@ -224,6 +226,10 @@
+ 			}
+ 		}
+ 	}
++	final, err := f.Stat()
++	if err != nil || !sameFileStamp(info, final) {
++		return p, errors.Join(err, ErrConflict)
++	}
+ 	return p, nil
+ }
+ func inspectRecord(ctx context.Context, f *os.File, e packEntry, wire, payload io.Writer, buffer []byte, budget *uint64) (*node, error) {
+@@ -325,6 +331,9 @@
+ 	return s.rebuildPacks(ctx, buffer)
+ }
+ func (s *Store) packed(ctx context.Context, id ID, wire, payload io.Writer, buffer []byte, budget *uint64) (*node, bool, error) {
++	if proof, ok := ctx.Value(packedReadKey{}).(*packedReadSession); ok && proof.store == s {
++		return proof.packed(ctx, id, wire, payload, buffer, budget)
++	}
+ 	names, err := s.packNames(ctx, true)
+ 	if err != nil {
+ 		return nil, false, err
+--- a/internal/storev2/graph.go
++++ b/internal/storev2/graph.go
+@@ -46,7 +46,7 @@
+ 	}
+ 	buffer := buffers.Get().(*[32 << 10]byte)
+ 	defer buffers.Put(buffer)
+-	return s.graph(ctx, buffer[:]).verify(root)
++	return s.withPackedReadSession(ctx, buffer[:], func(readCtx context.Context) error { return s.graph(readCtx, buffer[:]).verify(root) })
+ }
+ 
+ // verify preserves fresh graph/content validation at every caller boundary.
+@@ -57,6 +57,9 @@
+ // writer guard and still reaffirm physical packs separately before publication.
+ func (g *graph) verify(root ID) error {
+ 	original := g.ctx
++	if proof, ok := original.Value(packedReadKey{}).(*packedReadSession); ok && proof.store == g.store {
++		return g.verifyGraph(root)
++	}
+ 	if err := original.Err(); err != nil {
+ 		return err
+ 	}
+--- a/internal/storev2/inventory.go
++++ b/internal/storev2/inventory.go
+@@ -131,33 +131,35 @@
+ 	}
+ 	buffer := buffers.Get().(*[32 << 10]byte)
+ 	defer buffers.Put(buffer)
+-	selected := make(map[ID]bool, len(ids))
+-	for _, id := range ids {
+-		selected[id] = true
+-	}
+-	covered := make(map[ID]bool, len(selected))
+-	// Inventory is kind/digest sorted: inspect high-level roots first.
+-	// Unreferenced manifests/trees/chunks still become their own graph roots.
+-	for i := len(ids) - 1; i >= 0; i-- {
+-		if err := ctx.Err(); err != nil {
+-			return err
+-		}
+-		id := ids[i]
+-		if covered[id] {
+-			continue
++	return s.withPackedReadSession(ctx, buffer[:], func(readCtx context.Context) error {
++		selected := make(map[ID]bool, len(ids))
++		for _, id := range ids {
++			selected[id] = true
+ 		}
+-		g := s.graph(ctx, buffer[:])
+-		g.depth = make(map[ID]int)
+-		if err := g.verify(id); err != nil {
+-			return err
+-		}
+-		if g.depth[id] <= MaxGraphDepth {
+-			for child := range g.nodes {
+-				if selected[child] {
+-					covered[child] = true
++		covered := make(map[ID]bool, len(selected))
++		// Inventory is kind/digest sorted: inspect high-level roots first.
++		// Unreferenced manifests/trees/chunks still become their own graph roots.
++		for i := len(ids) - 1; i >= 0; i-- {
++			if err := ctx.Err(); err != nil {
++				return err
++			}
++			id := ids[i]
++			if covered[id] {
++				continue
++			}
++			g := s.graph(readCtx, buffer[:])
++			g.depth = make(map[ID]int)
++			if err := g.verify(id); err != nil {
++				return err
++			}
++			if g.depth[id] <= MaxGraphDepth {
++				for child := range g.nodes {
++					if selected[child] {
++						covered[child] = true
++					}
+ 				}
+ 			}
+ 		}
+-	}
+-	return nil
++		return nil
++	})
+ }
+--- a/internal/storev2/manifest.go
++++ b/internal/storev2/manifest.go
+@@ -141,11 +141,13 @@
+ 	}
+ 	buffer := buffers.Get().(*[32 << 10]byte)
+ 	defer buffers.Put(buffer)
+-	n, err := s.load(ctx, id, nil, nil, buffer[:], nil)
+-	if err != nil {
+-		return err
+-	}
+-	return s.copyManifest(ctx, id, n, dst, buffer[:], nil, nil)
++	return s.withPackedReadSession(ctx, buffer[:], func(readCtx context.Context) error {
++		n, err := s.load(readCtx, id, nil, nil, buffer[:], nil)
++		if err != nil {
++			return err
++		}
++		return s.copyManifest(readCtx, id, n, dst, buffer[:], nil, nil)
++	})
+ }
+ 
+ // Graph verification can reuse its already-validated page metadata. Standalone
+--- a/internal/storev2/queries.go
++++ b/internal/storev2/queries.go
+@@ -12,14 +12,14 @@
+ // ListRefs returns a verified snapshot of the ref catalog, sharing one bounded
+ // graph walk across all roots. Callers must not infer physical object locations.
+ func (s *Store) ListRefs(ctx context.Context) (map[string]ID, error) {
+-	refs, _, err := s.verifiedRefs(ctx)
++	refs, _, err := s.verifiedRefs(ctx, false)
+ 	return refs, err
+ }
+ func (s *Store) VerifyRefs(ctx context.Context) (int, error) {
+-	_, count, err := s.verifiedRefs(ctx)
++	_, count, err := s.verifiedRefs(ctx, true)
+ 	return count, err
+ }
+-func (s *Store) verifiedRefs(ctx context.Context) (map[string]ID, int, error) {
++func (s *Store) verifiedRefs(ctx context.Context, readSession bool) (map[string]ID, int, error) {
+ 	if err := s.guard(); err != nil {
+ 		return nil, 0, err
+ 	}
+@@ -44,16 +44,29 @@
+ 	}
+ 	buffer := buffers.Get().(*[32 << 10]byte)
+ 	defer buffers.Put(buffer)
+-	g := s.graph(ctx, buffer[:])
+-	for name, id := range refs {
+-		if err := g.verify(id); err != nil {
+-			return nil, 0, err
+-		}
+-		if err := tagBinding(name, id, g); err != nil {
+-			return nil, 0, err
++	var count int
++	check := func(readCtx context.Context) error {
++		g := s.graph(readCtx, buffer[:])
++		for name, id := range refs {
++			if err := g.verify(id); err != nil {
++				return err
++			}
++			if err := tagBinding(name, id, g); err != nil {
++				return err
++			}
+ 		}
++		count = len(g.nodes)
++		return nil
++	}
++	if readSession {
++		err = s.withPackedReadSession(ctx, buffer[:], check)
++	} else {
++		err = check(ctx)
++	}
++	if err != nil {
++		return nil, 0, err
+ 	}
+-	return refs, len(g.nodes), nil
++	return refs, count, nil
+ }
+ 
+ // HEAD is local symbolic metadata, not an object or a bypass around ref CAS.
+--- a/internal/storev2/refs.go
++++ b/internal/storev2/refs.go
+@@ -88,6 +88,16 @@
+ 
+ // GetRef returns a ref only after verifying its complete target graph.
+ func (s *Store) GetRef(ctx context.Context, name string) (ID, error) {
++	return s.getRef(ctx, name, false)
++}
++
++// VerifyReadRef is a read-only verification entry point for fsck. It uses
++// a scoped packed read proof; ordinary GetRef, including writer-path pins,
++// retains its strict per-object pack checks and existing publication logic.
++func (s *Store) VerifyReadRef(ctx context.Context, name string) (ID, error) {
++	return s.getRef(ctx, name, true)
++}
++func (s *Store) getRef(ctx context.Context, name string, readSession bool) (ID, error) {
+ 	if !validRef(name) {
+ 		return ID{}, pe.InvalidInput("invalid v2 ref name")
+ 	}
+@@ -103,11 +113,19 @@
+ 	}
+ 	buffer := buffers.Get().(*[32 << 10]byte)
+ 	defer buffers.Put(buffer)
+-	g := s.graph(ctx, buffer[:])
+-	if err = g.verify(id); err != nil {
+-		return ID{}, err
++	check := func(readCtx context.Context) error {
++		g := s.graph(readCtx, buffer[:])
++		if err := g.verify(id); err != nil {
++			return err
++		}
++		return tagBinding(name, id, g)
+ 	}
+-	if err = tagBinding(name, id, g); err != nil {
++	if readSession {
++		err = s.withPackedReadSession(ctx, buffer[:], check)
++	} else {
++		err = check(ctx)
++	}
++	if err != nil {
+ 		return ID{}, err
+ 	}
+ 	return id, nil
+--- a/internal/repository/repository.go
++++ b/internal/repository/repository.go
+@@ -95,11 +95,17 @@
+ 	return out, nil
+ }
+ func (r *Repository) current() (string, storev2.ID, error) {
++	return r.currentWithRef(r.GetRef)
++}
++func (r *Repository) currentForVerification() (string, storev2.ID, error) {
++	return r.currentWithRef(func(name string) (storev2.ID, error) { return r.store.VerifyReadRef(context.Background(), name) })
++}
++func (r *Repository) currentWithRef(getRef func(string) (storev2.ID, error)) (string, storev2.ID, error) {
+ 	head, err := r.GetHead()
+ 	if err != nil {
+ 		return "", storev2.ID{}, err
+ 	}
+-	id, err := r.GetRef(head)
++	id, err := getRef(head)
+ 	if errors.Is(err, os.ErrNotExist) {
+ 		refs, e := r.store.ListRefs(context.Background())
+ 		if e != nil {
+@@ -169,13 +175,19 @@
+ 	if err := r.store.VerifyInventory(ctx, ids); err != nil {
+ 		return 0, err
+ 	}
+-	if _, _, err := r.current(); err != nil {
++	if _, _, err := r.currentForVerification(); err != nil {
+ 		return 0, err
+ 	}
+ 	if _, err := r.store.VerifyRefs(ctx); err != nil {
+ 		return 0, err
+ 	}
+-	if _, _, err := r.index(); err != nil {
++	// Preserve the second fresh HEAD/ref check at the index boundary; only
++	// fsck's read-only calls opt into the pack proof.
++	head, base, err := r.currentForVerification()
++	if err != nil {
++		return 0, err
++	}
++	if _, _, err = r.indexAt(head, base); err != nil {
+ 		return 0, err
+ 	}
+ 	return len(ids), nil
+--- /dev/null
++++ b/internal/storev2/pack_read_session.go
+@@ -0,0 +1,256 @@
++package storev2
++
++// Read-only, operation-local pack proof. This is not a persistent cache or
++// hostile concurrent-filesystem snapshot. The ordinary writer publishes
++// immutable packs; a changed pack namespace at either boundary fails closed.
++import (
++	"bytes"
++	"context"
++	"crypto/sha256"
++	"encoding/binary"
++	"errors"
++	"fmt"
++	"io"
++	"os"
++	"path/filepath"
++	"sort"
++)
++
++type packedReadKey struct{}
++
++type packMetadataProof struct {
++	present bool
++	digest  [32]byte
++	info    os.FileInfo
++}
++
++type packedReadSession struct {
++	store   *Store
++	packs   []packInfo
++	index   []packMetadataProof
++	catalog packMetadataProof
++	anchors []os.FileInfo
++	marker  string
++}
++
++func sameFileStamp(a, b os.FileInfo) bool {
++	return a != nil && b != nil && os.SameFile(a, b) && a.Mode() == b.Mode() && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
++}
++
++// Derived index/catalog bytes are not trusted for offsets. Track their exact
++// presence and bytes independently, and reject changes across the read proof.
++func metadataProof(path string, limit int64) (_ packMetadataProof, err error) {
++	f, err := regular(path)
++	if errors.Is(err, os.ErrNotExist) {
++		return packMetadataProof{}, nil
++	}
++	if err != nil {
++		return packMetadataProof{}, err
++	}
++	defer func() { err = errors.Join(err, f.Close()) }()
++	info, err := f.Stat()
++	if err != nil {
++		return packMetadataProof{}, err
++	}
++	// Preserve readPack's damaged oversized derived-index fallback. Bound the
++	// diagnostic proof reading: oversized indexes use old strict reads instead.
++	if info.Size() > limit {
++		return packMetadataProof{}, invalid("packed session derived metadata limit")
++	}
++	r := io.LimitReader(f, limit+1)
++	bytesRead, err := io.ReadAll(r)
++	if err != nil {
++		return packMetadataProof{}, err
++	}
++	final, err := f.Stat()
++	if err != nil || int64(len(bytesRead)) != info.Size() || !sameFileStamp(info, final) {
++		return packMetadataProof{}, errors.Join(err, ErrConflict)
++	}
++	binding, err := os.Lstat(path)
++	if err != nil || !sameFileStamp(info, binding) {
++		return packMetadataProof{}, errors.Join(err, ErrConflict)
++	}
++	return packMetadataProof{present: true, digest: sha256.Sum256(bytesRead), info: info}, nil
++}
++
++func sameMetadata(a, b packMetadataProof) bool {
++	return a.present == b.present && a.digest == b.digest && (!a.present || sameFileStamp(a.info, b.info))
++}
++
++func (s *Store) snapshotPackRead(ctx context.Context, buffer []byte) (*packedReadSession, error) {
++	if err := s.guard(); err != nil {
++		return nil, err
++	}
++	names, err := s.packNames(ctx, true)
++	if err != nil || len(names) == 0 {
++		return nil, err
++	}
++	p := &packedReadSession{store: s}
++	p.marker, err = s.marker()
++	if err != nil {
++		return nil, err
++	}
++	for _, path := range []string{s.root, s.meta, filepath.Join(s.meta, "objects"), filepath.Join(s.meta, "refs")} {
++		info, e := os.Lstat(path)
++		if e != nil {
++			return nil, e
++		}
++		if !info.IsDir() {
++			return nil, invalid("pack read directory binding")
++		}
++		p.anchors = append(p.anchors, info)
++	}
++	p.catalog, err = metadataProof(s.packPath("catalog", ""), 12+32*MaxPacks+32)
++	if err != nil {
++		return nil, err
++	}
++	total := 0
++	for _, name := range names {
++		// Existing readPack checks the whole physical checksum/address, canonical
++		// record framing, and index contents (or validates each record on fallback).
++		pi, e := s.readPack(ctx, name, buffer)
++		if e != nil {
++			return nil, e
++		}
++		total += len(pi.entries)
++		if total > MaxPackObjects {
++			return nil, ErrGraphLimit
++		}
++		index, e := metadataProof(s.packPath(name, ".idx"), 44+58*MaxPackObjects+32)
++		if e != nil {
++			// A damaged oversized derived index is recoverable under strict old
++			// readPack semantics. Do not use the accelerated proof for that case.
++			if errors.Is(e, ErrInvalidObject) {
++				return nil, nil
++			}
++			return nil, e
++		}
++		p.packs = append(p.packs, pi)
++		p.index = append(p.index, index)
++	}
++	// Catch publication/redirection while the initial or final full pack
++	// scans themselves were running. The final namespace check is bounded
++	// but not an atomic snapshot against arbitrary hostile mutation.
++	endNames, err := s.packNames(ctx, true)
++	if err != nil || len(endNames) != len(names) {
++		return nil, errors.Join(err, ErrConflict)
++	}
++	for i, name := range endNames {
++		if name != names[i] {
++			return nil, ErrConflict
++		}
++		binding, e := os.Lstat(s.packPath(name, ".pack"))
++		if e != nil || !sameFileStamp(p.packs[i].info, binding) {
++			return nil, errors.Join(e, ErrConflict)
++		}
++	}
++	endCatalog, err := metadataProof(s.packPath("catalog", ""), 12+32*MaxPacks+32)
++	if err != nil || !sameMetadata(p.catalog, endCatalog) {
++		return nil, errors.Join(err, ErrConflict)
++	}
++	for i, path := range []string{s.root, s.meta, filepath.Join(s.meta, "objects"), filepath.Join(s.meta, "refs")} {
++		binding, e := os.Lstat(path)
++		if e != nil || !os.SameFile(p.anchors[i], binding) || p.anchors[i].Mode() != binding.Mode() {
++			return nil, errors.Join(e, ErrConflict)
++		}
++	}
++	return p, nil
++}
++
++func (p *packedReadSession) validate(ctx context.Context, buffer []byte) error {
++	q, err := p.store.snapshotPackRead(ctx, buffer)
++	if err != nil {
++		return err
++	}
++	if q == nil || q.marker != p.marker || len(p.packs) != len(q.packs) || !sameMetadata(p.catalog, q.catalog) {
++		return fmt.Errorf("pack namespace changed during read; retry: %w", ErrConflict)
++	}
++	for i, info := range p.anchors {
++		if !os.SameFile(info, q.anchors[i]) || q.anchors[i].Mode() != info.Mode() {
++			return fmt.Errorf("repository directory changed during read; retry: %w", ErrConflict)
++		}
++	}
++	for i, pi := range p.packs {
++		other := q.packs[i]
++		if pi.name != other.name || !sameFileStamp(pi.info, other.info) || !sameMetadata(p.index[i], q.index[i]) || len(pi.entries) != len(other.entries) {
++			return fmt.Errorf("pack changed during read; retry: %w", ErrConflict)
++		}
++		for j, e := range pi.entries {
++			if e != other.entries[j] {
++				return fmt.Errorf("pack record changed during read; retry: %w", ErrConflict)
++			}
++		}
++	}
++	return nil
++}
++
++func (s *Store) withPackedReadSession(ctx context.Context, buffer []byte, read func(context.Context) error) error {
++	if existing, ok := ctx.Value(packedReadKey{}).(*packedReadSession); ok && existing.store == s {
++		return read(ctx)
++	}
++	p, err := s.snapshotPackRead(ctx, buffer)
++	if err != nil {
++		return corrupt(ID{}, err)
++	}
++	if p == nil {
++		return read(ctx)
++	}
++	if err = read(context.WithValue(ctx, packedReadKey{}, p)); err != nil {
++		return err
++	}
++	// Repeat the full physical/index/catalog validation, not just stamp checks.
++	if err = p.validate(ctx, buffer); err != nil {
++		return corrupt(ID{}, err)
++	}
++	return nil
++}
++
++// Reopen each requested physical representation with the original verified
++// file identity, recheck the exact record header, and re-read the complete
++// typed envelope from the bounded section. Result bytes remain provisional
++// until the enclosing operation completes its fresh final physical scan.
++func (p *packedReadSession) packed(ctx context.Context, id ID, wire, payload io.Writer, buffer []byte, budget *uint64) (*node, bool, error) {
++	var result *node
++	found := false
++	for _, pi := range p.packs {
++		i := sort.Search(len(pi.entries), func(i int) bool { return !idLess(pi.entries[i].id, id) })
++		if i == len(pi.entries) || pi.entries[i].id != id {
++			continue
++		}
++		e := pi.entries[i]
++		f, err := regular(p.store.packPath(pi.name, ".pack"))
++		if err != nil {
++			return nil, true, err
++		}
++		n, err := func() (*node, error) {
++			info, err := f.Stat()
++			if err != nil || !sameFileStamp(pi.info, info) {
++				return nil, errors.Join(err, ErrConflict)
++			}
++			var header [recordHeaderSize]byte
++			if _, err = f.ReadAt(header[:], e.offset-recordHeaderSize); err != nil {
++				return nil, err
++			}
++			if Kind(header[0]) != e.id.Kind || !bytes.Equal(header[1:33], e.id.Digest[:]) || header[33] != e.codec || binary.BigEndian.Uint64(header[34:42]) != e.raw || binary.BigEndian.Uint64(header[42:]) != e.stored {
++				return nil, invalid("pack record changed during read")
++			}
++			n, err := inspectRecord(ctx, f, e, wire, payload, buffer, budget)
++			if err != nil {
++				return nil, err
++			}
++			final, err := f.Stat()
++			if err != nil || !sameFileStamp(pi.info, final) {
++				return nil, errors.Join(err, ErrConflict)
++			}
++			return n, nil
++		}()
++		if err = errors.Join(err, f.Close()); err != nil {
++			return nil, true, err
++		}
++		if !found {
++			result, found = n, true
++			wire, payload = nil, nil
++		}
++	}
++	return result, found, nil
++}
+--- /dev/null
++++ b/internal/storev2/pack_read_session_test.go
+@@ -0,0 +1,287 @@
++package storev2
++
++import (
++	"bytes"
++	"context"
++	"errors"
++	pe "github.com/suttonwilliamd/pebble/internal/errors"
++	"io"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++type packedSessionWriter struct {
++	w       io.Writer
++	change  func()
++	changed bool
++}
++
++func (w *packedSessionWriter) Write(b []byte) (int, error) {
++	if !w.changed {
++		w.changed = true
++		w.change()
++	}
++	return w.w.Write(b)
++}
++
++func TestPackedReadSessionForestAndCopy(t *testing.T) {
++	ctx := context.Background()
++	s := newStore(t)
++	byName, _ := corpus(t)
++	putGoldens(t, s, byName, "commit-merge", "manifest-new")
++	tip := goldenID(t, byName["commit-merge"])
++	manifest := goldenID(t, byName["manifest-new"])
++	if err := s.UpdateRef(ctx, "heads/main", nil, tip); err != nil {
++		t.Fatal(err)
++	}
++	_, ids := packAll(t, s)
++	var want bytes.Buffer
++	if err := s.CopyFile(ctx, manifest, &want); err != nil {
++		t.Fatal(err)
++	}
++	removeFixtureLoose(t, s, ids)
++	if err := s.Verify(ctx, tip); err != nil {
++		t.Fatal(err)
++	}
++	if err := s.VerifyInventory(ctx, ids); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := s.VerifyRefs(ctx); err != nil {
++		t.Fatal(err)
++	}
++	var got bytes.Buffer
++	if err := s.CopyFile(ctx, manifest, &got); err != nil || !bytes.Equal(want.Bytes(), got.Bytes()) {
++		t.Fatalf("copy mismatch %v", err)
++	}
++	// Unreachable semantic-only damage remains checked by the forest.
++	badPayload := append([]byte(nil), goldenBytes(t, byName["manifest-new"])[HeaderSize:]...)
++	badPayload[8] ^= 1
++	bad := putManifestObject(t, s, Manifest, badPayload)
++	if _, err := s.Pack(ctx, []ID{bad}); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.Remove(s.objectPath(bad)); err != nil {
++		t.Fatal(err)
++	}
++	ids, err := s.Inventory(ctx)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = s.VerifyInventory(ctx, ids); err == nil {
++		t.Fatal("packed forest skipped unreachable bad manifest")
++	}
++}
++
++func TestPackedReadSessionMutationsFailClosed(t *testing.T) {
++	for _, mutation := range []string{"unrelated-pack-same-mtime", "matching-header-same-mtime", "duplicate-loose-corruption", "orphan-index", "index-change", "catalog-change", "pack-replaced", "new-pack", "marker-change", "directory-replaced"} {
++		t.Run(mutation, func(t *testing.T) {
++			ctx := context.Background()
++			s := newStore(t)
++			byName, _ := corpus(t)
++			putGoldens(t, s, byName, "manifest-new")
++			manifest := goldenID(t, byName["manifest-new"])
++			buf := make([]byte, 32<<10)
++			root, err := s.load(ctx, manifest, nil, nil, buf, nil)
++			if err != nil {
++				t.Fatal(err)
++			}
++			page, err := s.load(ctx, root.edges[len(root.edges)-1].id, nil, nil, buf, nil)
++			if err != nil {
++				t.Fatal(err)
++			}
++			chunk := page.edges[len(page.edges)-1].id
++			name, ids := packAll(t, s)
++			// An unrelated physical pack is also part of the proof.
++			extra := putManifestObject(t, s, Chunk, []byte("not in the requested file"))
++			other, err := s.Pack(ctx, []ID{extra})
++			if err != nil {
++				t.Fatal(err)
++			}
++			var want bytes.Buffer
++			if err = s.CopyFile(ctx, manifest, &want); err != nil {
++				t.Fatal(err)
++			}
++			removeFixtureLoose(t, s, ids)
++			mutateFile := func(path string, offset int, sameTime bool) {
++				info, err := os.Stat(path)
++				if err != nil {
++					t.Fatal(err)
++				}
++				b, err := os.ReadFile(path)
++				if err != nil {
++					t.Fatal(err)
++				}
++				if offset < 0 {
++					offset = len(b) + offset
++				}
++				b[offset] ^= 1
++				if err = os.WriteFile(path, b, 0600); err != nil {
++					t.Fatal(err)
++				}
++				if sameTime {
++					if err = os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
++						t.Fatal(err)
++					}
++				}
++			}
++			var output bytes.Buffer
++			change := func() {
++				switch mutation {
++				case "unrelated-pack-same-mtime":
++					mutateFile(s.packPath(other, ".pack"), -33, true)
++				case "matching-header-same-mtime":
++					mutateFile(s.packPath(name, ".pack"), 12, true)
++				case "duplicate-loose-corruption": // Add a conflicting loose chunk that is still to be loaded.
++					if err = os.WriteFile(s.objectPath(chunk), []byte("wrong"), 0600); err != nil {
++						t.Fatal(err)
++					}
++				case "orphan-index":
++					if err = os.WriteFile(s.packPath("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ".idx"), []byte("orphan"), 0600); err != nil {
++						t.Fatal(err)
++					}
++				case "index-change":
++					mutateFile(s.packPath(name, ".idx"), -1, true)
++				case "catalog-change":
++					mutateFile(s.packPath("catalog", ""), -1, true)
++				case "pack-replaced":
++					path := s.packPath(name, ".pack")
++					b, e := os.ReadFile(path)
++					if e != nil {
++						t.Fatal(e)
++					}
++					if e = os.Rename(path, path+".saved"); e != nil {
++						t.Fatal(e)
++					}
++					if e = os.WriteFile(path, b, 0600); e != nil {
++						t.Fatal(e)
++					}
++					if e = os.Remove(path + ".saved"); e != nil {
++						t.Fatal(e)
++					}
++				case "new-pack":
++					fresh := putManifestObject(t, s, Chunk, []byte("new immutable pack during copy"))
++					if _, err = s.Pack(ctx, []ID{fresh}); err != nil {
++						t.Fatal(err)
++					}
++				case "marker-change":
++					if err = os.WriteFile(filepath.Join(s.meta, "format"), []byte("invalid marker"), 0600); err != nil {
++						t.Fatal(err)
++					}
++				case "directory-replaced":
++					path := filepath.Join(s.meta, "refs")
++					if err = os.Rename(path, path+".saved"); err != nil {
++						t.Fatal(err)
++					}
++					if err = os.Mkdir(path, 0700); err != nil {
++						t.Fatal(err)
++					}
++				}
++			}
++			writer := &packedSessionWriter{w: &output, change: change}
++			err = s.CopyFile(ctx, manifest, writer)
++			if !writer.changed {
++				t.Fatal("mutation was never exercised", err)
++			}
++			if err == nil {
++				// A loose object added after its last read is not a pack mutation; the
++				// old API never claimed an immutable loose namespace snapshot. Test the
++				// duplicate through a fresh read below instead of asserting stronger.
++				if mutation != "duplicate-loose-corruption" {
++					t.Fatal("mutation escaped final proof", mutation)
++				}
++				if err = s.CopyFile(ctx, manifest, io.Discard); !errors.Is(err, pe.ErrCodeObjectCorrupted) {
++					t.Fatal("corrupt loose duplicate hidden", err)
++				}
++			}
++		})
++	}
++}
++
++// Physical checksum and a matching derived index are not sufficient proof
++// of the typed record. A valid loose copy cannot hide a bad packed duplicate.
++func TestPackedReadSessionStrictTypedDuplicateParity(t *testing.T) {
++	ctx := context.Background()
++	for _, variant := range []string{"typed-kind", "misaddressed"} {
++		t.Run(variant, func(t *testing.T) {
++			s := newStore(t)
++			byName, _ := corpus(t)
++			putGoldens(t, s, byName, "manifest-new", "chunk-a")
++			id := goldenID(t, byName["chunk-a"])
++			raw := append([]byte(nil), goldenBytes(t, byName["chunk-a"])...)
++			if variant == "typed-kind" {
++				raw[4] = byte(Tree)
++			} else {
++				raw[len(raw)-1] ^= 1
++			}
++			head := make([]byte, 12)
++			copy(head, packMagic)
++			head[11] = 1
++			name := publishMalformedPack(t, s, append(head, recordBytes(id, 0, uint64(len(raw)), raw)...))
++			proof, err := s.scanPack(ctx, name, false, make([]byte, 32<<10))
++			if err != nil {
++				t.Fatal("physical scan rejected test fixture", err)
++			}
++			if err = os.WriteFile(s.packPath(name, ".idx"), indexBytes(proof), 0600); err != nil {
++				t.Fatal(err)
++			}
++			strict := s.graph(ctx, make([]byte, 32<<10)).verifyGraph(id)
++			accelerated := s.Verify(ctx, id)
++			if !errors.Is(strict, pe.ErrCodeObjectCorrupted) || !errors.Is(accelerated, pe.ErrCodeObjectCorrupted) {
++				t.Fatalf("strict/session mismatch: %v vs %v", strict, accelerated)
++			}
++		})
++	}
++}
++
++// The explicit fsck ref boundary must accept exactly the same graph and
++// reject the same damage as ordinary strict GetRef/ListRefs. Both callers
++// independently check the target, with no persistent proof across calls.
++func TestFSCKReadRefStrictParity(t *testing.T) {
++	ctx := context.Background()
++	s := newStore(t)
++	byName, _ := corpus(t)
++	putGoldens(t, s, byName, "commit-merge")
++	tip := goldenID(t, byName["commit-merge"])
++	if err := s.UpdateRef(ctx, "heads/main", nil, tip); err != nil {
++		t.Fatal(err)
++	}
++	name, ids := packAll(t, s)
++	removeFixtureLoose(t, s, ids)
++	old, err := s.GetRef(ctx, "heads/main")
++	if err != nil || old != tip {
++		t.Fatal(old, err)
++	}
++	fast, err := s.VerifyReadRef(ctx, "heads/main")
++	if err != nil || fast != tip {
++		t.Fatal(fast, err)
++	}
++	strict, err := s.ListRefs(ctx)
++	if err != nil || strict["heads/main"] != tip {
++		t.Fatal(strict, err)
++	}
++	if _, err = s.VerifyRefs(ctx); err != nil {
++		t.Fatal(err)
++	}
++	path := s.packPath(name, ".pack")
++	info, err := os.Stat(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	b, err := os.ReadFile(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	b[len(b)-33] ^= 1
++	if err = os.WriteFile(path, b, 0600); err != nil {
++		t.Fatal(err)
++	}
++	if err = os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
++		t.Fatal(err)
++	}
++	for _, read := range []func() error{func() error { _, e := s.GetRef(ctx, "heads/main"); return e }, func() error { _, e := s.VerifyReadRef(ctx, "heads/main"); return e }, func() error { _, e := s.ListRefs(ctx); return e }, func() error { _, e := s.VerifyRefs(ctx); return e }} {
++		if err = read(); err == nil {
++			t.Fatal("fresh ref graph accepted same-mtime damaged pack")
++		}
++	}
++}

@@ -141,11 +141,13 @@ func (s *Store) CopyFile(ctx context.Context, id ID, dst io.Writer) error {
 	}
 	buffer := buffers.Get().(*[32 << 10]byte)
 	defer buffers.Put(buffer)
-	n, err := s.load(ctx, id, nil, nil, buffer[:], nil)
-	if err != nil {
-		return err
-	}
-	return s.copyManifest(ctx, id, n, dst, buffer[:], nil, nil)
+	return s.withPackedReadSession(ctx, buffer[:], func(readCtx context.Context) error {
+		n, err := s.load(readCtx, id, nil, nil, buffer[:], nil)
+		if err != nil {
+			return err
+		}
+		return s.copyManifest(readCtx, id, n, dst, buffer[:], nil, nil)
+	})
 }
 
 // Graph verification can reuse its already-validated page metadata. Standalone
