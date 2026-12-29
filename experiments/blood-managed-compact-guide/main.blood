@@ -1,0 +1,492 @@
+namespace pebble.managed
+// Linux-only disposable fixture. Cooperative same-UID writers; caller retains
+// exact trusted generation token. Never open a production Pebble directory.
+extern service Native {
+    fn rename_native(from_fd:i32,from:std.ffi.CStr,to_fd:i32,to:std.ffi.CStr,flags:u32)->i32 fails {std.os.Errno} = "renameat2"
+}
+const B:u64=65536
+const MAX:u64=134217728
+const READ:i32=657408
+const CREATE:i32=655553
+const GUARD:i32=657410
+const ZERO:[u8;32]=[0;32]
+struct Error{rule:str}
+fn need(ok:bool,rule:str) fails{Error}{if !ok{fail Error{rule:rule.clone()}}}
+fn rd(s:[u8])->u64 fails{Error}{let r=std.bytes.Reader.new(s);let .Some(n)=r.u64_be() else{fail Error{rule:"truncated"}};n}
+fn dig(s:[u8])->[u8;32] fails{Error}{need(s.len()==32,"digest")?;let d:[u8;32]=[0;32];for i in 0..32{d[i]=s[i]};d}
+fn cnt(n:u64)->u64{(n+B-1)/B}
+fn nbytes(total:u64,i:u64)->u64{let x=total-i*B;if x<B{x}else{B}}
+fn leaf_wire(i:u64,data:[u8])->std.bytes.Bytes{
+    let w=std.bytes.Bytes.new();w.push_bytes("PBEXT1-leaf\0");w.push_u64_be(i);w.push_u64_be(data.len());w.push_bytes(data);w
+}
+fn branch_wire(i:u64,n:u64,l:[u8;32],r:[u8;32])->std.bytes.Bytes{
+    let w=std.bytes.Bytes.new();w.push_bytes("PBEXT1-branch\0");w.push_u64_be(i);w.push_u64_be(n);w.push_bytes(l);w.push_bytes(r);w
+}
+fn outer(total:u64,t:[u8;32])->[u8;32]{let w=std.bytes.Bytes.new();w.push_bytes("PBEXT1-root\0");w.push_u64_be(total);w.push_u64_be(B);w.push_bytes(t);std.crypto.sha256(w.view_of())}
+fn empty()->[u8;32]{std.crypto.sha256("PBEXT1-empty\0")}
+fn same(a:[u8],b:[u8])->bool{std.bytes.cmp(a,b)==.Equal}
+fn name(d:[u8;32])->str{"node-${std.enc.hex_32(d)}"}
+fn gname(d:[u8;32])->str{"gen-${std.enc.hex_32(d)}"}
+fn qname(d:[u8;32])->str{"request-${std.enc.hex_32(d)}"}
+fn parsed(s:str)->[u8;32] fails{Error}{need(s.len()==64&&std.enc.is_lower_hex(s),"expected-token")?;let x:[u8;32]=[0;32];let n=std.enc.hex_decode(s,mut x) catch{_=>fail Error{rule:"expected-token"}};need(n==32,"expected-token")?;x}
+fn exists(d:std.os.DirFd,k:str)->bool needs{std.os.Libc} fails{std.os.Errno}{let _=d.fstatat_bytes(k,256) catch{std.os.Errno{code}=>{if code==2{return false};fail std.os.Errno{code}}};true}
+fn ordinary(st:std.sys.CStat)->bool{(std.sys.stat_mode(st)&61440)==32768&&std.sys.stat_nlink(st)==1}
+fn load(d:std.os.DirFd,k:str,limit:u64,flush:bool)->std.bytes.Bytes needs{std.os.Libc,std.sys.Fs} fails{Error,std.os.Errno,std.sys.IoError}{
+    let f=d.open_at_bytes(k,READ,0)?;defer std.os.close_quiet(move f);let st=f.fstat()?;need(ordinary(st),"not-ordinary")?
+    let w=std.sys.Fs.read_regular_bounded_fd(f,limit)?;if flush{std.os.Libc.fsync(f.borrow().raw_fd())?}
+    let after=f.fstat()?;let named=d.fstatat_bytes(k,256)?
+    need(std.sys.stat_ino(st)==std.sys.stat_ino(after)&&std.sys.stat_ino(st)==std.sys.stat_ino(named)&&std.sys.stat_dev(st)==std.sys.stat_dev(named)&&std.sys.stat_size(st)==std.sys.stat_size(after)&&ordinary(named),"file-rebound")?
+    w
+}
+fn rename(d:std.os.DirFd,src:str,dst:str,flags:u32) needs{std.os.Libc,Native} fails{Error,std.os.Errno}{
+    provide{std.mem.Arena}{
+        let a=std.ffi.CStr.from_str(src) catch{_=>fail Error{rule:"rename-source"}};let b=std.ffi.CStr.from_str(dst) catch{_=>fail Error{rule:"rename-target"}}
+        let _=Native.rename_native(d.raw_fd(),a,d.raw_fd(),b,flags)?
+    }
+}
+fn stage(d:std.os.DirFd,w:[u8])->str needs{std.os.Libc,std.sys.Random} fails{std.os.Errno}{
+    let r=std.sys.Random.bytes(16)?;let k="draft-${std.enc.hex_str(r)}"
+    let f=d.open_at_bytes(k,CREATE,384)?;let result=try{std.os.write_all(f,w)?;std.os.Libc.fsync(f.borrow().raw_fd())?};let closed=try std.os.close(move f);result?;closed?;k
+}
+fn install(d:std.os.DirFd,k:str,w:[u8]) needs{std.os.Libc,std.sys.Fs,std.sys.Random,Native} fails{Error,std.os.Errno,std.sys.IoError}{
+    if exists(d,k)?{let old=load(d,k,w.len(),true)?;need(same(old.view_of(),w),"immutable-collision")?;return}
+    let temp=stage(d,w)?;rename(d,temp,k,1)?
+}
+// Compact immutable initial data segment. Only exact leaf payloads are
+// physical bytes; canonical leaf and branch wires are synthesized from the
+// authenticated guide (leaf hashes, offsets, and deterministic tree shape).
+const PACK_MAX:u64=MAX+8
+const LOC_MAX:u64=8192
+const INDEX_MAX:u64=262144
+@derive(Copy)
+struct Loc{h:[u8;32],offset:u64,len:u64,i:u64,n:u64,l:[u8;32],r:[u8;32]}
+@derive(Copy)
+struct Pack{h:[u8;32],idx:[u8;32],size:u64}
+fn packname(p:Pack)->str{"base-pack-${std.enc.hex_32(p.h)}"}
+fn indexname(p:Pack)->str{"base-index-${std.enc.hex_32(p.idx)}"}
+fn findloc(locs:Vec<Loc>,h:[u8;32])->Option<Loc>{
+    let a:u64=0;let z=locs.len()
+    while a<z{let m=a+(z-a)/2;let c=std.bytes.cmp(locs[m].h,h)
+        if c==.Equal{return .Some(locs[m])}
+        if c==.Less{a=m+1}else{z=m}
+    }
+    .None
+}
+fn build_loc(locs:Vec<Loc>,lookup:Map<str,u64>,h:[u8;32])->Option<Loc>{if lookup.get_cloned(std.enc.hex_32(h)) is .Some(j){return .Some(locs[j])};.None}
+fn remember(mut locs:Vec<Loc>,mut lookup:Map<str,u64>,e:Loc) fails{Error}{
+    if build_loc(locs,lookup,e.h) is .Some(old){
+        need(old.i==e.i&&old.n==e.n&&old.offset==e.offset&&old.len==e.len&&old.l==e.l&&old.r==e.r,"guide-collision")?;return
+    }
+    need(locs.len()<LOC_MAX,"guide-limit")?;lookup.insert(std.enc.hex_32(e.h),locs.len());locs.push(e)
+}
+fn fold_guide(leaves:Vec<Loc>,i:u64,n:u64,mut locs:Vec<Loc>,mut lookup:Map<str,u64>)->[u8;32] fails{Error}{
+    if n==0{return empty()}
+    if n==1{return leaves[i].h}
+    let k=n/2;let l=fold_guide(leaves,i,k,mut locs,mut lookup)?;let r=fold_guide(leaves,i+k,n-k,mut locs,mut lookup)?
+    let h=std.crypto.sha256(branch_wire(i,n,l,r).view_of())
+    remember(mut locs,mut lookup,Loc{h,offset:0,len:0,i,n,l,r})?;h
+}
+fn guide_wire(h:[u8;32],size:u64,body:[u8])->std.bytes.Bytes{
+    let w=std.bytes.Bytes.new();w.push_bytes("PBMSGD1\0");w.push_bytes(h);w.push_u64_be(size);w.push_bytes(body);w
+}
+fn read_index(d:std.os.DirFd,p:Pack,expected:Vec<Asset>,initial:bool)->Vec<Loc> needs{std.os.Libc,std.sys.Fs} fails{Error,std.os.Errno,std.sys.IoError}{
+    let b=load(d,indexname(p),INDEX_MAX,false)?;let w=b.view_of()
+    need(w.len()>=52&&same(w[..8],"PBMSGD1\0")&&std.crypto.sha256(w)==p.idx&&dig(w[8..40])?==p.h&&rd(w[40..48])?==p.size&&p.size>=8&&p.size<=PACK_MAX,"guide-binding")?
+    let r=std.bytes.Reader.new(w[48..]);let n=count32(mut r)?;let locs:Vec<Loc>=[];let lookup=Map.new<str,u64>();let assets:Vec<Asset>=[];let previous="";let total:u64=0;let end:u64=8
+    for j in 0..n{
+        let path=read_path(mut r,previous)?;previous=path.clone();let .Some(size)=r.u64_be() else{fail Error{rule:"guide-size"}}
+        need(size<=MAX-total,"guide-size")?;total+=size
+        let leaves:Vec<Loc>=[]
+        for i in 0..cnt(size){
+            let .Some(a)=r.take(32) else{fail Error{rule:"guide-leaf"}};let h=dig(a)?
+            let .Some(o)=r.u32_be() else{fail Error{rule:"guide-offset"}};let offset=o.to_u64();let len=nbytes(size,i)
+            need(offset>=8&&offset<=p.size&&len<=p.size-offset,"guide-range")?
+            let e=Loc{h,offset,len,i,n:1,l:ZERO,r:ZERO}
+            if build_loc(locs,lookup,h) is .Some(old){need(old.i==i&&old.n==1&&old.offset==offset&&old.len==len,"guide-duplicate")?}
+            else{need(offset==end,"guide-coverage")?;end+=len;remember(mut locs,mut lookup,e)?}
+            leaves.push(e)
+        }
+        let tree=fold_guide(leaves,0,cnt(size),mut locs,mut lookup)?;assets.push(Asset{path,size,tree})
+    }
+    path_set(assets)?;need(r.is_empty()&&end==p.size&&assets.len()==expected.len(),"guide-coverage")?
+    for j in 0..assets.len(){need(assets[j].path==expected[j].path&&assets[j].size==expected[j].size&&(!initial||assets[j].tree==expected[j].tree),"guide-map-binding")?}
+    locs.sort_by{a,b=>std.bytes.cmp(a.h,b.h)};locs
+}
+fn pack_binding(d:std.os.DirFd,f:std.os.Fd,p:Pack) needs{std.os.Libc} fails{Error,std.os.Errno}{
+    let pre=f.fstat()?;let named=d.fstatat_bytes(packname(p),256)?
+    need(ordinary(pre)&&ordinary(named)&&std.sys.stat_size(pre)==p.size.to_i64()&&std.sys.stat_size(named)==p.size.to_i64()&&std.sys.stat_dev(pre)==std.sys.stat_dev(named)&&std.sys.stat_ino(pre)==std.sys.stat_ino(named),"pack-rebound")?
+}
+fn bounded(f:std.os.Fd,offset:u64,len:u64)->std.bytes.Bytes needs{std.os.Libc,std.sys.Fs} fails{Error,std.sys.IoError}{
+    let w=std.bytes.Bytes.with_capacity(len);let n=std.sys.Fs.read_at(f,offset,len,mut w)?
+    need(n==len&&w.len()==len,"pack-short-read")?;w
+}
+fn packed_read(d:std.os.DirFd,f:std.os.Fd,p:Pack,e:Loc)->std.bytes.Bytes needs{std.os.Libc,std.sys.Fs} fails{Error,std.os.Errno,std.sys.IoError}{
+    pack_binding(d,f,p)?
+    let w=if e.n==1{let raw=bounded(f,e.offset,e.len)?;leaf_wire(e.i,raw.view_of())}else{branch_wire(e.i,e.n,e.l,e.r)}
+    pack_binding(d,f,p)?;need(std.crypto.sha256(w.view_of())==e.h,"node-address")?;w
+}
+fn verify_pack(d:std.os.DirFd,f:std.os.Fd,p:Pack,locs:Vec<Loc>) needs{std.os.Libc,std.sys.Fs} fails{Error,std.os.Errno,std.sys.IoError}{
+    pack_binding(d,f,p)?;let w=bounded(f,0,p.size)?;pack_binding(d,f,p)?
+    need(w.len()>=8&&same(w.view_of()[..8],"PBMRAW1\0")&&std.crypto.sha256(w.view_of())==p.h,"pack-address")?
+    for e in locs{
+        let raw=if e.n==1{leaf_wire(e.i,w.view_of()[e.offset..e.offset+e.len])}else{branch_wire(e.i,e.n,e.l,e.r)}
+        need(std.crypto.sha256(raw.view_of())==e.h,"node-address")?
+    }
+}
+fn put(d:std.os.DirFd,f:std.os.Fd,p:Pack,locs:Vec<Loc>,w:[u8])->[u8;32] needs{std.os.Libc,std.sys.Fs,std.sys.Random,Native} fails{Error,std.os.Errno,std.sys.IoError}{
+    let h=std.crypto.sha256(w)
+    if findloc(locs,h) is .Some(e){let old=packed_read(d,f,p,e)?;need(same(old.view_of(),w),"immutable-collision")?;return h}
+    install(d,name(h),w)?;h
+}
+// One physical representation per canonical node address in this fixture:
+// initial pack or one loose file (raw canonical node OR a delta descriptor).
+// The latter is authenticated by reconstructing and hashing canonical bytes.
+// The descriptor is storage metadata, not logical provenance.
+const DELTA_DEPTH:u64=4
+const DELTA_MAX:u64=8+32+32+8+8+8+4+240
+struct NodeRead{raw:std.bytes.Bytes,depth:u64}
+struct PatchRow{path:str,off:u64,data:std.bytes.Bytes}
+fn parse_patch(r:[u8])->Vec<PatchRow> fails{Error}{
+    need(r.len()>=12&&r.len()<=REQUEST_MAX&&same(r[..8],"PBMUP1\0\0"),"patch-magic")?
+    let reader=std.bytes.Reader.new(r[8..]);let n=count32(mut reader)?;let previous=""
+    let out:Vec<PatchRow>=[];let paths:Vec<Asset>=[]
+    for j in 0..n{
+        let path=read_path(mut reader,previous)?;previous=path.clone()
+        let .Some(off)=reader.u64_be() else{fail Error{rule:"patch-offset"}}
+        let .Some(size)=reader.u64_be() else{fail Error{rule:"patch-length"}}
+        need(size>0&&size<=B*8&&off<=MAX&&size<=MAX-off,"patch-range")?
+        let .Some(bytes)=reader.take(size) else{fail Error{rule:"patch-truncated"}}
+        let data=std.bytes.Bytes.with_capacity(size);data.push_bytes(bytes)
+        paths.push(Asset{path:path.clone(),size:0,tree:empty()});out.push(PatchRow{path,off,data})
+    }
+    need(reader.is_empty(),"patch-trailing")?;path_set(paths)?;out
+}
+fn delta_wire(base:[u8;32],request:[u8;32],i:u64,total:u64,depth:u64,path:str)->std.bytes.Bytes{
+    let w=std.bytes.Bytes.new();w.push_bytes("PBMDEL1\0");w.push_bytes(base);w.push_bytes(request);w.push_u64_be(i);w.push_u64_be(total);w.push_u64_be(depth);path_write(mut w,path);w
+}
+fn read_record(d:std.os.DirFd,f:std.os.Fd,p:Pack,locs:Vec<Loc>,h:[u8;32],budget:u64,mut io:u64)->NodeRead needs{std.os.Libc,std.sys.Fs} fails{Error,std.os.Errno,std.sys.IoError}{
+    if findloc(locs,h) is .Some(e){let w=packed_read(d,f,p,e)?;io+=w.len();return NodeRead{raw:w,depth:0}}
+    let w=load(d,name(h),B+64,false)?;io+=w.len()
+    if w.len()<8||!same(w.view_of()[..8],"PBMDEL1\0"){
+        need(std.crypto.sha256(w.view_of())==h,"node-address")?;return NodeRead{raw:w,depth:0}
+    }
+    need(budget>0&&w.len()>=100&&w.len()<=DELTA_MAX,"delta-bound")?
+    let v=w.view_of();let base=dig(v[8..40])?;let request=dig(v[40..72])?
+    let i=rd(v[72..80])?;let total=rd(v[80..88])?;let declared=rd(v[88..96])?
+    let rr=std.bytes.Reader.new(v[96..]);let path=read_path(mut rr,"")?
+    need(rr.is_empty()&&base!=h&&total>0&&total<=MAX&&i<cnt(total)&&declared>0&&declared<=budget&&declared<=DELTA_DEPTH&&same(delta_wire(base,request,i,total,declared,path).view_of(),v),"delta-fields")?
+    // Request must be exactly the authenticated canonical patch batch.
+    let q=load(d,qname(request),REQUEST_MAX,false)?;io+=q.len()
+    need(std.crypto.sha256(q.view_of())==request,"delta-request-address")?
+    let rows=parse_patch(q.view_of())?;let found=false;let patch_data=std.bytes.Bytes.new();let off:u64=0
+    for row in rows{if row.path==path{found=true;off=row.off;patch_data.push_bytes(row.data.view_of())}}
+    need(found&&off<total&&patch_data.len()<=total-off,"delta-request-binding")?
+    let start=i*B;let end=start+nbytes(total,i);let pend=off+patch_data.len()
+    need(pend>start&&off<end,"delta-intersection")?
+    // Each dependency consumes budget. Cycles cannot resolve (even with
+    // attacker-supplied declared depths); actual depth is checked bottom-up.
+    let prior=read_record(d,f,p,locs,base,budget-1,mut io)?
+    need(prior.depth+1==declared,"delta-depth")?
+    let old=payload(prior.raw.view_of(),i,total)?;let a=if off>start{off}else{start};let z=if pend<end{pend}else{end}
+    let b=std.bytes.Bytes.with_capacity(old.len());b.push_bytes(old.view_of()[..a-start]);b.push_bytes(patch_data.view_of()[a-off..z-off]);b.push_bytes(old.view_of()[z-start..])
+    let raw=leaf_wire(i,b.view_of());need(std.crypto.sha256(raw.view_of())==h,"delta-node-address")?
+    NodeRead{raw,depth:declared}
+}
+fn read_node(d:std.os.DirFd,f:std.os.Fd,p:Pack,locs:Vec<Loc>,h:[u8;32],mut io:u64)->std.bytes.Bytes needs{std.os.Libc,std.sys.Fs} fails{Error,std.os.Errno,std.sys.IoError}{
+    let n=read_record(d,f,p,locs,h,DELTA_DEPTH,mut io)?;n.raw
+}
+fn put_leaf(d:std.os.DirFd,f:std.os.Fd,p:Pack,locs:Vec<Loc>,raw:[u8],base:[u8;32],prior_depth:u64,request:[u8;32],i:u64,total:u64,path:str,mut io:u64)->[u8;32] needs{std.os.Libc,std.sys.Fs,std.sys.Random,Native} fails{Error,std.os.Errno,std.sys.IoError}{
+    let h=std.crypto.sha256(raw)
+    if findloc(locs,h) is .Some(e){let w=packed_read(d,f,p,e)?;need(same(w.view_of(),raw),"immutable-collision")?;return h}
+    if exists(d,name(h))?{
+        let n=read_record(d,f,p,locs,h,DELTA_DEPTH,mut io)?;need(same(n.raw.view_of(),raw),"immutable-collision")?
+        let _=load(d,name(h),B+64,true)?;return h
+    }
+    need(h!=base,"delta-self")?
+    let w=delta_wire(base,request,i,total,prior_depth+1,path)
+    if prior_depth<DELTA_DEPTH&&w.len()<raw.len(){install(d,name(h),w.view_of())?}
+    else{install(d,name(h),raw)?}
+    h
+}
+fn enroll_raw(mut packed:std.bytes.Bytes,mut locs:Vec<Loc>,mut lookup:Map<str,u64>,mut guide:std.bytes.Bytes,data:[u8])->[u8;32] fails{Error}{
+    let leaves:Vec<Loc>=[]
+    for i in 0..cnt(data.len()){
+        let len=nbytes(data.len(),i);let part=data[i*B..i*B+len];let h=std.crypto.sha256(leaf_wire(i,part).view_of())
+        let e=if build_loc(locs,lookup,h) is .Some(old){
+            need(old.n==1&&old.i==i&&old.len==len&&same(packed.view_of()[old.offset..old.offset+old.len],part),"immutable-collision")?;old
+        }else{
+            need(len<=PACK_MAX-packed.len(),"pack-limit")?
+            let e=Loc{h,offset:packed.len(),len,i,n:1,l:ZERO,r:ZERO}
+            packed.push_bytes(part);remember(mut locs,mut lookup,e)?;e
+        }
+        guide.push_bytes(e.h);guide.push_u32_be(e.offset.to_u32());leaves.push(e)
+    }
+    fold_guide(leaves,0,leaves.len(),mut locs,mut lookup)?
+}
+struct Kids{l:[u8;32],r:[u8;32]}
+fn kids(w:[u8],i:u64,n:u64)->Kids fails{Error}{
+    need(w.len()==94&&same(w[..14],"PBEXT1-branch\0")&&rd(w[14..22])?==i&&rd(w[22..30])?==n,"branch-shape")?
+    Kids{l:dig(w[30..62])?,r:dig(w[62..94])?}
+}
+fn payload(w:[u8],i:u64,total:u64)->std.bytes.Bytes fails{Error}{
+    let size=nbytes(total,i)
+    need(w.len()==28+size&&same(w[..12],"PBEXT1-leaf\0")&&rd(w[12..20])?==i&&rd(w[20..28])?==size,"leaf-shape")?
+    let b=std.bytes.Bytes.with_capacity(size);b.push_bytes(w[28..]);b
+}
+// One patch spans arbitrary consecutive leaves; walk each affected subtree
+// once, reuse untouched siblings' authenticated addresses. No leaf written
+// in place and no intermediate head published.
+fn update(d:std.os.DirFd,f:std.os.Fd,p:Pack,locs:Vec<Loc>,root:[u8;32],i:u64,n:u64,total:u64,off:u64,patch:[u8],path:str,request:[u8;32],mut io:u64,fault:str)->[u8;32] needs{std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails{Error,std.os.Errno,std.sys.IoError}{
+    let start=i*B;let end0=(i+n)*B;let end=if end0<total{end0}else{total};let pend=off+patch.len()
+    if pend<=start||off>=end{return root}
+    let record=read_record(d,f,p,locs,root,DELTA_DEPTH,mut io)?;let w=record.raw
+    if n==1{
+        let old=payload(w.view_of(),i,total)?;let a=if off>start{off}else{start};let z=if pend<end{pend}else{end}
+        let b=std.bytes.Bytes.with_capacity(old.len());b.push_bytes(old.view_of()[..a-start]);b.push_bytes(patch[a-off..z-off]);b.push_bytes(old.view_of()[z-start..])
+        return put_leaf(d,f,p,locs,leaf_wire(i,b.view_of()).view_of(),root,record.depth,request,i,total,path,mut io)?
+    }
+    let c=kids(w.view_of(),i,n)?;let k=n/2
+    let l=update(d,f,p,locs,c.l,i,k,total,off,patch,path,request,mut io,fault)?;if i==0&&n==cnt(total){hook("partial-tree",fault)?};let r=update(d,f,p,locs,c.r,i+k,n-k,total,off,patch,path,request,mut io,fault)?
+    put(d,f,p,locs,branch_wire(i,n,l,r).view_of())?
+}
+fn restore(d:std.os.DirFd,f:std.os.Fd,p:Pack,locs:Vec<Loc>,root:[u8;32],i:u64,n:u64,total:u64,mut out:std.bytes.Bytes,mut io:u64) needs{std.os.Libc,std.sys.Fs} fails{Error,std.os.Errno,std.sys.IoError}{
+    if n==0{need(root==empty(),"empty-tree")?;return}
+    let w=read_node(d,f,p,locs,root,mut io)?
+    if n==1{let b=payload(w.view_of(),i,total)?;out.push_bytes(b.view_of());return}
+    let c=kids(w.view_of(),i,n)?;let k=n/2;restore(d,f,p,locs,c.l,i,k,total,mut out,mut io)?;restore(d,f,p,locs,c.r,i+k,n-k,total,mut out,mut io)?
+}
+// Compare two independently retained authenticated generation tokens. Equal
+// addresses certify equal logical bytes, not physical availability: cold
+// unchanged nodes are deliberately not read; strict scrub is separate.
+const DIFF_RANGES:u64=16384
+struct Span{off:u64,len:u64}
+fn append_span(mut spans:Vec<Span>,off:u64,len:u64) fails{Error}{
+    if spans.len()>0{
+        let j=spans.len()-1
+        if spans[j].off+spans[j].len==off{spans[j].len+=len;return}
+    }
+    need(spans.len()<DIFF_RANGES,"diff-range-limit")?
+    spans.push(Span{off,len})
+}
+fn diff_tree(d:std.os.DirFd,f:std.os.Fd,p:Pack,locs:Vec<Loc>,old:[u8;32],new:[u8;32],i:u64,n:u64,total:u64,mut spans:Vec<Span>,mut io:u64) needs{std.os.Libc,std.sys.Fs} fails{Error,std.os.Errno,std.sys.IoError}{
+    if n==0{need(old==empty()&&new==empty(),"empty-tree")?;return}
+    if old==new{return}
+    let a=read_node(d,f,p,locs,old,mut io)?;let b=read_node(d,f,p,locs,new,mut io)?
+    if n==1{
+        let x=payload(a.view_of(),i,total)?;let y=payload(b.view_of(),i,total)?
+        let pos:u64=0;let base=i*B
+        while pos<x.len(){
+            if x.view_of()[pos]==y.view_of()[pos]{pos+=1;continue}
+            let start=pos
+            while pos<x.len()&&x.view_of()[pos]!=y.view_of()[pos]{pos+=1}
+            append_span(mut spans,base+start,pos-start)?
+        }
+        return
+    }
+    let l=kids(a.view_of(),i,n)?;let r=kids(b.view_of(),i,n)?;let k=n/2
+    diff_tree(d,f,p,locs,l.l,r.l,i,k,total,mut spans,mut io)?
+    diff_tree(d,f,p,locs,l.r,r.r,i+k,n-k,total,mut spans,mut io)?
+}
+fn hook(point:str,fault:str) needs{std.sys.Stdio} fails{Error}{
+    if fault=="pause-${point}"{
+        std.sys.Stdio.write_out("PAUSED ${point}\n") catch{_=>fail Error{rule:"pause-output"}}
+        let b=std.bytes.Bytes.new();let n=std.sys.Stdio.read_in_max(mut b,1) catch{_=>fail Error{rule:"pause-input"}};need(n==1,"pause-eof")?
+    }
+    need(point!=fault,"injected-${point}")?
+}
+// Multi-file generation contains one canonical path table, itself immutable.
+// Every selected asset tree is updated under one guard and one HEAD CAS.
+// No filename in the path table is used as an OS path.
+const FILES:u64=128
+const MAP_MAX:u64=65536
+const REQUEST_MAX:u64=4194304
+struct Asset{path:str,size:u64,tree:[u8;32]}
+fn mapname(h:[u8;32])->str{"map-${std.enc.hex_32(h)}"}
+fn path_ok(s:str)->bool{
+    if s.is_empty()||s.len()>240{return false}
+    for part in s.split("/"){
+        if part.is_empty()||part.len()>80||part=="."||part==".."||part.starts_with(".")||part.ends_with("."){return false}
+        for j in 0..part.len(){let c=part.byte(j);if !(c>=48&&c<=57||c>=65&&c<=90||c>=97&&c<=122||c==45||c==95||c==46){return false}}
+    }
+    true
+}
+fn count32(mut r:std.bytes.Reader)->u64 fails{Error}{let .Some(n)=r.u32_be() else{fail Error{rule:"count"}};need(n>0&&n.to_u64()<=FILES,"count")?;n.to_u64()}
+fn read_path(mut r:std.bytes.Reader,previous:str)->str fails{Error}{
+    let .Some(n)=r.u32_be() else{fail Error{rule:"path-length"}};need(n>0&&n<=240,"path-length")?
+    let .Some(w)=r.take(n.to_u64()) else{fail Error{rule:"path-truncated"}}
+    let path=std.text.from_utf8_slice(w) catch{_=>fail Error{rule:"path-utf8"}}
+    need(path_ok(path)&&std.bytes.cmp(previous,path)==.Less,"path-order")?;path
+}
+fn path_set(paths:Vec<Asset>) fails{Error}{
+    let keys=Set.new<str>()
+    for e in paths{
+        let key=std.text.ascii_lower_str(e.path)
+        need(keys.insert(key),"path-alias")?
+    }
+    // Also reject cross-case ancestor spelling and file/descendant collisions.
+    let spell=Map.new<str,str>()
+    for e in paths{
+        let prefix="";let parts=e.path.split("/")
+        for j in 0..parts.len(){
+            if j!=0{prefix.push("/")};prefix.push(parts[j]);let key=std.text.ascii_lower_str(prefix)
+            if spell.get_view(key) is .Some(old){need(old==prefix,"path-alias")?}else{spell.insert(key.clone(),prefix.clone())}
+            if j+1<parts.len(){need(!keys.contains(key),"path-collision")?}
+        }
+    }
+}
+fn path_write(mut w:std.bytes.Bytes,p:str){w.push_u32_be(p.len().to_u32());w.push_str(p)}
+fn map_wire(rows:Vec<Asset>)->std.bytes.Bytes fails{Error}{
+    need(rows.len()>0&&rows.len()<=FILES,"count")?;path_set(rows)?
+    let w=std.bytes.Bytes.new();w.push_bytes("PBMTREE1");w.push_u32_be(rows.len().to_u32());let previous="";let sum:u64=0
+    for e in rows{
+        need(path_ok(e.path)&&std.bytes.cmp(previous,e.path)==.Less&&e.size<=MAX-sum,"map-fields")?
+        sum+=e.size;path_write(mut w,e.path);w.push_u64_be(e.size);w.push_bytes(e.tree);previous=e.path.clone()
+    }
+    need(w.len()<=MAP_MAX,"map-limit")?;w
+}
+fn read_map(d:std.os.DirFd,h:[u8;32])->Vec<Asset> needs{std.os.Libc,std.sys.Fs} fails{Error,std.os.Errno,std.sys.IoError}{
+    let v=load(d,mapname(h),MAP_MAX,false)?;let w=v.view_of()
+    need(w.len()>=12&&same(w[..8],"PBMTREE1")&&std.crypto.sha256(w)==h,"map-address")?
+    let r=std.bytes.Reader.new(w[8..]);let count=count32(mut r)?;let rows:Vec<Asset>=[];let previous=""
+    for i in 0..count{
+        let path=read_path(mut r,previous)?;let .Some(size)=r.u64_be() else{fail Error{rule:"size"}}
+        let .Some(t)=r.take(32) else{fail Error{rule:"tree"}};let tree=dig(t)?
+        need(size<=MAX&&(size!=0||tree==empty()),"map-size")?;previous=path.clone();rows.push(Asset{path,size,tree})
+    }
+    need(r.is_empty()&&same(map_wire(rows)?.view_of(),w),"map-canonical")?;rows
+}
+@derive(Copy)
+struct MultiGen{id:[u8;32],prev:[u8;32],map:[u8;32],request:[u8;32],pack:Pack}
+fn gen_wire(g:MultiGen)->std.bytes.Bytes{
+    let w=std.bytes.Bytes.new();w.push_bytes("PBMGEN4\0");w.push_bytes(g.id);w.push_bytes(g.prev);w.push_bytes(g.map);w.push_bytes(g.request);w.push_bytes(g.pack.h);w.push_bytes(g.pack.idx);w.push_u64_be(g.pack.size);w
+}
+fn read_gen(d:std.os.DirFd,t:[u8;32],id:[u8;32])->MultiGen needs{std.os.Libc,std.sys.Fs} fails{Error,std.os.Errno,std.sys.IoError}{
+    let b=load(d,gname(t),208,false)?;let w=b.view_of()
+    need(w.len()==208&&same(w[..8],"PBMGEN4\0")&&std.crypto.sha256(w)==t&&dig(w[8..40])?==id,"generation-binding")?
+    MultiGen{id,prev:dig(w[40..72])?,map:dig(w[72..104])?,request:dig(w[104..136])?,pack:Pack{h:dig(w[136..168])?,idx:dig(w[168..200])?,size:rd(w[200..208])?}}
+}
+fn head(d:std.os.DirFd)->[u8;32] needs{std.os.Libc,std.sys.Fs} fails{Error,std.os.Errno,std.sys.IoError}{let w=load(d,"HEAD",32,false)?;dig(w.view_of())?}
+fn publish(d:std.os.DirFd,expected:[u8;32],g:MultiGen,fault:str)->[u8;32] needs{std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails{Error,std.os.Errno,std.sys.IoError}{
+    let b=gen_wire(g);let t=std.crypto.sha256(b.view_of())
+    hook("nodes",fault)?;install(d,gname(t),b.view_of())?;hook("manifest",fault)?;d.sync()?;hook("objects-sync",fault)?
+    let draft=stage(d,t)?;hook("head-stage",fault)?
+    if expected==ZERO{need(!exists(d,"HEAD")?,"enrolled")?;rename(d,draft,"HEAD",1)?}
+    else{need(head(d)?==expected,"stale-generation")?;rename(d,draft,"HEAD",0)?}
+    hook("head-rename",fault)?;d.sync()?;hook("head-sync",fault)?;need(head(d)?==t,"head-rebound")?;t
+}
+fn report(t:[u8;32],g:MultiGen,io:u64) needs{std.sys.Stdio} fails{std.sys.IoError}{std.sys.Stdio.write_out("${std.enc.hex_32(t)} ${std.enc.hex_32(g.map)} ${io}\n")?}
+fn asset_index(rows:Vec<Asset>,path:str)->u64 fails{Error}{
+    for j in 0..rows.len(){if rows[j].path==path{return j}}
+    fail Error{rule:"unknown-path"}
+}
+fn enroll_multi(d:std.os.DirFd,id:[u8;32],req:[u8],fault:str)->MultiGen needs{std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails{Error,std.os.Errno,std.sys.IoError}{
+    need(req.len()>=12&&same(req[..8],"PBMEN1\0\0"),"enroll-magic")?
+    let r=std.bytes.Reader.new(req[8..]);let n=count32(mut r)?;let rows:Vec<Asset>=[];let previous="";let total:u64=0;let packed=std.bytes.Bytes.new();packed.push_bytes("PBMRAW1\0");let locs:Vec<Loc>=[];let lookup=Map.new<str,u64>();let guide=std.bytes.Bytes.new();guide.push_u32_be(n.to_u32())
+    for j in 0..n{
+        let path=read_path(mut r,previous)?;let .Some(size)=r.u64_be() else{fail Error{rule:"size"}}
+        need(size<=MAX-total,"size-limit")?;let .Some(data)=r.take(size) else{fail Error{rule:"asset-truncated"}}
+        path_write(mut guide,path);guide.push_u64_be(size);let tree=enroll_raw(mut packed,mut locs,mut lookup,mut guide,data)?;total+=size;previous=path.clone();rows.push(Asset{path,size,tree})
+    }
+    need(r.is_empty(),"enroll-trailing")?
+    let w=map_wire(rows)?;let h=std.crypto.sha256(w.view_of());install(d,mapname(h),w.view_of())?
+    let ph=std.crypto.sha256(packed.view_of());let ix=guide_wire(ph,packed.len(),guide.view_of());let p=Pack{h:ph,idx:std.crypto.sha256(ix.view_of()),size:packed.len()}
+    hook("base-before-pack",fault)?;install(d,packname(p),packed.view_of())?;hook("base-pack",fault)?
+    install(d,indexname(p),ix.view_of())?;hook("base-index",fault)?
+    let pinned=read_index(d,p,rows,true)?;let f=d.open_at_bytes(packname(p),READ,0)?;defer std.os.close_quiet(move f)
+    verify_pack(d,f,p,pinned)?;hook("base-verified",fault)?
+    MultiGen{id,prev:ZERO,map:h,request:std.crypto.sha256(req),pack:p}
+}
+fn patch_multi(d:std.os.DirFd,f:std.os.Fd,p:Pack,locs:Vec<Loc>,old:MultiGen,expected:[u8;32],r:[u8],fault:str,mut io:u64)->MultiGen needs{std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails{Error,std.os.Errno,std.sys.IoError}{
+    let rows=read_map(d,old.map)?;let patches=parse_patch(r)?;let request=std.crypto.sha256(r)
+    // Authenticate the complete batch and check all descriptors against the
+    // immutable old map before persisting the request or any derivative node.
+    for change in patches{let idx=asset_index(rows,change.path)?;need(change.off<rows[idx].size&&change.data.len()<=rows[idx].size-change.off,"patch-range")?}
+    install(d,qname(request),r)?;hook("request",fault)?
+    for j in 0..patches.len(){
+        let change=patches[j];let idx=asset_index(rows,change.path)?
+        rows[idx].tree=update(d,f,p,locs,rows[idx].tree,0,cnt(rows[idx].size),rows[idx].size,change.off,change.data.view_of(),change.path,request,mut io,fault)?
+        if j+1<patches.len(){hook("between-assets",fault)?}
+    }
+    let w=map_wire(rows)?;let h=std.crypto.sha256(w.view_of());install(d,mapname(h),w.view_of())?;hook("map",fault)?
+    MultiGen{id:old.id,prev:expected,map:h,request:std.crypto.sha256(r),pack:old.pack}
+}
+fn run(args:Vec<str>)->u8 needs{std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails{Error,std.os.Errno,std.sys.IoError}{
+    need(args.len()>=3,"usage")?
+    let d=std.os.DirFd.open_dir_nofollow(args[1])?;defer std.os.DirFd.close_quiet(move d)
+    let st=d.borrow().fstat()?;need((std.sys.stat_mode(st)&511)==448,"private-fixture")?
+    let m=load(d,"EXPERIMENT",48,false)?;let v=m.view_of();need(v.len()==48&&same(v[..16],"PBMF-FIXTURE-v4\0"),"fixture-marker")?;let id=dig(v[16..])?
+    let lock=d.open_at_bytes("guard",GUARD,0)?;defer std.os.close_quiet(move lock);need(ordinary(lock.fstat()?),"guard-type")?;let _=std.os.Libc.flock(lock.borrow().raw_fd(),6)?
+    if args[0]=="enroll"&&(args.len()==3||args.len()==4){
+        let fault=if args.len()==4{args[3]}else{""};let valid=fault==""
+        for point in ["base-before-pack","base-pack","base-index","base-verified","nodes","manifest","objects-sync","head-stage","head-rename","head-sync"]{if fault==point||fault=="pause-${point}"{valid=true}}
+        need(valid,"fault-argument")?
+        let request=std.sys.Fs.read_regular_bounded(args[2],MAX+MAP_MAX)?
+        if exists(d,"HEAD")?{
+            need(fault=="","enrollment-retry-fault")?
+            let t=head(d)?;let old=read_gen(d,t,id)?
+            need(old.prev==ZERO&&old.request==std.crypto.sha256(request.view_of()),"enrolled")?
+            let g=enroll_multi(d,id,request.view_of(),"")?
+            need(std.crypto.sha256(gen_wire(g).view_of())==t,"enrollment-retry-conflict")?
+            let _=load(d,gname(t),208,true)?;let _=load(d,"HEAD",32,true)?;d.sync()?;report(t,g,request.len())?;return 0
+        }
+        let g=enroll_multi(d,id,request.view_of(),fault)?
+        let t=publish(d,ZERO,g,fault)?;report(t,g,request.len())?;return 0
+    }
+    let expected=parsed(args[2])?;let current=head(d)?;let main=read_gen(d,current,id)?
+    let p=main.pack;let locs=read_index(d,p,read_map(d,main.map)?,main.prev==ZERO)?;let f=d.open_at_bytes(packname(p),READ,0)?;defer std.os.close_quiet(move f)
+    pack_binding(d,f,p)?;let header=bounded(f,0,8)?;need(same(header.view_of(),"PBMRAW1\0"),"pack-header")?
+    if (args[0]=="export"||args[0]=="export-pinned")&&args.len()==4{
+        if args[0]=="export"{need(expected==current,"stale-generation")?}
+        let g=if expected==current{main}else{read_gen(d,expected,id)?};need(g.pack.h==p.h&&g.pack.idx==p.idx&&g.pack.size==p.size,"pack-generation")?;let rows=read_map(d,g.map)?;let j=asset_index(rows,args[3])?;let a=rows[j]
+        let out=std.bytes.Bytes.with_capacity(a.size);let io:u64=0;restore(d,f,p,locs,a.tree,0,cnt(a.size),a.size,mut out,mut io)?;need(out.len()==a.size,"size")?
+        std.sys.Stdio.write_out(out.view_of())?;return 0
+    }
+    if args[0]=="scrub"&&args.len()==3{
+        let g=if expected==current{main}else{read_gen(d,expected,id)?};need(g.pack.h==p.h&&g.pack.idx==p.idx&&g.pack.size==p.size,"pack-generation")?;let rows=read_map(d,g.map)?;let io:u64=0
+        verify_pack(d,f,p,locs)?;let result=""
+        for a in rows{
+            let out=std.bytes.Bytes.with_capacity(a.size);restore(d,f,p,locs,a.tree,0,cnt(a.size),a.size,mut out,mut io)?;need(out.len()==a.size,"size")?
+            result.push("${a.path} ${std.enc.hex_32(std.crypto.sha256(out.view_of()))}\n")
+        }
+        std.sys.Stdio.write_out(result)?;return 0
+    }
+    if args[0]=="diff-pinned"&&args.len()==4{
+        let other=parsed(args[3])?
+        let a=if expected==current{main}else{read_gen(d,expected,id)?}
+        let b=if other==current{main}else{read_gen(d,other,id)?}
+        need(a.pack.h==p.h&&a.pack.idx==p.idx&&a.pack.size==p.size&&b.pack.h==p.h&&b.pack.idx==p.idx&&b.pack.size==p.size,"pack-generation")?;let left=read_map(d,a.map)?;let right=read_map(d,b.map)?
+        need(left.len()==right.len(),"diff-shape")?
+        let out="";let io:u64=0;let ranges:u64=0
+        for j in 0..left.len(){
+            let x=left[j];let y=right[j];need(x.path==y.path&&x.size==y.size,"diff-shape")?
+            let spans:Vec<Span>=[]
+            diff_tree(d,f,p,locs,x.tree,y.tree,0,cnt(x.size),x.size,mut spans,mut io)?
+            need(spans.len()<=DIFF_RANGES-ranges,"diff-range-limit")?;ranges+=spans.len()
+            for v in spans{out.push("${x.path} ${v.off} ${v.len}\n")}
+        }
+        // No partial output on a demanded-node, format, or capacity error.
+        std.sys.Stdio.write_out("DIFF ${ranges} ${io}\n")?
+        std.sys.Stdio.write_out(out)?;return 0
+    }
+    if args[0]=="patch"&&args.len()==5{
+        let fault=args[4];let valid=fault==""
+        for point in ["request","partial-tree","between-assets","map","nodes","manifest","objects-sync","head-stage","head-rename","head-sync"]{if fault==point||fault=="pause-${point}"{valid=true}}
+        need(valid,"fault-argument")?
+        let req=std.sys.Fs.read_regular_bounded(args[3],REQUEST_MAX)?;let r=req.view_of();let request_hash=std.crypto.sha256(r)
+        let old=if current==expected{main}else{
+            need(main.prev==expected&&main.request==request_hash,"stale-generation")?
+            let retained=load(d,qname(request_hash),REQUEST_MAX,true)?;need(same(retained.view_of(),r),"retained-request")?
+            read_gen(d,expected,id)?
+        }
+        need(old.pack.h==p.h&&old.pack.idx==p.idx&&old.pack.size==p.size,"pack-generation")?;let io:u64=0;let g=patch_multi(d,f,p,locs,old,expected,r,fault,mut io)?;std.os.Libc.fsync(f.borrow().raw_fd())?
+        if current!=expected{
+            need(std.crypto.sha256(gen_wire(g).view_of())==current,"retry-conflict")?
+            let _=load(d,gname(current),208,true)?;let _=load(d,"HEAD",32,true)?;d.sync()?;report(current,g,io)?;return 0
+        }
+        let t=publish(d,expected,g,fault)?;report(t,g,io)?;return 0
+    }
+    fail Error{rule:"usage"}
+}
+pub fn main()->u8 needs{std.os.Libc,std.sys.Env,std.sys.Fs,std.sys.Random,std.sys.Stdio}{
+    provide{Native}{run(std.os.args()) catch{Error{rule}=>{std.sys.Stdio.eprintln(rule);1},std.os.Errno{code}=>{std.sys.Stdio.eprintln("errno ${code}");1},std.sys.IoError{..}=>{std.sys.Stdio.eprintln("io");1}}}
+}
