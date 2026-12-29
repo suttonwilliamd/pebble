@@ -1,0 +1,109 @@
+--- a/blood-port/reconcile-preview/main.blood
++++ b/blood-port/reconcile-preview/main.blood
+@@ -160,11 +160,11 @@
+     out
+ }
+ priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {pv2.CodecError,std.sys.IoError}{
+-    if args.len()>0&&args[0]=="verify-resolution"{
++    if args.len()>0&&(args[0]=="verify-resolution"||args[0]=="preview-resolution"){
+         pv2.require(args.len()==6,"usage")?
+         let raw=std.sys.Fs.read_regular_bounded_nofollow(args[5],STUDIO_PLAN_BYTES)?
+         let text=std.text.from_utf8_slice(raw.view_of()) catch {std.Malformed{..}=>fail pv2.CodecError{rule:"resolution-encoding"}}
+-        let out=studio_verify_resolution(args[1],args[2],args[3],args[4],text)?
++        let out=if args[0]=="preview-resolution"{studio_preview_resolution(args[1],args[2],args[3],args[4],text)?}else{studio_verify_resolution(args[1],args[2],args[3],args[4],text)?}
+         std.sys.Stdio.write_out(out)?
+         return 0
+     }
+--- a/blood-port/reconcile-preview/studio_resolution.blood
++++ b/blood-port/reconcile-preview/studio_resolution.blood
+@@ -22,7 +22,8 @@
+ priv fn studio_json_choice(path:str,choice:str,selected:Option<Entry>)->str fails {pv2.CodecError}{
+     "{\"path\":\"$path\",\"choice\":\"$choice\",\"selected\":${studio_json_side(selected)?}}"
+ }
+-priv fn studio_resolution_check(mut f:StudioConflictFacts,raw:str)->str fails {pv2.CodecError}{
++priv struct StudioResolutionResult{report:str,remaining:u64,selected_count:u64,facts_sha:str,digest:str,sources:Vec<str>}
++priv fn studio_resolution_check(mut f:StudioConflictFacts,raw:str)->StudioResolutionResult fails {pv2.CodecError}{
+     pv2.require(raw.len()<=STUDIO_PLAN_BYTES&&f.paths.len()<=STUDIO_PLAN_PATHS,"resolution-limit")?
+     let ids=studio_json_ids(f)?
+     let header="{$ids,\"total\":${f.paths.len()},\"conflicts\":${f.conflicts},\"namespace_conflicts\":${f.namespace_conflicts},\"unchanged\":${f.unchanged},\"collision_groups\":${f.collision_groups}}"
+@@ -42,8 +43,9 @@
+     let rest=parts[1]
+     let at:u64=0;let selected_count:u64=0;let remaining:u64=0
+     let selections=""
++    let sources:Vec<str>=[]
+     for i in 0..f.paths.len(){
+-        if f.paths[i].decision!="conflict"&&f.paths[i].decision!="namespace-conflict"{continue}
++        if f.paths[i].decision!="conflict"&&f.paths[i].decision!="namespace-conflict"{sources.push("independent:${f.paths[i].decision}");continue}
+         let chosen=false
+         let spelling=f.paths[i].path.clone()
+         for choice in ["base","left","right","delete"]{
+@@ -53,10 +55,10 @@
+             let exact=if selected_count>0{",$row"}else{row.clone()}
+             if rest[at..].starts_with(exact){
+                 at+=exact.len();selections.push(exact);selected_count+=1
+-                f.paths[i].selected=side;chosen=true;break
++                f.paths[i].selected=side;sources.push("choice:$choice");chosen=true;break
+             }
+         }
+-        if !chosen{remaining+=1;f.paths[i].selected=.None}
++        if !chosen{remaining+=1;f.paths[i].selected=.None;sources.push("unresolved")}
+         // Unresolved/delete paths are absent in the provisional selection.
+         // Leave native independent candidates immutable; collision() sees all
+         // chosen existing entries and ignores unchosen paths.
+@@ -69,9 +71,11 @@
+     let expected="${payload[..payload.len()-1]},\"digest_sha256\":\"$digest\"}\n"
+     pv2.require(raw==expected,"resolution-noncanonical-or-stale")?
+     // Stable proof-of-validation summary, not a merge result or authority.
+-    "schema\tpebble-studio-resolution-verification-v1\nstatus\t$status\nremaining\t$remaining\nselected\t$selected_count\nfacts-sha256\t$facts_sha\ndigest-sha256\t$digest\n"
++    let report="schema\tpebble-studio-resolution-verification-v1\nstatus\t$status\nremaining\t$remaining\nselected\t$selected_count\nfacts-sha256\t$facts_sha\ndigest-sha256\t$digest\n"
++    StudioResolutionResult{report:move report,remaining,selected_count,facts_sha:move facts_sha,digest:move digest,sources:move sources}
+ }
+ priv fn studio_verify_resolution(root:str,base:str,left:str,right:str,raw:str)->str needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+     let facts=studio_conflict_facts(root,base,left,right)?
+-    studio_resolution_check(mut facts,raw)?
++    let checked=studio_resolution_check(mut facts,raw)?
++    move checked.report
+ }
+--- /dev/null
++++ b/blood-port/reconcile-preview/studio_candidate.blood
+@@ -0,0 +1,40 @@
++namespace pebble.reconcile
++
++// Derive an exact canonical v2 tree from a fully verified complete UX05
++// proposal. Bytes never leave memory; no object, commit, ref or journal write.
++priv fn studio_candidate_delta(a:Option<Entry>,b:Option<Entry>)->str{
++    if a.is_none()&&b.is_none(){return "unchanged"}
++    if a.is_none(){return "added"}
++    if b.is_none(){return "removed"}
++    let .Some(x)=a else{return "removed"}
++    let .Some(y)=b else{return "removed"}
++    let mode=x.mode!=y.mode;let content=x.size!=y.size||x.sum!=y.sum;let representation=x.id!=y.id
++    if content{if mode{"content+mode"}else{"content"}}
++    else if representation{if mode{"representation+mode"}else{"representation"}}
++    else if mode{"mode"}else{"unchanged"}
++}
++priv fn studio_preview_resolution(root:str,base:str,left:str,right:str,raw:str)->str needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
++    let f=studio_conflict_facts(root,base,left,right)?
++    let result=studio_resolution_check(mut f,raw)?
++    pv2.require(result.remaining==0&&result.sources.len()==f.paths.len(),"resolution-incomplete")?
++    let rec=pv2.empty_record(4)
++    let left_changed:u64=0;let right_changed:u64=0
++    let rows=""
++    for i in 0..f.paths.len(){
++        let p=f.paths[i]
++        if p.selected is .Some(e){rec.edges.push(pv2.Edge{id:e.id,mode:e.mode,length:0,path:p.path.clone()})}
++        let ld=studio_candidate_delta(p.target,p.selected);let rd=studio_candidate_delta(p.topic,p.selected)
++        if ld!="unchanged"{left_changed+=1};if rd!="unchanged"{right_changed+=1}
++        let line="path\t${std.enc.hex_str(p.path)}\t${result.sources[i]}\t${field(p.selected)?}\t${field(p.base)?}\t${field(p.target)?}\t${field(p.topic)?}\t$ld\t$rd\n"
++        pv2.require(line.len()<=STUDIO_PLAN_BYTES-rows.len(),"candidate-output-limit")?;rows.push(line)
++    }
++    // pv2.encode and object_id independently revalidate canonical tree record
++    // structure and MAX_META; no storage or object-publication verb is called.
++    let wire=pv2.encode(rec)?
++    let id=pv2.object_id(wire.view_of())?
++    pv2.require(id.kind==4,"candidate-tree-kind")?
++    let tree=pv2.id_text(id)?
++    let out="schema\tpebble-studio-candidate-tree-v1\nstatus\tcomplete-preview-only\nbase\t$base\nleft\t$left\nright\t$right\nbase-tree\t${pv2.id_text(f.base_tree)?}\nleft-tree\t${pv2.id_text(f.left_tree)?}\nright-tree\t${pv2.id_text(f.right_tree)?}\nplan-digest\t${result.digest}\nfacts-sha256\t${result.facts_sha}\ncandidate-tree\t$tree\nwire-sha256\t${std.enc.hex_32(std.crypto.sha256(wire.view_of()))}\nwire-bytes\t${wire.len()}\npaths\t${f.paths.len()}\nleaves\t${rec.edges.len()}\nleft-changed\t$left_changed\nright-changed\t$right_changed\n"
++    pv2.require(rows.len()<=STUDIO_PLAN_BYTES-out.len(),"candidate-output-limit")?
++    out.push(rows);out
++}
