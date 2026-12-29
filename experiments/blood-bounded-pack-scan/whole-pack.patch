@@ -1,0 +1,44 @@
+--- a/blood-port/format/pack.blood
++++ b/blood-port/format/pack.blood
+@@ -77,12 +77,41 @@
+     PackEntry{id,codec,raw_size,stored_size,offset}
+ }
+ 
++// Small bounded packs: hash the exact contiguous snapshot once. Retain all
++// framing and order checks, and the staleness check on the same descriptor.
++priv fn scan_small_pack(fd: std.os.Fd,name: str,stamp: std.sys.Stat) -> PackInfo needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
++    let data=pread_bytes(fd,0,stamp.len)?
++    let bytes=data.view_of()
++    let body_size=stamp.len-32
++    require(pack_magic(bytes[..12],"PBPACK"),"pack-version")?
++    let reader=std.bytes.Reader.new(bytes[8..12])
++    let count=read_u32(mut reader)?.to_u64()
++    require(count > 0 && count <= MAX_PACK_OBJECTS,"pack-count")?
++    require(count <= (body_size-12)/(RECORD_HEADER+1),"pack-truncated")?
++    let entries=Vec.with_capacity<PackEntry>(count)
++    let offset:u64=12
++    for i in 0..count {
++        require(offset <= body_size && RECORD_HEADER <= body_size-offset,"pack-truncated")?
++        let e=parse_pack_header(bytes[offset..offset+RECORD_HEADER],offset+RECORD_HEADER)?
++        require(e.offset <= body_size && e.stored_size <= body_size-e.offset,"pack-record-bounds")?
++        if i > 0 {require(id_less(entries[i-1].id,e.id),"pack-order")?}
++        offset=e.offset+e.stored_size
++        entries.push(e)
++    }
++    require(offset==body_size,"pack-trailing")?
++    let sum=std.crypto.sha256(bytes[..body_size])
++    require(std.bytes.cmp(bytes[body_size..],sum)==.Equal && std.enc.hex_32(sum)==name,"pack-checksum")?
++    require(regular_pack_stamp(fd)?==stamp,"pack-changed")?
++    PackInfo{name:name.clone(),entries:move entries,stamp}
++}
++
+ // Scan physical checksummed framing once, without allocating a whole pack.
+ priv fn scan_pack(meta: std.os.DirFd,name: str) -> PackInfo needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+     let fd = open_pack(meta,name)?
+     defer std.os.close_quiet(move fd)
+     let stamp = regular_pack_stamp(fd)?
+     require(stamp.len >= 44 && stamp.len <= MAX_PACK_BYTES,"pack-size")?
++    if stamp.len <= 33554432 {return scan_small_pack(fd,name,stamp)?}
+     let body_size = stamp.len-32
+     let head = pread_bytes(fd,0,12)?
+     require(pack_magic(head.view_of(),"PBPACK"),"pack-version")?
