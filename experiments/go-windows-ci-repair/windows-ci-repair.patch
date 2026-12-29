@@ -1,0 +1,124 @@
+diff --git a/internal/storev2/pack_read_session.go b/internal/storev2/pack_read_session.go
+index d4b15f7..4fda600 100644
+--- a/internal/storev2/pack_read_session.go
++++ b/internal/storev2/pack_read_session.go
+@@ -222,7 +222,10 @@ func (p *packedReadSession) packed(ctx context.Context, id ID, wire, payload io.
+ 		if err != nil {
+ 			return nil, true, err
+ 		}
+-		n, err := func() (*node, error) {
++		n, err := func() (_ *node, err error) {
++			// A caller-controlled output writer can unwind (panic or Goexit).
++			// Keep the ordinary Windows handle lifecycle correct even then.
++			defer func() { err = errors.Join(err, f.Close()) }()
+ 			info, err := f.Stat()
+ 			if err != nil || !sameFileStamp(pi.info, info) {
+ 				return nil, errors.Join(err, ErrConflict)
+@@ -244,7 +247,7 @@ func (p *packedReadSession) packed(ctx context.Context, id ID, wire, payload io.
+ 			}
+ 			return n, nil
+ 		}()
+-		if err = errors.Join(err, f.Close()); err != nil {
++		if err != nil {
+ 			return nil, true, err
+ 		}
+ 		if !found {
+diff --git a/internal/storev2/pack_read_session_test.go b/internal/storev2/pack_read_session_test.go
+index a402bc8..723c77e 100644
+--- a/internal/storev2/pack_read_session_test.go
++++ b/internal/storev2/pack_read_session_test.go
+@@ -8,6 +8,8 @@ import (
+ 	"io"
+ 	"os"
+ 	"path/filepath"
++	"runtime"
++	"strings"
+ 	"testing"
+ )
+ 
+@@ -74,7 +76,7 @@ func TestPackedReadSessionForestAndCopy(t *testing.T) {
+ }
+ 
+ func TestPackedReadSessionMutationsFailClosed(t *testing.T) {
+-	for _, mutation := range []string{"unrelated-pack-same-mtime", "matching-header-same-mtime", "duplicate-loose-corruption", "orphan-index", "index-change", "catalog-change", "pack-replaced", "new-pack", "marker-change", "directory-replaced"} {
++	for _, mutation := range []string{"unrelated-pack-same-mtime", "matching-header-same-mtime", "duplicate-loose-corruption", "orphan-index", "index-change", "catalog-change", "pack-replaced", "new-pack", "marker-change", "directory-replaced", "pack-replaced-after-close", "new-pack-after-close"} {
+ 		t.Run(mutation, func(t *testing.T) {
+ 			ctx := context.Background()
+ 			s := newStore(t)
+@@ -127,7 +129,7 @@ func TestPackedReadSessionMutationsFailClosed(t *testing.T) {
+ 			}
+ 			var output bytes.Buffer
+ 			change := func() {
+-				switch mutation {
++				switch strings.TrimSuffix(mutation, "-after-close") {
+ 				case "unrelated-pack-same-mtime":
+ 					mutateFile(s.packPath(other, ".pack"), -33, true)
+ 				case "matching-header-same-mtime":
+@@ -179,7 +181,27 @@ func TestPackedReadSessionMutationsFailClosed(t *testing.T) {
+ 				}
+ 			}
+ 			writer := &packedSessionWriter{w: &output, change: change}
+-			err = s.CopyFile(ctx, manifest, writer)
++			if strings.HasSuffix(mutation, "-after-close") || runtime.GOOS == "windows" && (mutation == "pack-replaced" || mutation == "new-pack") {
++				// Windows ordinary file handles deny concurrent rename/delete.
++				// Perform the real namespace mutation after the inner copy has
++				// closed every record handle, but while the outer read proof is
++				// still live and before its final full scan. This deliberately
++				// exercises the same fail-closed validation without asking the
++				// OS for an impossible mid-open rename or skipping the mutation.
++				err = s.withPackedReadSession(ctx, buf, func(readCtx context.Context) error {
++					if err := s.CopyFile(readCtx, manifest, &output); err != nil {
++						return err
++					}
++					if !bytes.Equal(want.Bytes(), output.Bytes()) {
++						t.Fatal("copy changed before namespace mutation")
++					}
++					writer.changed = true
++					change()
++					return nil
++				})
++			} else {
++				err = s.CopyFile(ctx, manifest, writer)
++			}
+ 			if !writer.changed {
+ 				t.Fatal("mutation was never exercised", err)
+ 			}
+@@ -285,3 +307,38 @@ func TestFSCKReadRefStrictParity(t *testing.T) {
+ 		}
+ 	}
+ }
++
++// A destination may panic while a packed record is being delivered. The
++// descriptor must close even though CopyFile never returns normally. On
++// Windows an escaped descriptor prevents renaming and TempDir cleanup.
++type packedPanicWriter struct{ token *int }
++
++func (w packedPanicWriter) Write([]byte) (int, error) { panic(w.token) }
++func TestPackedReadSessionClosesRecordOnWriterPanic(t *testing.T) {
++	ctx := context.Background()
++	s := newStore(t)
++	byName, _ := corpus(t)
++	putGoldens(t, s, byName, "manifest-new")
++	manifest := goldenID(t, byName["manifest-new"])
++	name, ids := packAll(t, s)
++	removeFixtureLoose(t, s, ids)
++	token := new(int)
++	func() {
++		defer func() {
++			if got := recover(); got != token {
++				t.Fatalf("expected exact writer panic, got %v", got)
++			}
++		}()
++		_ = s.CopyFile(ctx, manifest, packedPanicWriter{token})
++	}()
++	path := s.packPath(name, ".pack")
++	if err := os.Rename(path, path+".saved"); err != nil {
++		t.Fatal("record file remains held after panic", err)
++	}
++	if err := os.Rename(path+".saved", path); err != nil {
++		t.Fatal(err)
++	}
++	if err := s.CopyFile(ctx, manifest, io.Discard); err != nil {
++		t.Fatal(err)
++	}
++}

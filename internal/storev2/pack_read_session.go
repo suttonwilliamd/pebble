@@ -222,7 +222,10 @@ func (p *packedReadSession) packed(ctx context.Context, id ID, wire, payload io.
 		if err != nil {
 			return nil, true, err
 		}
-		n, err := func() (*node, error) {
+		n, err := func() (_ *node, err error) {
+			// A caller-controlled output writer can unwind (panic or Goexit).
+			// Keep the ordinary Windows handle lifecycle correct even then.
+			defer func() { err = errors.Join(err, f.Close()) }()
 			info, err := f.Stat()
 			if err != nil || !sameFileStamp(pi.info, info) {
 				return nil, errors.Join(err, ErrConflict)
@@ -244,7 +247,7 @@ func (p *packedReadSession) packed(ctx context.Context, id ID, wire, payload io.
 			}
 			return n, nil
 		}()
-		if err = errors.Join(err, f.Close()); err != nil {
+		if err != nil {
 			return nil, true, err
 		}
 		if !found {
