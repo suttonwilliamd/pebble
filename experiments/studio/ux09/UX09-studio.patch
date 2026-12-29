@@ -1,0 +1,252 @@
+--- a/server.py
++++ b/server.py
+@@ -21,6 +21,7 @@
+ STATIC={
+     "/":("index.html","text/html; charset=utf-8"),
+     "/styles.css":("styles.css","text/css; charset=utf-8"),
++    "/notes.js":("notes.js","text/javascript; charset=utf-8"),
+     "/plan.js":("plan.js","text/javascript; charset=utf-8"),
+     "/app.js":("app.js","text/javascript; charset=utf-8"),
+     "/favicon.svg":("favicon.svg","image/svg+xml"),
+--- a/web/index.html
++++ b/web/index.html
+@@ -30,9 +30,20 @@
+ <p id="plan-status" role="status" aria-live="polite">No plan loaded.</p><div id="plan-choices"></div><div id="plan-locks"></div>
+ <h3>Preview the proposed canonical tree</h3><p>For a complete proposal only, compute the exact tree identifier in your browser. No object or merge is written. Native CLI can independently preview the exact saved plan.</p>
+ <button id="candidate-preview" type="button" disabled>Compute candidate tree</button><p id="candidate-status" role="status" aria-live="polite">No candidate.</p><div id="candidate-result" hidden><code id="candidate-id"></code><p id="candidate-counts"></p><div id="candidate-rows"></div></div><code id="candidate-native-command">Load verified plan facts for the exact CLI template.</code>
++<section id="notes-panel" hidden aria-labelledby="notes-title"><h3 id="notes-title">Portable review notes</h3>
++<p>Attach a note to an existing path in this complete candidate. Whole-file notes identify the exact manifest and content digest. For line notes, select a local copy of that exact file first; only verified UTF-8 bytes (up to 64 KiB) can anchor lines. Importing line notes requires the same verified local files. No author identity, signature, approval, or collaboration server.</p>
++<label for="note-path">Exact candidate path</label><select id="note-path"></select>
++<label for="note-proof">Optional local file to verify text lines</label><input id="note-proof" type="file"><p id="note-proof-status" role="status"></p><pre id="note-lines-preview" hidden tabindex="0"></pre>
++<label for="note-anchor">Anchor type</label><select id="note-anchor"><option value="file">Whole file</option><option value="lines">Verified line range</option></select>
++<div id="note-range" hidden><label for="note-start">First line</label><input id="note-start" type="number" min="1" step="1" value="1"><label for="note-end">Last line</label><input id="note-end" type="number" min="1" step="1" value="1"></div>
++<label for="note-text">Review note (at most 1,000 UTF-8 bytes)</label><textarea id="note-text" rows="3"></textarea>
++<div class="buttons"><button id="note-add" type="button">Add local note</button><button id="note-export" type="button">Download notes JSON</button></div>
++<label for="note-import">Import canonical notes JSON (local file)</label><input id="note-import" type="file" accept=".json,application/json"><p id="note-status" role="status" aria-live="polite">No notes yet.</p><div id="note-list"></div>
++<p class="muted">Notes are only held in browser memory; explicitly download to retain them. Changing or reloading the plan discards unsaved draft notes. Digest checks do not establish authorship or approval. Max 128 notes / 256 KiB artifact; at most 32 verified local text files.</p>
++</section>
+ <h3>Optional isolated review directory (local CLI only)</h3><p>After saving a complete plan, explicitly request a new private review copy in a user-owned mode-0700 parent outside repositories. Output must not exist. Linux only; regular/executable files only, 16 MiB per file, 64 MiB total, 1,024 union paths, 32 components per path. Does not merge, execute, check out, overwrite or write the source repository. A failed copy may leave a private draft for manual inspection. No browser action writes files.</p><code id="review-directory-command">Compute a complete candidate tree to show the local command template.</code>
+ <h3>Verify an exchanged plan with Pebble Blood</h3><p>Save the JSON file, then run the independently read-only native verifier on your exact repository and revisions. Browser checking is not native checking; this local web service never uploads your plan or runs verification for you.</p><code id="plan-native-command">Load verified plan facts for the exact command template.</code>
+ <p class="muted">SHA-256 identifies exact canonical bytes, not a signature or approval. A complete proposal has selected every unresolved path and passed portable namespace checks; it is not a merged tree or proof of executable merge. Maximum 1,024 paths / 8 MiB.</p></section>
+ </section>
+ <article class="limitations"><h2>What this does not implement</h2><p id="scope"></p><ul id="unsupported"></ul><p>Textual log and diff are displayed as native output, not interpreted as structured author/line metadata. File display is exact stored leaf bytes (UTF-8 if printable, otherwise size/hash and hex preview); no mode inferred, no links dereferenced. Native verification contract is scoped; this is not an independent audit.</p></article></section>
+-<footer>Offline local service. Loopback only. Do not expose to other hosts. The separately tested offline collaboration concept remains unchanged.</footer></main><script src="/plan.js"></script><script src="/app.js"></script></body></html>
++<footer>Offline local service. Loopback only. Do not expose to other hosts. The separately tested offline collaboration concept remains unchanged.</footer></main><script src="/plan.js"></script><script src="/notes.js"></script><script src="/app.js"></script></body></html>
+--- a/web/app.js
++++ b/web/app.js
+@@ -173,8 +173,8 @@
+ let planFacts=null,planChoices=new Map(),planBusy=false;
+ function currentTriple(){return {base:$("conflict-base").value,left:$("conflict-left").value,right:$("conflict-right").value};}
+ function resetPlan(){clearCandidate();$("candidate-native-command").textContent="Load verified plan facts for the exact CLI template.";$("plan-native-command").textContent="Load verified plan facts for the exact command template.";planFacts=null;planChoices=new Map();$("plan-choices").replaceChildren();$("plan-locks").replaceChildren();$("plan-status").textContent="No plan loaded. Revision change discards in-memory selections.";updatePlanControls();}
+-function clearCandidate(){ $("review-directory-command").textContent="Compute a complete candidate tree to show the local command template."; $("candidate-result").hidden=true;$("candidate-id").textContent="";$("candidate-counts").textContent="";$("candidate-rows").replaceChildren();$("candidate-status").textContent="No candidate. Complete the proposal and compute explicitly."; }
+-function updatePlanControls(){const blocked=busy||planBusy;$("candidate-preview").disabled=blocked||!planFacts||ResolutionPlan.evaluate(planFacts,planChoices).status!=="complete";$("plan-load").disabled=blocked||!model;$("plan-import").disabled=blocked||!planFacts;$("plan-export").disabled=blocked||!planFacts||(planFacts&&ResolutionPlan.evaluate(planFacts,planChoices).status==="blocked");for(const x of $("plan-choices").querySelectorAll("select"))x.disabled=blocked;}
++function clearCandidate(preserveNotes=false){ if(preserveNotes)$("notes-panel").hidden=true;else clearNotes(); $("review-directory-command").textContent="Compute a complete candidate tree to show the local command template."; $("candidate-result").hidden=true;$("candidate-id").textContent="";$("candidate-counts").textContent="";$("candidate-rows").replaceChildren();$("candidate-status").textContent="No candidate. Complete the proposal and compute explicitly."; }
++function updatePlanControls(){const blocked=busy||planBusy;updateNotesControls(blocked);$("candidate-preview").disabled=blocked||!planFacts||ResolutionPlan.evaluate(planFacts,planChoices).status!=="complete";$("plan-load").disabled=blocked||!model;$("plan-import").disabled=blocked||!planFacts;$("plan-export").disabled=blocked||!planFacts||(planFacts&&ResolutionPlan.evaluate(planFacts,planChoices).status==="blocked");for(const x of $("plan-choices").querySelectorAll("select"))x.disabled=blocked;}
+ function planStatus(){clearCandidate();const r=ResolutionPlan.evaluate(planFacts,planChoices);$("plan-status").textContent=(r.status==="complete"?"Complete proposal":r.status==="partial"?"Partial proposal":"Blocked proposal")+" · "+r.remaining+" unresolved · "+r.selections.length+" explicit choices"+(r.collisions.length?" · "+r.collisions.join("; "):"");updatePlanControls();}
+ function drawPlan(){const h=planFacts.header;$("candidate-native-command").textContent="pebble-reconcile-preview preview-resolution <repository> "+h.base+" "+h.left+" "+h.right+" <plan.json>";$("plan-native-command").textContent="pebble-reconcile-preview verify-resolution <repository> "+h.base+" "+h.left+" "+h.right+" <plan.json>";const choices=$("plan-choices");choices.replaceChildren();const locked=$("plan-locks");locked.replaceChildren();
+  for(const e of planFacts.entries){if(e.decision!=="conflict"&&e.decision!=="namespace-conflict")continue;const card=add(choices,"article","");card.className="review-card plan-card";add(card,"h3",e.path);add(card,"p",dispositions[e.decision]);const sides=add(card,"div","");sides.className="conflict-sides";for(const k of ["base","left","right"])variant(sides,k,e[k],null);
+@@ -185,8 +185,22 @@
+  async function readFacts(triple){return ResolutionPlan.collect(triple,(t,start,limit)=>read("/api/conflict-page",{...t,start:String(start),limit:String(limit)}));}
+  async function withPlan(action){if(busy||planBusy||!model)return;planBusy=true;setBusy(true);try{await action();}catch(e){$("plan-status").textContent=e.message;}finally{planBusy=false;setBusy(false);}}
+  $("plan-load").addEventListener("click",()=>withPlan(async()=>{const triple=currentTriple();const fresh=await readFacts(triple);if(planFacts&&planFacts.facts_sha256===fresh.facts_sha256){planFacts=fresh;}else{planFacts=fresh;planChoices=new Map();}drawPlan();}));
+- $("plan-export").addEventListener("click",()=>withPlan(async()=>{const fresh=await readFacts(currentTriple());if(fresh.facts_sha256!==planFacts.facts_sha256)throw new Error("Plan facts changed. Reload before export.");const text=await ResolutionPlan.serialize(fresh,planChoices);const objectURL=URL.createObjectURL(new Blob([text],{type:"application/json"}));try{const a=document.createElement("a");a.href=objectURL;a.download="pebble-resolution-plan.json";a.click();}finally{setTimeout(()=>URL.revokeObjectURL(objectURL),1000);}planStatus();}));
+- $("candidate-preview").addEventListener("click",()=>withPlan(async()=>{clearCandidate();$("candidate-status").textContent="Re-reading exact native facts…";try{const fresh=await readFacts(currentTriple());if(fresh.facts_sha256!==planFacts.facts_sha256)throw new Error("Plan facts changed; no candidate.");const c=await ResolutionPlan.candidate(fresh,planChoices);$("candidate-id").textContent=c.candidate_tree;$("candidate-counts").textContent=c.leaves+" selected leaves · "+c.paths+" union paths · "+c.left_changed+" exact changes vs left · "+c.right_changed+" exact changes vs right · "+c.wire_bytes+" canonical bytes";for(const e of c.entries){const card=add($("candidate-rows"),"article","");card.className="review-card candidate-card";add(card,"h4",e.path);add(card,"p",e.provenance+" · vs left "+e.left_delta+" · vs right "+e.right_delta);variant(card,"Proposed existing variant",e.chosen,null);const compare=add(card,"div","");compare.className="conflict-sides";variant(compare,"Base",e.base,null);variant(compare,"Left",e.left,null);variant(compare,"Right",e.right,null);}
+- $("candidate-status").textContent="Browser-computed candidate only; not stored, not executed, not native verified here.";$("review-directory-command").textContent="pebble-reconcile-preview materialize-review <absolute-repository> "+fresh.header.base+" "+fresh.header.left+" "+fresh.header.right+" <plan.json> <absolute-private-parent> <new-directory-name>";$("candidate-result").hidden=false;}catch(e){$("candidate-status").textContent=e.message;throw e;}}));
++ $("plan-export").addEventListener("click",()=>withPlan(async()=>{const fresh=await readFacts(currentTriple());if(fresh.facts_sha256!==planFacts.facts_sha256)throw new Error("Plan facts changed. Reload before export.");const text=await ResolutionPlan.serialize(fresh,planChoices);const objectURL=URL.createObjectURL(new Blob([text],{type:"application/json"}));try{const a=document.createElement("a");a.href=objectURL;a.download="pebble-resolution-plan.json";a.click();}finally{setTimeout(()=>URL.revokeObjectURL(objectURL),1000);}$("plan-status").textContent="Downloaded exact "+ResolutionPlan.evaluate(fresh,planChoices).status+" proposal.";}));
++ $("candidate-preview").addEventListener("click",()=>withPlan(async()=>{clearCandidate(true);$("candidate-status").textContent="Re-reading exact native facts…";try{const fresh=await readFacts(currentTriple());if(fresh.facts_sha256!==planFacts.facts_sha256)throw new Error("Plan facts changed; no candidate.");const c=await ResolutionPlan.candidate(fresh,planChoices);$("candidate-id").textContent=c.candidate_tree;$("candidate-counts").textContent=c.leaves+" selected leaves · "+c.paths+" union paths · "+c.left_changed+" exact changes vs left · "+c.right_changed+" exact changes vs right · "+c.wire_bytes+" canonical bytes";for(const e of c.entries){const card=add($("candidate-rows"),"article","");card.className="review-card candidate-card";add(card,"h4",e.path);add(card,"p",e.provenance+" · vs left "+e.left_delta+" · vs right "+e.right_delta);variant(card,"Proposed existing variant",e.chosen,null);const compare=add(card,"div","");compare.className="conflict-sides";variant(compare,"Base",e.base,null);variant(compare,"Left",e.left,null);variant(compare,"Right",e.right,null);}
++ $("candidate-status").textContent="Browser-computed candidate only; not stored, not executed, not native verified here.";$("review-directory-command").textContent="pebble-reconcile-preview materialize-review <absolute-repository> "+fresh.header.base+" "+fresh.header.left+" "+fresh.header.right+" <plan.json> <absolute-private-parent> <new-directory-name>";$("candidate-result").hidden=false;startNotes(c);}catch(e){clearNotes();$("candidate-status").textContent=e.message;throw e;}}));
+  $("plan-import").addEventListener("change",()=>{const file=$("plan-import").files[0];$("plan-import").value="";if(!file)return;clearCandidate();withPlan(async()=>{if(file.size>ResolutionPlan.MAX_BYTES)throw new Error("Plan file too large.");const text=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(await file.arrayBuffer());const fresh=await readFacts(currentTriple());const imported=await ResolutionPlan.importPlan(text,fresh);planFacts=fresh;planChoices=imported;drawPlan();});});
++let noteCandidate=null,noteItems=[],noteProofs=new Map();
++function clearNotes(){noteCandidate=null;noteItems=[];noteProofs=new Map();$("notes-panel").hidden=true;$("note-list").replaceChildren();$("note-text").value="";$("note-proof").value="";$("note-import").value="";$("note-status").textContent="No notes yet.";updateNotesControls(true);}
++function updateNotesControls(blocked=busy||planBusy){const disabled=blocked||!noteCandidate;for(const id of ["note-path","note-proof","note-anchor","note-start","note-end","note-text","note-import","note-add","note-export"])$(id).disabled=disabled;for(const x of $("note-list").querySelectorAll("button"))x.disabled=disabled;if(!disabled){$("note-add").disabled=noteItems.length>=ReviewNotes.MAX_NOTES||!$("note-path").value;$("note-proof").disabled=!$("note-path").value;}}
++function showNoteProof(){const p=noteProofs.get($("note-path").value);$("note-proof-status").textContent=p?"Exact local raw bytes verified · "+p.lineCount+" lines":"No matching local text proof. Whole-file notes only unless verified."; $("note-lines-preview").hidden=!p;const lines=p&&p.lineCount>0?p.text.split("\n"):[];if(p&&p.text.endsWith("\n"))lines.pop();$("note-lines-preview").textContent=p?lines.map((line,i)=>(i+1)+"  "+line.replace(/\r$/,"")).join("\n"):"";$("note-start").max=p?String(p.lineCount):"";$("note-end").max=p?String(p.lineCount):"";}
++function renderNotes(){const list=$("note-list");list.replaceChildren();for(const [i,n] of noteItems.entries()){const card=add(list,"article","");card.className="review-card note-card";add(card,"h4",n.path);add(card,"p",n.lines?"Verified lines "+n.lines.start+"–"+n.lines.end:"Whole-file anchor");add(card,"code",n.selected.manifest);if(n.lines)add(card,"code",n.lines.sha256);add(card,"p",n.text);const b=add(card,"button","Delete local note");b.type="button";b.setAttribute("aria-label","Delete note "+(i+1)+" for "+n.path);b.addEventListener("click",()=>{noteItems.splice(i,1);renderNotes();$("note-status").textContent=noteItems.length+" local notes.";});}updateNotesControls();}
++function startNotes(c){if(noteCandidate&&noteCandidate.plan_digest===c.plan_digest&&noteCandidate.facts_sha256===c.facts_sha256&&noteCandidate.candidate_tree===c.candidate_tree){noteCandidate=c;$("notes-panel").hidden=false;showNoteProof();renderNotes();return;}noteCandidate=c;noteItems=[];noteProofs=new Map();$("notes-panel").hidden=false;$("note-path").replaceChildren();for(const e of c.entries){if(!e.chosen)continue;const o=add($("note-path"),"option",e.path);o.value=e.path;} $("note-anchor").value="file";$("note-range").hidden=true;$("note-start").value="1";$("note-end").value="1";$("note-text").value="";$("note-status").textContent="No notes yet. Exact candidate verified locally.";showNoteProof();renderNotes();}
++$("note-path").addEventListener("change",()=>{$("note-proof").value="";showNoteProof();});
++$("note-anchor").addEventListener("change",()=>{$("note-range").hidden=$("note-anchor").value!=="lines";});
++async function freshNoteContext(){const fresh=await readFacts(currentTriple()),candidate=await ResolutionPlan.candidate(fresh,planChoices);if(!noteCandidate||candidate.plan_digest!==noteCandidate.plan_digest||candidate.facts_sha256!==noteCandidate.facts_sha256||candidate.candidate_tree!==noteCandidate.candidate_tree)throw new Error("Candidate changed. Recompute before exchanging review notes.");return candidate;}
++async function notesAction(action){if(busy||planBusy||!noteCandidate)return;planBusy=true;setBusy(true);try{await action();}catch(e){$("note-status").textContent=e.message;}finally{planBusy=false;setBusy(false);}}
++$("note-proof").addEventListener("change",()=>{const file=$("note-proof").files[0],path=$("note-path").value;$("note-proof").value="";if(!file)return;notesAction(async()=>{if(file.size>ReviewNotes.MAX_LINE_FILE)throw new Error("File too large for line notes (64 KiB).");if(!noteProofs.has(path)&&noteProofs.size>=ReviewNotes.MAX_PROOF_FILES)throw new Error("At most 32 verified local text files per candidate.");const proof=await ReviewNotes.proveLines(noteCandidate,path,new Uint8Array(await file.arrayBuffer()));noteProofs.set(path,proof);showNoteProof();$("note-status").textContent="Matching local file verified.";});});
++$("note-add").addEventListener("click",()=>notesAction(async()=>{const path=$("note-path").value,range=$("note-anchor").value==="file"?null:{start:Number($("note-start").value),end:Number($("note-end").value)};const n=await ReviewNotes.create(noteCandidate,path,range,$("note-text").value,noteProofs);const next=[...noteItems,n];await ReviewNotes.serialize(noteCandidate,next,noteProofs);noteItems=next;$("note-text").value="";renderNotes();$("note-status").textContent=noteItems.length+" local notes.";}));
++$("note-export").addEventListener("click",()=>notesAction(async()=>{const c=await freshNoteContext(),raw=await ReviewNotes.serialize(c,noteItems,noteProofs),url=URL.createObjectURL(new Blob([raw],{type:"application/json"}));try{const a=document.createElement("a");a.href=url;a.download="pebble-review-notes.json";a.click();}finally{setTimeout(()=>URL.revokeObjectURL(url),1000);}$("note-status").textContent="Downloaded "+noteItems.length+" exact anchored notes.";}));
++$("note-import").addEventListener("change",()=>{const f=$("note-import").files[0];$("note-import").value="";if(!f)return;notesAction(async()=>{if(f.size>ReviewNotes.MAX_BYTES)throw new Error("Review notes file too large.");const c=await freshNoteContext(),raw=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(await f.arrayBuffer());const notes=await ReviewNotes.importNotes(raw,c,noteProofs);noteItems=notes;renderNotes();$("note-status").textContent="Imported "+notes.length+" verified anchored notes.";});});
+ load();
+--- a/web/styles.css
++++ b/web/styles.css
+@@ -28,3 +28,10 @@
+ #plan-import{max-width:100%;min-height:44px;font:inherit}
+ #plan-locks{overflow-wrap:anywhere}
+ #plan-status{font-weight:700;overflow-wrap:anywhere}
++
++#notes-panel{border-top:2px solid #50637d;margin-top:1rem;padding-top:1rem}
++#note-text,#note-path{width:100%;font:inherit}
++#note-proof,#note-import{max-width:100%;min-height:44px;font:inherit}
++#note-lines-preview{white-space:pre-wrap;overflow-wrap:anywhere;max-height:18rem;overflow:auto}
++#note-range input{font:inherit;min-height:44px;width:100%;max-width:12rem}
++.note-card{overflow-wrap:anywhere;margin-top:.5rem}
+--- /dev/null
++++ b/web/notes.js
+@@ -0,0 +1,54 @@
++"use strict";
++// Portable review annotations. No signing, author identity, approval,
++// code execution, repository storage, network request or localStorage.
++const ReviewNotes=(()=>{
++ const MAX_NOTES=128,MAX_BYTES=262144,MAX_TEXT=1000,MAX_LINE_FILE=65536,MAX_PROOF_FILES=32,enc=new TextEncoder(),proofTokens=new WeakSet();
++ const need=(b,m="Invalid review notes.")=>{if(!b)throw new Error(m);};
++ const hash=s=>typeof s==="string"&&/^[0-9a-f]{64}$/.test(s);
++ const exactID=(s,k)=>typeof s==="string"&&new RegExp("^pv2:"+k+":sha256:[0-9a-f]{64}$").test(s);
++ const keys=(o,k)=>o!==null&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).length===k.length&&k.every(x=>Object.hasOwn(o,x));
++ const sha=async b=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",typeof b==="string"?enc.encode(b):b)),x=>x.toString(16).padStart(2,"0")).join("");
++ const canonical=x=>JSON.stringify(x);
++ function context(c){need(c&&c.schema==="pebble-studio-browser-candidate-v1"&&hash(c.plan_digest)&&hash(c.facts_sha256)&&exactID(c.candidate_tree,"tree")&&Array.isArray(c.entries)&&c.entries.length<=1024,"Complete candidate required.");return {plan_digest:c.plan_digest,facts_sha256:c.facts_sha256,candidate_tree:c.candidate_tree};}
++ function selected(c,path){context(c);need(typeof path==="string");const hits=c.entries.filter(e=>e.path===path);need(hits.length===1&&hits[0].chosen,"Select an existing proposed file, not a deletion or unknown path.");const s=hits[0].chosen;
++  need(exactID(s.manifest,"manifest")&&typeof s.length==="string"&&/^(0|[1-9][0-9]{0,18})$/.test(s.length)&&Number.isInteger(s.mode)&&s.mode>=0&&s.mode<=3&&s.kind===["regular","executable","symlink","directory-link"][s.mode]&&hash(s.sha256));
++  return {manifest:s.manifest,mode:s.mode,kind:s.kind,length:s.length,sha256:s.sha256};}
++ function same(a,b){return canonical(a)===canonical(b);}
++ async function proveLines(c,path,raw){const s=selected(c,path);need(s.mode<=1,"Line anchors only for regular/executable text.");
++  need(raw instanceof Uint8Array&&raw.length<=MAX_LINE_FILE&&BigInt(raw.length)===BigInt(s.length),"Local file size differs or exceeds 64 KiB line-preview limit.");
++  need(await sha(raw)===s.sha256,"Local bytes differ from exact candidate content.");
++  let decoded;try{decoded=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(raw);}catch{throw new Error("File is not valid UTF-8; use a whole-file note.");}
++  need(!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u.test(decoded)&&! /\r(?!\n)/u.test(decoded),"Unsupported text controls; use whole-file notes.");
++  const lines=[];let start=0;for(let i=0;i<raw.length;i++)if(raw[i]===10){lines.push([start,i+1]);start=i+1;}if(start<raw.length)lines.push([start,raw.length]);
++  const table=Object.freeze(lines.map(x=>Object.freeze(x)));const bytes=raw.slice();
++  // The raw bytes remain in closure, never exposed as a mutable proof field.
++  const proof=Object.freeze({context:Object.freeze(context(c)),path,selected:Object.freeze(s),lineCount:table.length,text:decoded,async rangeDigest(start,end){
++   need(Number.isSafeInteger(start)&&Number.isSafeInteger(end)&&start>=1&&end>=start&&end<=table.length,"Line range is outside verified local text.");
++   return sha(bytes.subarray(table[start-1][0],table[end-1][1]));
++  }});proofTokens.add(proof);return proof;
++ }
++ function textValue(text){need(typeof text==="string"&&text.trim().length>0&&enc.encode(text).length<=MAX_TEXT&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u.test(text)&&!/[\ud800-\udfff]/u.test(text),"Note text must be nonempty, valid Unicode, ≤1000 UTF-8 bytes.");return text;}
++ async function create(c,path,range,text,proofs){const ctx=context(c),s=selected(c,path);text=textValue(text);let anchor=null;
++  if(range!==null){need(proofs instanceof Map&&proofs.size<=MAX_PROOF_FILES,"At most 32 independently verified local text files.");need(keys(range,["start","end"]),"Invalid line range.");const proof=proofs.get(path);
++   need(proof&&proofTokens.has(proof)&&same(proof.context,ctx)&&same(proof.selected,s)&&proof.path===path,"Attach the matching local text file to verify line anchors.");
++   const digest=await proof.rangeDigest(range.start,range.end);anchor={start:range.start,end:range.end,sha256:digest};
++  }
++  return {path,selected:s,lines:anchor,text};
++ }
++ const cmp=(a,b)=>{const x=enc.encode(canonical(a)),y=enc.encode(canonical(b));for(let i=0;i<Math.min(x.length,y.length);i++)if(x[i]!==y[i])return x[i]-y[i];return x.length-y.length;};
++ async function serialize(c,notes,proofs){const ctx=context(c);need(Array.isArray(notes)&&notes.length<=MAX_NOTES,"Maximum 128 review notes.");
++  const verified=[];for(const note of notes){need(keys(note,["path","selected","lines","text"]),"Review note fields invalid.");const range=note.lines===null?null:{start:note.lines?.start,end:note.lines?.end};
++   const v=await create(c,note.path,range,note.text,proofs);need(same(v,note),"Review note anchor differs from selected verified content.");verified.push(v);}
++  verified.sort(cmp);for(let i=1;i<verified.length;i++)need(!same(verified[i-1],verified[i]),"Duplicate review note.");
++  const payload={schema:"pebble-studio-review-notes-v1",...ctx,notes:verified};
++  const out=canonical({...payload,digest_sha256:await sha(canonical(payload))})+"\n";need(enc.encode(out).length<=MAX_BYTES,"Review notes file limit exceeded.");return out;
++ }
++ async function importNotes(raw,c,proofs){const ctx=context(c);need(typeof raw==="string"&&enc.encode(raw).length<=MAX_BYTES,"Review notes file too large.");let p;try{p=JSON.parse(raw);}catch{throw new Error("Invalid review notes JSON.");}
++  need(p&&p.schema==="pebble-studio-review-notes-v1","Unknown review notes format.");
++  need(p.plan_digest===ctx.plan_digest&&p.facts_sha256===ctx.facts_sha256&&p.candidate_tree===ctx.candidate_tree,"Stale review notes: exact plan, facts or tree differs.");
++  need(Array.isArray(p.notes)&&p.notes.length<=MAX_NOTES,"Review notes count limit.");
++  need(raw===await serialize(c,p.notes,proofs),"Review notes digest, canonical bytes or fields differ.");return p.notes;
++ }
++ return Object.freeze({MAX_NOTES,MAX_BYTES,MAX_TEXT,MAX_LINE_FILE,MAX_PROOF_FILES,selected,proveLines,create,serialize,importNotes});
++})();
++if(typeof module!=="undefined")module.exports=ReviewNotes;
+--- a/test_browser.cjs
++++ b/test_browser.cjs
+@@ -97,8 +97,29 @@
+    const preview=async()=>{await page.locator("#candidate-preview").click();await page.locator("#candidate-result").waitFor({state:"visible",timeout:90000});await page.waitForFunction(()=>!document.querySelector("#reload").disabled,{},{timeout:90000});assert.match(await page.locator("#candidate-status").innerText(),/not native verified here/);return await page.locator("#candidate-id").innerText();};
+    const candidateID=await preview();assert.match(candidateID,/^pv2:tree:sha256:[0-9a-f]{64}$/);assert.equal(await page.locator(".candidate-card").count(),12);
+    assert.match(await page.locator(".candidate-card").filter({hasText:"deleted.txt"}).innerText(),/choice:delete/);
++   // UX09: local proof only; the server sees neither files nor notes.
++   const waitNote=async p=>page.waitForFunction(x=>document.querySelector("#note-status").textContent.includes(x)&&!document.querySelector("#reload").disabled,p,{timeout:90000});
++   await page.locator("#notes-panel").waitFor({state:"visible"});await page.locator("#note-path").selectOption("assets/mesh.bin");
++   await page.locator("#note-text").fill("Please inspect the binary asset.");await page.locator("#note-add").click();await waitNote("1 local notes");
++   await page.locator("#note-path").selectOption("README.md");await page.locator("#note-anchor").selectOption("lines");
++   await page.locator("#note-text").fill("Check <script>this line</script>.");await page.locator("#note-add").click();await waitNote("Attach the matching");
++   const proofUpload=async bytes=>page.locator("#note-proof").setInputFiles({name:"README.md",mimeType:"application/octet-stream",buffer:Buffer.from(bytes)});
++   await proofUpload("wrong!\n");await waitNote("differ from exact candidate");
++   await proofUpload("common\n");await waitNote("Matching local file verified");assert.match(await page.locator("#note-proof-status").innerText(),/1 lines/);
++   await page.locator("#note-add").click();await waitNote("2 local notes");assert.equal(await page.locator(".note-card script").count(),0);
++   const exportNotes=async()=>{const [file]=await Promise.all([page.waitForEvent("download",{timeout:90000}),page.locator("#note-export").click()]);return require("node:fs").readFileSync(await file.path(),"utf8");};
++   const noteRaw=await exportNotes();await waitNote("Downloaded 2");assert.equal(noteRaw,await exportNotes());await waitNote("Downloaded 2");
++   const noteUpload=async text=>page.locator("#note-import").setInputFiles({name:"review.json",mimeType:"application/json",buffer:Buffer.from(text)});
++   await page.locator(".note-card").first().getByRole("button").click();await waitNote("1 local notes");await noteUpload(noteRaw);await waitNote("Imported 2");
++   const corrupt=JSON.parse(noteRaw);corrupt.notes.find(n=>n.lines).lines.sha256="0".repeat(64);delete corrupt.digest_sha256;corrupt.digest_sha256=require("node:crypto").createHash("sha256").update(JSON.stringify(corrupt)).digest("hex");await noteUpload(JSON.stringify(corrupt)+"\n");await waitNote("anchor differs");
++   const dir=require("node:path"),fsNote=require("node:fs");fsNote.writeFileSync(dir.join(process.env.UX06_PLAN_TEST_OUTPUT,"browser-"+width+"-review-notes.json"),noteRaw,{flag:"wx",mode:0o600});
++
+    await select("assets/mesh.bin","right");assert(await page.locator("#candidate-result").isHidden());assert.notEqual(await preview(),candidateID);
++   assert.equal(await page.locator(".note-card").count(),0);await noteUpload(noteRaw);await waitNote("Stale review notes");
++
+    await select("assets/mesh.bin","left");assert.equal(await preview(),candidateID);
++   await noteUpload(noteRaw);await waitNote("Attach the matching");await page.locator("#note-path").selectOption("README.md");await proofUpload("common\n");await waitNote("Matching local file verified");await noteUpload(noteRaw);await waitNote("Imported 2");
++
+    assert.match(await page.locator("#candidate-native-command").innerText(),/^pebble-reconcile-preview preview-resolution <repository>/);
+    assert.match(await page.locator("#review-directory-command").innerText(),/^pebble-reconcile-preview materialize-review <absolute-repository> pv2:commit:sha256:/);
+    assert.match(await page.locator("#review-directory-command").innerText(),/<absolute-private-parent> <new-directory-name>$/);
+--- a/qualify_actual.py
++++ b/qualify_actual.py
+@@ -58,6 +58,10 @@
+             check("direct "+verb+" silent stderr",err==b"")
+             evidence.setdefault("direct_reads",[]).append({"verb":verb,"args":list(args),"stdout_sha256":hashlib.sha256(out).hexdigest(),"stdout_bytes":len(out)})
+             return out
++        status,body=request("/notes.js")
++        check("exact static notes script",status==200 and body==(a.HERE/"web"/"notes.js").read_bytes())
++        check("no notes read API",request("/api/notes")[0]==404)
++        check("no notes write API",request("/api/notes",method="POST")[0]==405)
+         status,body=request("/plan.js")
+         check("exact local plan script bytes",status==200 and body==(a.HERE/"web"/"plan.js").read_bytes())
+         check("no plan mutation route",request("/api/plan",method="POST")[0]==405)
+@@ -189,6 +193,24 @@
+                         check("actual native candidate exact independently encoded canonical tree",observed==expected)
+                         check("browser candidate identity and counts match native and Python oracle",ui["candidate_tree"]==c["candidate_tree"] and ui["counts"]==f"{c['leaves']} selected leaves · {c['paths']} union paths · {c['left_changed']} exact changes vs left · {c['right_changed']} exact changes vs right · {c['wire_bytes']} canonical bytes")
+                         evidence.setdefault("browser_candidate_native_parity",[]).append({"width":width,"candidate_tree":c["candidate_tree"],"native_report_sha256":hashlib.sha256(observed).hexdigest(),"wire_sha256":hashlib.sha256(wire).hexdigest(),"ui":ui})
++                        # Independent Python oracle checks local-only browser notes.
++                        # Native candidate digest/tree were separately verified above;
++                        # this is not a native review-note verifier or auth signature.
++                        from test_native_review_directory import raw_data
++                        notes_path=artifact_dir/("browser-"+str(width)+"-review-notes.json")
++                        note_raw=notes_path.read_bytes();notes=json.loads(note_raw)
++                        digest=notes.pop("digest_sha256")
++                        canonical=lambda x:json.dumps(x,ensure_ascii=False,separators=(",",":")).encode("utf-8")
++                        check("review notes exact candidate identity and canonical digest",notes["plan_digest"]==c["plan_digest"] and notes["facts_sha256"]==c["facts_sha256"] and notes["candidate_tree"]==c["candidate_tree"] and hashlib.sha256(canonical(notes)).hexdigest()==digest and canonical({**notes,"digest_sha256":digest})+b"\n"==note_raw)
++                        expected={e["path"]:e["chosen"] for e in c["entries"] if e["chosen"] is not None}
++                        check("two exact review notes",len(notes["notes"])==2 and {n["path"] for n in notes["notes"]}=={"README.md","assets/mesh.bin"})
++                        for n in notes["notes"]:
++                            check("review note exact candidate manifest/content anchor",n["selected"]==expected[n["path"]])
++                            if n["path"]=="README.md":
++                                data=raw_data(graph,n["selected"]);check("verified exact local line bytes",n["lines"]=={"start":1,"end":1,"sha256":hashlib.sha256(data).hexdigest()} and n["text"]=="Check <script>this line</script>.")
++                            else:check("binary whole-file anchor",n["lines"] is None and n["text"]=="Please inspect the binary asset.")
++                        evidence.setdefault("browser_review_notes_oracle",[]).append({"width":width,"notes_sha256":hashlib.sha256(note_raw).hexdigest(),"candidate_tree":notes["candidate_tree"],"notes":2,"native_candidate_only":True,"note_oracle":"independent Python canonical artifact and raw byte verification"})
++
+                         # Explicit synthetic qualification only: browser never
+                         # requests this action. Output is a new private test
+                         # directory outside checkout and source fixture.
+--- /dev/null
++++ b/test_notes.cjs
+@@ -0,0 +1,36 @@
++"use strict";
++const assert=require("node:assert/strict"),{execFileSync}=require("node:child_process"),P=require("./web/plan.js"),N=require("./web/notes.js"),crypto=require("node:crypto");
++const data=JSON.parse(execFileSync("python3",["-B","-c","import json,native_resolution as n,candidate_oracle as c;h,e=n.facts();print(json.dumps({'header':h,'entries':e,'choices':n.COMPLETE,'candidate':c.candidate(n.artifact(n.COMPLETE))[0]}))"],{cwd:__dirname,encoding:"utf8"}));
++const c=data.candidate,proofs=new Map(),utf=s=>new TextEncoder().encode(s);let checks=0;
++const pass=condition=>{assert(condition);checks++};const reject=async f=>{await assert.rejects(f);checks++};
++function resign(p){delete p.digest_sha256;return JSON.stringify({...p,digest_sha256:crypto.createHash("sha256").update(JSON.stringify(p)).digest("hex")})+"\n"}
++(async()=>{
++ const whole=await N.create(c,"assets/mesh.bin",null,"Binary asset note.",proofs);pass(whole.lines===null&&whole.selected.sha256.length===64);
++ await reject(()=>N.create(c,"README.md",{start:1,end:1},"No proof",proofs));
++ await reject(()=>N.proveLines(c,"README.md",utf("wrong!\n")));await reject(()=>N.proveLines(c,"README.md",utf("bad")));
++ await reject(()=>N.proveLines(c,"assets/mesh.bin",new Uint8Array([0,255,...utf("asset left")])));
++ const proof=await N.proveLines(c,"README.md",utf("common\n"));proofs.set("README.md",proof);pass(proof.lineCount===1&&proof.text==="common\n");
++ const line=await N.create(c,"README.md",{start:1,end:1},"Check this line.",proofs);pass(line.lines.sha256===crypto.createHash("sha256").update("common\n").digest("hex"));
++ await reject(()=>N.create(c,"README.md",{start:1,end:2},"Out of bounds",proofs));
++ await reject(()=>N.create(c,"README.md",{start:0,end:1},"Out of bounds",proofs));
++ await reject(()=>N.create(c,"README.md",{start:1.5,end:1},"Not integer",proofs));
++ await reject(()=>N.create(c,"deleted.txt",null,"Deleted",proofs));
++ await reject(()=>N.create(c,"../bad",null,"Unknown",proofs));
++ await reject(()=>N.create(c,"README.md",null," ",proofs));await reject(()=>N.create(c,"README.md",null,"a".repeat(1001),proofs));await reject(()=>N.create(c,"README.md",null,"a\x00",proofs));await reject(()=>N.create(c,"README.md",null,"\ud800",proofs));
++ pass((await N.create(c,"README.md",null,"Emoji 😀 and accented é",proofs)).text.includes("😀"));
++ const raw=await N.serialize(c,[whole,line],proofs);pass(raw===await N.serialize(c,[line,whole],proofs));pass((await N.importNotes(raw,c,proofs)).length===2);
++ await reject(()=>N.importNotes(raw,c,new Map()));await reject(()=>N.serialize(c,[whole,whole],proofs));await reject(()=>N.serialize(c,Array(129).fill(whole),proofs));await reject(()=>N.importNotes(" ".repeat(N.MAX_BYTES+1),c,proofs));
++ const tooMany=new Map(proofs);for(let i=0;i<32;i++)tooMany.set("fake-"+i,proof);await reject(()=>N.create(c,"README.md",{start:1,end:1},"Too many",tooMany));
++ const copied=new Map([["README.md",{...proof,rangeDigest:()=>line.lines.sha256}]]);await reject(()=>N.create(c,"README.md",{start:1,end:1},"Forged proof",copied));
++ for(const key of ["plan_digest","facts_sha256","candidate_tree"]){let changed={...c,[key]:key==="candidate_tree"?"pv2:tree:sha256:"+"0".repeat(64):"0".repeat(64)};await reject(()=>N.importNotes(raw,changed,proofs))}
++ for(const mutate of [p=>p.notes[0].path="unknown",p=>p.notes[0].selected.mode=3,p=>p.notes[0].selected.sha256="0".repeat(64),p=>p.notes[0].selected.manifest="pv2:manifest:sha256:"+"0".repeat(64),p=>p.notes[0].text="",p=>p.notes[0].extra=true,p=>p.notes.push(p.notes[0]),p=>p.notes.reverse(),p=>p.author="forged",p=>p.notes.find(n=>n.lines).lines.sha256="0".repeat(64),p=>p.notes.find(n=>n.lines).lines.end=2]){const v=JSON.parse(raw);mutate(v);await reject(()=>N.importNotes(resign(v),c,proofs))}
++ await reject(()=>N.importNotes(raw.replace('{"schema":','{"schema":"duplicate","schema":'),c,proofs));await reject(()=>N.importNotes(raw.trim(),c,proofs));
++ const tampered=JSON.parse(raw);tampered.notes[0].text="Different note";await reject(()=>N.importNotes(JSON.stringify(tampered)+"\n",c,proofs));
++ const edited=resign(tampered);pass((await N.importNotes(edited,c,proofs)).some(n=>n.text==="Different note")); // Integrity only; not a signature.
++ const t=Object.fromEntries(["base","left","right"].map(k=>[k,data.header[k]])),f=await P.collect(t,async(t,start,limit)=>({...data.header,strategy:"path-three-way-v1",base_policy:"verified-unique-maximal-common-ancestor",start,count:data.entries.length,next:null,entries:data.entries}));
++ let choices=new Map(Object.entries(data.choices));choices.set("assets/mesh.bin","right");const next=await P.candidate(f,choices);await reject(()=>N.importNotes(raw,next,proofs));await reject(()=>N.create(next,"README.md",{start:1,end:1},"Old proof",proofs));
++ // Exact CRLF/raw-byte line ranges on an independently constructed selected side.
++ const bytes=utf("one\r\ntwo\nthree"),v={manifest:"pv2:manifest:sha256:"+"1".repeat(64),mode:0,kind:"regular",length:String(bytes.length),sha256:crypto.createHash("sha256").update(bytes).digest("hex")},cc={...c,entries:[{path:"lines.txt",chosen:v}]};
++ const q=await N.proveLines(cc,"lines.txt",bytes);pass(q.lineCount===3&&await q.rangeDigest(1,2)===crypto.createHash("sha256").update("one\r\ntwo\n").digest("hex"));const tail=await q.rangeDigest(3,3);pass(tail===crypto.createHash("sha256").update("three").digest("hex"));bytes[0]=0;pass(await q.rangeDigest(1,2)===crypto.createHash("sha256").update("one\r\ntwo\n").digest("hex"));
++ console.log("PASS "+checks+" portable review note checks; source-only, independent synthetic candidate and local byte proof.");
++})().catch(e=>{console.error(e);process.exitCode=1});
