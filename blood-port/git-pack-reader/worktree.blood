@@ -1,0 +1,70 @@
+namespace pebble.gitpackreader
+
+// Optional clean checkout into the private new import stage only. Links must
+// resolve lexically through known tracked directories to a known ordinary
+// file/directory; no dangling, absolute, metadata-facing or link-chain target.
+priv fn link_pin(dir:std.os.DirFd,leaf:str)->FilePin needs {std.os.Libc} fails {pv2.CodecError}{
+    let st=std.sys.stat_meta(dir.fstatat_bytes(leaf,256) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-import-link-stat"}})
+    need((st.mode&61440)==40960,"git-import-link-type")?
+    let data=std.bytes.Bytes.zeroed(65536);let n=std.os.readlinkat(dir,leaf,mut data.slice_mut(0,data.len())) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-import-link-read"}}
+    need(n>0&&n<65536,"git-import-link-length")?;data.truncate(n)
+    let after=std.sys.stat_meta(dir.fstatat_bytes(leaf,256) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-import-link-stat"}})
+    need(st==after&&st.len==n,"git-import-link-changed")?
+    FilePin{stamp:st,sum:std.crypto.sha256(data.view_of())}
+}
+priv fn make_link(root:std.os.DirFd,path:str,data:[u8],mut state:Publication) needs {std.os.Libc,PublishNative} fails {pv2.CodecError}{
+    need(state.paths.insert(path.clone()),"git-duplicate-output")?
+    let leaf=split_leaf(path);let dir=wr_dir(root,leaf.parent)?;defer std.os.DirFd.close_quiet(move dir)
+    provide {std.mem.Arena}{
+        let target=std.ffi.CStr.from_bytes(data) catch {std.Malformed=>fail pv2.CodecError{rule:"git-import-link-target"}}
+        let name=std.ffi.CStr.from_str(leaf.leaf) catch {std.Malformed=>fail pv2.CodecError{rule:"git-import-link-name"}}
+        let _=PublishNative.raw_symlink(target,dir.raw_fd(),name) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-import-link-create"}}
+    }
+    let pin=link_pin(dir,leaf.leaf)?;need(pin.sum==std.crypto.sha256(data)&&pin.stamp.len==data.len(),"git-import-link-readback")?
+    state.links.push(PublicationFile{path:path.clone(),pin:move pin});sync_dir(dir)?
+}
+priv fn join_parts(parts:Vec<str>)->str{
+    let out="";for i in 0..parts.len(){if i>0{out.push("/")};out.push(parts[i])};out
+}
+priv fn prove_link(path:str,target:[u8],dirs:Set<str>,regular:Set<str>) fails {pv2.CodecError}{
+    let text=std.text.from_utf8_slice(target) catch {std.Malformed{..}=>fail pv2.CodecError{rule:"git-import-worktree-link-utf8"}}
+    need(!text.is_empty()&&!text.starts_with("/")&&!text.ends_with("/")&&!text.contains("\\")&&!text.contains(":"),"git-import-worktree-link-unsafe")?
+    let parts=path.split("/");let dest:Vec<str>=[]
+    for i in 0..parts.len()-1{dest.push(parts[i].clone())}
+    let steps=text.split("/");need(steps.len()<=64,"git-import-worktree-link-depth")?
+    for i in 0..steps.len(){
+        let item=steps[i].clone();need(!item.is_empty(),"git-import-worktree-link-unsafe")?
+        if item==".."{
+            need(!dest.is_empty(),"git-import-worktree-link-escape")?
+            let _=dest.pop() catch {std.NotFound=>fail pv2.CodecError{rule:"git-import-worktree-link-escape"}}
+        }else if item!="."{need(portable(item),"git-import-worktree-link-unsafe")?;dest.push(item)}
+        let resolved=join_parts(dest)
+        // Root itself is a valid intermediate directory, never final target.
+        if i+1<steps.len(){need(resolved.is_empty()||dirs.contains(resolved),"git-import-worktree-link-intermediate")?}
+        else{need(!resolved.is_empty()&&(dirs.contains(resolved)||regular.contains(resolved)),"git-import-worktree-link-target-unsupported")?}
+    }
+}
+priv fn materialize_worktree(root:std.os.DirFd,path:str,mut state:Publication) needs {std.os.Libc,std.sys.Fs,PublishNative} fails {pv2.CodecError}{
+    let head=pv2.read_head(path)?;let .Some(commitid)=head.target else{fail pv2.CodecError{rule:"git-import-worktree-head"}}
+    let commit=pv2.read_loose(path,commitid)?;need(commit.record.kind==5&&!commit.record.edges.is_empty(),"git-import-worktree-commit")?
+    let tree=pv2.read_loose(path,commit.record.edges[0].id)?;need(tree.record.kind==4,"git-import-worktree-tree")?
+    let dirs=Set.new<str>();let regular=Set.new<str>();let links:Vec<pv2.Edge>=[];let budget=LIMIT
+    for e in tree.record.edges{
+        need(portable(e.path)&&!e.path.starts_with(".pebble-import-")&&e.path.split("/").len()<=64&&e.mode<=2,"git-import-worktree-path")?
+        let parts=e.path.split("/");let prefix=""
+        for i in 0..parts.len()-1{if i>0{prefix.push("/")};prefix.push(parts[i]);if dirs.insert(prefix.clone()){make_dir(root,prefix,mut state)?}}
+        if e.mode==2{links.push(e.clone());continue}
+        regular.insert(e.path.clone());let data=pv2.materialize_manifest(path,e.id,67108864)?
+        need(data.len()<=budget,"git-import-worktree-budget")?;budget-=data.len()
+        make_file_mode(root,e.path,data.view_of(),if e.mode==1{448}else{384},mut state)?
+    }
+    for e in links{
+        let data=pv2.materialize_manifest(path,e.id,65536)?;need(data.len()<=budget,"git-import-worktree-budget")?;budget-=data.len()
+        prove_link(e.path,data.view_of(),dirs,regular)?;make_link(root,e.path,data.view_of(),mut state)?
+    }
+    sync_dir(root)?
+}
+test "worktree link confined to known ordinary target"{
+    let dirs=Set.new<str>();dirs.insert("a");dirs.insert("a/b");let regular=Set.new<str>();regular.insert("asset");regular.insert("a/data");prove_link("a/b/link","../../asset",dirs,regular)?;prove_link("a/link","data",dirs,regular)?
+    let rejected=try prove_link("a/link","../../outside",dirs,regular);rejected? catch {pv2.CodecError{..}=>{return}};assert false
+}

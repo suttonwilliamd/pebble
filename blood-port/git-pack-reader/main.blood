@@ -232,7 +232,7 @@ priv fn verified_pack(pack:[u8],index:[u8])->std.bytes.Bytes fails {pv2.CodecErr
     let digest=std.crypto.sha256(out.view_of());out.push_bytes(digest);out
 }
 priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.sys.Random,PublishNative} fails {pv2.CodecError,std.sys.IoError}{
-    if args.len()==4&&args[0]=="import-metadata"{return publish_import(args[1],args[2],args[3])?}
+    if args.len()==4&&(args[0]=="import-metadata"||args[0]=="import-worktree"){return publish_import(args[1],args[2],args[3],args[0]=="import-worktree")?}
     if args.len()==2&&args[0]=="plan-import"{let plan=plan_import(args[1])?;std.sys.Stdio.write_out(plan.view_of())?;return 0}
     if args.len()==2&&args[0]=="repository"{let plan=verified_repository(args[1])?;std.sys.Stdio.write_out(plan.view_of())?;return 0}
     need(args.len()==3&&args[0]=="verify","usage: pebble-git-pack-reader verify <pack-file> <index-file> | repository <git-metadata-directory> | plan-import <git-metadata-directory> | import-metadata <absolute-git-metadata-directory> <absolute-existing-parent> <new-leaf>")?

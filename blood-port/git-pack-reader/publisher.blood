@@ -1,12 +1,13 @@
 namespace pebble.gitpackreader
 
 extern service PublishNative {
+    fn raw_symlink(target:std.ffi.CStr,fd:i32,name:std.ffi.CStr)->i32 fails {std.os.Errno} = "symlinkat"
     fn rename_noreplace(from_fd:i32,from:std.ffi.CStr,to_fd:i32,to:std.ffi.CStr,flags:u32)->i32 fails {std.os.Errno} = "renameat2"
 }
 priv const P_CREATE:i32=655553
 priv struct PublicationFile {path:str,pin:FilePin}
 priv struct PublicationDir {path:str,dev:u64,inode:u64}
-priv struct Publication {files:Vec<PublicationFile>,dirs:Vec<PublicationDir>,paths:Set<str>}
+priv struct Publication {files:Vec<PublicationFile>,dirs:Vec<PublicationDir>,links:Vec<PublicationFile>,paths:Set<str>}
 priv struct DestName {parent:str,leaf:str}
 priv fn same_dir(a:std.sys.Stat,b:std.sys.Stat)->bool{a.dev==b.dev&&a.inode==b.inode}
 priv fn safe_dest_leaf(s:str)->bool{
@@ -59,12 +60,16 @@ priv fn make_dir(root:std.os.DirFd,path:str,mut state:Publication) needs {std.os
     sync_dir(d)?
 }
 priv fn make_file(root:std.os.DirFd,path:str,data:[u8],mut state:Publication) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    make_file_mode(root,path,data,384,mut state)?
+}
+priv fn make_file_mode(root:std.os.DirFd,path:str,data:[u8],mode:u32,mut state:Publication) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
     pv2.require(state.paths.insert(path.clone()),"git-duplicate-output")?
     let n=split_leaf(path)
     let d=wr_dir(root,n.parent)?;defer std.os.DirFd.close_quiet(move d)
     let fd=d.open_at_bytes(n.leaf,P_CREATE,384) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-file-create"}}
     let written=try{
         std.os.write_all(fd,data) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-file-write"}}
+        std.os.fchmod(fd.borrow().raw_fd(),mode) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-file-mode"}}
         let _=std.os.Libc.fsync(fd.borrow().raw_fd()) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-file-sync"}}
         std.sys.stat_meta(fd.fstat() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-file-stat"}})
     }
@@ -72,7 +77,7 @@ priv fn make_file(root:std.os.DirFd,path:str,data:[u8],mut state:Publication) ne
     let st=written?
     closed? catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-file-close"}}
     let .Some(pin)=file_pin(d,n.leaf,data.len())? else{fail pv2.CodecError{rule:"git-file-missing"}}
-    pv2.require(st==pin.stamp&&pin.sum==std.crypto.sha256(data)&&pin.stamp.len==data.len()&&(pin.stamp.mode&63)==0,"git-file-readback")?
+    pv2.require(st==pin.stamp&&pin.sum==std.crypto.sha256(data)&&pin.stamp.len==data.len()&&(pin.stamp.mode&511)==mode,"git-file-readback")?
     state.files.push(PublicationFile{path:path.clone(),pin:move pin})
     sync_dir(d)?
 }
@@ -114,13 +119,13 @@ priv fn scan_names(dir:std.os.DirFd,prefix:str,mut observed:Set<str>) needs {std
         if std.bytes.cmp(raw,".")==.Equal||std.bytes.cmp(raw,"..")==.Equal{continue}
         let name=std.text.from_utf8_slice(raw) catch {std.Malformed{..}=>fail pv2.CodecError{rule:"git-stage-name"}}
         let path=if prefix.is_empty(){name.clone()}else{"$prefix/$name"}
-        pv2.require(observed.len()<65536+512&&observed.insert(path.clone()),"git-stage-inventory")?
+        pv2.require(observed.len()<100000&&observed.insert(path.clone()),"git-stage-inventory")?
         let st=dir.fstatat_bytes(name,256) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-stage-stat"}}
         let mode=std.sys.stat_mode(st)&61440
         if mode==16384{
-            pv2.require(path.split("/").len()<=4,"git-stage-depth")?
+            pv2.require(path.split("/").len()<=64,"git-stage-depth")?
             let d=child(dir,name)?;defer std.os.DirFd.close_quiet(move d);scan_names(d,path,mut observed)?
-        }else{pv2.require(mode==32768,"git-stage-unsafe-file")?}
+        }else{pv2.require(mode==32768||mode==40960,"git-stage-unsafe-file")?}
     }
 }
 priv fn verify_stage(root:std.os.DirFd,state:Publication) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
@@ -139,18 +144,19 @@ priv fn verify_stage(root:std.os.DirFd,state:Publication) needs {std.os.Libc,std
         let .Some(actual)=file_pin(dir,n.leaf,f.pin.stamp.len)? else{fail pv2.CodecError{rule:"git-stage-file-missing"}}
         pv2.require(actual.stamp==f.pin.stamp&&actual.sum==f.pin.sum,"git-stage-file-changed")?
     }
+    for l in state.links{let n=split_leaf(l.path);let dir=wr_dir(root,n.parent)?;defer std.os.DirFd.close_quiet(move dir);let actual=link_pin(dir,n.leaf)?;need(actual.stamp==l.pin.stamp&&actual.sum==l.pin.sum,"git-stage-link-changed")?}
     let again=Set.new<str>();scan_names(root,"",mut again)?
     pv2.require(again.len()==state.paths.len(),"git-stage-inventory")?
     for p in again.items_view(){pv2.require(state.paths.contains(p),"git-stage-extra-file")?}
     sync_dir(root)?
 }
-priv fn build_import(root:std.os.DirFd,wire:[u8])->Publication needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+priv fn build_import(root:std.os.DirFd,wire:[u8],checkout:bool)->Publication needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
     need(wire.len()>=45&&std.bytes.cmp(wire[..12],"PBGITIMPORT\0")==.Equal,"git-import-plan-magic")?
     let end=wire.len()-32;need(std.bytes.cmp(wire[end..],std.crypto.sha256(wire[..end]))==.Equal,"git-import-plan-checksum")?
     let r=std.bytes.Reader.new(wire[12..end]);need(read_u32(mut r)?==1,"git-import-plan-version")?
     let fs=read_byte(mut r)?;need(fs<=1,"git-import-plan-capabilities")?
     let head=take_text(mut r)?;need(head.starts_with("heads/")&&pv2.valid_ref(head),"git-import-plan-head")?
-    let state=Publication{files:[],dirs:[],paths:Set.new<str>()}
+    let state=Publication{files:[],dirs:[],links:[],paths:Set.new<str>()}
     for dir in [".pebble",".pebble/objects",".pebble/refs"]{make_dir(root,dir,mut state)?}
     let refs=Set.new<str>();let expected=Set.new<str>();let n=read_u32(mut r)?.to_u64();need(n>0&&n<=COUNT_LIMIT,"git-import-plan-refs")?
     for _ in 0..n{
@@ -160,7 +166,7 @@ priv fn build_import(root:std.os.DirFd,wire:[u8])->Publication needs {std.os.Lib
         let leaf=pv2.ref_filename(name)?;make_file(root,".pebble/refs/$leaf",data.view_of(),mut state)?
     }
     need(refs.contains(head),"git-import-plan-head")?
-    let map=std.bytes.Bytes.new();let digest=std.enc.hex_str(wire[end..]);map.push_str("PBGITIMPORT 1\nplan-sha256\t$digest\nworktree\tnot-materialized\n")
+    let map=std.bytes.Bytes.new();let digest=std.enc.hex_str(wire[end..]);let mode=if checkout{"materialized"}else{"not-materialized"};map.push_str("PBGITIMPORT 1\nplan-sha256\t$digest\nworktree\t$mode\n")
     let count=read_u32(mut r)?.to_u64();need(count>0&&count<=4096,"git-import-plan-map-count")?
     let prev=""
     for _ in 0..count{let h=take_text(mut r)?;let id=take_text(mut r)?;need(hex(h,40)&&std.bytes.cmp(prev,h)==.Less&&pv2.parse_id(id)?.kind==5,"git-import-plan-map")?;prev=h.clone();expected.insert(id.clone());map.push_str("$h\t$id\n")}
@@ -181,7 +187,7 @@ priv fn build_import(root:std.os.DirFd,wire:[u8])->Publication needs {std.os.Lib
     make_file(root,".pebble/index","pebble-index 1\nempty\n",mut state)?;make_file(root,".pebble/write.guard","",mut state)?
     make_file(root,".pebble/import-map",map.view_of(),mut state)?;sync_dir(root)?;state
 }
-priv fn publish_import(source:str,parent_path:str,leaf:str)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,PublishNative} fails {pv2.CodecError,std.sys.IoError}{
+priv fn publish_import(source:str,parent_path:str,leaf:str,checkout:bool)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,PublishNative} fails {pv2.CodecError,std.sys.IoError}{
     pv2.require(safe_dest_leaf(leaf)&&parent_path.starts_with("/")&&!parent_path.split("/").contains("..")&&source.starts_with("/")&&!source.split("/").contains("..")&&!source.ends_with("/"),"git-destination-path")?
     let source_dir=open_root(source)?;defer std.os.DirFd.close_quiet(move source_dir)
     let source_id=stamp(source_dir)?
@@ -196,9 +202,10 @@ priv fn publish_import(source:str,parent_path:str,leaf:str)->u8 needs {std.os.Li
     let stage_id=stamp(stage)?
     pv2.require((stage_id.mode&63)==0,"git-stage-private")?
     sync_dir(parent)?
-    let staged=build_import(stage,plan.view_of())?
+    let staged=build_import(stage,plan.view_of(),checkout)?
     let sep=if parent_path.ends_with("/"){""}else{"/"};let stage_path="$parent_path$sep$stage_name"
     let _=pv2.full_fsck(stage_path)?
+    if checkout{materialize_worktree(stage,stage_path,mut staged)?}
     // Fresh independent full source proof and complete exact destination
     // inventory before the atomic no-clobber publication.
     let again=plan_import(source)?
@@ -234,6 +241,6 @@ priv fn publish_import(source:str,parent_path:str,leaf:str)->u8 needs {std.os.Li
         pv2.require(same_dir(stamp(named)?,parent_id)&&same_dir(stamp(found)?,stage_id),"git-published-rebound")?
     }
     result? catch {pv2.CodecError{rule}=>{std.sys.Stdio.eprintln("git-publication-uncertain: $rule");return 3}}
-    std.sys.Stdio.write_out("OK Pebble metadata import (working tree not materialized)\n")?
+    std.sys.Stdio.write_out(if checkout{"OK Pebble import (working tree materialized)\n"}else{"OK Pebble metadata import (working tree not materialized)\n"})?
     0
 }
