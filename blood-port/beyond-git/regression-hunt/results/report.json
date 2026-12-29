@@ -1,0 +1,64 @@
+{
+  "pure_cases_passed": 24,
+  "pure_cases": [
+    "unverified-bound",
+    "skip-neighbor-remains",
+    "inconclusive-remains",
+    "flaky-remains-no-pruning",
+    "flaky-boundary-unverified",
+    "directly-tested-linear-boundary",
+    "blocked-adjacent-candidates",
+    "nonmonotone-conflicting-descendant",
+    "no-single-origin",
+    "conditional-exact-merge",
+    "divergent-dag-search",
+    "unique-conditional-skipped-origin",
+    "unique-conditional-origin-suggestion",
+    "unique-conditional-parent-suggestion",
+    "missing-parent",
+    "cycle",
+    "duplicate-node",
+    "duplicate-parent",
+    "mixed-test-config",
+    "duplicate-receipt",
+    "unknown-result",
+    "unknown-observation",
+    "unrelated-good-bound",
+    "graph-order-independent"
+  ],
+  "known_break_comparisons": [
+    {
+      "fixture": "linear",
+      "known_culprit": "267c1ee8391e4a4daaa514e0c15fc1718d1c53b0",
+      "git_first_bad": "267c1ee8391e4a4daaa514e0c15fc1718d1c53b0",
+      "planner_status": "tested-boundary-under-model",
+      "planner_probes_after_bounds": 4,
+      "git_probes_after_bounds": 4,
+      "both_correct": true
+    },
+    {
+      "fixture": "dag",
+      "known_culprit": "b6179c2659361e6d3a03ee9ef04d4fe567bf15ed",
+      "git_first_bad": "b6179c2659361e6d3a03ee9ef04d4fe567bf15ed",
+      "planner_status": "tested-boundary-under-model",
+      "planner_probes_after_bounds": 3,
+      "git_probes_after_bounds": 3,
+      "both_correct": true
+    }
+  ],
+  "skipped_comparison": {
+    "fixture": "adjacent-skip",
+    "candidate_ids": [
+      "267c1ee8391e4a4daaa514e0c15fc1718d1c53b0",
+      "8b8c9e3fd829d46933f9bf33e0194803792cf87b"
+    ],
+    "planner_status": "ambiguous-no-informative-untested-candidate",
+    "git_possible_first_bad_exact": true,
+    "git_probes_after_bounds": 4,
+    "planner_probes_after_bounds": 4
+  },
+  "dirty_source_bytes_unchanged": true,
+  "git_version": "git version 2.56.1",
+  "timings_claimed": false,
+  "scope": "Synthetic Git-created graph fixture + independent read-only data planner; no native Pebble graph exporter or runner."
+}
