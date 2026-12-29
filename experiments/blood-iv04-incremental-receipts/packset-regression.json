@@ -1,0 +1,494 @@
+{
+  "scope": "fixture-only explicit pack namespace; all physical copies, exact IV01 receipt roots, typed graph, independent history; no authority or speed claim",
+  "checks": [
+    {
+      "case": "all-six-types-cross-segment-with-duplicate",
+      "unique": 7,
+      "physical_copies": 8,
+      "segments": 2,
+      "physical_bytes": 1050,
+      "raw_bytes": 848,
+      "reconstructed_bytes": 302,
+      "object_root": "046fbaa24d07beebd27c12592dd70bc1f6a31c02dfc72c523ea766dcd6c62964ae",
+      "segment_root": "040d4bfe238564dff86b416ad9948458ac97ae6e992ca38c579a1bde08a930c1cd",
+      "output_sha256": "6d212bdf21c0682b1c3d8885bda07f6bd04bf6d3a674f7b0ec09fe5876998fd3"
+    },
+    {
+      "case": "missing-declared-pack",
+      "rejected": "namespace-count"
+    },
+    {
+      "case": "reordered-declared-pack",
+      "rejected": "namespace-digest-list"
+    },
+    {
+      "case": "wrong-capability",
+      "rejected": "committer-capability"
+    },
+    {
+      "case": "foreign-namespace",
+      "rejected": "foreign-pack-namespace"
+    },
+    {
+      "case": "corrupt-redundant-copy",
+      "rejected": "canonical-typed-address"
+    },
+    {
+      "case": "missing-child",
+      "rejected": "missing-child"
+    },
+    {
+      "case": "unreachable-bad-page",
+      "rejected": "chunk-length"
+    },
+    {
+      "case": "manifest-wrong-checksum",
+      "rejected": "manifest-checksum"
+    },
+    {
+      "case": "manifest-wrong-page-length",
+      "rejected": "page-length-or-partition"
+    },
+    {
+      "case": "manifest-nonfinal-page-partition",
+      "rejected": "page-length-or-partition"
+    },
+    {
+      "case": "missing-tag-target",
+      "rejected": "missing-child"
+    },
+    {
+      "case": "missing-commit-tree",
+      "rejected": "missing-child"
+    },
+    {
+      "case": "symlink-pack",
+      "rejected": "unsafe-pack"
+    },
+    {
+      "case": "hardlinked-pack",
+      "rejected": "unsafe-pack"
+    },
+    {
+      "case": "valid-link",
+      "unique": 5,
+      "physical_copies": 5,
+      "segments": 1,
+      "physical_bytes": 918,
+      "raw_bytes": 624,
+      "reconstructed_bytes": 302,
+      "object_root": "04070e80a9a0163e5de5e7f7fb6ff4a637755ff16cf52a92bf65d9e1f2c45c20fd",
+      "segment_root": "03dec0cedf9a811af12f3759a04d8063fede41c6efa9e8789ac9cd9c72e10f9fe1",
+      "output_sha256": "ef9aff726a96f61aeedd0976259e71e7a294c4f581a4b757d01a79ad15197286"
+    },
+    {
+      "case": "link-capability-refused",
+      "rejected": "link-capability-or-length"
+    },
+    {
+      "case": "nul-link-target",
+      "rejected": "link-nul"
+    },
+    {
+      "case": "randomized-0",
+      "unique": 9,
+      "physical_copies": 12,
+      "segments": 3,
+      "physical_bytes": 2286,
+      "raw_bytes": 1518,
+      "reconstructed_bytes": 1260,
+      "object_root": "044f36d65161e8fd60a2f0e1a6c1e3002c9cb953e72c69c6dfd274bcbe8562d72f",
+      "segment_root": "04687fa99299c9674aef6a72fcc53436b9ad8ad964893e1010266ddc487622cba0",
+      "output_sha256": "f2df260ad807c18f2710809d6112d686d58c41719e8a089020c32f58abc13d62"
+    },
+    {
+      "case": "randomized-1",
+      "unique": 9,
+      "physical_copies": 12,
+      "segments": 3,
+      "physical_bytes": 2522,
+      "raw_bytes": 1776,
+      "reconstructed_bytes": 1296,
+      "object_root": "04d5047fd76bd9a6a4b3a668436373cec0c3c542a985dad20a4af12e79569d5098",
+      "segment_root": "040dd1f277d18f230cfad45d04fea5a9054a74aaf54ff7dc348537b38e0851ad91",
+      "output_sha256": "7a690bbd49cd0fb6f1e25eb7f98d7c9b97cb8328326d818811cf71ff7b8f2a1b"
+    },
+    {
+      "case": "randomized-2",
+      "unique": 9,
+      "physical_copies": 12,
+      "segments": 3,
+      "physical_bytes": 2296,
+      "raw_bytes": 1553,
+      "reconstructed_bytes": 763,
+      "object_root": "044c5c8ddc25b44560ce973fb8e05ae3db1215e66eb37d3c86d1558b0a4d8e3645",
+      "segment_root": "0423bb2e424f7498c23fc7c23418ec8ed64a170fb0bde00091d120a55dc621976b",
+      "output_sha256": "b85e8b5dc1738b12cd368dba9963a6842f177abf92b212cb790b2d5b5b65d383"
+    },
+    {
+      "case": "randomized-3",
+      "unique": 9,
+      "physical_copies": 12,
+      "segments": 3,
+      "physical_bytes": 2426,
+      "raw_bytes": 1696,
+      "reconstructed_bytes": 1269,
+      "object_root": "04b7b73b163673acfd997082bd3ee2a042c8e2ebd97030e0ce895d7aff879d0f88",
+      "segment_root": "042b572699fd9adc0df96005f81bc8a076fa8bb914260a80fb422c241ef651dbc2",
+      "output_sha256": "67282d1719997930ed486c46f607216f8a68f9adfa17802eec0089601b515a1f"
+    },
+    {
+      "case": "randomized-4",
+      "unique": 9,
+      "physical_copies": 12,
+      "segments": 3,
+      "physical_bytes": 1887,
+      "raw_bytes": 1129,
+      "reconstructed_bytes": 284,
+      "object_root": "0486ca707bd2f8683fb2ee8abfc777619d2dae54e7b954382007e8ff78356eed8f",
+      "segment_root": "049c8303c41cef52f10b3838c4b89e944059e4ae55366860d25fa940bc219fa6d7",
+      "output_sha256": "9d47916371721e799275c9d3b1bd3d3c8bffc96e86bdd34f338046ebf62d2a6f"
+    },
+    {
+      "case": "randomized-5",
+      "unique": 9,
+      "physical_copies": 12,
+      "segments": 3,
+      "physical_bytes": 2104,
+      "raw_bytes": 1352,
+      "reconstructed_bytes": 934,
+      "object_root": "04e586f373aec8c60d3f9717164ef8c7b3bff0de78e41f6b25ad5d01a505006f05",
+      "segment_root": "04a84c3b92e37877682b8998cc74380c646bfc0d51b1ce9b552d5afc58196fc1fb",
+      "output_sha256": "3c3b49545a153443685744440886bf0a889a3443f09abda28d2fa5a8677070c5"
+    },
+    {
+      "case": "randomized-6",
+      "unique": 9,
+      "physical_copies": 12,
+      "segments": 3,
+      "physical_bytes": 2334,
+      "raw_bytes": 1561,
+      "reconstructed_bytes": 931,
+      "object_root": "049ba2cb8782233304c79246e0e1968e018fd39057f638b716e7d3e7b39c518781",
+      "segment_root": "0403bfa6cd6405f6b9a1e0f104a016159fdec9b7f4737ae1e79707f1f19f00a80c",
+      "output_sha256": "05d33b35ca86121a8e0314ef4dd613ace3f8a843f1b7dc5fb65c0b733ab171ef"
+    },
+    {
+      "case": "randomized-7",
+      "unique": 9,
+      "physical_copies": 12,
+      "segments": 3,
+      "physical_bytes": 2217,
+      "raw_bytes": 1778,
+      "reconstructed_bytes": 1523,
+      "object_root": "04a2c1deb295458fc74a5b4c4a8c9a1af9725a74498b98407b7914f4dffbd3a353",
+      "segment_root": "047c202994220a825123677b2815799cf4c0d5ee2a8eda9abedc6e81eb82f7d5b3",
+      "output_sha256": "e94e014b6f6bd0bd6f712f4ca502d394d4263b1584ffe3e084c292925dd0aa30"
+    },
+    {
+      "case": "randomized-8",
+      "unique": 9,
+      "physical_copies": 12,
+      "segments": 3,
+      "physical_bytes": 1783,
+      "raw_bytes": 1352,
+      "reconstructed_bytes": 747,
+      "object_root": "04148b58c872ba4c2ce6c99ac06805ce7aa4339a7836a93d32473b550748c4c788",
+      "segment_root": "042aa40f8095969bc0c90c118a7a1a08d0f870dc203dc8816d6adcb7a07499083a",
+      "output_sha256": "e3ef6d3546a3d9eff292f89e12ce70e6f68bb553bc6fa77917b5ff44a0fa1d1c"
+    },
+    {
+      "case": "randomized-9",
+      "unique": 9,
+      "physical_copies": 12,
+      "segments": 3,
+      "physical_bytes": 2046,
+      "raw_bytes": 1619,
+      "reconstructed_bytes": 1211,
+      "object_root": "045bb3c1ab3058a4b6a13eb494a40e0782ee6660e058d3b764b98f6e3e27c8be1a",
+      "segment_root": "04228d2d85bee06f4bac86f7ee6256506b4128fe82aa4a8bfe0ec55c51ee645893",
+      "output_sha256": "06c4b835eaa76485a87cf4323e85fb6173f84c5d7891e921aee20a313b9f408b"
+    },
+    {
+      "case": "randomized-10",
+      "unique": 9,
+      "physical_copies": 12,
+      "segments": 3,
+      "physical_bytes": 2289,
+      "raw_bytes": 1530,
+      "reconstructed_bytes": 1233,
+      "object_root": "04abc40288164a67196c90ab789fde96e7ef184c9ecd3db6c5f56a418a90f46aad",
+      "segment_root": "0422611fa0d04ec702da1a8f1f09064ae6b7b16b3acbdce087984ee69ae6e44701",
+      "output_sha256": "1bca847d56c24d3ca39d0189e506e67b3ee705f61a9b733282ff5b75729ebd35"
+    },
+    {
+      "case": "randomized-11",
+      "unique": 9,
+      "physical_copies": 12,
+      "segments": 3,
+      "physical_bytes": 1716,
+      "raw_bytes": 1284,
+      "reconstructed_bytes": 564,
+      "object_root": "0435dcd343fc2afb17f4427c9dfc7a1f3c10335615d6319ab0c80c517e8c1d896b",
+      "segment_root": "04882fa826db7a6c4b5a64b9df0dec240a3701f1225c001da2dec9d1eddef90598",
+      "output_sha256": "12e884f036ad24c280eb9ac78cffc0bef1cb01165c4d69990818dd3cd645851b"
+    },
+    {
+      "case": "randomized-12",
+      "unique": 9,
+      "physical_copies": 12,
+      "segments": 3,
+      "physical_bytes": 1888,
+      "raw_bytes": 1469,
+      "reconstructed_bytes": 1147,
+      "object_root": "048174ae73e910b34415238821c45268056c84c2d1bdde6cff539bd13f715276f7",
+      "segment_root": "044b269ac9ad75f38b06c19500d892ccabac947d17ebb691e5816cbc5110603a37",
+      "output_sha256": "8ca0233f182c0f5f3bc52a96391022fd0ae6e545bc9b69c8cefb1ec4c6cbb261"
+    },
+    {
+      "case": "randomized-13",
+      "unique": 9,
+      "physical_copies": 12,
+      "segments": 3,
+      "physical_bytes": 2396,
+      "raw_bytes": 1628,
+      "reconstructed_bytes": 1257,
+      "object_root": "047553d8513650ecedb234930ea9592ea1b586f18bc0c2efd5984549cb0bb935ee",
+      "segment_root": "0491277de9e72a07436d8a7eda1f88ad6ab6f4331a493b029a4e24d22eb19072af",
+      "output_sha256": "8d699b1c2270bc28d12f3c5a689e404c6e6a1bc70443a85197962541f6048e97"
+    },
+    {
+      "case": "randomized-14",
+      "unique": 9,
+      "physical_copies": 12,
+      "segments": 3,
+      "physical_bytes": 2412,
+      "raw_bytes": 1658,
+      "reconstructed_bytes": 1186,
+      "object_root": "04618f2f674514d55eed7a3de02b5746ee5043ba23f11a8d2308d6b3fec1befd0c",
+      "segment_root": "044cb32b9abed4de4ad41166e7fe5947c550e046987fae643972150de7d481a005",
+      "output_sha256": "65402d6e44aad72905c95e179a2dac27a59f1816d019aef4333821831928e84b"
+    },
+    {
+      "case": "randomized-15",
+      "unique": 9,
+      "physical_copies": 12,
+      "segments": 3,
+      "physical_bytes": 2115,
+      "raw_bytes": 1365,
+      "reconstructed_bytes": 758,
+      "object_root": "04afee1d83711d1588ca9b02dfb2bbbe7e10bcee5cfc864d4591ee28c27bbf3c14",
+      "segment_root": "04f76ea6e8aa8ed5a6983369a9d5ea20d7307d1045d2ee9f00fa8e541f8ba417ab",
+      "output_sha256": "24da544767f6ee392d2861f543689963c1abe1d7d8311f8fc3709d2b0a8bd41e"
+    },
+    {
+      "case": "randomized-16",
+      "unique": 9,
+      "physical_copies": 12,
+      "segments": 3,
+      "physical_bytes": 1773,
+      "raw_bytes": 1360,
+      "reconstructed_bytes": 905,
+      "object_root": "04651faa7cd0eedf1ee841a629a5ba06d974b260984ec6a2b49a7c569380bf73eb",
+      "segment_root": "044f2f61432890fa24c751c2a8a2459e4224264612cad6587444a5849852e80f69",
+      "output_sha256": "bb9f3dd6ffdc5386024ab8355f163a83422f20437710c5b03a59cb39601b4532"
+    },
+    {
+      "case": "randomized-17",
+      "unique": 9,
+      "physical_copies": 12,
+      "segments": 3,
+      "physical_bytes": 1777,
+      "raw_bytes": 1385,
+      "reconstructed_bytes": 1106,
+      "object_root": "04911926d2ec996cf8b5397edc8e9f13fec27686caa87e300d77ae1f1142232535",
+      "segment_root": "048f20a0585ca99445ac54b4a08af75f3ce537e4ee7e14a64d21f052a37e59a2e0",
+      "output_sha256": "0977c2752669b25e10865f5300050941fbe7702d80c13eb8b69c0922b68323a5"
+    },
+    {
+      "case": "randomized-18",
+      "unique": 9,
+      "physical_copies": 12,
+      "segments": 3,
+      "physical_bytes": 2068,
+      "raw_bytes": 1307,
+      "reconstructed_bytes": 430,
+      "object_root": "04834000d8f2fad2debbd2b4640a9a6bb2c35ef1bc58c6924e1f00f86510ff5437",
+      "segment_root": "049522cf53a364a8bb1c949c72c36e448b9dd1af6f2259977519ee4f7129fdcfd0",
+      "output_sha256": "65ed92a8ef1738a93c7d917ae5aeed6ab0a7424453051e3a82687825c79016c4"
+    },
+    {
+      "case": "randomized-19",
+      "unique": 9,
+      "physical_copies": 12,
+      "segments": 3,
+      "physical_bytes": 2117,
+      "raw_bytes": 1357,
+      "reconstructed_bytes": 1107,
+      "object_root": "04f5d702493294ecd17f0186a86728f2329673a4a24b28273d715e0c72615b21c9",
+      "segment_root": "048baaf2eca1a26c1944846fb8afa830c9bcb07401b97e0d944032289c095d2d05",
+      "output_sha256": "8b5420193c1be10a7ece0b3a8c23743941480f34286edecdc2b75f2ce230204c"
+    },
+    {
+      "case": "actual-large",
+      "unique": 437,
+      "physical_copies": 437,
+      "segments": 10,
+      "physical_bytes": 17468522,
+      "raw_bytes": 17446232,
+      "reconstructed_bytes": 83923611,
+      "object_root": "04b887c93e10e6e74fc96e7f3721d665ed651055106706568c2514c2fe274d331b",
+      "segment_root": "04b57df242b261da05ee0be5855d91a86ce79f9064e55c254859029beb932c17ff",
+      "output_sha256": "eabc614555ede68f8f31e98594b4531a6dad7efedf5551a5b09023d24163af04",
+      "independent_history": {
+        "verified": true,
+        "scope": "synthetic packed fixture only; independent physical/typed graph/ordered historical file reconstruction, not a general fsck",
+        "partial_state_audit": false,
+        "active_journal": false,
+        "index_neutral": true,
+        "final_worktree_verified": true,
+        "typed_records": 437,
+        "ref_reachable": 437,
+        "ref_and_index_reachable": 437,
+        "verified_orphans": 0,
+        "physical_packs": 10,
+        "records_per_pack": [
+          1,
+          402,
+          1,
+          8,
+          7,
+          7,
+          1,
+          8,
+          1,
+          1
+        ],
+        "physical_pack_bytes": 17468522,
+        "physical_loose_bytes": 0,
+        "historical_file_hash_checks": 330,
+        "staged_file_hash_checks": 0,
+        "native_commit_ids_newest_first": [
+          "pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f",
+          "pv2:commit:sha256:02e06040d3f7a3014ff92d09a7c1b05f91e8a54eaa7ce59e57c9880893a43e4e",
+          "pv2:commit:sha256:8112fffb66784abcd588904ffb1c0b2dc20babd75fdd3b2f9f46a7d423bfd8a0",
+          "pv2:commit:sha256:1ebd04baf2acd7c8a5486226bba5f1b80150aa530e2e5fe2790bd8784688bab8",
+          "pv2:commit:sha256:98907b2ac56d161c2870dde3bb2b54f094cb66e4b6c2e6962cb79d0497841e80"
+        ],
+        "history_oldest_first": [
+          {
+            "revision": 0,
+            "commit": "pv2:commit:sha256:98907b2ac56d161c2870dde3bb2b54f094cb66e4b6c2e6962cb79d0497841e80",
+            "historical_files": 66,
+            "asset_sha256": "7308d10c21d77e99446deae2aec2b7a174b7bb38587916c0a94051a2b8c12993"
+          },
+          {
+            "revision": 1,
+            "commit": "pv2:commit:sha256:1ebd04baf2acd7c8a5486226bba5f1b80150aa530e2e5fe2790bd8784688bab8",
+            "historical_files": 66,
+            "asset_sha256": "c670c17d82281245fab0f8d3460cb96627a58becd0f653b14edbd3d432c6ad40"
+          },
+          {
+            "revision": 2,
+            "commit": "pv2:commit:sha256:8112fffb66784abcd588904ffb1c0b2dc20babd75fdd3b2f9f46a7d423bfd8a0",
+            "historical_files": 66,
+            "asset_sha256": "503756f6c793fc0f8e7f449985a2ce296745e29fd59e275ea601d52a2302bf1c"
+          },
+          {
+            "revision": 3,
+            "commit": "pv2:commit:sha256:02e06040d3f7a3014ff92d09a7c1b05f91e8a54eaa7ce59e57c9880893a43e4e",
+            "historical_files": 66,
+            "asset_sha256": "bfd0b04cda7fe4b1ef06a22e753523d56c3685b60c61a8669f190e32556cbbe7"
+          },
+          {
+            "revision": 4,
+            "commit": "pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f",
+            "historical_files": 66,
+            "asset_sha256": "dafa01f55442753f7790648453cf6b55741b0161af3b36401329b150e1050ef5"
+          }
+        ]
+      }
+    },
+    {
+      "case": "actual-default",
+      "unique": 4295,
+      "physical_copies": 4295,
+      "segments": 11,
+      "physical_bytes": 17504444,
+      "raw_bytes": 17289210,
+      "reconstructed_bytes": 83923611,
+      "object_root": "04d9ee52942f1811141b18b2c58a49936d3b90867df5a2f02ef41652fc553f3199",
+      "segment_root": "040b5cc722b1b4d6969f8bc645472388068c8d28a9d10adacc36ebafc6d2221882",
+      "output_sha256": "834b6763f36404397e89143fc7f46c64cf8bbeeccae42a41d7abd4b5bab64fa9",
+      "independent_history": {
+        "verified": true,
+        "scope": "synthetic packed fixture only; independent physical/typed graph/ordered historical file reconstruction, not a general fsck",
+        "partial_state_audit": false,
+        "active_journal": false,
+        "index_neutral": true,
+        "final_worktree_verified": true,
+        "typed_records": 4295,
+        "ref_reachable": 4295,
+        "ref_and_index_reachable": 4295,
+        "verified_orphans": 0,
+        "physical_packs": 11,
+        "records_per_pack": [
+          11,
+          8,
+          11,
+          4096,
+          1,
+          8,
+          156,
+          1,
+          1,
+          1,
+          1
+        ],
+        "physical_pack_bytes": 17504444,
+        "physical_loose_bytes": 0,
+        "historical_file_hash_checks": 330,
+        "staged_file_hash_checks": 0,
+        "native_commit_ids_newest_first": [
+          "pv2:commit:sha256:fb5be703515d6ee969bf3322d3840004a324ad325fe7f5f58ee87afe01ff5a12",
+          "pv2:commit:sha256:fad4384c078e6fd35e8d63e88967c5f6425b9bbe98b1415a8f36d4704a04af64",
+          "pv2:commit:sha256:6fbcd80ddbc4e939546145e375ba11cb906e7ba1ac1669e14e85d34f37bbfd41",
+          "pv2:commit:sha256:98a975a9542ae24eec3fb76241c7c3334fd6762c0f18601ea8fd3d6fe898f215",
+          "pv2:commit:sha256:10c1fbc3bbdddefc8aebe34524d01f8c485de481692c9655b37044b1a87c8a20"
+        ],
+        "history_oldest_first": [
+          {
+            "revision": 0,
+            "commit": "pv2:commit:sha256:10c1fbc3bbdddefc8aebe34524d01f8c485de481692c9655b37044b1a87c8a20",
+            "historical_files": 66,
+            "asset_sha256": "7308d10c21d77e99446deae2aec2b7a174b7bb38587916c0a94051a2b8c12993"
+          },
+          {
+            "revision": 1,
+            "commit": "pv2:commit:sha256:98a975a9542ae24eec3fb76241c7c3334fd6762c0f18601ea8fd3d6fe898f215",
+            "historical_files": 66,
+            "asset_sha256": "c670c17d82281245fab0f8d3460cb96627a58becd0f653b14edbd3d432c6ad40"
+          },
+          {
+            "revision": 2,
+            "commit": "pv2:commit:sha256:6fbcd80ddbc4e939546145e375ba11cb906e7ba1ac1669e14e85d34f37bbfd41",
+            "historical_files": 66,
+            "asset_sha256": "503756f6c793fc0f8e7f449985a2ce296745e29fd59e275ea601d52a2302bf1c"
+          },
+          {
+            "revision": 3,
+            "commit": "pv2:commit:sha256:fad4384c078e6fd35e8d63e88967c5f6425b9bbe98b1415a8f36d4704a04af64",
+            "historical_files": 66,
+            "asset_sha256": "bfd0b04cda7fe4b1ef06a22e753523d56c3685b60c61a8669f190e32556cbbe7"
+          },
+          {
+            "revision": 4,
+            "commit": "pv2:commit:sha256:fb5be703515d6ee969bf3322d3840004a324ad325fe7f5f58ee87afe01ff5a12",
+            "historical_files": 66,
+            "asset_sha256": "dafa01f55442753f7790648453cf6b55741b0161af3b36401329b150e1050ef5"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,151 @@
+namespace pebble.segmentadmission
+// IV04.a explicit trusted-input-root experiment. Old metadata content-addressed
+// and checked only as demanded; all prior segment names authenticated. Old raw
+// pack read/hash only if a dependency or duplicate actually demands it.
+priv struct FrameBag{path:str,cache:Map<pebble.integritycodec.Address,std.bytes.Bytes>,loads:u64,loaded_bytes:u64}
+priv fn frame_name(a:pebble.integritycodec.Address)->str{"ic-${a.kind}-${std.enc.hex_32(a.digest)}.bin"}
+priv fn frame_read(mut b:FrameBag,a:pebble.integritycodec.Address)->std.bytes.Bytes needs{std.os.Libc,std.sys.Fs} fails{Error}{
+    if b.cache.get_view(a) is .Some(w){return w.to_owned()}
+    need(a.kind>0&&a.kind<=7&&b.loads<200000,"frame-budget")?
+    let d=open_fixture(b.path)?;defer std.os.DirFd.close_quiet(move d);let name=frame_name(a);let fd=d.open_at_bytes(name,READ_SAFE,0) catch{_=>fail Error{rule:"frame-open"}};defer std.os.close_quiet(move fd)
+    let st=fd.fstat() catch{_=>fail Error{rule:"frame-stat"}};need((std.sys.stat_mode(st)&61440)==32768&&std.sys.stat_nlink(st)==1&&std.sys.stat_size(st)>=0&&std.sys.stat_size(st).to_u64()<=pebble.integritycodec.LIMIT+42,"frame-file")?
+    let w=std.sys.Fs.read_regular_bounded_fd(fd,pebble.integritycodec.LIMIT+42) catch{_=>fail Error{rule:"frame-read"}}
+    need(w.len()<=MAX_SET-b.loaded_bytes&&address(w.view_of())?==a,"frame-address-or-budget")?
+    let after=fd.fstat() catch{_=>fail Error{rule:"frame-stat"}};let named=d.fstatat_bytes(name,256) catch{_=>fail Error{rule:"frame-stat"}};need(stable(st,after)&&stable(st,named),"frame-rebound")?
+    b.loads+=1;b.loaded_bytes+=w.len();b.cache.insert(a,w.clone());w
+}
+priv fn decoded_frame(w:[u8])->pebble.integritycodec.Record fails{Error}{pebble.integritycodec.decode(w) catch{pebble.integritycodec.Error{rule}=>fail Error{rule}}}
+priv fn query(scope:u8,k:std.bytes.Bytes)->pebble.integritycodec.Leaf{
+    let v:[u8;32]=[1;32];pebble.integritycodec.Leaf{scope,key:k.clone(),value_domain:1,value_kind:if scope==1{2}else if scope==2{1}else{7},value:v}
+}
+priv fn proof_path(mut b:FrameBag,root:pebble.integritycodec.Address,q:pebble.integritycodec.Leaf)->Vec<std.bytes.Bytes> needs{std.os.Libc,std.sys.Fs} fails{Error}{
+    let kd=pebble.integritycodec.key_digest(q) catch{pebble.integritycodec.Error{rule}=>fail Error{rule}}
+    let path:Vec<std.bytes.Bytes>=[];let a=root
+    while a!=pebble.integritycodec.empty(){
+        need(path.len()<257,"proof-depth")?;let w=frame_read(mut b,a)?;let r=decoded_frame(w.view_of())?;path.push(move w)
+        if r is .Leaf{v}{break}
+        else if r is .Branch{v}{if masked(kd,v.prefix_bits.to_u64())!=v.prefix{break};a=if bit(kd,v.prefix_bits.to_u64())==0{v.left}else{v.right}}
+        else{fail Error{rule:"proof-node"}}
+    }
+    let _=pebble.integritycodec.prove(root,q,path) catch{pebble.integritycodec.Error{rule}=>fail Error{rule}};path
+}
+priv fn member(mut b:FrameBag,root:pebble.integritycodec.Address,q:pebble.integritycodec.Leaf)->Option<pebble.integritycodec.Address> needs{std.os.Libc,std.sys.Fs} fails{Error}{
+    let path=proof_path(mut b,root,q)?
+    let found=pebble.integritycodec.prove(root,q,path) catch{pebble.integritycodec.Error{rule}=>fail Error{rule}}
+    if !found{return .None}
+    let r=decoded_frame(path[path.len()-1].view_of())?;let .Leaf{v}=r else{fail Error{rule:"member-leaf"}}
+    let exact=pebble.integritycodec.prove_value(root,v,path) catch{pebble.integritycodec.Error{rule}=>fail Error{rule}};need(exact,"member-value")?
+    .Some(pebble.integritycodec.Address{kind:v.value_kind,digest:v.value})
+}
+priv fn append_map(mut b:FrameBag,root:pebble.integritycodec.Address,q:pebble.integritycodec.Leaf,mut emitted:Vec<std.bytes.Bytes>)->pebble.integritycodec.Address needs{std.os.Libc,std.sys.Fs} fails{Error}{
+    let path=proof_path(mut b,root,q)?;let found=pebble.integritycodec.prove(root,q,path) catch{pebble.integritycodec.Error{rule}=>fail Error{rule}};need(!found,"append-only-existing-key")?
+    let u=pebble.integritycodec.update(root,q,path) catch{pebble.integritycodec.Error{rule}=>fail Error{rule}}
+    for w in u.wires{let a=address(w.view_of())?;b.cache.insert(a,w.clone());emitted.push(w.clone())};u.root
+}
+priv fn map_leaf(scope:u8,k:std.bytes.Bytes,a:pebble.integritycodec.Address)->pebble.integritycodec.Leaf{pebble.integritycodec.Leaf{scope,key:k.clone(),value_domain:1,value_kind:a.kind,value:a.digest}}
+priv fn encoded_proof(path:Vec<std.bytes.Bytes>)->std.bytes.Bytes{
+    let b=std.bytes.Bytes.new();b.push_bytes("PBIP\x01");b.push_u32_be(path.len().to_u32());for w in path{b.push_u32_be(w.len().to_u32());b.push_bytes(w.view_of())};b
+}
+priv struct OldPack{descriptor:pebble.integritycodec.Address,name:PackName,segment:pebble.integritycodec.Segment}
+priv struct OldStore{path:str,objects_root:pebble.integritycodec.Address,segments_root:pebble.integritycodec.Address,packs:Vec<OldPack>,pack_cache:Map<pebble.integritycodec.Address,std.bytes.Bytes>,old_bytes:u64,old_objects:u64,old_raw:u64}
+priv fn old_catalog(mut b:FrameBag,root:pebble.integritycodec.Address,ns:Vec<PackName>)->Vec<OldPack> needs{std.os.Libc,std.sys.Fs} fails{Error}{
+    let todo:Vec<pebble.integritycodec.Address>=[];if root!=pebble.integritycodec.empty(){todo.push(root)}
+    let seen=Set.new<pebble.integritycodec.Address>();let out:Vec<OldPack>=[]
+    while !todo.is_empty(){
+        let a=todo.pop() catch{_=>fail Error{rule:"catalog-stack"}};need(!seen.contains(a)&&seen.len()<2*MAX_SEGMENTS,"catalog-cycle-limit")?;seen.insert(a)
+        let w=frame_read(mut b,a)?;let rec=decoded_frame(w.view_of())?
+        if rec is .Branch{v}{need(v.scope==2,"catalog-scope")?;todo.push(v.left);todo.push(v.right)}
+        else if rec is .Leaf{v}{
+            need(v.scope==2,"catalog-scope")?;let .Some(sa)=member(mut b,root,v)? else{fail Error{rule:"catalog-membership"}}
+            let sw=frame_read(mut b,sa)?;let sr=decoded_frame(sw.view_of())?;let .Segment{v:s}=sr else{fail Error{rule:"catalog-segment"}}
+            need(s.validator==1&&s.seal_kind==0&&std.bytes.cmp(v.key.view_of(),s.digest)==.Equal,"catalog-binding")?
+            let name="pack-${std.enc.hex_32(s.digest)}.pack";let found=false
+            for p in ns{if p.name==name{need(std.sys.stat_size(p.stamp)>=0&&std.sys.stat_size(p.stamp).to_u64()==s.length,"catalog-length")?;out.push(OldPack{descriptor:sa,name:p.clone(),segment:s.clone()});found=true;break}}
+            need(found,"catalog-missing-segment")?
+        }else{fail Error{rule:"catalog-node"}}
+    }
+    need(out.len()==ns.len(),"catalog-foreign-segment")?;out
+}
+priv fn old_receipt(mut b:FrameBag,s:OldStore,id:pv2.ID)->Option<pebble.integritycodec.Receipt> needs{std.os.Libc,std.sys.Fs} fails{Error}{
+    let a=member(mut b,s.objects_root,query(1,id_key(id)))?
+    if a is .Some(x){let w=frame_read(mut b,x)?;let r=decoded_frame(w.view_of())?;let .Receipt{v}=r else{fail Error{rule:"old-receipt"}};need(v.object==id&&v.validator==1,"old-receipt-binding")?;return .Some(move v)}
+    .None
+}
+priv fn load_old(mut b:FrameBag,mut s:OldStore,r:pebble.integritycodec.Receipt)->Obj needs{std.os.Libc,std.sys.Fs} fails{Error}{
+    let p:Option<OldPack>=.None;for x in s.packs{if x.descriptor==r.segment{p=.Some(x.clone());break}}
+    let .Some(pack)=p else{fail Error{rule:"old-unbound-segment"}}
+    let sw=frame_read(mut b,r.segment)?;let rw=frame_read(mut b,r.range)?;let rr=decoded_frame(rw.view_of())?;let .Range{v:range}=rr else{fail Error{rule:"old-range"}}
+    let q=map_leaf(5,id_key(r.object),r.range);let path=proof_path(mut b,pack.segment.inventory,q)?
+    pebble.integritycodec.bind(pack.segment,range,r,path) catch{pebble.integritycodec.Error{rule}=>fail Error{rule}}
+    if !s.pack_cache.contains(r.segment){
+        let d=open_fixture(s.path)?;defer std.os.DirFd.close_quiet(move d);let data=file(d,pack.name,MAX_SET-s.old_bytes)?;verify_segment_bytes(data.view_of(),pack.segment)?;s.old_bytes+=data.len();s.pack_cache.insert(r.segment,move data)
+    }
+    let .Some(data)=s.pack_cache.get_view(r.segment) else{fail Error{rule:"cache"}}
+    let raw=demand_impl(data.view_of(),r.segment,sw.view_of(),rw.view_of(),encoded_proof(path).view_of(),true)?
+    need(raw.len()<=MAX_SET-s.old_raw,"old-demand-budget")?;s.old_raw+=raw.len();s.old_objects+=1
+    let h=std.crypto.Sha256.new();h.update("PBIV03-semantic-envelope-v1\0");h.update(raw.view_of());need(h.finish()==r.summary,"old-summary")?
+    let rec=checked_record(raw.view_of())?;let deps:Vec<pv2.ID>=[];let seen=Set.new<pv2.ID>();for e in rec.edges{if !seen.contains(e.id){seen.insert(e.id);deps.push(e.id)}}
+    deps.sort_by{a,b=>if less(a,b){.Less}else if a==b{.Equal}else{.Greater}}
+    need(deps.len()==r.dependencies.len(),"old-dependencies")?;for i in 0..deps.len(){need(deps[i]==r.dependencies[i],"old-dependencies")?}
+    Obj{id:r.object,raw:move raw,rec:move rec,segment:r.segment,range:r.range,offset:r.offset,stored:r.stored,codec:r.codec}
+}
+priv fn ensure(mut b:FrameBag,mut s:OldStore,id:pv2.ID,mut objects:Vec<Obj>,mut index:Map<pv2.ID,u64>)->u64 needs{std.os.Libc,std.sys.Fs} fails{Error}{
+    if index.contains(id){return idx(index,id)?}
+    let .Some(r)=old_receipt(mut b,s,id)? else{fail Error{rule:"missing-old-dependency"}}
+    let o=load_old(mut b,mut s,r)?;let i=objects.len();index.insert(id,i);objects.push(move o);i
+}
+priv fn expand_manifest(mut b:FrameBag,mut s:OldStore,m:pv2.ID,mut objects:Vec<Obj>,mut index:Map<pv2.ID,u64>) needs{std.os.Libc,std.sys.Fs} fails{Error}{
+    let mi=ensure(mut b,mut s,m,mut objects,mut index)?;let ps=objects[mi].rec.edges.clone()
+    for p in ps{let pi=ensure(mut b,mut s,p.id,mut objects,mut index)?;let cs=objects[pi].rec.edges.clone();for c in cs{let _=ensure(mut b,mut s,c.id,mut objects,mut index)?}}
+}
+priv fn parse_root(s:str)->pebble.integritycodec.Address fails{Error}{let a=pebble.integritycodec.parse_address(s) catch{pebble.integritycodec.Error{rule}=>fail Error{rule}};need(a.kind==0||a.kind==3||a.kind==4,"root-kind")?;a}
+priv fn extend(args:Vec<str>)->u8 needs{std.os.Libc,std.sys.Fs,std.sys.Stdio} fails{Error,std.sys.IoError}{
+    let old_or=parse_root(args[1])?;let old_sr=parse_root(args[2])?;let base=open_fixture(args[4])?;defer std.os.DirFd.close_quiet(move base);let fresh=open_fixture(args[5])?
+    defer std.os.DirFd.close_quiet(move fresh)
+    let policy=args[6];need(policy=="both","policy-both-only")?;let caps=pv2.StoreCaps{filesystem:policy=="filesystem"||policy=="both",staging:policy=="staging"||policy=="both"}
+    let bag=FrameBag{path:args[3].clone(),cache:Map.new<pebble.integritycodec.Address,std.bytes.Bytes>(),loads:0,loaded_bytes:0}
+    let ons=snapshot(base)?;let old=OldStore{path:args[4].clone(),objects_root:old_or,segments_root:old_sr,packs:old_catalog(mut bag,old_sr,ons)?,pack_cache:Map.new<pebble.integritycodec.Address,std.bytes.Bytes>(),old_bytes:0,old_objects:0,old_raw:0}
+    let ns=snapshot(fresh)?;need(!ns.is_empty()&&args.len()==ns.len()+7,"new-namespace")?
+    let objects:Vec<Obj>=[];let index=Map.new<pv2.ID,u64>();let copies:Vec<CopyRef>=[];let emitted:Vec<std.bytes.Bytes>=[];let receipts:Vec<std.bytes.Bytes>=[];let descriptors:Vec<std.bytes.Bytes>=[];let segment_root=old_sr;let object_root=old_or
+    let duplicate_ids:Vec<pv2.ID>=[];let physical:u64=0;let inflated:u64=0
+    for i in 0..ns.len(){
+        let p=ns[i];let wanted=hex_digest(args[i+7])?;need(p.name=="pack-${args[i+7]}.pack","new-namespace-list")?;let data=file(fresh,p,MAX_SET-physical)?;physical+=data.len()
+        let a=admit_full(data.view_of(),wanted,true,MAX_SET-inflated)?;inflated+=a.raw_total;let sa=address(a.descriptor.view_of())?;let k=std.bytes.Bytes.new();k.push_bytes(std.crypto.sha256(data.view_of()))
+        segment_root=append_map(mut bag,segment_root,map_leaf(2,k,sa),mut emitted)?;descriptors.push(a.descriptor.clone())
+        need(a.ranges.len()<=MAX_COPIES-copies.len(),"copy-budget")?
+        for j in 0..a.ranges.len(){
+            let rw=a.ranges[j];let ra=address(rw.view_of())?;let rr=decoded_frame(rw.view_of())?;let .Range{v:r}=rr else{fail Error{rule:"range"}};let raw=a.records[j]
+            copies.push(CopyRef{id:r.object,segment:sa,range:ra})
+            if index.contains(r.object){need(std.bytes.cmp(objects[idx(index,r.object)?].raw.view_of(),raw.view_of())==.Equal,"new-duplicate-bytes")?;continue}
+            if old_receipt(mut bag,old,r.object)? is .Some(pr){
+                let o=load_old(mut bag,mut old,pr)?;need(std.bytes.cmp(o.raw.view_of(),raw.view_of())==.Equal,"old-duplicate-bytes")?;duplicate_ids.push(r.object);continue
+            }
+            let rec=checked_record(raw.view_of())?;index.insert(r.object,objects.len());objects.push(Obj{id:r.object,raw:raw.clone(),rec:move rec,segment:sa,range:ra,offset:r.offset,stored:r.stored,codec:r.codec})
+        }
+    }
+    let new_count=objects.len()
+    for i in 0..new_count{
+        let edges=objects[i].rec.edges.clone();let kind=objects[i].rec.kind;let id=objects[i].id
+        for e in edges{let _=ensure(mut bag,mut old,e.id,mut objects,mut index)?;if kind==4&&e.mode>=2{expand_manifest(mut bag,mut old,e.id,mut objects,mut index)?}}
+        if kind==3{expand_manifest(mut bag,mut old,id,mut objects,mut index)?}
+    }
+    let reconstructed=semantic_delta(objects,index,caps,new_count)?
+    let ordered:Vec<u64>=[];for i in 0..new_count{ordered.push(i)};ordered.sort_by{a,b=>if less(objects[a].id,objects[b].id){.Less}else if objects[a].id==objects[b].id{.Equal}else{.Greater}}
+    for i in ordered{
+        let o=objects[i];let deps:Vec<pv2.ID>=[];let seen=Set.new<pv2.ID>();for e in o.rec.edges{if !seen.contains(e.id){seen.insert(e.id);deps.push(e.id)}}
+        deps.sort_by{a,b=>if less(a,b){.Less}else if a==b{.Equal}else{.Greater}}
+        let h=std.crypto.Sha256.new();h.update("PBIV03-semantic-envelope-v1\0");h.update(o.raw.view_of())
+        let w=wire(pebble.integritycodec.Record.Receipt{v:pebble.integritycodec.Receipt{object:o.id,segment:o.segment,range:o.range,offset:o.offset,stored:o.stored,raw:o.raw.len(),codec:o.codec,validator:1,summary:h.finish(),dependencies:move deps}})?
+        let a=address(w.view_of())?;object_root=append_map(mut bag,object_root,map_leaf(1,id_key(o.id),a),mut emitted)?;receipts.push(move w)
+    }
+    let rb=open_fixture(args[4])?;defer std.os.DirFd.close_quiet(move rb);let rn=open_fixture(args[5])?;defer std.os.DirFd.close_quiet(move rn)
+    let bs=base.borrow().fstat() catch{_=>fail Error{rule:"directory-stat"}};let br=rb.borrow().fstat() catch{_=>fail Error{rule:"directory-stat"}};let fs=fresh.borrow().fstat() catch{_=>fail Error{rule:"directory-stat"}};let fr=rn.borrow().fstat() catch{_=>fail Error{rule:"directory-stat"}};need(stable(bs,br)&&stable(fs,fr),"directory-rebound")?
+    let onafter=snapshot(rb)?;let nafter=snapshot(rn)?;need(onafter.len()==ons.len()&&nafter.len()==ns.len(),"changed-namespace")?
+    for i in 0..ons.len(){need(ons[i].name==onafter[i].name&&stable(ons[i].stamp,onafter[i].stamp),"old-namespace-changed")?};for i in 0..ns.len(){need(ns[i].name==nafter[i].name&&stable(ns[i].stamp,nafter[i].stamp),"new-namespace-changed")?}
+    std.sys.Stdio.write_out("ok $new_count ${duplicate_ids.len()} ${copies.len()} ${descriptors.len()} $physical $inflated $reconstructed ${old.old_objects} ${old.pack_cache.len()} ${old.old_bytes} ${old.old_raw} ${bag.loads} ${bag.loaded_bytes} ${std.enc.hex_32(object_root.digest)} ${object_root.kind} ${std.enc.hex_32(segment_root.digest)} ${segment_root.kind}\n")?
+    for w in descriptors{std.sys.Stdio.write_out("segment ${std.enc.hex_str(w.view_of())}\n")?}
+    for c in copies{std.sys.Stdio.write_out("copy ${c.id.kind} ${std.enc.hex_32(c.id.digest)} ${std.enc.hex_32(c.segment.digest)} ${std.enc.hex_32(c.range.digest)}\n")?}
+    for w in receipts{std.sys.Stdio.write_out("receipt ${std.enc.hex_str(w.view_of())}\n")?}
+    for w in emitted{std.sys.Stdio.write_out("node ${std.enc.hex_str(w.view_of())}\n")?}
+    0
+}
