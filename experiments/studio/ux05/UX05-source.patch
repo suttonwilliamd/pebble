@@ -1,0 +1,291 @@
+--- a/server.py
++++ b/server.py
+@@ -21,6 +21,7 @@
+ STATIC={
+     "/":("index.html","text/html; charset=utf-8"),
+     "/styles.css":("styles.css","text/css; charset=utf-8"),
++    "/plan.js":("plan.js","text/javascript; charset=utf-8"),
+     "/app.js":("app.js","text/javascript; charset=utf-8"),
+     "/favicon.svg":("favicon.svg","image/svg+xml"),
+ }
+--- a/web/index.html
++++ b/web/index.html
+@@ -17,12 +17,18 @@
+ </section>
+ <div id="output" hidden><p id="out-meta"></p><pre id="out" tabindex="0"></pre></div></section></div>
+ <section id="conflict-workbench" class="detail" aria-labelledby="conflict-title">
+-<h2 id="conflict-title">Inspect a shared-base conflict</h2><p>Separate synthetic divergent history. Read-only native path-level MR01 preview. No worktree checkout, merge, resolution, approval or plan publication.</p>
++<h2 id="conflict-title">Inspect a shared-base conflict</h2><p>Separate synthetic divergent history. Read-only native path-level MR01 preview. No worktree checkout, merge, approval or plan publication. A local resolution plan is only a proposal.</p>
+ <p class="muted">Select explicit fixture revisions. The native reader requires this one verified maximal common ancestor; an unrelated or ambiguous base is refused.</p>
+ <div class="conflict-selects"><div><label for="conflict-base">Exact common base</label><select id="conflict-base"></select></div><div><label for="conflict-left">Exact left tip</label><select id="conflict-left"></select></div><div><label for="conflict-right">Exact right tip</label><select id="conflict-right"></select></div></div>
+ <button id="conflict-inspect" class="primary" type="button">Inspect reconciliation</button>
+ <div id="conflict-result" hidden><p id="conflict-summary" role="status"></p><div id="conflict-provenance"></div><p class="muted">Candidates are exact existing path-level variants, never a merged tree. Conflicts have no selected resolution. Content kind is not inferred from a filename; the binary example is known synthetic data. No text merge, asset edit, rename, or conflict resolution is generated.</p>
+ <div id="conflict-cards"></div><div class="buttons"><button id="conflict-prev">Previous paths</button><button id="conflict-next">Next paths</button></div></div>
++<section id="plan-panel" aria-labelledby="plan-title"><h2 id="plan-title">Draft a portable resolution plan</h2>
++<p>Choose existing variants for explicit unresolved paths. Independent candidates stay locked. Nothing is applied to a repository; download a local proposal or independently revalidate an imported one against this exact revision triple.</p>
++<div class="buttons"><button id="plan-load" type="button">Load all verified plan facts</button><button id="plan-export" type="button" disabled>Download plan JSON</button></div>
++<label for="plan-import">Import canonical plan JSON (local file)</label><input type="file" id="plan-import" accept=".json,application/json" disabled>
++<p id="plan-status" role="status" aria-live="polite">No plan loaded.</p><div id="plan-choices"></div><div id="plan-locks"></div>
++<p class="muted">SHA-256 identifies exact canonical bytes, not a signature or approval. A complete proposal has selected every unresolved path and passed portable namespace checks; it is not a merged tree or proof of executable merge. Maximum 1,024 paths / 8 MiB.</p></section>
+ </section>
+ <article class="limitations"><h2>What this does not implement</h2><p id="scope"></p><ul id="unsupported"></ul><p>Textual log and diff are displayed as native output, not interpreted as structured author/line metadata. File display is exact stored leaf bytes (UTF-8 if printable, otherwise size/hash and hex preview); no mode inferred, no links dereferenced. Native verification contract is scoped; this is not an independent audit.</p></article></section>
+-<footer>Offline local service. Loopback only. Do not expose to other hosts. The separately tested offline collaboration concept remains unchanged.</footer></main><script src="/app.js"></script></body></html>
++<footer>Offline local service. Loopback only. Do not expose to other hosts. The separately tested offline collaboration concept remains unchanged.</footer></main><script src="/plan.js"></script><script src="/app.js"></script></body></html>
+--- a/web/app.js
++++ b/web/app.js
+@@ -6,7 +6,7 @@
+ let reviewStart=0,reviewNext=null,reviewPair=null;
+ const CONFLICT_PAGE_SIZE=4;let conflictStart=0,conflictNext=null;
+ const controls=()=>[$("reload"),profile,base,$("history"),$("log"),$("show"),$("diff"),$("review"),$("review-prev"),$("review-next"),$("conflict-base"),$("conflict-left"),$("conflict-right"),$("conflict-inspect"),$("conflict-prev"),$("conflict-next"),$("commit-meta"),$("prev-page"),$("next-page"),...$("paths").querySelectorAll("button"),...$("review-cards").querySelectorAll("button")];
+-function setBusy(value){busy=value;controls().forEach(x=>x.disabled=value);if(!value){$("prev-page").disabled=pageStart===0;$("next-page").disabled=pageNext===null;$("review-prev").disabled=reviewStart===0;$("review-next").disabled=reviewNext===null;$("conflict-prev").disabled=conflictStart===0;$("conflict-next").disabled=conflictNext===null;for(const el of $("review-cards").querySelectorAll("button[data-ineligible]"))el.disabled=true;}}
++function setBusy(value){busy=value;controls().forEach(x=>x.disabled=value);if(!value){$("prev-page").disabled=pageStart===0;$("next-page").disabled=pageNext===null;$("review-prev").disabled=reviewStart===0;$("review-next").disabled=reviewNext===null;$("conflict-prev").disabled=conflictStart===0;$("conflict-next").disabled=conflictNext===null;for(const el of $("review-cards").querySelectorAll("button[data-ineligible]"))el.disabled=true;}if(typeof updatePlanControls==="function")updatePlanControls();}
+ function message(text,error=false){status.textContent=text;status.classList.toggle("error",error);}
+ function clearOutput(title="Choose a read"){ $("detail-title").textContent=title;$("detail-info").textContent="Select a known fixture path or an exact revision read.";$("output").hidden=true;$("out").textContent="";$("out-meta").textContent=""; }
+ function add(parent,tag,value){const el=document.createElement(tag);el.textContent=value;parent.appendChild(el);return el;}
+@@ -20,7 +20,7 @@
+  return data.data;
+ }
+ function render(d){
+- clearReview();clearConflict();
++ clearReview();clearConflict();resetPlan();
+  model=d;$("branch").textContent=d.head.branch;$("head").textContent=d.head.commit;$("headstate").textContent=d.head.state;
+  $("refs").replaceChildren();for(const r of d.refs){const el=add($("refs"),"div",r.name);add(el,"code",r.object_id);}
+  $("source").textContent=d.source_revision;$("launcher").textContent=d.bundle_launcher_sha256;
+@@ -159,7 +159,7 @@
+    if(e.fixture_binary_example)add(card,"p","Known binary fixture asset: compare exact stored hashes/lengths, not a merged binary.");
+    const sides=add(card,"div","");sides.className="conflict-sides";
+    variant(sides,"Common base",e.base,null);variant(sides,"Left tip",e.left,e.left_delta);variant(sides,"Right tip",e.right,e.right_delta);
+-   if(e.decision==="conflict"||e.decision==="namespace-conflict")add(card,"p","No candidate selected. Inspect the exact variants; resolve separately in an authorized workspace.");
++   if(e.decision==="conflict"||e.decision==="namespace-conflict")add(card,"p","No candidate selected. Inspect the exact variants; draft a local plan below, then resolve separately in an authorized workspace.");
+    else variant(card,"Existing preview candidate (not a merge result)",e.candidate,null);
+   }
+   message("Actual native reconciliation preview. No worktree or branch was changed.");
+@@ -169,5 +169,21 @@
+ $("conflict-inspect").addEventListener("click",()=>drawConflict(0));
+ $("conflict-prev").addEventListener("click",()=>drawConflict(Math.max(0,conflictStart-CONFLICT_PAGE_SIZE)));
+ $("conflict-next").addEventListener("click",()=>{if(conflictNext!==null)drawConflict(conflictNext);});
+-for(const name of ["conflict-base","conflict-left","conflict-right"])$(name).addEventListener("change",clearConflict);
++for(const name of ["conflict-base","conflict-left","conflict-right"])$(name).addEventListener("change",()=>{clearConflict();resetPlan();});
++let planFacts=null,planChoices=new Map(),planBusy=false;
++function currentTriple(){return {base:$("conflict-base").value,left:$("conflict-left").value,right:$("conflict-right").value};}
++function resetPlan(){planFacts=null;planChoices=new Map();$("plan-choices").replaceChildren();$("plan-locks").replaceChildren();$("plan-status").textContent="No plan loaded. Revision change discards in-memory selections.";updatePlanControls();}
++function updatePlanControls(){const blocked=busy||planBusy;$("plan-load").disabled=blocked||!model;$("plan-import").disabled=blocked||!planFacts;$("plan-export").disabled=blocked||!planFacts||(planFacts&&ResolutionPlan.evaluate(planFacts,planChoices).status==="blocked");for(const x of $("plan-choices").querySelectorAll("select"))x.disabled=blocked;}
++function planStatus(){const r=ResolutionPlan.evaluate(planFacts,planChoices);$("plan-status").textContent=(r.status==="complete"?"Complete proposal":r.status==="partial"?"Partial proposal":"Blocked proposal")+" · "+r.remaining+" unresolved · "+r.selections.length+" explicit choices"+(r.collisions.length?" · "+r.collisions.join("; "):"");updatePlanControls();}
++function drawPlan(){const choices=$("plan-choices");choices.replaceChildren();const locked=$("plan-locks");locked.replaceChildren();
++ for(const e of planFacts.entries){if(e.decision!=="conflict"&&e.decision!=="namespace-conflict")continue;const card=add(choices,"article","");card.className="review-card plan-card";add(card,"h3",e.path);add(card,"p",dispositions[e.decision]);const sides=add(card,"div","");sides.className="conflict-sides";for(const k of ["base","left","right"])variant(sides,k,e[k],null);
++ const select=add(card,"select","");select.setAttribute("aria-label","Resolution choice for "+e.path);
++ for(const [k,label] of [["","Unresolved"],["base","Keep common base"],["left","Keep left variant"],["right","Keep right variant"],["delete","Delete path"]]){if(k&&k!=="delete"&&!e[k])continue;const option=add(select,"option",label);option.value=k;}
++ select.value=planChoices.get(e.path)||"";select.addEventListener("change",()=>{if(select.value)planChoices.set(e.path,select.value);else planChoices.delete(e.path);planStatus();});}
++ const independent=planFacts.entries.filter(e=>e.decision!=="conflict"&&e.decision!=="namespace-conflict");add(locked,"h3",independent.length+" locked independent candidates");for(const e of independent)add(locked,"p",e.path+" · "+(e.candidate?e.candidate.manifest:"absent"));planStatus();}
++ async function readFacts(triple){return ResolutionPlan.collect(triple,(t,start,limit)=>read("/api/conflict-page",{...t,start:String(start),limit:String(limit)}));}
++ async function withPlan(action){if(busy||planBusy||!model)return;planBusy=true;setBusy(true);try{await action();}catch(e){$("plan-status").textContent=e.message;}finally{planBusy=false;setBusy(false);}}
++ $("plan-load").addEventListener("click",()=>withPlan(async()=>{const triple=currentTriple();const fresh=await readFacts(triple);if(planFacts&&planFacts.facts_sha256===fresh.facts_sha256){planFacts=fresh;}else{planFacts=fresh;planChoices=new Map();}drawPlan();}));
++ $("plan-export").addEventListener("click",()=>withPlan(async()=>{const fresh=await readFacts(currentTriple());if(fresh.facts_sha256!==planFacts.facts_sha256)throw new Error("Plan facts changed. Reload before export.");const text=await ResolutionPlan.serialize(fresh,planChoices);const objectURL=URL.createObjectURL(new Blob([text],{type:"application/json"}));try{const a=document.createElement("a");a.href=objectURL;a.download="pebble-resolution-plan.json";a.click();}finally{setTimeout(()=>URL.revokeObjectURL(objectURL),1000);}planStatus();}));
++ $("plan-import").addEventListener("change",()=>{const file=$("plan-import").files[0];$("plan-import").value="";if(!file)return;withPlan(async()=>{if(file.size>ResolutionPlan.MAX_BYTES)throw new Error("Plan file too large.");const text=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(await file.arrayBuffer());const fresh=await readFacts(currentTriple());const imported=await ResolutionPlan.importPlan(text,fresh);planFacts=fresh;planChoices=imported;drawPlan();});});
+ load();
+--- a/web/styles.css
++++ b/web/styles.css
+@@ -22,3 +22,9 @@
+ .conflict-card[data-disposition=conflict],.conflict-card[data-disposition=namespace-conflict]{border-left:5px solid var(--accent)}
+ #conflict-provenance code{overflow-wrap:anywhere}
+ @media(max-width:780px){.conflict-selects,.conflict-sides{grid-template-columns:minmax(0,1fr)}}
++#plan-panel{border-top:2px solid #50637d;margin-top:1.25rem;padding-top:1rem}
++#plan-choices{display:grid;gap:.75rem}
++#plan-choices select{width:100%;min-height:44px}
++#plan-import{max-width:100%;min-height:44px;font:inherit}
++#plan-locks{overflow-wrap:anywhere}
++#plan-status{font-weight:700;overflow-wrap:anywhere}
+--- /dev/null
++++ b/web/plan.js
+@@ -0,0 +1,64 @@
++"use strict";
++// Browser-local, non-executing reviewed selections; input is never a path write.
++const ResolutionPlan=(()=>{
++ const MAX_PATHS=1024,MAX_BYTES=8*1024*1024, encoder=new TextEncoder(), modes=["regular","executable","symlink","directory-link"];
++ const require=(value,msg="Invalid resolution plan.")=>{if(!value)throw new Error(msg);};
++ const typed=(s,kind)=>typeof s==="string"&&new RegExp("^pv2:"+kind+":sha256:[0-9a-f]{64}$").test(s);
++ const keys=(o,k)=>o!==null&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).length===k.length&&k.every(x=>Object.hasOwn(o,x));
++ const tuple=t=>{require(keys(t,["base","left","right"])&&["base","left","right"].every(k=>typed(t[k],"commit")),"Exact commit identities required.");return {base:t.base,left:t.left,right:t.right};};
++ function path(p){require(typeof p==="string"&&p.length>0&&p.length<=4096&&/^[ -~]+$/.test(p)&&!/[\\:<>"|?*]/.test(p));
++  for(const part of p.split("/")){require(part&&![".","..",".git",".pebble"].includes(part.toLowerCase())&&!/[. ]$/.test(part));require(!/^(CON|PRN|AUX|NUL|CLOCK\$|CONIN\$|CONOUT\$|COM[1-9]|LPT[1-9])$/i.test(part.split(".")[0].trimEnd()));}return p;}
++ function side(s){if(s===null)return null;require(keys(s,["manifest","mode","kind","length","sha256"])&&typed(s.manifest,"manifest")&&Number.isInteger(s.mode)&&modes[s.mode]===s.kind&&typeof s.length==="string"&&/^(0|[1-9][0-9]{0,18})$/.test(s.length)&&BigInt(s.length)<=9223372036854775807n&&typeof s.sha256==="string"&&/^[0-9a-f]{64}$/.test(s.sha256));return Object.freeze({manifest:s.manifest,mode:s.mode,kind:s.kind,length:s.length,sha256:s.sha256});}
++ const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
++ const semantic=(a,b)=>a===null||b===null?a===b:a.mode===b.mode&&a.length===b.length&&a.sha256===b.sha256;
++ const unresolved=e=>e.decision==="conflict"||e.decision==="namespace-conflict";
++ function fact(e){const p=path(e.path),base=side(e.base),left=side(e.left),right=side(e.right),candidate=side(e.candidate);require(base||left||right);
++  let decision,expected;if(semantic(left,right)){decision=semantic(left,base)?"unchanged":"same-change";expected=left;}else if(semantic(left,base)){decision="take-topic";expected=right;}else if(semantic(right,base)){decision="take-target";expected=left;}else{decision="conflict";expected=null;}
++  require(e.decision==="namespace-conflict"?(candidate===null&&(expected!==null||decision==="conflict")):e.decision===decision&&equal(candidate,expected),"Native facts are inconsistent.");
++  return {path:p,decision:e.decision,base,left,right,candidate};
++ }
++ const sha=async string=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",encoder.encode(string))),b=>b.toString(16).padStart(2,"0")).join("");
++ const canonical=x=>JSON.stringify(x);
++ async function collect(triple,read){const t=tuple(triple);let header=null,start=0,entries=[],bytes=0;
++  do{const page=await read(t,start,64);
++   require(page.base===t.base&&page.left===t.left&&page.right===t.right&&page.strategy==="path-three-way-v1"&&page.base_policy==="verified-unique-maximal-common-ancestor");
++   const h={...t,base_tree:page.base_tree,left_tree:page.left_tree,right_tree:page.right_tree,total:page.total,conflicts:page.conflicts,namespace_conflicts:page.namespace_conflicts,unchanged:page.unchanged,collision_groups:page.collision_groups};
++   require(["base_tree","left_tree","right_tree"].every(k=>typed(h[k],"tree"))&&Number.isInteger(h.total)&&h.total>=0&&h.total<=MAX_PATHS,"Plan exceeds local 1,024-path cap or contains invalid metadata.");
++   require(["conflicts","namespace_conflicts","unchanged","collision_groups"].every(k=>Number.isInteger(h[k])&&h[k]>=0&&h[k]<=2*MAX_PATHS));
++   require(!header||equal(header,h),"Immutable page metadata differs.");header=h;
++   const count=Math.min(64,h.total-start);require(page.start===start&&page.count===count&&Array.isArray(page.entries)&&page.entries.length===count&&page.next===(start+count<h.total?start+count:null));
++   for(const raw of page.entries){const e=fact(raw);require(!entries.length||entries.at(-1).path<e.path,"Path order or duplicate invalid.");bytes+=encoder.encode(canonical(e)).length;require(bytes<=MAX_BYTES,"Plan fact byte cap exceeded.");entries.push(e);}
++   start=page.next;
++  }while(start!==null);
++  for(const [decision,n] of [["conflict",header.conflicts],["namespace-conflict",header.namespace_conflicts],["unchanged",header.unchanged]])require(entries.filter(e=>e.decision===decision).length===n,"Native summary differs from complete pages.");
++  require((header.namespace_conflicts>0)===(header.collision_groups>0));
++  const digest=await sha(canonical({header,entries}));return Object.freeze({header:Object.freeze(header),entries:Object.freeze(entries.map(e=>Object.freeze(e))),facts_sha256:digest});
++ }
++ function evaluate(facts,choices){require(choices instanceof Map);const byPath=new Map();let pending=0;
++  const selections=[],known=[];for(const e of facts.entries){if(!unresolved(e)){if(e.candidate)known.push(e.path);continue;}byPath.set(e.path,e);
++   const choice=choices.get(e.path);if(choice===undefined){pending++;continue;}require(["base","left","right","delete"].includes(choice)&&(choice==="delete"||e[choice]!==null),"Choice must select an existing exact variant or explicit deletion.");
++   const selected=choice==="delete"?null:side(e[choice]);selections.push({path:e.path,choice,selected});if(selected)known.push(e.path);
++  }
++  for(const k of choices.keys())require(byPath.has(k),"Independent candidate or unknown path cannot be edited.");
++  // Compare all selected+independent paths. Shared directory spelling is significant.
++  const spelling=new Map(),leaves=new Set(),prefixes=new Set(),collisions=new Set();
++  for(const p of known){let prefix="";const parts=p.split("/");parts.forEach((part,i)=>{prefix+=(prefix?"/":"")+part;const key=prefix.toLowerCase(),old=spelling.get(key);if(old&&old!==prefix)collisions.add("Case alias: "+old+" / "+prefix);spelling.set(key,prefix);
++    if(i===parts.length-1){if(leaves.has(key)||prefixes.has(key))collisions.add("File/directory collision: "+prefix);leaves.add(key);}else{if(leaves.has(key))collisions.add("File/directory collision: "+prefix);prefixes.add(key);}
++   });}
++  return {status:collisions.size?"blocked":pending?"partial":"complete",remaining:pending,collisions:[...collisions].sort(),selections};
++ }
++ async function serialize(facts,choices){const r=evaluate(facts,choices);require(r.status!=="blocked","Resolve namespace collisions before export.");const h=facts.header;
++  const payload={schema:"pebble-studio-resolution-plan-v1",base:h.base,left:h.left,right:h.right,base_tree:h.base_tree,left_tree:h.left_tree,right_tree:h.right_tree,facts_sha256:facts.facts_sha256,status:r.status,remaining:r.remaining,selections:r.selections};
++  const text=canonical({...payload,digest_sha256:await sha(canonical(payload))})+"\n";require(encoder.encode(text).length<=MAX_BYTES);return text;
++ }
++ async function importPlan(text,facts){require(typeof text==="string"&&encoder.encode(text).length<=MAX_BYTES,"Plan file too large.");let p;try{p=JSON.parse(text);}catch{throw new Error("Invalid plan JSON.");}
++  require(p&&p.schema==="pebble-studio-resolution-plan-v1"&&Array.isArray(p.selections)&&p.selections.length<=MAX_PATHS,"Invalid plan schema or selection count.");
++  require(["base","left","right","base_tree","left_tree","right_tree"].every(k=>p[k]===facts.header[k])&&p.facts_sha256===facts.facts_sha256,"Plan is stale: exact revisions, trees, or native facts differ.");
++  const choices=new Map();for(const e of p.selections){require(keys(e,["path","choice","selected"])&&!choices.has(e.path),"Malformed or duplicate selection.");choices.set(e.path,e.choice);}
++  // Exact canonical equality checks every digest, ID, typed selected variant, status,
++  // unknown/duplicate field and order against independently reloaded native facts.
++  require(text===await serialize(facts,choices),"Plan is stale, tampered, noncanonical, or has different native facts.");return choices;
++ }
++ return Object.freeze({MAX_PATHS,MAX_BYTES,collect,evaluate,serialize,importPlan});
++})();
++if(typeof module!=="undefined")module.exports=ResolutionPlan;
+--- /dev/null
++++ b/test_plan.cjs
+@@ -0,0 +1,28 @@
++"use strict";
++const assert=require("node:assert/strict"), {execFileSync}=require("node:child_process"), P=require("./web/plan.js");
++const data=JSON.parse(execFileSync("python3",["-B","-c","import json,reconcile_fixture as f;g=f.graph();del g['wires'];print(json.dumps(g))"],{cwd:__dirname,encoding:"utf8"}));
++const t=data.ids,paths=Object.keys(data.dispositions).sort();
++const entries=paths.map(path=>{const decision=data.dispositions[path],base=data.entries[t.base][path]??null,left=data.entries[t.left][path]??null,right=data.entries[t.right][path]??null,candidate=decision==="conflict"||decision==="namespace-conflict"?null:decision==="take-topic"?right:left;return {path,decision,base,left,right,candidate}});
++function page(t,start,limit){const total=entries.length,count=Math.min(limit,total-start);return { ...t,base_tree:data.trees[t.base],left_tree:data.trees[t.left],right_tree:data.trees[t.right],strategy:"path-three-way-v1",base_policy:"verified-unique-maximal-common-ancestor",total,conflicts:3,namespace_conflicts:4,unchanged:2,collision_groups:2,start,count,next:start+count<total?start+count:null,entries:entries.slice(start,start+count)}}
++let n=0;const check=(v)=>{assert(v);n++};const reject=async(fn)=>{await assert.rejects(fn);n++};const fail=(fn)=>{assert.throws(fn);n++};
++(async()=>{
++ const f=await P.collect(t,page);check(f.entries.length===12);check(f.facts_sha256.length===64);
++ const empty=new Map(),partial=await P.serialize(f,empty);check(P.evaluate(f,empty).remaining===7);check(JSON.parse(partial).status==="partial");check((await P.importPlan(partial,f)).size===0);
++ const c=new Map([["assets/mesh.bin","left"],["deleted.txt","delete"],["mode.txt","right"],["Folder/left.txt","left"],["folder/right.txt","delete"],["collision","delete"],["collision/child","right"]]);
++ check(P.evaluate(f,c).status==="complete");const full=await P.serialize(f,c);check(full===await P.serialize(f,new Map([...c].reverse())));assert.deepEqual(await P.importPlan(full,f),new Map([...c].sort(([a],[b])=>a<b?-1:1)));n++;
++ const invalid=new Map(c);invalid.set("folder/right.txt","right");check(P.evaluate(f,invalid).status==="blocked");await reject(()=>P.serialize(f,invalid));invalid.set("folder/right.txt","delete");invalid.set("collision","left");check(P.evaluate(f,invalid).status==="blocked");await reject(()=>P.serialize(f,invalid));
++ for(const [p,k] of [["README.md","delete"],["missing","left"],["../foo","delete"],["deleted.txt","left"],["mode.txt","edit"]])fail(()=>P.evaluate(f,new Map([[p,k]])));
++ for(const change of [p=>p.base=t.left,p=>p.facts_sha256="0".repeat(64),p=>p.digest_sha256="0".repeat(64),p=>p.remaining=1,p=>p.status="partial",p=>p.selections[0].selected.mode=3,p=>p.selections.push(p.selections[0]),p=>p.selections.reverse(),p=>p.unknown="x",p=>p.selections[0].path="README.md",p=>p.selections[0].choice="right"]){let x=JSON.parse(full);change(x);await reject(()=>P.importPlan(JSON.stringify(x)+"\n",f));}
++ // An attacker who recalculates SHA-256 still cannot substitute evidence, a
++ // locked path, or a falsely complete status; digest isn't an authorization.
++ const resign=p=>{delete p.digest_sha256;return JSON.stringify({...p,digest_sha256:require("node:crypto").createHash("sha256").update(JSON.stringify(p)).digest("hex")})+"\n";};
++ for(const edit of [p=>p.selections[0].selected.sha256="0".repeat(64),p=>p.base=t.left,p=>p.selections[0].path="README.md",p=>p.remaining=3]){const x=JSON.parse(full);edit(x);await reject(()=>P.importPlan(resign(x),f));}
++ await reject(()=>P.importPlan(full.replace('{"schema":','{"schema":"duplicate","schema":'),f));await reject(()=>P.importPlan(full.trim(),f));await reject(()=>P.importPlan("{}",f));
++ for(const mutate of [p=>p.base=t.right,p=>p.total=1025,p=>p.count=99,p=>p.next=0,p=>p.entries.reverse(),p=>p.entries[0].path="../bad",p=>p.entries[0].candidate.mode=7,p=>p.entries[0].decision="conflict",p=>p.conflicts=9])await reject(()=>P.collect(t,(...args)=>{const p=structuredClone(page(...args));mutate(p);return p;}));
++ // Exercise cross-page collection, summary consistency and canonical ordering.
++ const many=Array.from({length:130},(_,i)=>({...entries.find(e=>e.decision==="unchanged"),path:"p"+String(i).padStart(3,"0")}));
++ const manyPage=(t,start,limit)=>({...page(t,0,64),total:many.length,conflicts:0,namespace_conflicts:0,unchanged:many.length,collision_groups:0,start,count:Math.min(limit,many.length-start),next:start+limit<many.length?start+limit:null,entries:many.slice(start,start+limit)});
++ const m=await P.collect(t,manyPage);check(m.entries.length===130);check(P.evaluate(m,new Map()).status==="complete");
++ await reject(()=>P.collect(t,(...a)=>{const p=manyPage(...a);if(p.start)p.right_tree=p.left_tree;return p;}));
++ console.log("PASS "+n+" resolution plan checks (independent synthetic graph; no native invocation).");
++})().catch(e=>{console.error(e);process.exitCode=1});
+--- a/test_browser.cjs
++++ b/test_browser.cjs
+@@ -79,10 +79,38 @@
+    await page.locator("#conflict-next").click();
+    await page.waitForFunction(()=>document.querySelector("#conflict-summary").textContent.includes("9–12")&&document.querySelector("#reload").disabled===false,{},{timeout:90000});
+    assert.match(await page.locator(".conflict-card").filter({hasText:"right-only.txt"}).innerText(),/Independent right change/);
++   // UX05: use the actual native HTTP pages, never a mocked network response.
++   const waitPlan=async pattern=>{try{await page.waitForFunction(p=>document.querySelector("#plan-status").textContent.includes(p)&&!document.querySelector("#plan-load").disabled,pattern,{timeout:30000});}catch(e){throw new Error("Expected plan status "+pattern+"; observed "+await page.locator("#plan-status").innerText(),{cause:e});}};
++   await page.locator("#plan-load").click();await waitPlan("7 unresolved");
++   assert.equal(await page.locator(".plan-card").count(),7);assert.match(await page.locator("#plan-locks").innerText(),/5 locked independent candidates/);
++   const select=async(p,c)=>page.getByRole("combobox",{name:"Resolution choice for "+p,exact:true}).selectOption(c);
++   const download=async()=>{const [file]=await Promise.all([page.waitForEvent("download",{timeout:90000}),page.locator("#plan-export").click()]);return require("node:fs").readFileSync(await file.path(),"utf8")};
++   const partial=await download();assert.equal(JSON.parse(partial).status,"partial");
++   await select("assets/mesh.bin","left");await waitPlan("6 unresolved");
++   await select("deleted.txt","delete");await select("mode.txt","right");
++   await select("Folder/left.txt","left");await select("folder/right.txt","right");await waitPlan("Blocked proposal");
++   assert(await page.locator("#plan-export").isDisabled());await select("folder/right.txt","delete");
++   await select("collision","left");await select("collision/child","right");await waitPlan("Blocked proposal");
++   await select("collision","delete");await waitPlan("Complete proposal");
++   const full=await download(),parsed=JSON.parse(full);assert.equal(parsed.remaining,0);assert.equal(parsed.selections.length,7);assert.equal(parsed.status,"complete");
++   assert.equal(full,await download());
++   const upload=async text=>page.locator("#plan-import").setInputFiles({name:"proposal.json",mimeType:"application/json",buffer:Buffer.from(text)});
++   await upload(partial);await waitPlan("7 unresolved");await upload(full);await waitPlan("Complete proposal");
++   parsed.selections[0].selected.sha256="0".repeat(64);await upload(JSON.stringify(parsed)+"\n");await waitPlan("tampered");assert.equal(await page.getByRole("combobox",{name:"Resolution choice for Folder/left.txt",exact:true}).inputValue(),"left");
++   const resign=p=>{delete p.digest_sha256;return JSON.stringify({...p,digest_sha256:require("node:crypto").createHash("sha256").update(JSON.stringify(p)).digest("hex")})+"\n";};
++   await upload(resign(parsed));await waitPlan("tampered");
++   const dup=JSON.parse(full);dup.selections.push(dup.selections[0]);await upload(resign(dup));await waitPlan("duplicate selection");
++   const unknown=JSON.parse(full);unknown.selections[0].path="missing.txt";await upload(resign(unknown));await waitPlan("unknown path");
++   await upload("x".repeat(8*1024*1024+1));await waitPlan("too large");await upload(full);await waitPlan("Complete proposal");
++   await upload(resign(parsed));await waitPlan("tampered");
++   // Keep complete plan choices during inspection pagination. Revision change resets them.
++   await page.locator("#conflict-prev").click();await page.waitForFunction(()=>document.querySelector("#conflict-summary").textContent.includes("5–8")&&!document.querySelector("#reload").disabled,{},{timeout:90000});
++   assert.match(await page.locator("#plan-status").innerText(),/tampered/);assert.equal(await page.locator(".plan-card").count(),7);
+    const left=await page.locator("#conflict-left").inputValue(),right=await page.locator("#conflict-right").inputValue();
+    await page.locator("#conflict-left").selectOption(right);assert(await page.locator("#conflict-result").isHidden());
+    await page.locator("#conflict-right").selectOption(left);await page.locator("#conflict-inspect").click();
+    await page.waitForFunction(()=>document.querySelector("#conflict-summary").textContent.includes("1–4")&&document.querySelector("#reload").disabled===false,{},{timeout:90000});
++   await page.locator("#plan-load").click();await waitPlan("7 unresolved");await upload(full);await waitPlan("stale");assert.match(await page.locator("#plan-status").innerText(),/stale/);
+    const overflow=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth,offenders:[...document.querySelectorAll("body *")].filter(e=>e.getBoundingClientRect().right>innerWidth+1||e.scrollWidth>e.clientWidth+1).map(e=>[e.tagName,e.id,e.className,e.getBoundingClientRect().right,e.scrollWidth,e.clientWidth])}));assert(overflow.scroll<=overflow.width+1,JSON.stringify(overflow));
+    assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
+    console.log("PASS actual local native reads, binary/text, revision, history, log/show/diff at "+width+"px; no horizontal overflow/errors/non-loopback requests.");
+--- a/qualify_actual.py
++++ b/qualify_actual.py
+@@ -58,6 +58,10 @@
+             check("direct "+verb+" silent stderr",err==b"")
+             evidence.setdefault("direct_reads",[]).append({"verb":verb,"args":list(args),"stdout_sha256":hashlib.sha256(out).hexdigest(),"stdout_bytes":len(out)})
+             return out
++        status,body=request("/plan.js")
++        check("exact local plan script bytes",status==200 and body==(a.HERE/"web"/"plan.js").read_bytes())
++        check("no plan mutation route",request("/api/plan",method="POST")[0]==405)
++        check("no plan read or server artifact storage route",request("/api/plan")[0]==404)
+         ids=fixture.manifest["history"]
+         metadata=ok("/api/repository")
+         check("actual HEAD parser parity",metadata["head"]==a.parse_head(direct("head")))
+@@ -159,7 +163,7 @@
+         if with_browser:
+             env={"PATH":os.environ.get("PATH","/usr/bin:/bin"),"HOME":os.environ.get("HOME","/tmp"),"CHROMIUM_PATH":os.environ.get("CHROMIUM_PATH","/tmp/chromium")}
+             # Browser test runs only inside this explicit release gate.
+-            r=subprocess.run(["node",str(a.HERE/"test_browser.cjs"),f"http://127.0.0.1:{port}/"],cwd=a.HERE,env={**env, "NODE_PATH":os.environ.get("NODE_PATH","")},capture_output=True,timeout=180)
++            r=subprocess.run(["node",str(a.HERE/"test_browser.cjs"),f"http://127.0.0.1:{port}/"],cwd=a.HERE,env={**env, "NODE_PATH":os.environ.get("NODE_PATH","")},capture_output=True,timeout=360)
+             print(r.stdout.decode("utf-8","replace"),flush=True);print(r.stderr.decode("utf-8","replace"),file=sys.stderr,flush=True)
+             check("desktop and mobile actual browser interactions",r.returncode==0)
+             evidence["browser_stdout"]=r.stdout.decode("utf-8","replace")
+--- /dev/null
++++ b/UX05.md
+@@ -0,0 +1,30 @@
++# UX05: portable, explicit resolution proposals
++
++**Actual qualified on private synthetic fixtures, no production authority.** Base branch `17fa9c8a09acf79a338bf2adab173798bc9e2410` (UX04 exact 12-helper bundle pins retained). No native changes and no new dynamic/API routes; one static same-origin JavaScript resource. Existing immutable read-only MR01/UX04 guarded native verifier and exact pristine synthetic fixture containment are unchanged. No real repository, user account, production host, write command, authentication, remote collaboration or publication.
++
++Reviewer loads all exact base/left/right native pages. Plan is capped at 1,024 unique ordered paths / 8 MiB, not the native preview's larger cap. Across pages compare every immutable triple/tree and total/count fields, re-derive non-namespace decisions and typed manifest variants, check complete coverage and native summary, hash ordered canonical facts. Existing path-level candidates are locked and always included in namespace validation. For explicit conflict/namespace rows the only choices are available base/left/right variants or deletion; absent sides never appear as variant choices. No editable path, bytes, arbitrary IDs, rename, code, inferred text merge or writing.
++
++Namespace check uses ASCII lower-case prefix keys plus exact prefix spelling, rejects case aliases including shared directory spelling and file-directory collisions across selected and locked candidates. Unresolved rows remain absent from provisional namespace check; a partial proposal never asserts completion. Blocked plans cannot export/import. Complete means *only* every explicit conflict has a chosen existing variant or deletion and the resulting selection has no detected portable namespace collision; no complete merge object or execution result exists. No authority claim. Selection order canonical sorted by exact ASCII path. V1 JSON is exact UTF-8, no BOM, compact fixed-property-order JSON followed by LF. Payload includes exact six commit/tree IDs, canonical facts SHA-256, status, unresolved count, typed selected variants for explicit choices; digest_sha256 is SHA-256 of canonical payload before adding digest. This digest is an integrity identifier, not a signature or author authorization. Import reloads all native facts using the exact current triple, independently reconstructs all selections, rejects any noncanonical or mismatching bytes (including duplicate/unknown properties, stale triple/facts, changed mode/manifest/size/hash, unknown or duplicate path, invalid choice, collision, tampered digest). A newly reconstructed valid proposal can of course be made by anyone; no authenticity or approval promised. Browser holds draft in memory; download Blob to user's device only via explicit export. No localStorage, cookies, external network, or server persistence. Revision change resets draft. Paging existing inspector does not reset draft.
++
++## Qualification
++Source/unit only (no native processes or browser launched):
++```
++node --check web/plan.js
++node --check web/app.js
++node --check test_browser.cjs
++node test_plan.cjs
++python3 -B -m unittest test_adapter test_conflict test_review test_structured
++```
++47 plan checks independently generated using raw synthetic fixture graph metadata; 34 inherited Python source/grammar/guard checks passed. Tests check deterministic complete/partial plan, locked path edits, missing variants, unknown/traversal paths, case/prefix collisions, malicious repeated or mutated input, fact bounds and multi-page coverage. These source tests are separate from the actual qualification below.
++
++Actual qualification command (reproduce with exclusive test slot): install the unchanged 12 exact pinned UX04 binaries from the qualified private bundle into ignored `verified-bundle/`, verify sha256sum using prior manifest, then run:
++```
++python3 -B test_native_conflict_broad.py --execute-native-fixture-only
++CHROMIUM_PATH=/path/to/chromium python3 -B qualify_actual.py --execute-native-fixture-only --browser
++```
++Actual inherited direct native/HTTP parity+physical fixture snapshot checks; new tests serve script exact bytes, verify absent plan API, exercise partial/download/import/complete choice collision blocking and reversal stale-plan refusal, deterministic repeated download, preserved draft while paging and malicious import, desktop/mobile no horizontal overflow or external requests. Actual download temp only, no server persistence. Prior UX04 evidence is historical, not UX05 qualification. Retain bounded timeout 360 seconds for extended browser test. Do not deploy.
++
++## Actual result (final fresh run)
++All twelve previously qualified UX04 helper SHA-256 identities unchanged; no native source changes or builds. Actual raw reconciliation broad test: all 12 paths, native MR01 parity, reversed/equal/ancestor, wrong/unrelated/multiple common base refusal, immutable after ref advance, corrupt manifest refusal with no mutation. Fresh fixture b7ac91debc5a28d00168946b5e66f37b passed 380 counted direct native and loopback HTTP checks including inherited UX04; the actual desktop 1440 and mobile 390 Chromium harness suites also passed full prior interactions and explicit local plan checks. Browser validated canonical partial/complete files, deterministic repeated downloads, locked candidates, case and prefix collision blocking, invalid import after digest rehash, duplicate and unknown choices, >8 MiB file rejection, stale reversed triple, no changes to draft during native inspector pagination. No external network requests, page errors or horizontal overflow. No plan API route or server write; full fixture physical metadata/identity/content comparison before and after unchanged except atime, and HTTP process stopped. Report SHA-256 89ecfbb1a8605abb2f752831b60e14a5ac44d1c379641e5fc0a5bbf4a7b15445. No real repository, deployment, auth, collaborative persistence, merge, new native capability or performance claim.
++
++First actual browser attempt exercised the complete proposal and tamper refusal, then reached stale import after reversing tips. Because the old check validated choice availability before revision provenance, a stale plan could fail with a generic unavailable-variant error rather than expressly stale and the expected stale diagnostic assertion timed out. Corrected plan import to check exact commit/tree/facts provenance before any per-choice evaluation, preserving refusal and giving an explicit stale result. Expanded browser adversarial checks to independently rehashed malicious bytes, duplicate/unknown choices and oversized input. Full fresh fixture plus HTTP/browser rerun passed. Initial failure log retained separately; no native, guard or API changes.
