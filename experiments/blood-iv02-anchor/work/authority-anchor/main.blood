@@ -1,0 +1,52 @@
+namespace pebble.authorityanchor
+
+priv fn evidence(path:str)->std.bytes.Bytes needs {std.sys.Fs} fails {Error}{std.sys.Fs.read_regular_bounded(path,MAX_EVENT) catch {std.sys.IoError{..}=>fail err("args","evidence-read",false,0)}}
+priv fn allowed(s:str)->bool{s==""||s=="write"||s=="sync"||s=="staged"||s=="before-publish"||s=="visible"||s=="durable"||s=="replay-sync"}
+priv fn release(move fd:std.os.Fd,uncertain:bool) needs {std.os.Libc} fails {Error}{let unlocked=try std.os.Libc.flock(fd.borrow().raw_fd(),8);let closed=try std.os.close(move fd);unlocked? catch {std.os.Errno{code}=>fail err("guard","unlock",uncertain,code)};closed? catch {std.os.Errno{code}=>fail err("guard","close",uncertain,code)}}
+priv fn describe(s:State,prefix:str,reaffirmed:bool)->str fails {Error}{
+    let root=pebble.integritycodec.address_text(s.root) catch {pebble.integritycodec.Error{rule}=>fail err("ack",rule,true,0)}
+    let pending=pebble.integritycodec.address_text(s.pending_root) catch {pebble.integritycodec.Error{rule}=>fail err("ack",rule,true,0)}
+    let journal=pebble.integritycodec.address_text(s.pending_journal) catch {pebble.integritycodec.Error{rule}=>fail err("ack",rule,true,0)}
+    "$prefix cooperative-prototype token=${token_text(s.token)} seq=${s.seq} epoch=${s.epoch} root=$root pending=$pending pending_epoch=${s.pending_epoch} journal=$journal reaffirmed=$reaffirmed\n"
+}
+priv fn usage()->u8 needs {std.sys.Stdio}{std.sys.Stdio.eprintln("Experimental synthetic-only IV02: init <authority-dir> <fixture-dir> empty <genesis> | inspect <authority-dir> <fixture-dir> <expected-token> | reserve|advance|cancel <authority-dir> <fixture-dir> <expected-token> <old-gen> <new-gen> <journal> [fault hooks]");2}
+priv fn run(args:Vec<str>)->u8 needs {Native,std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio} fails {Error}{
+    if args.len()<4{return usage()};let command=args[0];let init=command=="init";let inspect=command=="inspect"
+    if !init&&!inspect&&command!="reserve"&&command!="advance"&&command!="cancel"{return usage()}
+    let count:u64=if init{5}else if inspect{4}else{7};if args.len()<count{return usage()}
+    let f=Fault{fail_at:"",pause_at:""}
+    for i in count..args.len(){let flag=args[i];if flag.starts_with("--fail="){f.fail_at=flag[7..].clone()}else if flag.starts_with("--pause="){f.pause_at=flag[8..].clone()}else{return usage()}}
+    need(allowed(f.fail_at)&&allowed(f.pause_at)&&(!inspect||(f.fail_at==""&&f.pause_at=="")),"args","fault-hook",false)?
+    let expected:[u8;32]=if init{need(args[3]=="empty","args","explicit-empty-bootstrap-required",false)?;[0;32]}else{parse_token(args[3])?}
+    let old_bytes=if inspect||init{std.bytes.Bytes.new()}else{evidence(args[4])?}
+    let new_bytes=if inspect{std.bytes.Bytes.new()}else{evidence(if init{args[4]}else{args[5]})?}
+    let journal_bytes=if inspect||init{std.bytes.Bytes.new()}else{evidence(args[6])?}
+    let ap=args[1];let rp=args[2]
+    let a=open_root(ap)?;defer std.os.DirFd.close_quiet(move a);let r=open_root(rp)?;defer std.os.DirFd.close_quiet(move r)
+    let _=private_dir(a)?;let _=private_dir(r)?;separate(a,r)?;let m=marker(r)?;let ru=marker_uuid(m)?
+    if init{let g=generation(new_bytes.view_of())?;need(g.epoch==0&&g.repo==ru,"fixture","genesis-marker-mismatch",false)?}
+    let fd=acquire(a,init)?
+    let result=try{
+        let b=binding(a,r,fd)?;pins(ap,rp,a,r,fd,b)?;let s=scan(a,fd,b)?
+        if inspect{
+            let .Some(current)=s.state else{fail err("authority","no-genesis",false,0)};need(current.token==expected,"cas","stale-expected-token",false)?;pins(ap,rp,a,r,fd,b)?;let again=scan(a,fd,b)?;need(same_scan(s,again),"inspect","history-changed",false)?;describe(current,"OBSERVED",false)?
+        }else if init{
+            let e=Event{seq:0,prior:[0;32],op:0,binding:b.clone(),old:move old_bytes,next:move new_bytes,journal:move journal_bytes};let _=genesis(e)?
+            if s.state is .Some(current){need(current.seq==0&&std.bytes.cmp(s.head_wire.view_of(),encode(e)?.view_of())==.Equal,"cas","not-exact-bootstrap-retry",false)?;let out=reaffirm(ap,rp,a,r,fd,b,s,f)?;describe(out,"OK",true)?}
+            else{let out=publish(ap,rp,a,r,fd,b,s,e,f)?;describe(out,"OK",false)?}
+        }else{
+            let .Some(current)=s.state else{fail err("authority","no-genesis",false,0)};let op:u8=if command=="reserve"{1}else if command=="advance"{2}else{3}
+            if current.token==expected{
+                let e=Event{seq:current.seq+1,prior:expected,op,binding:b.clone(),old:move old_bytes,next:move new_bytes,journal:move journal_bytes};let out=publish(ap,rp,a,r,fd,b,s,e,f)?;describe(out,"OK",false)?
+            }else{
+                let .Some(prior)=s.previous else{fail err("cas","stale-expected-token",false,0)};need(prior.token==expected,"cas","stale-expected-token",false)?
+                let e=Event{seq:prior.seq+1,prior:expected,op,binding:b.clone(),old:move old_bytes,next:move new_bytes,journal:move journal_bytes};let _=apply(e,prior)?;need(std.bytes.cmp(s.head_wire.view_of(),encode(e)?.view_of())==.Equal,"cas","conflicting-successor",false)?
+                let out=reaffirm(ap,rp,a,r,fd,b,s,f)?;describe(out,"OK",true)?
+            }
+        }
+    }
+    let released=try release(move fd,!inspect);let msg=result?;released?;std.sys.Stdio.write_out(msg) catch {std.sys.IoError{..}=>fail err("ack","stdout",!inspect,0)};0
+}
+pub fn main()->u8{
+    provide {Native,std.os.Libc,std.sys.Host}{run(std.os.args()) catch {Error{stage,reason,uncertain,code}=>{std.sys.Stdio.eprintln("ERROR stage=$stage reason=$reason uncertain=$uncertain errno=$code");if uncertain{3}else{1}}}}
+}

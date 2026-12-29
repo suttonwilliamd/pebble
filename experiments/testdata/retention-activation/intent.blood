@@ -1,0 +1,261 @@
+namespace pebble.retentionactivation
+
+priv const MAX_BUNDLE:u64=MAX_BATCH+MAX_PLAN+128
+priv const BUNDLE_LEAF:str="intent.bin"
+priv const RECEIPT_LEAF:str="completion.receipt"
+priv const MAX_PIN:u64=400000
+priv const MAX_RECEIPT:u64=MAX_PLAN+512
+@derive(Copy,Eq)
+pub struct Binding {pub root_dev:u64,pub root_ino:u64,pub meta_dev:u64,pub meta_ino:u64}
+pub struct Bundle {pub binding:Binding,pub batch:std.bytes.Bytes,pub sidecar:std.bytes.Bytes}
+priv fn binding(path:str)->Binding needs {std.os.Libc} fails {PublishError}{
+    let root=open_root(path)?
+    defer std.os.DirFd.close_quiet(move root)
+    let meta=open_child(root,".pebble")?
+    defer std.os.DirFd.close_quiet(move meta)
+    let a=root.borrow().fstat() catch {std.os.Errno{code}=>fail error("binding","root-stat",false,code)}
+    let b=meta.borrow().fstat() catch {std.os.Errno{code}=>fail error("binding","meta-stat",false,code)}
+    Binding{root_dev:std.sys.stat_dev(a),root_ino:std.sys.stat_ino(a),meta_dev:std.sys.stat_dev(b),meta_ino:std.sys.stat_ino(b)}
+}
+priv fn require_binding(path:str,want:Binding) needs {std.os.Libc} fails {PublishError}{
+    require(binding(path)?==want,"binding","repository-identity-changed",false)?
+}
+priv fn external_intent_dir(path:str,want:Binding)->std.os.DirFd from {} needs {std.os.Libc} fails {PublishError}{
+    let dir=open_root(path)?
+    let current=open_child(dir,".") catch {PublishError{stage,reason,uncertain,native_code}=>{std.os.DirFd.close_quiet(move dir);fail PublishError{stage,reason,uncertain,native_code}}}
+    let checked=try{
+        let depth:u64=0
+        loop{
+            let st=current.borrow().fstat() catch {std.os.Errno{code}=>fail error("intent","directory-stat",false,code)}
+            require(!(std.sys.stat_dev(st)==want.root_dev && std.sys.stat_ino(st)==want.root_ino) && !(std.sys.stat_dev(st)==want.meta_dev && std.sys.stat_ino(st)==want.meta_ino),"intent","intent-dir-inside-repository",false)?
+            require(depth<4096,"intent","directory-depth",false)?
+            depth+=1
+            let next=open_child(current,"..")?
+            let par=next.borrow().fstat() catch {std.os.Errno{code}=>{std.os.DirFd.close_quiet(move next);fail error("intent","directory-stat",false,code)}}
+            if same_inode(st,par){std.os.DirFd.close_quiet(move next);break}
+            std.os.DirFd.close_quiet(move current)
+            current=move next
+        }
+    }
+    std.os.DirFd.close_quiet(move current)
+    checked? catch {PublishError{stage,reason,uncertain,native_code}=>{std.os.DirFd.close_quiet(move dir);fail PublishError{stage,reason,uncertain,native_code}}}
+    move dir
+}
+priv fn check_intent_dir(path:str,dir:std.os.DirFd,want:Binding,uncertain:bool) needs {std.os.Libc} fails {PublishError}{
+    let named=external_intent_dir(path,want) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+    defer std.os.DirFd.close_quiet(move named)
+    let a=dir.borrow().fstat() catch {std.os.Errno{code}=>fail error("intent","directory-stat",uncertain,code)}
+    let b=named.borrow().fstat() catch {std.os.Errno{code}=>fail error("intent","directory-stat",uncertain,code)}
+    require(same_inode(a,b),"intent","intent-dir-replaced",uncertain)?
+}
+priv fn u64read(mut r:std.bytes.Reader)->u64 fails {PublishError}{
+    let .Some(x)=r.u64_be() else{fail codec("bundle-frame")}
+    x
+}
+pub fn decode_bundle(data:[u8])->Bundle fails {PublishError}{
+    require(data.len()>=88 && data.len()<=MAX_BUNDLE && std.bytes.cmp(data[..5],"PBADD")==.Equal && data[5]==0 && data[6]==0 && data[7]==1 && valid_checksum(data),"intent","bundle-envelope",false)?
+    let r=std.bytes.Reader.new(data[8..data.len()-32])
+    let id=Binding{root_dev:u64read(mut r)?,root_ino:u64read(mut r)?,meta_dev:u64read(mut r)?,meta_ino:u64read(mut r)?}
+    let a=u64read(mut r)?;let b=u64read(mut r)?
+    require(a<=MAX_PLAN && b<=MAX_BATCH && r.remaining()==a+b,"intent","bundle-length",false)?
+    let .Some(raw_sidecar)=r.take(a) else{fail codec("bundle-length")}
+    let .Some(raw_batch)=r.take(b) else{fail codec("bundle-length")}
+    let sidecar=std.bytes.Bytes.with_capacity(a);sidecar.push_bytes(raw_sidecar)
+    let batch=std.bytes.Bytes.with_capacity(b);batch.push_bytes(raw_batch)
+    Bundle{binding:id,batch:move batch,sidecar:move sidecar}
+}
+priv fn private_one(old:Old,uncertain:bool) needs {Native} fails {PublishError}{
+    let .Some(s)=old.stamp else{fail error("intent","missing",uncertain,0)}
+    require(ordinary(s)&&std.sys.stat_nlink(s)==1&&(std.sys.stat_mode(s)&63)==0&&std.sys.stat_uid(s)==Native.euid(),"intent","not-private-single-link",uncertain)?
+}
+
+priv fn add_binding(mut out:std.bytes.Bytes,b:Binding){
+    out.push_u64_be(b.root_dev);out.push_u64_be(b.root_ino);out.push_u64_be(b.meta_dev);out.push_u64_be(b.meta_ino)
+}
+priv struct Evidence {pin:std.bytes.Bytes,receipt:std.bytes.Bytes,leaf:str}
+priv fn evidence(bundle:Bundle,original:[u8],i:StageIntent)->Evidence fails {PublishError}{
+    let batch=bundle.batch.view_of()
+    let r=std.bytes.Reader.new(batch[12..])
+    let recipe=std.bytes.Bytes.with_capacity(12+i.batch_count*41);recipe.push_bytes(batch[..12])
+    for j in 0..i.batch_count{
+        let .Some(h)=r.take(41) else{fail codec("recipe-header")}
+        let rr=std.bytes.Reader.new(h[33..])
+        let n=u64read(mut rr)?
+        let .Some(_)=r.take(n) else{fail codec("recipe-size")}
+        recipe.push_bytes(h)
+    }
+    require(r.is_empty(),"intent","recipe-trailing",false)?
+    let digest=std.crypto.sha256(original)
+    let p=std.bytes.Bytes.new();p.push_str("PBRETPIN");p.push_u32_be(1);add_binding(mut p,bundle.binding)
+    p.push_u64_be(original.len());p.push_bytes(digest);p.push_bytes(original[original.len()-32..])
+    p.push_bytes(std.crypto.sha256(bundle.sidecar.view_of()))
+    p.push_bytes(std.crypto.sha256(i.index.view_of()))
+    p.push_bytes(std.crypto.sha256(batch))
+    p.push_byte(i.state.tree.kind);p.push_bytes(i.state.tree.digest)
+    p.push_u64_be(recipe.len());p.push_bytes(recipe.view_of());checked(mut p)
+    let receipt=std.bytes.Bytes.new();receipt.push_str("PBRETRCP");receipt.push_u32_be(1);add_binding(mut receipt,bundle.binding)
+    receipt.push_u64_be(original.len());receipt.push_bytes(digest)
+    receipt.push_bytes(std.crypto.sha256(p.view_of()))
+    receipt.push_u64_be(bundle.sidecar.len());receipt.push_bytes(bundle.sidecar.view_of());checked(mut receipt)
+    require(p.len()<=MAX_PIN&&receipt.len()<=MAX_RECEIPT,"intent","receipt-size",false)?
+    Evidence{pin:move p,receipt:move receipt,leaf:"retention-pin-${std.enc.hex_32(digest)}"}
+}
+priv fn match_existing(old:Old,wire:[u8],uncertain:bool) needs {Native} fails {PublishError}{
+    if old.exists{
+        private_one(old,uncertain)?
+        require(std.bytes.cmp(old.bytes.view_of(),wire)==.Equal,"receipt","immutable-conflict",uncertain)?
+    }
+}
+
+// Other retention names are not parsed as leases in this prototype; pin
+// exact namespace/ordinary identity to refuse foreign publication races.
+priv struct PinName {leaf:str,stamp:std.sys.CStat}
+priv fn pin_namespace(meta:std.os.DirFd,except:str)->Vec<PinName> needs {std.os.Libc,Native} fails {PublishError}{
+    let scan=open_child(meta,".")?
+    defer std.os.DirFd.close_quiet(move scan)
+    let cursor=std.os.DirCursor.new();let buffer=std.bytes.Bytes.new()
+    let out:Vec<PinName>=[]
+    let count:u64=0
+    loop{
+        let next=cursor.next(scan,mut buffer,32768) catch {std.os.Errno{code}=>fail error("pins","retention-list",false,code)}
+        let .Some(entry)=next else{break}
+        count+=1
+        require(count<=100000 && entry.name_off<=buffer.len()&&entry.name_len<=buffer.len()-entry.name_off,"pins","retention-namespace-limit",false)?
+        let raw=buffer.view_of()[entry.name_off..entry.name_off+entry.name_len]
+        if raw.len()<10||std.bytes.cmp(raw[..10],"retention-")!=.Equal{continue}
+        require(raw.len()>=14&&std.bytes.cmp(raw[..14],"retention-pin-")==.Equal,"pins","unknown-retention-namespace",false)?
+        let name=std.text.from_utf8_slice(raw) catch {std.Malformed=>fail codec("retention-filename")}
+        require(name.len()==78&&std.enc.is_lower_hex(name[14..]),"pins","retention-filename",false)?
+        if name==except{continue}
+        let st=meta.fstatat_bytes(raw,NOFOLLOW) catch {std.os.Errno{code}=>fail error("pins","retention-stat",false,code)}
+        require(ordinary(st)&&std.sys.stat_nlink(st)==1&&(std.sys.stat_mode(st)&63)==0&&std.sys.stat_uid(st)==Native.euid()&&std.sys.stat_size(st)>0&&std.sys.stat_size(st).to_u64()<=MAX_PIN,"pins","invalid-other-pin",false)?
+        out.push(PinName{leaf:move name,stamp:st})
+        require(out.len()<=4096,"pins","retention-count",false)?
+    }
+    out.sort_by{a,b=>std.bytes.cmp(a.leaf,b.leaf)}
+    out
+}
+priv fn check_retention(meta:std.os.DirFd,except:str,expected:Vec<PinName>,uncertain:bool) needs {std.os.Libc,Native} fails {PublishError}{
+    let current=pin_namespace(meta,except) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+    require(current.len()==expected.len(),"pins","retention-namespace-changed",uncertain)?
+    for j in 0..expected.len(){require(current[j].leaf==expected[j].leaf&&stable(current[j].stamp,expected[j].stamp),"pins","retention-namespace-changed",uncertain)?}
+}
+
+priv const COMPACT_MAGIC:str="PBCMADD"
+priv const COMPACT_BYTES:u64=244
+@derive(Copy,Eq)
+priv struct Identity {dev:u64,ino:u64}
+priv fn identity(s:std.sys.CStat)->Identity{Identity{dev:std.sys.stat_dev(s),ino:std.sys.stat_ino(s)}}
+priv fn old_identity(o:Old)->Identity fails {PublishError}{let .Some(s)=o.stamp else{fail codec("file-identity")};identity(s)}
+priv fn dir_identity(dir:std.os.DirFd)->Identity needs {std.os.Libc} fails {PublishError}{identity(dir.borrow().fstat() catch {std.os.Errno{code}=>fail error("intent","directory-stat",false,code)})}
+priv fn push_identity(mut out:std.bytes.Bytes,i:Identity){out.push_u64_be(i.dev);out.push_u64_be(i.ino)}
+priv fn read_identity(mut r:std.bytes.Reader)->Identity fails {PublishError}{Identity{dev:u64read(mut r)?,ino:u64read(mut r)?}}
+priv struct Material {original:std.bytes.Bytes,intent:StageIntent,e:Evidence,compact:std.bytes.Bytes,pin:Old,receipt:Old,swap:str,was_compact:bool,original_identity:Identity}
+priv fn private_dir(dir:std.os.DirFd,uncertain:bool) needs {std.os.Libc,Native} fails {PublishError}{
+    let st=dir.borrow().fstat() catch {std.os.Errno{code}=>fail error("intent","directory-stat",uncertain,code)}
+    require((std.sys.stat_mode(st)&4095)==448&&std.sys.stat_uid(st)==Native.euid(),"intent","private-owner-0700-directory-required",uncertain)?
+}
+priv fn full_wire(b:Bundle)->std.bytes.Bytes{
+    let out=std.bytes.Bytes.new();out.push_str("PBADD");out.push_byte(0);out.push_byte(0);out.push_byte(1)
+    add_binding(mut out,b.binding)
+    out.push_u64_be(b.sidecar.len());out.push_u64_be(b.batch.len());out.push_bytes(b.sidecar.view_of());out.push_bytes(b.batch.view_of());checked(mut out)
+    out
+}
+priv fn compact_wire(b:Binding,original:[u8],e:Evidence,source:Identity,dir:Identity)->std.bytes.Bytes{
+    let out=std.bytes.Bytes.new();out.push_str(COMPACT_MAGIC);out.push_byte(0);out.push_u32_be(1);add_binding(mut out,b)
+    push_identity(mut out,source);push_identity(mut out,dir)
+    out.push_u64_be(original.len());out.push_bytes(std.crypto.sha256(original));out.push_bytes(std.crypto.sha256(e.pin.view_of()));out.push_bytes(std.crypto.sha256(e.receipt.view_of()))
+    // Sidecar hash is independently checked by the canonical evidence comparison.
+    out.push_bytes(e.pin.view_of()[116..148]);checked(mut out)
+    out
+}
+priv fn bound_wire(mut r:std.bytes.Reader)->Binding fails {PublishError}{
+    Binding{root_dev:u64read(mut r)?,root_ino:u64read(mut r)?,meta_dev:u64read(mut r)?,meta_ino:u64read(mut r)?}
+}
+priv fn digest32(mut r:std.bytes.Reader)->[u8;32] fails {PublishError}{
+    let .Some(raw)=r.take(32) else{fail codec("compact-digest")}
+    let v:[u8;32]=[0;32];for j in 0..32{v[j]=raw[j]};v
+}
+priv struct Restored {original:std.bytes.Bytes,source:Identity}
+priv fn read_compact(cur:[u8],bound:Binding,meta:std.os.DirFd,dir:std.os.DirFd,existing:Existing)->Restored needs {std.os.Libc,std.sys.Fs,Native} fails {PublishError}{
+    require(cur.len()==COMPACT_BYTES && std.bytes.cmp(cur[..7],COMPACT_MAGIC)==.Equal&&cur[7]==0&&valid_checksum(cur),"compact","compact-envelope",false)?
+    let r=std.bytes.Reader.new(cur[8..cur.len()-32])
+    let .Some(version)=r.u32_be() else{fail codec("compact-version")}
+    let b=bound_wire(mut r)?;require(version==1&&b==bound,"compact","version-or-binding",false)?
+    let source=read_identity(mut r)?;let ext=read_identity(mut r)?
+    require(ext==dir_identity(dir)?,"compact","external-directory-binding",false)?
+    let origlen=u64read(mut r)?;let digest=digest32(mut r)?;let pindigest=digest32(mut r)?;let rcdigest=digest32(mut r)?;let sidedigest=digest32(mut r)?
+    require(r.is_empty()&&origlen<=MAX_BUNDLE,"compact","compact-fields",false)?
+    let leaf="retention-pin-${std.enc.hex_32(digest)}"
+    let pin=old_value(meta,leaf,MAX_PIN)?
+    let rc=old_value(dir,RECEIPT_LEAF,MAX_RECEIPT)?
+    private_one(pin,false)?;private_one(rc,false)?
+    let p=pin.bytes.view_of();let q=rc.bytes.view_of()
+    require(p.len()>=285&&q.len()>=156&&valid_checksum(p)&&valid_checksum(q)&&std.crypto.sha256(p)==pindigest&&std.crypto.sha256(q)==rcdigest,"compact","evidence-binding",false)?
+    require(std.bytes.cmp(p[..8],"PBRETPIN")==.Equal&&std.bytes.cmp(q[..8],"PBRETRCP")==.Equal,"compact","evidence-magic",false)?
+    let pr=std.bytes.Reader.new(p[8..p.len()-32]);let qr=std.bytes.Reader.new(q[8..q.len()-32])
+    let .Some(pv)=pr.u32_be() else{fail codec("pin-version")}
+    let .Some(qv)=qr.u32_be() else{fail codec("receipt-version")}
+    let pbound=bound_wire(mut pr)?;let qbound=bound_wire(mut qr)?
+    require(pv==1&&qv==1&&pbound==bound&&qbound==bound,"compact","evidence-binding",false)?
+    let plen=u64read(mut pr)?;let qlen=u64read(mut qr)?;let pd=digest32(mut pr)?;let qd=digest32(mut qr)?
+    require(plen==origlen&&qlen==origlen&&pd==digest&&qd==digest,"compact","original-binding",false)?
+    let trailer=digest32(mut pr)?
+    let ps=digest32(mut pr)?;let qp=digest32(mut qr)?
+    require(ps==sidedigest&&qp==pindigest,"compact","side-or-pin-binding",false)?
+    let indexdigest=digest32(mut pr)?;let batchdigest=digest32(mut pr)?
+    let .Some(tree)=pr.take(33) else{fail codec("pin-tree")}
+    let recipesize=u64read(mut pr)?
+    require(recipesize>=53&&recipesize<=12+MAX_RECORDS*41&&pr.remaining()==recipesize,"compact","recipe-size",false)?
+    let .Some(recipe)=pr.take(recipesize) else{fail codec("recipe")}
+    let sidelength=u64read(mut qr)?
+    require(sidelength<=MAX_PLAN&&qr.remaining()==sidelength,"compact","side-length",false)?
+    let .Some(side)=qr.take(sidelength) else{fail codec("sidecar")}
+    require(std.crypto.sha256(side)==sidedigest,"compact","sidecar-hash",false)?
+    let i=parse_intent(side)?
+    require(std.crypto.sha256(i.index.view_of())==indexdigest&&tree[0]==i.state.tree.kind&&std.bytes.cmp(tree[1..],i.state.tree.digest)==.Equal,"compact","index-tree-binding",false)?
+    require(std.bytes.cmp(recipe[..7],"PBBATCH")==.Equal&&recipe[7]==0,"compact","recipe-magic",false)?
+    let rr=std.bytes.Reader.new(recipe[8..])
+    let .Some(n)=rr.u32_be() else{fail codec("recipe-count")}
+    require(n.to_u64()==i.batch_count&&rr.remaining()==n.to_u64()*41,"compact","recipe-count",false)?
+    let batch=std.bytes.Bytes.with_capacity(i.batch_bytes);batch.push_bytes(recipe[..12])
+    let previous=std.bytes.Bytes.new()
+    for j in 0..n.to_u64(){
+        let .Some(h)=rr.take(41) else{fail codec("recipe-header")}
+        require(j==0||std.bytes.cmp(previous.view_of(),h[..33])==.Less,"compact","recipe-order",false)?
+        previous.clear();previous.push_bytes(h[..33])
+        let d:[u8;32]=[0;32];for k in 0..32{d[k]=h[k+1]}
+        let id=pv2.ID{kind:h[0],digest:d}
+        let ar=std.bytes.Reader.new(h[33..]);let size=u64read(mut ar)?
+        let .Some(wire)=existing.objects.get_view(id) else{fail error("compact","pinned-object-missing",false,0)}
+        require(wire.len()==size && batch.len()<=MAX_BATCH-41 && size<=MAX_BATCH-batch.len()-41,"compact","pinned-object-length",false)?
+        batch.push_bytes(h);batch.push_bytes(wire.view_of())
+    }
+    require(batch.len()==i.batch_bytes&&std.crypto.sha256(batch.view_of())==batchdigest,"compact","reconstructed-batch-hash",false)?
+    let sidecar=std.bytes.Bytes.with_capacity(side.len());sidecar.push_bytes(side)
+    let original=full_wire(Bundle{binding:bound,batch:move batch,sidecar:move sidecar})
+    require(original.len()==origlen&&std.crypto.sha256(original.view_of())==digest&&std.bytes.cmp(original.view_of()[original.len()-32..],trailer)==.Equal,"compact","original-hash",false)?
+    Restored{original:move original,source}
+}
+priv fn material(cur:Old,bound:Binding,meta:std.os.DirFd,dir:std.os.DirFd,existing:Existing)->Material needs {std.os.Libc,std.sys.Fs,Native} fails {PublishError}{
+    private_one(cur,false)?
+    let raw=cur.bytes.view_of()
+    let was_compact=raw.len()>=8&&std.bytes.cmp(raw[..7],COMPACT_MAGIC)==.Equal&&raw[7]==0
+    let restored=if was_compact{read_compact(raw,bound,meta,dir,existing)?}else{let b=std.bytes.Bytes.with_capacity(raw.len());b.push_bytes(raw);Restored{original:move b,source:old_identity(cur)?}}
+    let original=restored.original
+    let bundle=decode_bundle(original.view_of())?
+    require(bundle.binding==bound,"compact","wrong-repository",false)?
+    let i=parse_intent(bundle.sidecar.view_of())?
+    let ids=batch_verify(i,bundle.batch.view_of(),existing)?
+    expected_selection(existing,i,ids)?
+    let e=evidence(bundle,original.view_of(),i)?
+    let pin=old_value(meta,e.leaf,MAX_PIN)?;let receipt=old_value(dir,RECEIPT_LEAF,MAX_RECEIPT)?
+    require(pin.exists&&receipt.exists,"compact","seal-required",false)?
+    match_existing(pin,e.pin.view_of(),false)?;match_existing(receipt,e.receipt.view_of(),false)?
+    let compact=compact_wire(bound,original.view_of(),e,restored.source,dir_identity(dir)?)
+    require(compact.len()==COMPACT_BYTES,"compact","compact-length",false)?
+    if was_compact{require(std.bytes.cmp(raw,compact.view_of())==.Equal,"compact","canonical-compact-mismatch",false)?}
+    let digest=std.enc.hex_32(std.crypto.sha256(original.view_of()))
+    Material{original:move original,intent:move i,e:move e,compact:move compact,pin:move pin,receipt:move receipt,swap:"intent-swap-$digest",was_compact,original_identity:restored.source}
+}
+

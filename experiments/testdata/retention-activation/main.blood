@@ -1,0 +1,467 @@
+namespace pebble.retentionactivation
+
+priv const MAX_BATCH:u64=67108864
+priv const MAX_PLAN:u64=4194304
+priv const MAX_RECORDS:u64=8192
+pub struct Capture {pub path:str,pub mode:u8,pub id:pv2.ID}
+pub struct StageIntent {
+    pub state:pebble.staging.IndexState,
+    pub index:std.bytes.Bytes,
+    pub marker:std.bytes.Bytes,
+    pub prior:str,
+    pub captures:Vec<Capture>,
+    pub deletes:Vec<str>,
+    pub batch_hash:str,
+    pub batch_bytes:u64,
+    pub batch_count:u64,
+}
+priv fn text_field(lines:Vec<str>,idx:u64,key:str)->str fails {PublishError}{
+    require(idx<lines.len(),"intent","sidecar-length",false)?
+    let row=lines[idx].split("\t")
+    require(row.len()==2 && row[0]==key,"intent","sidecar-key",false)?
+    row[1].clone()
+}
+priv fn num(s:str)->u64 fails {PublishError}{
+    let n=std.num.parse_u64(s) catch {std.Malformed=>fail codec("sidecar-number"),std.Overflow=>fail codec("sidecar-number")}
+    require("$n"==s,"intent","sidecar-number",false)?
+    n
+}
+priv fn hex(s:str,max:u64)->std.bytes.Bytes fails {PublishError}{
+    require(s.len()%2==0 && s.len()/2<=max && std.enc.is_lower_hex(s),"intent","sidecar-hex",false)?
+    let v=std.enc.hex_decode_vec(s) catch {std.Malformed=>fail codec("sidecar-hex")}
+    std.bytes.Bytes.from_vec(move v)
+}
+priv fn typed(s:str)->pv2.ID fails {PublishError}{
+    if s=="none"{return pebble.staging.zero()}
+    pv2.parse_id(s) catch {pv2.CodecError{rule}=>fail codec(rule)}
+}
+pub fn parse_intent(raw:[u8])->StageIntent fails {PublishError}{
+    require(raw.len()<=MAX_PLAN,"intent","sidecar-limit",false)?
+    let text=std.text.from_utf8_slice(raw) catch {std.Malformed=>fail codec("sidecar-text")}
+    let lines=text.split("\n")
+    require(lines.len()>=14 && lines[0]=="PBSTAGE-PLAN 1" && lines[lines.len()-1]=="","intent","sidecar-envelope",false)?
+    let head=text_field(lines,1,"head")?
+    let base=typed(text_field(lines,2,"base")?)?
+    let tree=typed(text_field(lines,3,"tree")?)?
+    let prior=text_field(lines,4,"prior-index")?
+    require(prior.len()==64 && std.enc.is_lower_hex(prior),"intent","staging-enabled-prior-required",false)?
+    require(text_field(lines,5,"requires-staging")?=="false","intent","staging-enabled-required",false)?
+    let filesystem=text_field(lines,6,"filesystem")?
+    let marker=hex(text_field(lines,7,"marker-wire")?,128)?
+    let caps=pv2.marker_caps(marker.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    require(caps.staging && "${caps.filesystem}"==filesystem,"intent","staging-marker",false)?
+    let batch_count=num(text_field(lines,8,"records")?)?
+    let batch_bytes=num(text_field(lines,9,"bytes")?)?
+    require(batch_count>0 && batch_count<=MAX_RECORDS && batch_bytes>=12 && batch_bytes<=MAX_BATCH,"intent","batch-limit",false)?
+    let batch_hash=text_field(lines,10,"batch-sha256")?
+    require(batch_hash.len()==64 && std.enc.is_lower_hex(batch_hash),"intent","batch-hash",false)?
+    let index=hex(text_field(lines,11,"index-wire")?,8192)?
+    let decoded=pebble.staging.decode_index(index.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let .Some(state)=decoded else{fail codec("stage-index-required")}
+    require(state.head==head && state.base==base && state.tree==tree && state.next==pebble.staging.zero(),"intent","index-state-mismatch",false)?
+    let n=num(text_field(lines,12,"captures")?)?
+    let d=num(text_field(lines,13,"deletions")?)?
+    require(n<=10000 && d<=10000-n && n+d>0 && lines.len()==15+n+d,"intent","selection-count",false)?
+    let captures:Vec<Capture>=[]
+    let deletes:Vec<str>=[]
+    let selected=Set.new<str>()
+    let prev=""
+    for i in 0..n{
+        let row=lines[14+i].split("\t")
+        require(row.len()==4 && row[0]=="capture" && pv2.valid_path(row[1]) && std.bytes.cmp(prev,row[1])==.Less && selected.insert(row[1].clone()),"intent","capture-proof",false)?
+        let mode=num(row[2])?
+        let id=typed(row[3])?
+        require(mode<=2 && (mode<2 || caps.filesystem) && id.kind==3,"intent","capture-proof",false)?
+        captures.push(Capture{path:row[1].clone(),mode:mode.to_u8(),id})
+        prev=row[1].clone()
+    }
+    prev=""
+    for i in 0..d{
+        let path=text_field(lines,14+n+i,"delete")?
+        require(pv2.valid_path(path) && std.bytes.cmp(prev,path)==.Less && selected.insert(path.clone()),"intent","deletion-proof",false)?
+        deletes.push(path.clone())
+        prev=move path
+    }
+    StageIntent{state:move state,index:move index,marker:move marker,prior:move prior,captures:move captures,deletes:move deletes,batch_hash:move batch_hash,batch_bytes,batch_count}
+}
+priv fn batch_verify(i:StageIntent,batch:[u8],existing:Existing)->Set<pv2.ID> fails {PublishError}{
+    require(batch.len()==i.batch_bytes && std.enc.hex_32(std.crypto.sha256(batch))==i.batch_hash,"batch","sidecar-batch-mismatch",false)?
+    require(batch.len()>=12 && std.bytes.cmp(batch[..7],"PBBATCH")==.Equal && batch[7]==0,"batch","batch-magic",false)?
+    let r=std.bytes.Reader.new(batch[8..])
+    let .Some(count)=r.u32_be() else{fail codec("batch-count")}
+    require(count.to_u64()==i.batch_count,"batch","batch-count",false)?
+    let ids=Set.new<pv2.ID>()
+    let prior=std.bytes.Bytes.new()
+    for j in 0..count.to_u64(){
+        let .Some(address)=r.take(33) else{fail codec("batch-address")}
+        require(j==0 || std.bytes.cmp(prior.view_of(),address)==.Less,"batch","batch-order",false)?
+        prior.clear();prior.push_bytes(address)
+        let .Some(n)=r.u64_be() else{fail codec("batch-length")}
+        let .Some(wire)=r.take(n) else{fail codec("batch-length")}
+        let id=pv2.object_id(wire) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        require(id.kind==address[0] && std.bytes.cmp(id.digest,address[1..])==.Equal && ids.insert(id),"batch","batch-address",false)?
+        let .Some(saved)=existing.objects.get_view(id) else{fail codec("batch-object-not-published")}
+        require(std.bytes.cmp(saved.view_of(),wire)==.Equal,"batch","batch-object-mismatch",false)?
+    }
+    require(r.is_empty(),"batch","batch-trailing",false)?
+    ids
+}
+priv fn expected_selection(existing:Existing,i:StageIntent,ids:Set<pv2.ID>) fails {PublishError}{
+    let tree=read_record(existing,i.state.tree)?
+    let expected=Set.new<pv2.ID>()
+    expected.insert(i.state.tree)
+    let pending:Vec<pv2.ID>=[]
+    let entries=Map.new<str,u64>()
+    for j in 0..tree.edges.len(){entries.insert(tree.edges[j].path.clone(),j)}
+    for c in i.captures{
+        let .Some(j)=entries.get_cloned(c.path) else{fail codec("capture-proof-missing")}
+        require(tree.edges[j].id==c.id && tree.edges[j].mode==c.mode,"intent","capture-proof-mismatch",false)?
+        pending.push(c.id)
+    }
+    for d in i.deletes{require(!entries.contains(d),"intent","deleted-leaf-still-in-tree",false)?}
+    let edges:u64=0
+    while !pending.is_empty(){
+        let id=pending.pop() catch {std.NotFound=>fail codec("stack")}
+        if !expected.insert(id){continue}
+        require(expected.len()<=MAX_RECORDS,"batch","selection-limit",false)?
+        let rec=read_record(existing,id)?
+        require(rec.kind<=3 && rec.edges.len()<=pv2.MAX_GRAPH_EDGES-edges,"batch","selection-graph",false)?
+        edges+=rec.edges.len()
+        for e in rec.edges{pending.push(e.id)}
+    }
+    require(expected.len()==ids.len(),"batch","batch-set-mismatch",false)?
+    for id in expected.items_view(){require(ids.contains(id),"batch","batch-set-mismatch",false)?}
+}
+priv fn worktree_guard(meta:std.os.DirFd,uncertain:bool) needs {std.os.Libc} fails {PublishError}{
+    for name in ["worktree.lock","worktree-journal"]{
+        let _=meta.fstatat_bytes(name,NOFOLLOW) catch {std.os.Errno{code}=>{if code==2{continue};fail error("guard","worktree-state-stat",uncertain,code)}}
+        fail error("guard","worktree-recovery-or-legacy-lock",uncertain,0)
+    }
+}
+priv fn worktree_pin(meta:std.os.DirFd,lock:std.os.Fd,uncertain:bool) needs {std.os.Libc} fails {PublishError}{
+    let held=lock.fstat() catch {std.os.Errno{code}=>fail error("pins","worktree-guard-stat",uncertain,code)}
+    let named=meta.fstatat_bytes("worktree.guard",NOFOLLOW) catch {std.os.Errno{code}=>fail error("pins","worktree-guard-stat",uncertain,code)}
+    require(ordinary(named) && same_inode(held,named),"pins","worktree-guard-replaced",uncertain)?
+    worktree_guard(meta,uncertain)?
+}
+priv struct ReceiptProof {
+    path:str, dir:Identity, cur:Old, receipt:Old, leaf:str, pin:Old, swap:str, tree:pv2.ID, base:pv2.ID
+}
+priv fn inspect_receipt(external:str,meta:std.os.DirFd,bound:Binding,existing:Existing,mut roots:Vec<pv2.ID>,mut leaves:Set<str>)->ReceiptProof needs {std.os.Libc,std.sys.Fs,Native} fails {PublishError}{
+    let dir=external_intent_dir(external,bound)?
+    defer std.os.DirFd.close_quiet(move dir)
+    private_dir(dir,false)?
+    let current=old_value(dir,BUNDLE_LEAF,MAX_BUNDLE)?
+    let m=material(current,bound,meta,dir,existing)?
+    require(leaves.insert(m.e.leaf.clone()),"receipt","duplicate-receipt",false)?
+    require(!old_value(dir,m.swap,MAX_BUNDLE)?.exists,"receipt","pending-swap",false)?
+    let i=m.intent
+    roots.push(i.state.tree)
+    if i.state.base!=pebble.staging.zero(){roots.push(i.state.base)}
+    ReceiptProof{path:external.clone(),dir:dir_identity(dir)?,cur:move current,receipt:move m.receipt,leaf:move m.e.leaf,pin:move m.pin,swap:move m.swap,tree:i.state.tree,base:i.state.base}
+}
+priv fn recheck_receipt(p:ReceiptProof,meta:std.os.DirFd,bound:Binding) needs {std.os.Libc,std.sys.Fs,Native} fails {PublishError}{
+    let dir=external_intent_dir(p.path,bound)?
+    defer std.os.DirFd.close_quiet(move dir)
+    private_dir(dir,false)?
+    require(dir_identity(dir)?==p.dir,"pins","external-directory-replaced",false)?
+    require(same_old(p.cur,old_value(dir,BUNDLE_LEAF,MAX_BUNDLE)?)&&same_old(p.receipt,old_value(dir,RECEIPT_LEAF,MAX_RECEIPT)?)&&same_old(p.pin,old_value(meta,p.leaf,MAX_PIN)?)&&!old_value(dir,p.swap,MAX_BUNDLE)?.exists,"pins","receipt-or-swap-changed",false)?
+}
+priv fn verified_closure(path:str,existing:Existing,roots:Vec<pv2.ID>)->u64 needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let seen=Set.new<pv2.ID>();let pending:Vec<pv2.ID>=[]
+    let top=Set.new<pv2.ID>()
+    for id in roots{
+        if top.insert(id){
+            let _=pv2.verify_loose_graph(path,id) catch {pv2.CodecError{rule}=>fail codec(rule)}
+            pending.push(id)
+        }
+    }
+    let edges:u64=0
+    while !pending.is_empty(){
+        let id=pending.pop() catch {std.NotFound=>fail codec("stack")}
+        if !seen.insert(id){continue}
+        require(seen.len()<=pv2.MAX_GRAPH_OBJECTS,"graph","graph-limit",false)?
+        let rec=read_record(existing,id)?
+        require(rec.edges.len()<=pv2.MAX_GRAPH_EDGES-edges,"graph","graph-limit",false)?
+        edges+=rec.edges.len()
+        for edge in rec.edges{pending.push(edge.id)}
+    }
+    seen.len()
+}
+priv fn report(path:str,paths:Vec<str>,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,bound:Binding,fault:Fault)->str needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,Native} fails {PublishError}{
+    let marker=old_value(meta,"format",128)?
+    let head=old_value(meta,"HEAD",4102)?
+    let index=old_value(meta,"index",8192)?
+    let caps=guard(meta)?
+    require(caps.staging,"guard","staging-required",false)?
+    worktree_pin(meta,worktree,false)?;check_pins(path,root,meta,objects,writer,false)?;refs_pin(meta,refs,false)?
+    empty_loose(objects)?
+    let pins=pin_namespace(meta,"")?
+    require(pins.len()==paths.len()&&paths.len()<=128,"receipt","complete-external-receipt-set-required",false)?
+    let existing=open_existing(meta,caps)?
+    let initial=catalog(path)?
+    let snap=pebble.staging.inspect(path) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let roots:Vec<pv2.ID>=[]
+    for e in initial{roots.push(e.id)}
+    if snap.metadata.state is .Some(s){
+        roots.push(s.tree)
+        if s.base!=pebble.staging.zero(){roots.push(s.base)}
+        if s.next!=pebble.staging.zero(){roots.push(s.next)}
+    }
+    let regular=verified_closure(path,existing,roots)?
+    let leaves=Set.new<str>();let receipts:Vec<ReceiptProof>=[]
+    let retained:u64=0
+    for external in paths{
+        let p=inspect_receipt(external,meta,bound,existing,mut roots,mut leaves)?
+        retained+=p.cur.bytes.len()+p.receipt.bytes.len()+p.pin.bytes.len()
+        require(retained<=134217728,"receipt","retained-proof-byte-limit",false)?
+        receipts.push(move p)
+    }
+    for p in pins{require(leaves.contains(p.leaf),"receipt","pin-without-matching-receipt",false)?}
+    let protected_count=verified_closure(path,existing,roots)?
+    hook(fault,"before-recheck",false)?
+    check_pins(path,root,meta,objects,writer,false)?;refs_pin(meta,refs,false)?;worktree_pin(meta,worktree,false)?
+    require_binding(path,bound)?
+    check_physical(meta,objects,existing,caps,false)?
+    require(equal_catalog(initial,catalog(path)?)&&same_old(marker,old_value(meta,"format",128)?)&&same_old(head,old_value(meta,"HEAD",4102)?)&&same_old(index,old_value(meta,"index",8192)?),"pins","metadata-changed",false)?
+    check_retention(meta,"",pins,false)?
+    for p in receipts{recheck_receipt(p,meta,bound)?}
+    check_retention(meta,"",pins,false)?
+    check_physical(meta,objects,existing,caps,false)?
+    require(equal_catalog(initial,catalog(path)?)&&same_old(marker,old_value(meta,"format",128)?)&&same_old(head,old_value(meta,"HEAD",4102)?)&&same_old(index,old_value(meta,"index",8192)?),"pins","metadata-changed",false)?
+    let details=""
+    for p in receipts{
+        let tree=pv2.id_text(p.tree) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        let base=if p.base==pebble.staging.zero(){"none"}else{pv2.id_text(p.base) catch {pv2.CodecError{rule}=>fail codec(rule)}}
+        details.push("PIN ${p.leaf} tree=$tree base=$base\n")
+    }
+    let total=existing.objects.len()
+    require(protected_count<=total&&regular<=protected_count,"graph","closure-cardinality",false)?
+    "${details}OK pins=${pins.len()} receipts=${receipts.len()} physical_copies=${existing.physical_count} distinct_objects=$total regular_roots_objects=$regular protected_objects=$protected_count additionally_protected=${protected_count-regular} outside_proven_roots=${total-protected_count} deletable=0 gate=blocked_legacy_advisory_v1"
+}
+
+priv const PREP:str="experimental-retention-prepare-v1"
+priv const SWAP:str="experimental-retention-marker-v1"
+priv const REQUIRED:str="requires retention-v1\n"
+
+priv fn hash_text(mut b:std.bytes.Bytes,t:str){b.push_u64_be(t.len());b.push_str(t)}
+priv fn hash_old(mut b:std.bytes.Bytes,name:str,o:Old) fails {PublishError}{
+    hash_text(mut b,name)
+    if !o.exists{b.push_byte(0);return}
+    b.push_byte(1)
+    let id=old_identity(o)?
+    b.push_u64_be(id.dev);b.push_u64_be(id.ino)
+    b.push_u64_be(o.bytes.len());b.push_bytes(std.crypto.sha256(o.bytes.view_of()))
+}
+priv fn hash_dir(mut b:std.bytes.Bytes,dir:std.os.DirFd) needs {std.os.Libc} fails {PublishError}{
+    let id=dir_identity(dir)?
+    b.push_u64_be(id.dev);b.push_u64_be(id.ino)
+}
+priv fn ref_names(refs:std.os.DirFd)->Vec<str> needs {std.os.Libc} fails {PublishError}{
+    let d=open_child(refs,".")?;defer std.os.DirFd.close_quiet(move d)
+    let cursor=std.os.DirCursor.new();let buffer=std.bytes.Bytes.new()
+    let names:Vec<str>=[]
+    loop{
+        let next=cursor.next(d,mut buffer,32768) catch {std.os.Errno{code}=>fail error("refs","list",false,code)}
+        let .Some(e)=next else{break}
+        require(e.name_off<=buffer.len()&&e.name_len<=buffer.len()-e.name_off,"refs","dirent",false)?
+        let raw=buffer.view_of()[e.name_off..e.name_off+e.name_len]
+        let n=std.text.from_utf8_slice(raw) catch {std.Malformed=>fail codec("ref-name")}
+        if n=="."||n==".."{continue}
+        require(n.len()==68&&n.ends_with(".ref")&&std.enc.is_lower_hex(n[..64]),"refs","unknown-ref-name",false)?
+        names.push(n.clone());require(names.len()<=100000,"refs","count",false)?
+    }
+    names.sort_by{a,b=>std.bytes.cmp(a,b)}
+    names
+}
+// Fingerprint exact physical current state independent of public marker parser.
+// When already activated, the only authority is a prior durable preparation
+// whose hash matches this exact state. No public read or GC is enabled.
+priv fn fingerprint(path:str,paths:Vec<str>,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,bound:Binding,caps:pv2.StoreCaps)->[u8;32] needs {std.os.Libc,std.sys.Fs,Native} fails {PublishError}{
+    legacy_absent(meta)?
+    check_pins(path,root,meta,objects,writer,false)?;refs_pin(meta,refs,false)?;worktree_pin(meta,worktree,false)?
+    empty_loose(objects)?
+    let out=std.bytes.Bytes.new();out.push_str("PBACTSN1")
+    add_binding(mut out,bound);hash_dir(mut out,objects)?;hash_dir(mut out,refs)?
+    for n in ["worktree.guard","write.guard"]{
+        let st=meta.fstatat_bytes(n,NOFOLLOW) catch {std.os.Errno{code}=>fail error("guard","stat",false,code)}
+        let i=identity(st);push_identity(mut out,i)
+    }
+    let head=old_value(meta,"HEAD",4102)?;let index=old_value(meta,"index",8192)?
+    hash_old(mut out,"HEAD",head)?;hash_old(mut out,"index",index)?
+    let refnames=ref_names(refs)?
+    out.push_u64_be(refnames.len())
+    for n in refnames{
+        let old=old_value(refs,n,pv2.MAX_REF_BYTES)?
+        require(old.exists,"refs","missing",false)?
+        let _=pv2.parse_ref(old.bytes.view_of(),n) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        hash_old(mut out,n,old)?
+    }
+    let existing=open_existing(meta,caps)?
+    hash_old(mut out,"pack-catalog",existing.catalog)?
+    out.push_u64_be(existing.packs.len())
+    for p in existing.packs{
+        hash_old(mut out,"pack-${p.name}.pack",p.pack)?
+        hash_old(mut out,"pack-${p.name}.idx",p.index)?
+    }
+    let pins=pin_namespace(meta,"")?
+    require(pins.len()>0&&pins.len()==paths.len()&&paths.len()<=128,"receipt","complete-nonempty-receipt-set-required",false)?
+    let roots:Vec<pv2.ID>=[];let leaves=Set.new<str>();let vals:Vec<ReceiptProof>=[]
+    let total:u64=0
+    for ext in paths{
+        let p=inspect_receipt(ext,meta,bound,existing,mut roots,mut leaves)?
+        total+=p.cur.bytes.len()+p.receipt.bytes.len()+p.pin.bytes.len()
+        require(total<=134217728,"receipt","retained-proof-byte-limit",false)?
+        vals.push(move p)
+    }
+    for p in pins{require(leaves.contains(p.leaf),"pins","unmatched-pin",false)?}
+    vals.sort_by{a,b=>std.bytes.cmp(a.leaf,b.leaf)}
+    out.push_u64_be(vals.len())
+    for p in vals{
+        hash_old(mut out,p.leaf,p.pin)?;hash_text(mut out,p.path)
+        push_identity(mut out,p.dir)
+        hash_old(mut out,BUNDLE_LEAF,p.cur)?;hash_old(mut out,RECEIPT_LEAF,p.receipt)?
+        recheck_receipt(p,meta,bound)?
+    }
+    check_retention(meta,"",pins,false)?
+    require(names_equal(existing.ns,names(meta)?),"pins","pack-namespace-changed",false)?
+    validate_existing(meta,existing,false)?
+    require(same_old(head,old_value(meta,"HEAD",4102)?)&&same_old(index,old_value(meta,"index",8192)?),"pins","metadata-changed",false)?
+    require(refnames==ref_names(refs)?,"refs","namespace-changed",false)?
+    check_pins(path,root,meta,objects,writer,false)?;refs_pin(meta,refs,false)?;worktree_pin(meta,worktree,false)?
+    std.crypto.sha256(out.view_of())
+}
+priv fn prepare_wire(bound:Binding,old:Old,digest:[u8;32])->std.bytes.Bytes fails {PublishError}{
+    let out=std.bytes.Bytes.new();out.push_str("PBACTIV1");add_binding(mut out,bound)
+    push_identity(mut out,old_identity(old)?)
+    out.push_u64_be(old.bytes.len());out.push_bytes(old.bytes.view_of());out.push_bytes(digest)
+    checked(mut out)
+    out
+}
+priv fn require_exact(o:Old,wire:[u8],name:str) needs {Native} fails {PublishError}{
+    private_one(o,false)?
+    require(std.bytes.cmp(o.bytes.view_of(),wire)==.Equal,"activation",name,false)?
+}
+priv fn persist(meta:std.os.DirFd,leaf:str,wire:[u8],fault:Fault,label:str) needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    let old=old_value(meta,leaf,256)?
+    if old.exists{
+        require_exact(old,wire,"foreign-existing-evidence")?
+        let fd=meta.open_at_bytes(leaf,READ_SAFE,0) catch {std.os.Errno{code}=>fail error(label,"open",false,code)}
+        defer std.os.close_quiet(move fd)
+        let st=fd.fstat() catch {std.os.Errno{code}=>fail error(label,"stat",false,code)}
+        require(identity(st)==old_identity(old)?,"activation","replaced-evidence",false)?
+        file_sync(fd,label,false)?
+        require(same_old(old,old_value(meta,leaf,256)?),"activation","evidence-changed",false)?
+        dir_sync(meta,false)?
+        return
+    }
+    let s=stage(meta,leaf,wire,label,fault)?
+    let _=write_metadata(meta,s,old)?
+    hook(fault,"$label-visible",false)?
+    dir_sync(meta,false)?
+    hook(fault,"$label-durable",false)?
+}
+priv fn exchange_marker(meta:std.os.DirFd) needs {std.os.Libc,Native} fails {PublishError}{
+    provide {std.mem.Arena}{
+        let a=std.ffi.CStr.from_str("format") catch {std.Malformed=>fail codec("marker")}
+        let b=std.ffi.CStr.from_str(SWAP) catch {std.Malformed=>fail codec("marker")}
+        let _=Native.rename_noreplace(meta.raw_fd(),a,meta.raw_fd(),b,2) catch {std.os.Errno{code}=>fail error("activation","atomic-exchange",false,code)}
+    }
+}
+priv fn marker_candidate(old:Old)->std.bytes.Bytes{
+    let out=std.bytes.Bytes.new();out.push_bytes(old.bytes.view_of());out.push_str(REQUIRED);out
+}
+priv fn activation(path:str,paths:Vec<str>,fault:Fault)->str needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    // This deliberately refuses every path outside a test-harness-created
+    // private /tmp prefix, not a security sandbox or production authorization.
+    require(path.starts_with("/tmp/pebble-retention-activation-")&&path.ends_with("/repo"),"args","disposable-fixture-path-required",false)?
+    let parts=path.split("/")
+    require(parts.len()==4&&parts[1]=="tmp"&&parts[2].starts_with("pebble-retention-activation-")&&parts[3]=="repo","args","disposable-fixture-path-required",false)?
+    let parent=open_root("/tmp/${parts[2]}")?;defer std.os.DirFd.close_quiet(move parent)
+    private_dir(parent,false)?
+    let bound=binding(path)?
+    let root=open_root(path)?;defer std.os.DirFd.close_quiet(move root)
+    let meta=open_child(root,".pebble")?;defer std.os.DirFd.close_quiet(move meta)
+    let objects=open_child(meta,"objects")?;defer std.os.DirFd.close_quiet(move objects)
+    let refs=open_child(meta,"refs")?;defer std.os.DirFd.close_quiet(move refs)
+    worktree_guard(meta,false)?
+    let worktree=acquire(meta,"worktree.guard")?;defer std.os.close_quiet(move worktree)
+    let writer=acquire(meta,"write.guard")?;defer std.os.close_quiet(move writer)
+    let cur=old_value(meta,"format",128)?
+    let swap=old_value(meta,SWAP,128)?
+    let prepared=old_value(meta,PREP,256)?
+    require(cur.exists,"activation","missing-marker",false)?
+    let marker_text=std.text.from_utf8_slice(cur.bytes.view_of()) catch {std.Malformed=>fail codec("marker")}
+    let active=marker_text.ends_with(REQUIRED)
+    if !active{require(!swap.exists||prepared.exists,"activation","orphan-marker-candidate",false)?}
+    let old=if active{require(swap.exists&&prepared.exists,"activation","missing-recovery-evidence",false)?;move swap}else{move cur}
+    let .Some(oldstat)=old.stamp else{fail codec("marker")}
+    require(ordinary(oldstat)&&std.sys.stat_nlink(oldstat)==1&&std.sys.stat_uid(oldstat)==Native.euid(),"activation","unsafe-old-marker",false)?
+    let caps=pv2.marker_caps(old.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    require(caps.staging,"activation","staging-required",false)?
+    let desired=marker_candidate(old)
+    let digest=fingerprint(path,paths,root,meta,objects,refs,worktree,writer,bound,caps)?
+    let evidence=prepare_wire(bound,old,digest)?
+    if active{
+        let current=old_value(meta,"format",128)?
+        require_exact(current,desired.view_of(),"active-marker-mismatch")?
+        require_exact(prepared,evidence.view_of(),"prepared-proof-mismatch")?
+        // Compare all exact state again; an old marker remains preserved.
+        require(fingerprint(path,paths,root,meta,objects,refs,worktree,writer,bound,caps)?==digest,"activation","snapshot-changed",true)?
+        require(same_old(old,old_value(meta,SWAP,128)?)&&same_old(current,old_value(meta,"format",128)?)&&same_old(prepared,old_value(meta,PREP,256)?),"activation","recovery-evidence-changed",true)?
+        persist(meta,PREP,evidence.view_of(),no_fault(),"prepare")?
+        persist(meta,"format",desired.view_of(),no_fault(),"marker")?
+        return "OK active=true verified_exact_preparation=true gc_authority=false"
+    }
+    // Public v2 semantic validation always occurs while old marker visible.
+    let _=report(path,paths,root,meta,objects,refs,worktree,writer,bound,no_fault())?
+    require(fingerprint(path,paths,root,meta,objects,refs,worktree,writer,bound,caps)?==digest&&same_old(old,old_value(meta,"format",128)?),"activation","snapshot-changed",false)?
+    persist(meta,PREP,evidence.view_of(),fault,"prepare")?
+    persist(meta,SWAP,desired.view_of(),fault,"marker")?
+    hook(fault,"before-exchange",false)?
+    require(fingerprint(path,paths,root,meta,objects,refs,worktree,writer,bound,caps)?==digest&&same_old(old,old_value(meta,"format",128)?),"activation","snapshot-changed",false)?
+    require_exact(old_value(meta,PREP,256)?,evidence.view_of(),"prepared-proof-mismatch")?
+    let candidate=old_value(meta,SWAP,128)?
+    require_exact(candidate,desired.view_of(),"foreign-marker")?
+    // Re-affirm the existing old marker (preserved via exchange) and the
+    // immutable staged candidate before the single namespace transition.
+    let oldfd=meta.open_at_bytes("format",READ_SAFE,0) catch {std.os.Errno{code}=>fail error("activation","old-marker-open",false,code)}
+    defer std.os.close_quiet(move oldfd)
+    let oldst=oldfd.fstat() catch {std.os.Errno{code}=>fail error("activation","old-marker-stat",false,code)}
+    require(identity(oldst)==old_identity(old)?,"activation","old-marker-replaced",false)?
+    file_sync(oldfd,"old-marker-sync",false)?
+    require(same_old(old,old_value(meta,"format",128)?)&&same_old(candidate,old_value(meta,SWAP,128)?),"activation","marker-changed-before-exchange",false)?
+    exchange_marker(meta)?
+    let result=try{
+        hook(fault,"exchanged",true)?
+    require(old_identity(old_value(meta,SWAP,128)?)?==old_identity(old)?&&old_identity(old_value(meta,"format",128)?)?==old_identity(candidate)?,"activation","exchange-identity",true)?
+    dir_sync(meta,true)?
+    hook(fault,"exchange-durable",true)?
+    require(fingerprint(path,paths,root,meta,objects,refs,worktree,writer,bound,caps)?==digest,"activation","snapshot-changed",true)?
+    require_exact(old_value(meta,PREP,256)?,evidence.view_of(),"prepared-proof-mismatch")?
+    require_exact(old_value(meta,"format",128)?,desired.view_of(),"active-marker-mismatch")?
+    require(old_identity(old_value(meta,SWAP,128)?)?==old_identity(old)?&&old_identity(old_value(meta,"format",128)?)?==old_identity(candidate)?,"activation","exchange-identity",true)?
+    "OK active=true verified_exact_preparation=true gc_authority=false"
+    }
+    result? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+}
+priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    if args.len()<4||args[0]!="activate-disposable"||args[2]!="--experimental-no-gc"{
+        std.sys.Stdio.eprintln("Synthetic only: pebble-retentionactivation activate-disposable <generated-/tmp/.../repo> --experimental-no-gc <intent-dir> ...");return 2
+    }
+    let paths:Vec<str>=[];let fault=no_fault()
+    for j in 3..args.len(){
+        let a=args[j]
+        if a.starts_with("--fail="){fault.fail_at=a[7..].clone()}
+        else if a.starts_with("--pause="){fault.pause_at=a[8..].clone()}
+        else{require(!a.starts_with("--"),"args","unknown-option",false)?;paths.push(a.clone())}
+    }
+    let out=activation(args[1],paths,fault)?
+    std.sys.Stdio.write_out("$out\n") catch {std.sys.IoError{..}=>fail codec("stdout")}
+    0
+}
+pub fn main()->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,std.sys.Env}{
+    provide {Native}{
+        run(std.os.args()) catch {PublishError{stage,reason,uncertain,native_code}=>{std.sys.Stdio.eprintln("ERROR stage=$stage reason=$reason uncertain=$uncertain errno=$native_code");if uncertain{3}else{1}}}
+    }
+}

@@ -1,0 +1,1912 @@
+diff --git a/blood-port/authority-anchor/.gitignore b/blood-port/authority-anchor/.gitignore
+new file mode 100644
+index 0000000..f54b642
+--- /dev/null
++++ b/blood-port/authority-anchor/.gitignore
+@@ -0,0 +1 @@
++/pebble-authority-anchor
+diff --git a/blood-port/authority-anchor/README.md b/blood-port/authority-anchor/README.md
+new file mode 100644
+index 0000000..e8c6213
+--- /dev/null
++++ b/blood-port/authority-anchor/README.md
+@@ -0,0 +1,38 @@
++# IV02 cooperative external-authority event log (prototype only)
++
++**Not a production trust anchor.** Native Blood standalone helper, frozen IV01 data-only codec dependency. Uses real Linux ordinary file/directory descriptors, owner checks, flock, no-clobber rename and fsync on a disposable synthetic fixture. The authority directory and fixture directory must be physically separate and private owner 0700; neither may contain the other, alias by inode or traverse symlinks/parent components. Authority and repo fixture **are both owned by the same effective UID in this prototype**. The environment does not demonstrate a distinct-UID protected authority. Same-UID attacker able to alter the authority and the caller's expected token can replay a valid earlier prefix. Caller must independently retain exact trusted expected event token; a local directory scan or timestamps do not become external authority. No token authentication/key storage/network service exists here. Never enable this on a user repository, no AOD or current v2 activation, no actual generation materialization or skipped integrity check, no deletion/GC or timed benchmark.
++
++The fixture directory contains **only** a private single-link ordinary `iv02-fixture` marker, bytes `PBIV02-FIXTURE 1\n` + exact 32 lowercase hex UUID + `\n` (50 bytes); `.pebble` and any other file fail closed. This prevents treating a real repository as a fixture. Authority root must preexist: bootstrap may exclusively create an empty private `authority.guard` only in empty authority; interrupted bootstrap can resume a previous exact guard. No root creation, no initializing authority on lookup failure. All authority files are exact owner mode 0600, ordinary, nlink1; private directory mode/uid checked at each pin. Root/fixture/guard and marker device/inode bound in every event, exact marker bytes SHA and UUID bound. Paths re-open anchored nofollow before/after publication; permission/type/identity/namespace changes refused. Does not claim OS attacker cannot change and restore between reads; cooperating guard plus caller token is the stated contract.
++
++## Exact binary event log
++
++File `event-<16 lowercase hex digits of u64 sequence>`, sequence begins at 0 and is contiguous. No mutable on-disk `HEAD` pointer; full bounded exact chain is read, checksummed and semantically replayed every command, and the caller-supplied expected token must match the active predecessor or exact immediate successor replay. Maximum128 events; no compaction or rollover. Draft filenames `draft-<32 lowercase hex random nonce>` are ordinary private bounded inert artifacts, max64, never interpreted as committed state, overwritten or deleted; partial writes may remain, then explicit maintenance needed at limit. Only guard, well-formed draft names and exact contiguous events are accepted; foreign namespace, duplicate sequence, unsafe leaf or malformed chain fail closed. No events deleted. Successful publish moves one exact draft to new event via `renameat2(RENAME_NOREPLACE)`, never overwrites old name.
++
++`PBAU` event wire version1: ASCII PBAU (4), version u8=1, op u8 (0 genesis,1 reserve,2 advance,3 cancel), seq u64, previous event token digest32 (zero only genesis), binding (UUID16, effective owner u32, authority dev/ino, fixture dev/ino, guard dev/ino, marker dev/ino — eight u64 — marker SHA256 digest32), three records (`old generation`, `new generation`, `journal`, u32 length + exact IV01 bytes), final checksum SHA256(`PBAU-check-v1` + NUL + preceding bytes). All integers big-endian, maximum complete event 262,144 bytes; canonical exact encode/decode, no trailing bytes, invalid lengths/shape/version/noncontiguous or duplicate events rejected. Event token = SHA256(`PBAU-event-v1` + NUL + complete wire including checksum), lowercase hex. Directory identity binding means copied authority/fixture evidence cannot silently be replayed as another directory. This is neither signature nor independent trusted anti-rollback storage; exact expected token is passed from outside log.
++
++Genesis evidence old/journal empty, new exact IV01 epoch0 generation with matching fixture UUID. Non-genesis stores actual IV01 old/new generation and journal frames. Each event revalidates IV01 structural `transition` (typed root addresses, predecessor, epoch +1, repo/validator/mode, symbolic HEAD and index/ref shape). Current committed root and epoch must equal that old-generation evidence. No semantic data admission claim: IV01 deliberately structural and this fixture contains no actual repo objects. Reserve leaves committed root/epoch unchanged and sets pending exact new root/journal address/epoch; refuses existing pending. Advance requires matching exact pending root/journal/epoch and increments committed epoch exactly once, clears reservation. Cancel requires the exact same pending evidence and keeps committed epoch/root. Cancel is allowed ONLY in synthetic fixture-only directory; real deployment requires independent proof of absent/unpublished durable journal/data and explicit authorized cancellation policy. No clock expiry or automatic stale lease breaking. Sequence increments every appended event, committed epoch advances only on advance. Every operation replays complete canonical previous history; exact previous root evidence in journal frames is retained, never reconstructed from a mutable local ref.
++
++## Durable publication and exact replay
++
++1. Read caller expected token (explicit `empty` allowed only bootstrap), validate exact IV01 evidence and synthetic UUID. Open nofollow authority and repo fixture, check owner/private, independently traverse parent inode paths both directions to reject overlap; create guard only for legitimate fresh bootstrap. Reaffirm bootstrap guard file/dir sync, exclusive nonblocking flock. Persist guard identity in every event. Full directory/chain snapshot, ordinary fd and named identity, read every event bytes and verify hash-chain+semantic state. Caller token equality mandatory.
++2. Construct exact next event based on current state; if caller expected token is current predecessor-of-head instead, deterministically recompute successor and compare **full event wire** with current head. Only immediate exact successor retry allowed (no duplicate append, no arbitrary older transaction replay or conflicting successor). Reaffirm existing event exact bytes on ordinary bound fd, fsync file/dir, recheck chain/path/guard/marker identities, then acknowledge same token with `reaffirmed=true`.
++3. New event creates random exclusive private draft; partial failure leaves it inert, not a trusted record. Write all bytes, exact size, fsync, checked close. Re-read exact draft bytes+identity; fresh entire prior chain/event pins and namespace match, only expected own draft added; re-open both root paths/guard/marker and check identities and separate ancestor constraints. Atomic `renameat2` no replace to exact sequence filename. EEXIST known no-clobber failure; any other rename error treated uncertain (may have become visible). No event deletion or overwrite.
++4. After visibility, directory fsync; fresh roots/guard/marker and full chain replay, exact old event pins and bytes unchanged, same new published inode as staged draft and exact expected event bytes/token, original inert drafts unchanged. Guard unlock/close checked. Success output only after required sync and final check. Before publish refusal exit1; post-visible/ambiguous rename/fsync/ack/replay uncertainty exit3. Exact same command using independently kept prior token can reaffirm lost acknowledgement if successor visible; if not visible, append exact same deterministic event anew. If current head changed more than one event or differs, refuse. `inspect` requires exact current external token, only `OBSERVED` (not a new durable acknowledgment). No unsafe guess or delete foreign bytes.
++
++Fault hooks test-only flags `--fail=write|sync|staged|before-publish|visible|durable|replay-sync` and `--pause=...`, same source. Actual SIGKILL tests process interruption visibility, not physical power loss; test shim induces actual returned EIO and no-clobber competitor, not kernel power-failure simulation. No production instrumentation/latency claim. Event replay can detect changed chain/bytes against independently maintained caller token. Same-byte rebind within operation detected by pins; between operations same logically exact immutable event bytes may have a new inode, outside trust distinction except roots/marker/guard permanently bound. No claim stale stat cache is independent authority.
++
++## CLI
++
++```
++pebble-authority-anchor init AUTH FIXTURE empty GENESIS
++pebble-authority-anchor inspect AUTH FIXTURE EXPECTED_TOKEN
++pebble-authority-anchor reserve|advance|cancel AUTH FIXTURE EXPECTED_TOKEN OLD_GEN NEW_GEN JOURNAL
++```
++
++Optional test-only hook flags for mutating synthetic commands. Inputs are bounded local record files. `OK cooperative-prototype token=... seq=... epoch=... root=... pending=... pending_epoch=... journal=... reaffirmed=...` only after durable event acknowledgement. Read-only inspect reports `OBSERVED cooperative-prototype`. Errors no success output and explicit uncertainty. No real credential, no exposed signing key, no encrypted-key tricks, no root-level privileged OS changes.
++
++## Production prerequisites intentionally unsolved
++
++- Distinct protected authority service/storage/principal with actual authenticated requests, authorization and durable monotonic state external to attacker-writable repository. Distinct UID or separate service capability must be established and tested; same-UID prototype has no such protection. Do not store trusted expected token in same mutable repository and call it external trust. Secure external retention and anti-rollback of caller token/service state, recovery authorization and loss-of-authority procedures require design and user approval. No automatic reinitialization after rollback: explicit bootstrap fresh authority only; use independently retained expected token on each operation.
++- IV03/IV04 new immutable segment/range admission, actual closure/raw data validation and authenticated map/capability proofs; IV05 guarded publication must prove sealed segments and generation data durable BEFORE advancing authority, exact expected root/CAS and durable authorized journal state, real old/new projection and crash recovery. This helper deliberately knows only structural IV01 records and synthetic marker; it cannot prove real data or authorize repo operations. No current strict integrity bypass.
++- Real power-loss/fsync/ENOSPC/short-write and filesystem-specific crash ordering tests, distinct service rollback/tamper, lease/auth/distributed CAS semantics, bounded event log scaling/receipt retention. This prototype retains all events/drafts, scans old chain each command, intentionally not a speed optimization. A production external anchor may use authenticated append-only log/checkpoint with separately validated compact proof, but must not rely on same-directory stat stamps. No actual repo/authority mutation/deletion outside disposable fixtures.
+diff --git a/blood-port/authority-anchor/codec.blood b/blood-port/authority-anchor/codec.blood
+new file mode 100644
+index 0000000..9b0a9a4
+--- /dev/null
++++ b/blood-port/authority-anchor/codec.blood
+@@ -0,0 +1,71 @@
++namespace pebble.authorityanchor
++
++pub const MAX_EVENT:u64=262144
++pub const MAX_EVENTS:u64=128
++pub const MAX_DRAFTS:u64=64
++pub struct Error {pub stage:str,pub reason:str,pub uncertain:bool,pub code:i32}
++priv fn err(stage:str,reason:str,uncertain:bool,code:i32)->Error{Error{stage:stage.clone(),reason:reason.clone(),uncertain,code}}
++priv fn need(ok:bool,stage:str,reason:str,uncertain:bool) fails {Error}{if !ok{fail err(stage,reason,uncertain,0)}}
++@derive(Eq)
++pub struct Binding {pub uuid:[u8;16],pub owner:u32,pub auth_dev:u64,pub auth_ino:u64,pub repo_dev:u64,pub repo_ino:u64,pub guard_dev:u64,pub guard_ino:u64,pub marker_dev:u64,pub marker_ino:u64,pub marker:[u8;32]}
++pub struct Event {pub seq:u64,pub prior:[u8;32],pub op:u8,pub binding:Binding,pub old:std.bytes.Bytes,pub next:std.bytes.Bytes,pub journal:std.bytes.Bytes}
++pub struct State {pub seq:u64,pub token:[u8;32],pub binding:Binding,pub epoch:u64,pub root:pebble.integritycodec.Address,pub pending_root:pebble.integritycodec.Address,pub pending_journal:pebble.integritycodec.Address,pub pending_epoch:u64}
++priv fn hash(domain:str,b:[u8])->[u8;32]{let h=std.crypto.Sha256.new();h.update(domain);h.update(b);h.finish()}
++priv fn r8(mut r:std.bytes.Reader)->u8 fails {Error}{let .Some(x)=r.u8() else{fail err("event","truncated",false,0)};x}
++priv fn r32(mut r:std.bytes.Reader)->u32 fails {Error}{let .Some(x)=r.u32_be() else{fail err("event","truncated",false,0)};x}
++priv fn r64(mut r:std.bytes.Reader)->u64 fails {Error}{let .Some(x)=r.u64_be() else{fail err("event","truncated",false,0)};x}
++priv fn dig(mut r:std.bytes.Reader)->[u8;32] fails {Error}{let .Some(x)=r.take(32) else{fail err("event","truncated",false,0)};let a:[u8;32]=[0;32];for i in 0..32{a[i]=x[i]};a}
++priv fn uuid(mut r:std.bytes.Reader)->[u8;16] fails {Error}{let .Some(x)=r.take(16) else{fail err("event","truncated",false,0)};let a:[u8;16]=[0;16];for i in 0..16{a[i]=x[i]};a}
++priv fn blob(mut r:std.bytes.Reader)->std.bytes.Bytes fails {Error}{let n=r32(mut r)?.to_u64();need(n<=MAX_EVENT,"event","evidence-limit",false)?;let .Some(x)=r.take(n) else{fail err("event","truncated",false,0)};let b=std.bytes.Bytes.with_capacity(n);b.push_bytes(x);b}
++priv fn bw(mut b:std.bytes.Bytes,x:std.bytes.Bytes){b.push_u32_be(x.len().to_u32());b.push_bytes(x.view_of())}
++priv fn valid_binding(b:Binding)->bool{b.uuid!=[0;16]&&b.auth_ino!=0&&b.repo_ino!=0&&b.guard_ino!=0&&b.marker_ino!=0&&b.marker!=[0;32]&&!(b.auth_dev==b.repo_dev&&b.auth_ino==b.repo_ino)}
++priv fn check_shape(e:Event) fails {Error}{
++    need(e.seq<MAX_EVENTS&&e.op<=3&&valid_binding(e.binding),"event","header",false)?
++    need(if e.op==0{e.seq==0&&e.prior==[0;32]&&e.old.is_empty()&&!e.next.is_empty()&&e.journal.is_empty()}else{e.seq>0&&e.prior!=[0;32]&&!e.old.is_empty()&&!e.next.is_empty()&&!e.journal.is_empty()},"event","evidence-shape",false)?
++    need(e.old.len()<=MAX_EVENT&&e.next.len()<=MAX_EVENT-e.old.len()&&e.journal.len()<=MAX_EVENT-e.old.len()-e.next.len(),"event","evidence-limit",false)?
++}
++pub fn encode(e:Event)->std.bytes.Bytes fails {Error}{
++    check_shape(e)?;let b=std.bytes.Bytes.new();b.push_str("PBAU");b.push_byte(1);b.push_byte(e.op);b.push_u64_be(e.seq);b.push_bytes(e.prior)
++    let x=e.binding;b.push_bytes(x.uuid);b.push_u32_be(x.owner);b.push_u64_be(x.auth_dev);b.push_u64_be(x.auth_ino);b.push_u64_be(x.repo_dev);b.push_u64_be(x.repo_ino);b.push_u64_be(x.guard_dev);b.push_u64_be(x.guard_ino);b.push_u64_be(x.marker_dev);b.push_u64_be(x.marker_ino);b.push_bytes(x.marker)
++    bw(mut b,e.old);bw(mut b,e.next);bw(mut b,e.journal);need(b.len()<=MAX_EVENT-32,"event","wire-limit",false)?;let sum=hash("PBAU-check-v1\0",b.view_of());b.push_bytes(sum);b
++}
++pub fn decode(w:[u8])->Event fails {Error}{
++    need(w.len()>=206&&w.len()<=MAX_EVENT&&std.bytes.cmp(w[..4],"PBAU")==.Equal&&w[4]==1,"event","envelope",false)?
++    let end=w.len()-32;need(std.bytes.cmp(w[end..],hash("PBAU-check-v1\0",w[..end]))==.Equal,"event","checksum",false)?
++    let r=std.bytes.Reader.new(w[5..end]);let op=r8(mut r)?;let seq=r64(mut r)?;let prior=dig(mut r)?
++    let binding=Binding{uuid:uuid(mut r)?,owner:r32(mut r)?,auth_dev:r64(mut r)?,auth_ino:r64(mut r)?,repo_dev:r64(mut r)?,repo_ino:r64(mut r)?,guard_dev:r64(mut r)?,guard_ino:r64(mut r)?,marker_dev:r64(mut r)?,marker_ino:r64(mut r)?,marker:dig(mut r)?}
++    let e=Event{seq,prior,op,binding,old:blob(mut r)?,next:blob(mut r)?,journal:blob(mut r)?};need(r.is_empty()&&std.bytes.cmp(w,encode(e)?.view_of())==.Equal,"event","noncanonical",false)?;e
++}
++pub fn token(e:Event)->[u8;32] fails {Error}{hash("PBAU-event-v1\0",encode(e)?.view_of())}
++priv fn generation(w:[u8])->pebble.integritycodec.Generation fails {Error}{
++    let r=pebble.integritycodec.decode(w) catch {pebble.integritycodec.Error{rule}=>fail err("iv01",rule,false,0)}
++    let .Generation{v}=r else{fail err("iv01","generation-required",false,0)};v
++}
++priv fn journal(w:[u8])->pebble.integritycodec.Journal fails {Error}{
++    let r=pebble.integritycodec.decode(w) catch {pebble.integritycodec.Error{rule}=>fail err("iv01",rule,false,0)}
++    let .Journal{v}=r else{fail err("iv01","journal-required",false,0)};v
++}
++priv fn address(w:[u8])->pebble.integritycodec.Address fails {Error}{pebble.integritycodec.address(w) catch {pebble.integritycodec.Error{rule}=>fail err("iv01",rule,false,0)}}
++pub fn genesis(e:Event)->State fails {Error}{
++    check_shape(e)?;need(e.op==0,"chain","genesis-required",false)?;let g=generation(e.next.view_of())?;need(g.epoch==0&&g.repo==e.binding.uuid,"chain","genesis-binding",false)?
++    let z=pebble.integritycodec.empty();State{seq:0,token:token(e)?,binding:e.binding.clone(),epoch:0,root:address(e.next.view_of())?,pending_root:z,pending_journal:z,pending_epoch:0}
++}
++pub fn apply(e:Event,s:State)->State fails {Error}{
++    check_shape(e)?;need(e.op>0&&e.seq==s.seq+1&&e.prior==s.token&&e.binding==s.binding,"chain","prior-or-binding",false)?
++    let old=generation(e.old.view_of())?;let next=generation(e.next.view_of())?;let j=journal(e.journal.view_of())?
++    pebble.integritycodec.transition(old,next,j) catch {pebble.integritycodec.Error{rule}=>fail err("iv01",rule,false,0)}
++    let oa=address(e.old.view_of())?;let na=address(e.next.view_of())?;let ja=address(e.journal.view_of())?;let z=pebble.integritycodec.empty()
++    need(old.repo==e.binding.uuid&&old.epoch==s.epoch&&oa==s.root,"cas","stale-generation",false)?
++    if e.op==1{
++        need(s.pending_root==z&&s.pending_journal==z&&s.pending_epoch==0,"cas","reservation-exists",false)?
++        return State{seq:e.seq,token:token(e)?,binding:s.binding.clone(),epoch:s.epoch,root:s.root,pending_root:na,pending_journal:ja,pending_epoch:next.epoch}
++    }
++    need(s.pending_root==na&&s.pending_journal==ja&&s.pending_epoch==next.epoch,"cas","reservation-mismatch",false)?
++    // Cancel is valid only as a structural synthetic lease event. Physical CLI
++    // checks fixture-only repository; real cancellation needs durable absence
++    // evidence from future repository coordinator, not merely this function.
++    let advanced=e.op==2;State{seq:e.seq,token:token(e)?,binding:s.binding.clone(),epoch:if advanced{next.epoch}else{s.epoch},root:if advanced{na}else{s.root},pending_root:z,pending_journal:z,pending_epoch:0}
++}
++priv fn event_name(seq:u64)->str{let b=std.bytes.Bytes.new();b.push_u64_be(seq);"event-${std.enc.hex_str(b.view_of())}"}
++priv fn token_text(d:[u8;32])->str{std.enc.hex_32(d)}
++priv fn parse_token(s:str)->[u8;32] fails {Error}{need(s.len()==64&&std.enc.is_lower_hex(s),"args","expected-token-required",false)?;let d:[u8;32]=[0;32];let n=std.enc.hex_decode(s,mut d) catch {std.Malformed{..}=>fail err("args","token",false,0)};need(n==32&&d!=[0;32],"args","token",false)?;d}
+diff --git a/blood-port/authority-anchor/main.blood b/blood-port/authority-anchor/main.blood
+new file mode 100644
+index 0000000..555e622
+--- /dev/null
++++ b/blood-port/authority-anchor/main.blood
+@@ -0,0 +1,52 @@
++namespace pebble.authorityanchor
++
++priv fn evidence(path:str)->std.bytes.Bytes needs {std.sys.Fs} fails {Error}{std.sys.Fs.read_regular_bounded(path,MAX_EVENT) catch {std.sys.IoError{..}=>fail err("args","evidence-read",false,0)}}
++priv fn allowed(s:str)->bool{s==""||s=="write"||s=="sync"||s=="staged"||s=="before-publish"||s=="visible"||s=="durable"||s=="replay-sync"}
++priv fn release(move fd:std.os.Fd,uncertain:bool) needs {std.os.Libc} fails {Error}{let unlocked=try std.os.Libc.flock(fd.borrow().raw_fd(),8);let closed=try std.os.close(move fd);unlocked? catch {std.os.Errno{code}=>fail err("guard","unlock",uncertain,code)};closed? catch {std.os.Errno{code}=>fail err("guard","close",uncertain,code)}}
++priv fn describe(s:State,prefix:str,reaffirmed:bool)->str fails {Error}{
++    let root=pebble.integritycodec.address_text(s.root) catch {pebble.integritycodec.Error{rule}=>fail err("ack",rule,true,0)}
++    let pending=pebble.integritycodec.address_text(s.pending_root) catch {pebble.integritycodec.Error{rule}=>fail err("ack",rule,true,0)}
++    let journal=pebble.integritycodec.address_text(s.pending_journal) catch {pebble.integritycodec.Error{rule}=>fail err("ack",rule,true,0)}
++    "$prefix cooperative-prototype token=${token_text(s.token)} seq=${s.seq} epoch=${s.epoch} root=$root pending=$pending pending_epoch=${s.pending_epoch} journal=$journal reaffirmed=$reaffirmed\n"
++}
++priv fn usage()->u8 needs {std.sys.Stdio}{std.sys.Stdio.eprintln("Experimental synthetic-only IV02: init <authority-dir> <fixture-dir> empty <genesis> | inspect <authority-dir> <fixture-dir> <expected-token> | reserve|advance|cancel <authority-dir> <fixture-dir> <expected-token> <old-gen> <new-gen> <journal> [fault hooks]");2}
++priv fn run(args:Vec<str>)->u8 needs {Native,std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio} fails {Error}{
++    if args.len()<4{return usage()};let command=args[0];let init=command=="init";let inspect=command=="inspect"
++    if !init&&!inspect&&command!="reserve"&&command!="advance"&&command!="cancel"{return usage()}
++    let count:u64=if init{5}else if inspect{4}else{7};if args.len()<count{return usage()}
++    let f=Fault{fail_at:"",pause_at:""}
++    for i in count..args.len(){let flag=args[i];if flag.starts_with("--fail="){f.fail_at=flag[7..].clone()}else if flag.starts_with("--pause="){f.pause_at=flag[8..].clone()}else{return usage()}}
++    need(allowed(f.fail_at)&&allowed(f.pause_at)&&(!inspect||(f.fail_at==""&&f.pause_at=="")),"args","fault-hook",false)?
++    let expected:[u8;32]=if init{need(args[3]=="empty","args","explicit-empty-bootstrap-required",false)?;[0;32]}else{parse_token(args[3])?}
++    let old_bytes=if inspect||init{std.bytes.Bytes.new()}else{evidence(args[4])?}
++    let new_bytes=if inspect{std.bytes.Bytes.new()}else{evidence(if init{args[4]}else{args[5]})?}
++    let journal_bytes=if inspect||init{std.bytes.Bytes.new()}else{evidence(args[6])?}
++    let ap=args[1];let rp=args[2]
++    let a=open_root(ap)?;defer std.os.DirFd.close_quiet(move a);let r=open_root(rp)?;defer std.os.DirFd.close_quiet(move r)
++    let _=private_dir(a)?;let _=private_dir(r)?;separate(a,r)?;let m=marker(r)?;let ru=marker_uuid(m)?
++    if init{let g=generation(new_bytes.view_of())?;need(g.epoch==0&&g.repo==ru,"fixture","genesis-marker-mismatch",false)?}
++    let fd=acquire(a,init)?
++    let result=try{
++        let b=binding(a,r,fd)?;pins(ap,rp,a,r,fd,b)?;let s=scan(a,fd,b)?
++        if inspect{
++            let .Some(current)=s.state else{fail err("authority","no-genesis",false,0)};need(current.token==expected,"cas","stale-expected-token",false)?;pins(ap,rp,a,r,fd,b)?;let again=scan(a,fd,b)?;need(same_scan(s,again),"inspect","history-changed",false)?;describe(current,"OBSERVED",false)?
++        }else if init{
++            let e=Event{seq:0,prior:[0;32],op:0,binding:b.clone(),old:move old_bytes,next:move new_bytes,journal:move journal_bytes};let _=genesis(e)?
++            if s.state is .Some(current){need(current.seq==0&&std.bytes.cmp(s.head_wire.view_of(),encode(e)?.view_of())==.Equal,"cas","not-exact-bootstrap-retry",false)?;let out=reaffirm(ap,rp,a,r,fd,b,s,f)?;describe(out,"OK",true)?}
++            else{let out=publish(ap,rp,a,r,fd,b,s,e,f)?;describe(out,"OK",false)?}
++        }else{
++            let .Some(current)=s.state else{fail err("authority","no-genesis",false,0)};let op:u8=if command=="reserve"{1}else if command=="advance"{2}else{3}
++            if current.token==expected{
++                let e=Event{seq:current.seq+1,prior:expected,op,binding:b.clone(),old:move old_bytes,next:move new_bytes,journal:move journal_bytes};let out=publish(ap,rp,a,r,fd,b,s,e,f)?;describe(out,"OK",false)?
++            }else{
++                let .Some(prior)=s.previous else{fail err("cas","stale-expected-token",false,0)};need(prior.token==expected,"cas","stale-expected-token",false)?
++                let e=Event{seq:prior.seq+1,prior:expected,op,binding:b.clone(),old:move old_bytes,next:move new_bytes,journal:move journal_bytes};let _=apply(e,prior)?;need(std.bytes.cmp(s.head_wire.view_of(),encode(e)?.view_of())==.Equal,"cas","conflicting-successor",false)?
++                let out=reaffirm(ap,rp,a,r,fd,b,s,f)?;describe(out,"OK",true)?
++            }
++        }
++    }
++    let released=try release(move fd,!inspect);let msg=result?;released?;std.sys.Stdio.write_out(msg) catch {std.sys.IoError{..}=>fail err("ack","stdout",!inspect,0)};0
++}
++pub fn main()->u8{
++    provide {Native,std.os.Libc,std.sys.Host}{run(std.os.args()) catch {Error{stage,reason,uncertain,code}=>{std.sys.Stdio.eprintln("ERROR stage=$stage reason=$reason uncertain=$uncertain errno=$code");if uncertain{3}else{1}}}}
++}
+diff --git a/blood-port/authority-anchor/package.blood b/blood-port/authority-anchor/package.blood
+new file mode 100644
+index 0000000..7409eb6
+--- /dev/null
++++ b/blood-port/authority-anchor/package.blood
+@@ -0,0 +1 @@
++Package {name:"pebble_authorityanchor",version:"0.1.0",entry:"pebble.authorityanchor.main",deps:[Dep{name:"pv2",source:.Path{path:"../format"},allow_ffi:true},Dep{name:"pebble_integritycodec",source:.Path{path:"../integrity-codec"},allow_ffi:true}],ffi:Ffi{symbols:["renameat2","geteuid"]}}
+diff --git a/blood-port/authority-anchor/physical.blood b/blood-port/authority-anchor/physical.blood
+new file mode 100644
+index 0000000..9fccd1d
+--- /dev/null
++++ b/blood-port/authority-anchor/physical.blood
+@@ -0,0 +1,147 @@
++namespace pebble.authorityanchor
++
++extern service Native {
++    fn rename_noreplace(from_fd:i32,from:std.ffi.CStr,to_fd:i32,to:std.ffi.CStr,flags:u32)->i32 fails {std.os.Errno} = "renameat2"
++    fn euid()->u32 = "geteuid"
++}
++priv const READ_SAFE:i32=657408
++priv const OPEN_GUARD:i32=657410
++priv const CREATE_NEW:i32=655553
++priv const CREATE_GUARD:i32=655554
++priv const NOFOLLOW:i32=256
++priv const MARKER:str="iv02-fixture"
++priv const GUARD:str="authority.guard"
++priv struct Fault{fail_at:str,pause_at:str}
++priv fn hook(f:Fault,label:str,uncertain:bool) needs {std.sys.Stdio} fails {Error}{
++    if f.pause_at==label{std.sys.Stdio.write_out("PAUSED $label\n") catch {std.sys.IoError{..}=>fail err(label,"pause-output",uncertain,0)};let b=std.bytes.Bytes.new();let n=std.sys.Stdio.read_in_max(mut b,1) catch {std.sys.IoError{..}=>fail err(label,"pause-input",uncertain,0)};need(n==1,label,"pause-eof",uncertain)?}
++    if f.fail_at==label{fail err(label,"injected-failure",uncertain,0)}
++}
++priv fn same_inode(a:std.sys.CStat,b:std.sys.CStat)->bool{std.sys.stat_dev(a)==std.sys.stat_dev(b)&&std.sys.stat_ino(a)==std.sys.stat_ino(b)}
++priv fn stable(a:std.sys.CStat,b:std.sys.CStat)->bool{same_inode(a,b)&&std.sys.stat_size(a)==std.sys.stat_size(b)&&std.sys.stat_mode(a)==std.sys.stat_mode(b)&&std.sys.stat_uid(a)==std.sys.stat_uid(b)&&std.sys.stat_nlink(a)==std.sys.stat_nlink(b)&&std.sys.stat_meta(a).modified.ns==std.sys.stat_meta(b).modified.ns&&std.sys.stat_meta(a).changed.ns==std.sys.stat_meta(b).changed.ns}
++priv fn private_file(s:std.sys.CStat)->bool needs {Native}{(std.sys.stat_mode(s)&61440)==32768&&(std.sys.stat_mode(s)&4095)==384&&std.sys.stat_uid(s)==Native.euid()&&std.sys.stat_nlink(s)==1}
++priv fn dir_stat(d:std.os.DirFd)->std.sys.CStat needs {std.os.Libc} fails {Error}{d.borrow().fstat() catch {std.os.Errno{code}=>fail err("pins","dir-stat",false,code)}}
++priv fn private_dir(d:std.os.DirFd)->std.sys.CStat needs {std.os.Libc,Native} fails {Error}{let s=dir_stat(d)?;need((std.sys.stat_mode(s)&4095)==448&&std.sys.stat_uid(s)==Native.euid(),"authority","private-owner-0700-required",false)?;s}
++priv fn child(d:std.os.DirFd,name:str)->std.os.DirFd from {} needs {std.os.Libc} fails {Error}{d.open_dir_at_nofollow(name) catch {std.os.Errno{code}=>fail err("open","unsafe-path",false,code)}}
++priv fn open_root(path:str)->std.os.DirFd from {} needs {std.os.Libc} fails {Error}{
++    need(std.os.target() is .Linux&&!path.is_empty()&&std.bytes.find_byte(path,0,path.len(),0)==path.len(),"open","unsafe-path",false)?
++    let base=if path.starts_with("/"){"/"}else{"."};let d=std.os.DirFd.open_dir_nofollow(base) catch {std.os.Errno{code}=>fail err("open","unsafe-path",false,code)}
++    for part in path.split("/"){
++        if part.is_empty()||part=="."{continue}
++        if part==".."{std.os.DirFd.close_quiet(move d);fail err("open","parent-forbidden",false,0)}
++        let n=child(d,part) catch {Error{stage,reason,uncertain,code}=>{std.os.DirFd.close_quiet(move d);fail Error{stage,reason,uncertain,code}}};std.os.DirFd.close_quiet(move d);d=move n
++    }
++    move d
++}
++priv fn excludes_ancestor(d:std.os.DirFd,other:std.sys.CStat) needs {std.os.Libc} fails {Error}{
++    let at=child(d,".")?;let depth:u64=0
++    let result=try{loop{let s=dir_stat(at)?;need(!same_inode(s,other)&&depth<256,"authority","authority-repository-overlap",false)?;depth+=1;let up=child(at,"..")?;let st=dir_stat(up) catch {Error{stage,reason,uncertain,code}=>{std.os.DirFd.close_quiet(move up);fail Error{stage,reason,uncertain,code}}};if same_inode(s,st){std.os.DirFd.close_quiet(move up);break};std.os.DirFd.close_quiet(move at);at=move up}}
++    std.os.DirFd.close_quiet(move at);result?
++}
++priv fn separate(a:std.os.DirFd,r:std.os.DirFd) needs {std.os.Libc} fails {Error}{excludes_ancestor(a,dir_stat(r)?)?;excludes_ancestor(r,dir_stat(a)?)?}
++priv struct Name {name:str,stamp:std.sys.CStat}
++priv fn names(d:std.os.DirFd)->Vec<Name> needs {std.os.Libc} fails {Error}{
++    let scan=child(d,".")?;defer std.os.DirFd.close_quiet(move scan);let c=std.os.DirCursor.new();let buffer=std.bytes.Bytes.new();let out:Vec<Name>=[]
++    loop{let next=c.next(scan,mut buffer,32768) catch {std.os.Errno{code}=>fail err("namespace","read",false,code)};let .Some(e)=next else{break};need(out.len()<MAX_EVENTS+MAX_DRAFTS+2&&e.name_off<=buffer.len()&&e.name_len<=buffer.len()-e.name_off,"namespace","limit",false)?;let raw=buffer.view_of()[e.name_off..e.name_off+e.name_len];if std.bytes.cmp(raw,".")==.Equal||std.bytes.cmp(raw,"..")==.Equal{continue};let n=std.text.from_utf8_slice(raw) catch {std.Malformed{..}=>fail err("namespace","nonutf8",false,0)};let st=d.fstatat_bytes(raw,NOFOLLOW) catch {std.os.Errno{code}=>fail err("namespace","stat",false,code)};out.push(Name{name:move n,stamp:st})}
++    out.sort_by {a,b=>std.bytes.cmp(a.name,b.name)};out
++}
++priv struct Pinned {bytes:std.bytes.Bytes,stamp:std.sys.CStat}
++priv fn read_private(d:std.os.DirFd,name:str,max:u64)->Pinned needs {std.os.Libc,std.sys.Fs,Native} fails {Error}{
++    let fd=d.open_at_bytes(name,READ_SAFE,0) catch {std.os.Errno{code}=>fail err("read","open",false,code)};defer std.os.close_quiet(move fd)
++    let st=fd.fstat() catch {std.os.Errno{code}=>fail err("read","stat",false,code)};need(private_file(st)&&std.sys.stat_size(st)>=0&&std.sys.stat_size(st).to_u64()<=max,"read","private-file-or-size",false)?
++    let bytes=std.sys.Fs.read_regular_bounded_fd(fd,max) catch {std.sys.IoError{..}=>fail err("read","bytes",false,0)}
++    let after=fd.fstat() catch {std.os.Errno{code}=>fail err("read","stat",false,code)};let named=d.fstatat_bytes(name,NOFOLLOW) catch {std.os.Errno{code}=>fail err("read","named-stat",false,code)}
++    need(stable(st,after)&&stable(st,named)&&private_file(named)&&bytes.len()==std.sys.stat_size(st).to_u64(),"read","identity-changed",false)?;Pinned{bytes:move bytes,stamp:st}
++}
++priv fn marker(r:std.os.DirFd)->Pinned needs {std.os.Libc,std.sys.Fs,Native} fails {Error}{let ns=names(r)?;need(ns.len()==1&&ns[0].name==MARKER,"fixture","fixture-only-directory-required",false)?;let p=read_private(r,MARKER,64)?;need(p.bytes.len()==50&&std.bytes.cmp(p.bytes.view_of()[..16],"PBIV02-FIXTURE 1")==.Equal&&p.bytes.view_of()[16]==10&&p.bytes.view_of()[49]==10,"fixture","marker-frame",false)?;p}
++priv fn marker_uuid(p:Pinned)->[u8;16] fails {Error}{let s=std.text.from_utf8_slice(p.bytes.view_of()[17..49]) catch {std.Malformed{..}=>fail err("fixture","uuid",false,0)};need(s.len()==32&&std.enc.is_lower_hex(s),"fixture","uuid",false)?;let out:[u8;16]=[0;16];let n=std.enc.hex_decode(s,mut out) catch {std.Malformed{..}=>fail err("fixture","uuid",false,0)};need(n==16&&out!=[0;16],"fixture","uuid",false)?;out}
++priv fn sync_fd(fd:std.os.Fd,uncertain:bool) needs {std.os.Libc} fails {Error}{let _=std.os.Libc.fsync(fd.borrow().raw_fd()) catch {std.os.Errno{code}=>fail err("sync","file",uncertain,code)}}
++priv fn sync_dir(d:std.os.DirFd,uncertain:bool) needs {std.os.Libc} fails {Error}{d.sync() catch {std.os.Errno{code}=>fail err("sync","directory",uncertain,code)}}
++priv fn guard_pin(a:std.os.DirFd,fd:std.os.Fd)->std.sys.CStat needs {std.os.Libc,Native} fails {Error}{let st=fd.fstat() catch {std.os.Errno{code}=>fail err("guard","stat",false,code)};let named=a.fstatat_bytes(GUARD,NOFOLLOW) catch {std.os.Errno{code}=>fail err("guard","named-stat",false,code)};need(private_file(st)&&std.sys.stat_size(st)==0&&stable(st,named),"guard","replaced-or-invalid",false)?;st}
++priv fn acquire(a:std.os.DirFd,init:bool)->std.os.Fd from {} needs {std.os.Libc,Native} fails {Error}{
++    let ns=names(a)?;let has=false;for n in ns{if n.name==GUARD{has=true}}
++    let fd=if has{a.open_at_bytes(GUARD,OPEN_GUARD,0) catch {std.os.Errno{code}=>fail err("guard","open",false,code)}}else{
++        need(init&&ns.is_empty(),"authority","missing-authority-guard",false)?;a.open_at_bytes(GUARD,CREATE_GUARD,384) catch {std.os.Errno{code}=>fail err("guard","exclusive-create",false,code)}
++    }
++    let checked=try{let _=guard_pin(a,fd)?;let _=std.os.Libc.flock(fd.borrow().raw_fd(),6) catch {std.os.Errno{code}=>fail err("guard","locked",false,code)};let _=guard_pin(a,fd)?;if init{sync_fd(fd,false)?;sync_dir(a,false)?}}
++    checked? catch {Error{stage,reason,uncertain,code}=>{std.os.close_quiet(move fd);fail Error{stage,reason,uncertain,code}}};move fd
++}
++priv fn binding(a:std.os.DirFd,r:std.os.DirFd,fd:std.os.Fd)->Binding needs {std.os.Libc,std.sys.Fs,Native} fails {Error}{
++    let ast=private_dir(a)?;let rst=private_dir(r)?;separate(a,r)?;let m=marker(r)?;let g=guard_pin(a,fd)?
++    Binding{uuid:marker_uuid(m)?,owner:Native.euid(),auth_dev:std.sys.stat_dev(ast),auth_ino:std.sys.stat_ino(ast),repo_dev:std.sys.stat_dev(rst),repo_ino:std.sys.stat_ino(rst),guard_dev:std.sys.stat_dev(g),guard_ino:std.sys.stat_ino(g),marker_dev:std.sys.stat_dev(m.stamp),marker_ino:std.sys.stat_ino(m.stamp),marker:std.crypto.sha256(m.bytes.view_of())}
++}
++priv fn pins(ap:str,rp:str,a:std.os.DirFd,r:std.os.DirFd,fd:std.os.Fd,want:Binding) needs {std.os.Libc,std.sys.Fs,Native} fails {Error}{
++    let na=open_root(ap)?;defer std.os.DirFd.close_quiet(move na);let nr=open_root(rp)?;defer std.os.DirFd.close_quiet(move nr)
++    need(same_inode(dir_stat(a)?,dir_stat(na)?)&&same_inode(dir_stat(r)?,dir_stat(nr)?),"pins","directory-rebind",false)?
++    need(binding(na,nr,fd)?==want&&binding(a,r,fd)?==want,"pins","binding-changed",false)?
++}
++
++priv struct Pin{name:str,stamp:std.sys.CStat,digest:[u8;32]}
++priv struct Scan{state:Option<State>,previous:Option<State>,events:Vec<Pin>,drafts:Vec<Pin>,head_wire:std.bytes.Bytes}
++priv fn scan(a:std.os.DirFd,fd:std.os.Fd,b:Binding)->Scan needs {std.os.Libc,std.sys.Fs,Native} fails {Error}{
++    let ns=names(a)?;let events:Vec<Pin>=[];let drafts:Vec<Pin>=[];let state:Option<State>=.None;let previous:Option<State>=.None;let head_wire=std.bytes.Bytes.new();let saw=false
++    for n in ns{
++        if n.name==GUARD{need(!saw&&stable(n.stamp,guard_pin(a,fd)?),"guard","changed",false)?;saw=true;continue}
++        need(private_file(n.stamp)&&std.sys.stat_size(n.stamp)>=0&&std.sys.stat_size(n.stamp).to_u64()<=MAX_EVENT,"namespace","unsafe-leaf",false)?
++        if n.name.starts_with("draft-"){
++            need(n.name.len()==38&&std.enc.is_lower_hex(n.name[6..])&&drafts.len()<MAX_DRAFTS,"namespace","draft-name-or-limit",false)?
++            // Drafts are inert, never interpreted as events, never removed or
++            // reused by this prototype. Exact identity pinned across calls.
++            drafts.push(Pin{name:n.name.clone(),stamp:n.stamp,digest:[0;32]});continue
++        }
++        need(n.name==event_name(events.len())&&events.len()<MAX_EVENTS,"namespace","foreign-or-noncontiguous-event",false)?
++        let p=read_private(a,n.name,MAX_EVENT)?;need(stable(n.stamp,p.stamp),"namespace","event-identity-changed",false)?
++        let e=decode(p.bytes.view_of())?;need(e.seq==events.len()&&e.binding==b,"chain","sequence-or-binding",false)?
++        if state is .Some(s){previous=.Some(s.clone());state=.Some(apply(e,s)?)}else{state=.Some(genesis(e)?)}
++        events.push(Pin{name:n.name.clone(),stamp:p.stamp,digest:std.crypto.sha256(p.bytes.view_of())});head_wire=move p.bytes
++    }
++    need(saw,"authority","guard-missing",false)?;Scan{state:move state,previous:move previous,events:move events,drafts:move drafts,head_wire:move head_wire}
++}
++priv fn pin_eq(a:Pin,b:Pin)->bool{a.name==b.name&&stable(a.stamp,b.stamp)&&a.digest==b.digest}
++priv fn same_pins(a:Vec<Pin>,b:Vec<Pin>)->bool{if a.len()!=b.len(){return false};for i in 0..a.len(){if !pin_eq(a[i],b[i]){return false}};true}
++priv fn same_scan(a:Scan,b:Scan)->bool{same_pins(a.events,b.events)&&same_pins(a.drafts,b.drafts)}
++priv fn drafts_plus(old:Vec<Pin>,fresh:Vec<Pin>,draft:str,stamp:std.sys.CStat)->bool{
++    if fresh.len()!=old.len()+1{return false};let j:u64=0;let seen=false
++    for p in fresh{if p.name==draft{if seen||!stable(stamp,p.stamp){return false};seen=true}else{if j>=old.len()||!pin_eq(old[j],p){return false};j+=1}}
++    seen&&j==old.len()
++}
++priv struct Staged{name:str,stamp:std.sys.CStat}
++priv fn stage(a:std.os.DirFd,wire:[u8],fault:Fault)->Staged needs {std.os.Libc,std.sys.Random,std.sys.Stdio,Native} fails {Error}{
++    let rnd=std.sys.Random.bytes(16) catch {std.os.Errno{code}=>fail err("draft","random",false,code)};let name="draft-${std.enc.hex_str(rnd)}";let fd=a.open_at_bytes(name,CREATE_NEW,384) catch {std.os.Errno{code}=>fail err("draft","exclusive-create",false,code)}
++    let result=try{
++        if fault.fail_at=="write"{std.os.write_all(fd,wire[..wire.len()/2]) catch {std.os.Errno{code}=>fail err("draft","partial-write",false,code)}}
++        hook(fault,"write",false)?;std.os.write_all(fd,wire) catch {std.os.Errno{code}=>fail err("draft","write",false,code)}
++        let st=fd.fstat() catch {std.os.Errno{code}=>fail err("draft","stat",false,code)};need(private_file(st)&&std.sys.stat_size(st)==wire.len().to_i64(),"draft","size",false)?
++        hook(fault,"sync",false)?;sync_fd(fd,false)?;let after=fd.fstat() catch {std.os.Errno{code}=>fail err("draft","stat",false,code)};need(stable(st,after),"draft","changed",false)?;after
++    }
++    let closed=try std.os.close(move fd);let stamp=result?;closed? catch {std.os.Errno{code}=>fail err("draft","close",false,code)};hook(fault,"staged",false)?;Staged{name:move name,stamp}
++}
++priv fn publish(ap:str,rp:str,a:std.os.DirFd,r:std.os.DirFd,fd:std.os.Fd,b:Binding,old:Scan,e:Event,fault:Fault)->State needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {Error}{
++    let next=if old.state is .Some(s){apply(e,s)?}else{genesis(e)?};let wire=encode(e)?;let leaf=event_name(e.seq)
++    need(old.drafts.len()<MAX_DRAFTS,"draft","draft-limit",false)?;let st=stage(a,wire.view_of(),fault)?
++    hook(fault,"before-publish",false)?;pins(ap,rp,a,r,fd,b)?;let before=scan(a,fd,b)?
++    need(same_pins(old.events,before.events)&&drafts_plus(old.drafts,before.drafts,st.name,st.stamp),"cas","namespace-changed",false)?
++    let checked=read_private(a,st.name,MAX_EVENT)?;need(stable(st.stamp,checked.stamp)&&std.bytes.cmp(checked.bytes.view_of(),wire.view_of())==.Equal,"cas","draft-changed",false)?
++    pins(ap,rp,a,r,fd,b)?
++    provide {std.mem.Arena}{
++        let from=std.ffi.CStr.from_str(st.name) catch {std.Malformed=>fail err("publish","name",false,0)};let to=std.ffi.CStr.from_str(leaf) catch {std.Malformed=>fail err("publish","name",false,0)}
++        let _=Native.rename_noreplace(a.raw_fd(),from,a.raw_fd(),to,1) catch {std.os.Errno{code}=>fail err("publish","no-clobber",code!=17,code)}
++    }
++    let result=try{
++        hook(fault,"visible",true)?;sync_dir(a,true)?;hook(fault,"durable",true)?;pins(ap,rp,a,r,fd,b)?;let after=scan(a,fd,b)?
++        need(after.events.len()==old.events.len()+1&&same_pins(old.drafts,after.drafts),"publish","namespace-changed",true)?
++        for i in 0..old.events.len(){need(pin_eq(old.events[i],after.events[i]),"publish","prior-history-changed",true)?}
++        let last=after.events[after.events.len()-1];need(last.name==leaf&&same_inode(last.stamp,st.stamp)&&std.bytes.cmp(after.head_wire.view_of(),wire.view_of())==.Equal,"publish","published-identity-or-bytes",true)?
++        let .Some(s)=after.state else{fail err("publish","missing-state",true,0)};need(s.token==next.token,"publish","token-mismatch",true)?;move s
++    }
++    result? catch {Error{stage,reason,code,..}=>fail err(stage,reason,true,code)}
++}
++priv fn reaffirm(ap:str,rp:str,a:std.os.DirFd,r:std.os.DirFd,guard:std.os.Fd,b:Binding,old:Scan,fault:Fault)->State needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,Native} fails {Error}{
++    let result=try{
++        hook(fault,"replay-sync",true)?;pins(ap,rp,a,r,guard,b)?;let same=scan(a,guard,b)?;need(same_scan(old,same),"replay","history-changed",true)?
++        let last=old.events[old.events.len()-1];let fd=a.open_at_bytes(last.name,READ_SAFE,0) catch {std.os.Errno{code}=>fail err("replay","open",true,code)};defer std.os.close_quiet(move fd)
++        let st=fd.fstat() catch {std.os.Errno{code}=>fail err("replay","stat",true,code)};need(stable(last.stamp,st)&&private_file(st),"replay","identity-changed",true)?
++        let bytes=std.sys.Fs.read_regular_bounded_fd(fd,MAX_EVENT) catch {std.sys.IoError{..}=>fail err("replay","read",true,0)};need(std.bytes.cmp(bytes.view_of(),old.head_wire.view_of())==.Equal,"replay","bytes-changed",true)?;sync_fd(fd,true)?;sync_dir(a,true)?
++        pins(ap,rp,a,r,guard,b)?;let final=scan(a,guard,b)?;need(same_scan(old,final),"replay","history-changed",true)?;let .Some(s)=final.state else{fail err("replay","missing-state",true,0)};move s
++    }
++    result? catch {Error{stage,reason,code,..}=>fail err(stage,reason,true,code)}
++}
+diff --git a/blood-port/authority-anchor/tests.blood b/blood-port/authority-anchor/tests.blood
+new file mode 100644
+index 0000000..9a52d62
+--- /dev/null
++++ b/blood-port/authority-anchor/tests.blood
+@@ -0,0 +1,18 @@
++namespace pebble.authorityanchor
++
++priv fn test_binding()->Binding{Binding{uuid:[1;16],owner:1,auth_dev:1,auth_ino:2,repo_dev:1,repo_ino:3,guard_dev:1,guard_ino:4,marker_dev:1,marker_ino:5,marker:[1;32]}}
++priv fn test_genesis()->std.bytes.Bytes fails {pebble.integritycodec.Error}{let z=pebble.integritycodec.empty();let none=pv2.ID{kind:0,digest:[0;32]};pebble.integritycodec.encode(pebble.integritycodec.Record.Generation{v:pebble.integritycodec.Generation{repo:[1;16],epoch:0,previous:z,validator:1,mode:1,objects:z,segments:z,refs:z,head:"heads/main",target:none,staged:none,staged_base:none}})?}
++priv fn test_successor(old:[u8])->std.bytes.Bytes fails {pebble.integritycodec.Error}{let z=pebble.integritycodec.empty();let none=pv2.ID{kind:0,digest:[0;32]};pebble.integritycodec.encode(pebble.integritycodec.Record.Generation{v:pebble.integritycodec.Generation{repo:[1;16],epoch:1,previous:pebble.integritycodec.address(old)?,validator:1,mode:1,objects:z,segments:z,refs:z,head:"heads/main",target:none,staged:pv2.ID{kind:4,digest:[2;32]},staged_base:none}})?}
++priv fn test_j(old:[u8],next:[u8])->std.bytes.Bytes fails {pebble.integritycodec.Error}{pebble.integritycodec.encode(pebble.integritycodec.Record.Journal{v:pebble.integritycodec.Journal{repo:[1;16],old_epoch:0,new_epoch:1,old_root:pebble.integritycodec.address(old)?,new_root:pebble.integritycodec.address(next)?,operation:1,intent:[3;32],segments:[]}})?}
++test "IV02 exact immutable genesis and reservation epoch" {
++    let b=test_binding();let g=test_genesis()?;let n=test_successor(g.view_of())?;let j=test_j(g.view_of(),n.view_of())?
++    let e=Event{seq:0,prior:[0;32],op:0,binding:b.clone(),old:std.bytes.Bytes.new(),next:g.clone(),journal:std.bytes.Bytes.new()};let wire=encode(e)?;let s=genesis(decode(wire.view_of())?)?;assert s.epoch==0&&s.seq==0&&s.token==token(e)?
++    let reserve=Event{seq:1,prior:s.token,op:1,binding:b.clone(),old:g.clone(),next:n.clone(),journal:j.clone()};let p=apply(reserve,s)?;assert p.epoch==0&&p.seq==1&&p.pending_epoch==1&&p.root==s.root
++    let advance=Event{seq:2,prior:p.token,op:2,binding:b.clone(),old:g.clone(),next:n.clone(),journal:j.clone()};let q=apply(advance,p)?;assert q.epoch==1&&q.seq==2&&q.pending_root==pebble.integritycodec.empty()&&q.root==pebble.integritycodec.address(n.view_of())?
++    let stale=try apply(advance,s);assert stale is .Err(_)
++    let cancel=Event{seq:2,prior:p.token,op:3,binding:b.clone(),old:g.clone(),next:n.clone(),journal:j.clone()};let x=apply(cancel,p)?;assert x.epoch==0&&x.root==s.root&&x.pending_root==pebble.integritycodec.empty()
++}
++test "IV02 checksum corruption and event cap refused" {
++    let g=test_genesis()?;let e=Event{seq:0,prior:[0;32],op:0,binding:test_binding(),old:std.bytes.Bytes.new(),next:g,journal:std.bytes.Bytes.new()};let w=encode(e)?;let x=std.bytes.Bytes.new();x.push_bytes(w.view_of()[..w.len()-1]);x.push_byte(w.view_of()[w.len()-1]^1);let corrupted=try decode(x.view_of());assert corrupted is .Err(_)
++    let bad=e.clone();bad.seq=MAX_EVENTS;let invalid=try encode(bad);assert invalid is .Err(_)
++}
+diff --git a/blood-port/ci/README.md b/blood-port/ci/README.md
+index 4ee8806..a27ad7b 100644
+--- a/blood-port/ci/README.md
++++ b/blood-port/ci/README.md
+@@ -157,3 +157,5 @@ installed in the default public bundle. The native qualification script runs
+ its independent Python binary vector and full Patricia reconstruction oracle
+ (1,204 checks) against the newly built executable. No repository format,
+ authority, AOD mode or production integration is activated.
++
++The Git export planner emits only a verified deterministic plan; no live Git write, import or publication. The authority-anchor is a cooperative fixture-only external-token prototype, not a production trust anchor. The IV01 executable uses the verified reduced dependency closure as it is now also a library dependency of IV02. RR01C is explicit retired archive duplicate-only compaction; no automatic cleanup or deletion of unique preimages. All are separate from the public launcher.
+diff --git a/blood-port/ci/builds.tsv b/blood-port/ci/builds.tsv
+index 92f72aa..2d696b1 100644
+--- a/blood-port/ci/builds.tsv
++++ b/blood-port/ci/builds.tsv
+@@ -28,4 +28,6 @@ hunt-graph	pebble.huntgraph.main	hunt-graph/pebble-hunt-graph	workspace
+ retention-compact	pebble.retentioncompact.main	retention-compact/pebble-retentioncompact	workspace
+ retirement-inspect	pebble.retirementinspect.main	retirement-inspect/pebble-retirement-inspect	workspace
+ retention-inventory	pebble.retentioninventory.main	retention-inventory/pebble-retention-inventory	workspace
+-integrity-codec	pebble.integritycodec.main	integrity-codec/pebble-integrity-codec	workspace
++integrity-codec	pebble.integritycodec.main	integrity-codec/pebble-integrity-codec	closure-reduced
++git-export-plan	pebble.gitexportplan.main	git-export-plan/pebble-git-export-plan	workspace
++authority-anchor	pebble.authorityanchor.main	authority-anchor/pebble-authority-anchor	workspace
+diff --git a/blood-port/git-export-plan/.gitignore b/blood-port/git-export-plan/.gitignore
+new file mode 100644
+index 0000000..9abb955
+--- /dev/null
++++ b/blood-port/git-export-plan/.gitignore
+@@ -0,0 +1 @@
++/pebble-git-export-plan
+diff --git a/blood-port/git-export-plan/README.md b/blood-port/git-export-plan/README.md
+new file mode 100644
+index 0000000..c7e0a93
+--- /dev/null
++++ b/blood-port/git-export-plan/README.md
+@@ -0,0 +1,27 @@
++# Native Blood unsigned Git export plan (experimental)
++
++pebble-git-export-plan plan <verified-v2-repo> emits a deterministic binary plan on stdout. It does **not** execute Git, contact a network, create a Git repo, update references, change a worktree, repair objects, or perform import. Redirect the binary stream only to a new external path if wanted. A later explicit exporter could verify and atomically publish this plan; production publication, migration acceptance, and import are separate work. No fallback to Go inside the executable.
++
++## PBGITPLAN v1 byte format
++
++All integer fields big-endian, strings raw UTF-8 with u32 byte-length prefix. Git addresses raw 20-byte SHA-1 IDs. Plan trailer authenticates the exact preceding frame with SHA-256; it is an integrity checksum, **not a signature or authority token**.
++
++1. Magic bytes PBGITPLAN followed by NUL, u32 version = 1.
++2. u32 number of source commit IDs whose nanoseconds are dropped by Git's seconds-only encoding.
++3. String symbolic HEAD in full Git refs/heads/... spelling.
++4. u32 ref count. Ascending byte-order ref-name string followed by 20-byte Git commit ID for each.
++5. u32 commit mapping count. Ascending typed source Pebble commit-ID string followed by its 20-byte Git commit ID. Multiple source IDs may map to identical normalized Git bytes; no source commit mapping is omitted.
++6. u32 distinct Git object count. Ascending 20-byte hash, record layout u8 kind (1 blob, 2 tree, 3 commit), raw hash, u64 raw-body length, raw body bytes. Trees include their nested subtree object IDs and modes; commits have ordered parents; blobs contain exact reconstructed literal bytes. Object hashes are SHA-1 of canonical Git header kind SP decimal-length NUL plus raw body. An identical SHA-1 address with unequal kind/body is refused, not treated as equality. No SHA-256 Git repository format, pack/delta/zlib Git transport, or annotated tag-object output in v1.
++7. SHA-256 of all previous bytes (32 bytes); no trailing data.
++
++Source graph authority is verified Pebble SHA-256 and typed IDs, not Git SHA-1. Before publication to stdout, independently run full native physical fsck before and after traversal (including unreachable stored objects, physical packed/loose copies and reachability, metadata and index). Every referenced object is reread by exact typed ID, and each blob uses verified bounded manifest materializer (ordered chunks, raw length and SHA-256). Exact HEAD and ref catalog must agree, as must full inventory, raw metadata/ref byte digests and observed file/directory identity/stat pins. No across-command/persistent cache. Brackets immutable reads and refuses observed changes, but does not claim atomic snapshot isolation against a noncooperating filesystem that changes and restores bytes between observations.
++
++Exact Git normalization follows existing Go local unsigned exporter: regular 100644, executable 100755, literal symlink 120000; nested directory 40000 sorted bytewise as if name ended slash; author/committer names/email retained, missing committer defaults to author, both use Pebble's single time and exact offset; original parent order and complete message bytes retained without adding a newline. Sub-second normalization explicitly counted. If Go's earlier import already dropped signatures/extra headers, annotated tag identity/metadata, distinct committer time, or ignored other refs, no native plan can reconstruct those lost bytes. Do not claim original raw Git history identity for such previously normalized imports. Canonical imported unsigned supported Git history with equal author/committer times and plain tags can reproduce exact original IDs, as independently demonstrated.
++
++The planner rejects noncommit or native annotated-tag refs (instead of silently skipping), unborn HEAD, Git-incompatible ref grammar/case/prefix aliases, ambiguous identities, negative timestamps, nonportable/unsafe path names and prefix aliases (including selected invisible/bidi controls), directory-link hint (Git cannot represent the distinction), special metadata symlinks, corrupt stores, active recovery and other unsupported native fsck cases. No symlink target followed. This is byte-level export planning, not platform-wide safe checkout, Git hosting/config validation, or automatic trust of arbitrary repository content. Conservative bounds: 4,096 commits; 16,384 Git object records/refs/directories per tree; 32 MiB one logical blob; 64 MiB aggregate distinct Git object raw-body bytes; 4 MiB ref-name text; one million prefix visits and 64 MiB aggregate prefix work; existing v2 graph/filesystem bounds. Memory-backed complete plan intentionally bounded; later scalable streaming publication must preserve exact checks and fail-closed behavior.
++
++## Build and test
++
++Use existing pinned Blood 0.0.26 / Clang19. Independent new workspace member depending only on existing format package. Copy git-export-plan directory into existing blood-port/ and add workspace/build/test inventory entries separately when integrating; do not modify existing package source. For isolated qualification create sibling format/ and git-export-plan/ directories, copy exact base format/*.blood files, and root workspace.blood with Workspace { members: ["format","git-export-plan"] }. Run blood check --all-errors --offline, blood test pebble_git_export_plan --engine native --offline, blood lint, then inside git-export-plan/ run blood build --release --offline pebble.gitexportplan.main -o /path/to/new/planner. No old Go or Git executable required by planner.
++
++Test-only Python driver test_export_plan.py creates independent synthetic native/Go/Git repositories, compares raw plan output with actual original Go bare export, independently reconstructs new disposable bare repo using **stock Git CLI** hash-object/update-ref and compares every object body/address, checks strict Git fsck, checks original Git imported history equality where supported, and validates corrupt/unstable refusal. This is only a test oracle, not production code. Compile pause shim with cc -shared -fPIC -O2 plan_pause.c -ldl -o plan_pause.so and pass paths to exact pinned old Go, stock Git, current native bundle, planner, shim and report. Optional --fixtures-out records generated synthetic example binary plans in fresh directory. Five observed races pause at third worktree.guard open, after initial pins and semantic export (second full physical verification begins), mutate only disposable fixture and require zero stdout and no native state mutation.
+diff --git a/blood-port/git-export-plan/main.blood b/blood-port/git-export-plan/main.blood
+new file mode 100644
+index 0000000..6a9857e
+--- /dev/null
++++ b/blood-port/git-export-plan/main.blood
+@@ -0,0 +1,383 @@
++namespace pebble.gitexportplan
++
++// Read-only deterministic unsigned SHA-1 Git object plan. Git object hashes
++// identify normalized interoperability data only; v2 SHA-256 remains authority.
++priv const MAX_OBJECTS:u64=16384
++priv const MAX_COMMITS:u64=4096
++priv const MAX_BYTES:u64=67108864
++priv const MAX_BLOB:u64=33554432
++priv const MAX_LEAVES:u64=10000
++priv const MAX_PATH_WORK:u64=1000000
++priv const MAX_PATH_WORK_BYTES:u64=67108864
++priv const MAX_REF_TEXT_BYTES:u64=4194304
++priv struct Object {kind:u8,hash:[u8;20],body:std.bytes.Bytes}
++priv struct Plan {
++    objects:Vec<Object>,git_ids:Map<str,u64>,commits:Map<pv2.ID,[u8;20]>,
++    blobs:Map<pv2.ID,[u8;20]>,trees:Map<pv2.ID,[u8;20]>,
++    bytes:u64,work:u64,path_bytes:u64,lossy_times:u64,
++}
++priv fn empty()->Plan {
++    Plan{objects:[],git_ids:Map.new<str,u64>(),commits:Map.new<pv2.ID,[u8;20]>(),blobs:Map.new<pv2.ID,[u8;20]>(),trees:Map.new<pv2.ID,[u8;20]>(),bytes:0,work:0,path_bytes:0,lossy_times:0}
++}
++priv fn kind_text(kind:u8)->str fails {pv2.CodecError}{
++    if kind==1{"blob"}else if kind==2{"tree"}else if kind==3{"commit"}else{fail pv2.CodecError{rule:"git-object-kind"}}
++}
++priv fn git_id(kind:u8,data:[u8])->[u8;20] fails {pv2.CodecError}{
++    let h=std.crypto.Sha1.new()
++    let header="${kind_text(kind)?} ${data.len()}\0"
++    h.update(header);h.update(data);h.finish()
++}
++priv fn put(mut p:Plan,kind:u8,move data:std.bytes.Bytes)->[u8;20] fails {pv2.CodecError}{
++    let id=git_id(kind,data.view_of())?
++    let key=std.enc.hex_str(id)
++    if p.git_ids.get_cloned(key) is .Some(i){
++        // SHA-1 alone is never used as an equality oracle.
++        pv2.require(p.objects[i].kind==kind&&std.bytes.cmp(p.objects[i].body.view_of(),data.view_of())==.Equal,"git-sha1-collision")?
++        return id
++    }
++    pv2.require(p.objects.len()<MAX_OBJECTS&&data.len()<=MAX_BYTES-p.bytes,"git-plan-limit")?
++    p.bytes+=data.len();p.git_ids.insert(key,p.objects.len())
++    p.objects.push(Object{kind,hash:id,body:move data});id
++}
++priv fn read_manifest(root:str,mut p:Plan,id:pv2.ID)->[u8;20] needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
++    if p.blobs.get_cloned(id) is .Some(hash){return hash}
++    pv2.require(id.kind==3,"manifest-type")?
++    let data=pv2.materialize_manifest(root,id,MAX_BLOB)?
++    let hash=put(mut p,1,move data)?
++    p.blobs.insert(id,hash);hash
++}
++priv fn portable_path(path:str)->bool{
++    if !pv2.valid_path(path){return false}
++    for part in path.split("/"){
++        // Reject invisible/bidi format characters rather than emit
++        // filesystem-specific aliases of special Git names.
++        for c in part.chars(){if c==173||(c>=8203&&c<=8207)||(c>=8234&&c<=8238)||(c>=8288&&c<=8303)||c==65279{return false}}
++        if part.ends_with(".")||part.ends_with(" ")||part.contains("<")||part.contains(">")||part.contains("\"")||part.contains("|")||part.contains("?")||part.contains("*"){return false}
++        let base=std.text.upper(part.split(".")[0]).trim_end()
++        for reserved in ["CON","PRN","AUX","NUL","CLOCK$","CONIN$","CONOUT$","GIT~1"]{if base==reserved{return false}}
++        for prefix in ["COM","LPT"]{if base.starts_with(prefix){for d in ["1","2","3","4","5","6","7","8","9","¹","²","³"]{if base[3..]==d{return false}}}}
++    }
++    true
++}
++priv struct Entry {name:str,mode:str,order:str,hash:[u8;20]}
++priv struct Directory {path:str,parent:u64,name:str,entries:Vec<Entry>}
++priv fn edge(name:str,mode:str,hash:[u8;20])->Entry{
++    let order=if mode=="40000"{"$name/"}else{name.clone()}
++    Entry{name:name.clone(),mode:mode.clone(),order,hash}
++}
++priv fn tree_bytes(mut entries:Vec<Entry>)->std.bytes.Bytes fails {pv2.CodecError}{
++    entries.sort_by {a,b=>std.bytes.cmp(a.order,b.order)}
++    let out=std.bytes.Bytes.new()
++    let seen=Set.new<str>()
++    for e in entries{
++        pv2.require(seen.insert(e.name.clone()),"git-path-collision")?
++        out.push_str(e.mode);out.push_byte(32);out.push_str(e.name);out.push_byte(0);out.push_bytes(e.hash)
++    }
++    out
++}
++priv fn emit_tree(root:str,mut p:Plan,id:pv2.ID)->[u8;20] needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
++    if p.trees.get_cloned(id) is .Some(hash){return hash}
++    let t=pv2.read_loose(root,id)?.record
++    pv2.require(t.kind==4&&t.edges.len()<=MAX_LEAVES,"git-tree-limit")?
++    let dirs:Vec<Directory>=[Directory{path:"",parent:0,name:"",entries:[]}]
++    let indices=Map.new<str,u64>();indices.insert("",0)
++    let spellings=Map.new<str,str>()
++    let leaves=Set.new<str>()
++    for e in t.edges{
++        pv2.require(portable_path(e.path),"git-path")?
++        pv2.require(e.mode<=2,"git-directory-link-hint-unsupported")?
++        let path=e.path.split("/")
++        pv2.require(path.len()<=128,"git-path-depth")?
++        let prefix=""
++        for component in path{
++            p.work+=1;pv2.require(p.work<=MAX_PATH_WORK,"git-plan-limit")?
++            if !prefix.is_empty(){prefix.push("/")}
++            prefix.push(component)
++            pv2.require(prefix.len()<=MAX_PATH_WORK_BYTES-p.path_bytes,"git-plan-limit")?
++            p.path_bytes+=prefix.len()
++            let folded=std.text.lower(prefix)
++            if spellings.get_view(folded) is .Some(old){pv2.require(old==prefix,"git-path-alias")?}
++            else{spellings.insert(folded,prefix.clone())}
++        }
++        pv2.require(leaves.insert(std.text.lower(e.path)),"git-path-alias")?
++    }
++    for e in t.edges{
++        let parts=e.path.split("/")
++        let parent:u64=0
++        let prefix=""
++        for i in 0..parts.len()-1{
++            if !prefix.is_empty(){prefix.push("/")}
++            prefix.push(parts[i])
++            pv2.require(!leaves.contains(std.text.lower(prefix)),"git-path-collision")?
++            if indices.get_cloned(prefix) is .Some(j){parent=j}
++            else{
++                pv2.require(dirs.len()<MAX_OBJECTS,"git-directory-limit")?
++                let j=dirs.len();indices.insert(prefix.clone(),j)
++                dirs.push(Directory{path:prefix.clone(),parent,name:parts[i].clone(),entries:[]})
++                parent=j
++            }
++        }
++        let mode=if e.mode==0{"100644"}else if e.mode==1{"100755"}else{"120000"}
++        let leaf=parts[parts.len()-1]
++        if e.mode==2{
++            pv2.require(!std.text.eq_ignore_ascii_case(leaf,".gitmodules")&&!std.text.eq_ignore_ascii_case(leaf,".gitattributes")&&!std.text.eq_ignore_ascii_case(leaf,".gitignore"),"git-unsafe-metadata-link")?
++        }
++        let blob=read_manifest(root,mut p,e.id)?
++        dirs[parent].entries.push(edge(leaf,mode,blob))
++    }
++    let hash:[u8;20]=[0;20]
++    // Parent created before child: reverse insertion order is a valid
++    // bottom-up directory traversal; actual canonical tree bytes sort names.
++    for k in 0..dirs.len(){
++        let j=dirs.len()-1-k
++        let parent=dirs[j].parent
++        let name=dirs[j].name.clone()
++        let data=tree_bytes(mut dirs[j].entries)?
++        let current=put(mut p,2,move data)?
++        if j==0{hash=current}
++        else{dirs[parent].entries.push(edge(name,"40000",current))}
++    }
++    p.trees.insert(id,hash);hash
++}
++priv fn seconds(bits:u64)->i64{
++    if bits<=9223372036854775807{bits.to_i64()}else{-1-(18446744073709551615u64-bits).to_i64()}
++}
++priv fn safe_signature(name:str,email:str)->bool{
++    !name.is_empty()&&!email.is_empty()&&name==name.trim()&&email==email.trim()&&!name.contains("<")&&!name.contains(">")&&!email.contains("<")&&!email.contains(">")&&!email.contains(" ")
++}
++priv fn commit_bytes(i:pv2.Identity,tree:[u8;20],parents:Vec<[u8;20]>)->std.bytes.Bytes fails {pv2.CodecError}{
++    let name=if i.committer.is_empty(){i.author.clone()}else{i.committer.clone()}
++    let email=if i.committer.is_empty(){i.email.clone()}else{i.committer_email.clone()}
++    pv2.require(safe_signature(i.author,i.email)&&safe_signature(name,email),"git-signature-ambiguous")?
++    let secs=seconds(i.seconds_bits)
++    // Git strict fsck rejects dates preceding epoch and dates exceeding its
++    // signed seconds format. Existing Pebble may have such commits.
++    pv2.require(secs>=0,"git-negative-time-unsupported")?
++    let out=std.bytes.Bytes.new()
++    out.push_str("tree ${std.enc.hex_str(tree)}\n")
++    for parent in parents{out.push_str("parent ${std.enc.hex_str(parent)}\n")}
++    out.push_str("author ${i.author} <${i.email}> $secs ${i.offset}\ncommitter $name <$email> $secs ${i.offset}\n\n")
++    out.push_str(i.message)
++    out
++}
++@derive(Copy)
++priv struct Frame {id:pv2.ID,post:bool}
++priv fn emit_commit(root:str,mut p:Plan,start:pv2.ID)->[u8;20] needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
++    let stack:Vec<Frame>=[Frame{id:start,post:false}]
++    let visiting=Set.new<pv2.ID>()
++    loop{
++        let f=stack.pop() catch {std.NotFound=>break}
++        if p.commits.contains(f.id){continue}
++        pv2.require(stack.len()<=MAX_PATH_WORK&&p.commits.len()<MAX_COMMITS&&f.id.kind==5,"git-commit-limit")?
++        let c=pv2.read_loose(root,f.id)?.record
++        pv2.require(c.kind==5&&c.edges.len()>0,"git-commit-type")?
++        if !f.post{
++            // Strict source verification before traversal already proved a DAG.
++            // Also defend the local traversal from cycles and duplicated frames.
++            pv2.require(visiting.insert(f.id),"git-commit-cycle")?
++            stack.push(Frame{id:f.id,post:true})
++            for j in 0..c.edges.len()-1{
++                let parent=c.edges[c.edges.len()-1-j].id
++                if !p.commits.contains(parent){stack.push(Frame{id:parent,post:false})}
++            }
++            continue
++        }
++        let parents:Vec<[u8;20]>=[]
++        for j in 1..c.edges.len(){
++            let .Some(parent)=p.commits.get_cloned(c.edges[j].id) else{fail pv2.CodecError{rule:"git-parent-missing"}}
++            parents.push(parent)
++        }
++        let tree=emit_tree(root,mut p,c.edges[0].id)?
++        let data=commit_bytes(c.identity,tree,parents)?
++        let hash=put(mut p,3,move data)?
++        if c.identity.nanos!=0{p.lossy_times+=1}
++        p.commits.insert(f.id,hash)
++    }
++    let .Some(hash)=p.commits.get_cloned(start) else{fail pv2.CodecError{rule:"git-commit-missing"}}
++    hash
++}
++priv fn ref_order_ok(entries:Vec<pv2.RefEntry>) fails {pv2.CodecError}{
++    let seen=Set.new<str>()
++    let prefixes=Set.new<str>()
++    let ref_bytes:u64=0
++    let spellings=Map.new<str,str>()
++    for entry in entries{
++        let name=entry.name
++        pv2.require(name.len()<=MAX_REF_TEXT_BYTES-ref_bytes,"git-ref-limit")?
++        ref_bytes+=name.len()
++        pv2.require(pv2.valid_ref(name)&&!name.contains(".."),"git-ref-grammar")?
++        pv2.require(entry.id.kind==5,"git-annotated-or-noncommit-tag-unsupported")?
++        let path=name.split("/")
++        let prefix=""
++        for j in 0..path.len(){
++            if j!=0{prefix.push("/")}
++            prefix.push(path[j])
++            let key=std.text.lower(prefix)
++            if spellings.get_view(key) is .Some(old){pv2.require(old==prefix,"git-ref-alias")?}
++            else{spellings.insert(key.clone(),prefix.clone())}
++            if j+1==path.len(){
++                pv2.require(!prefixes.contains(key)&&seen.insert(key),"git-ref-collision")?
++            }else{
++                pv2.require(!seen.contains(key),"git-ref-collision")?;let _=prefixes.insert(key)
++            }
++        }
++    }
++}
++priv fn same_inventory(a:pv2.FsckResult,b:pv2.FsckResult)->bool{
++    if a.ids.len()!=b.ids.len()||a.reachable.len()!=b.reachable.len()||a.loose_copies!=b.loose_copies||a.packed_copies!=b.packed_copies||a.refs!=b.refs||a.packs!=b.packs||a.missing_indexes!=b.missing_indexes||a.invalid_indexes!=b.invalid_indexes||a.catalog!=b.catalog||a.index_state!=b.index_state{return false}
++    for i in 0..a.ids.len(){if a.ids[i]!=b.ids[i]{return false}}
++    for id in a.ids{if a.reachable.contains(id)!=b.reachable.contains(id){return false}}
++    true
++}
++priv fn same_refs(a:Vec<pv2.RefEntry>,b:Vec<pv2.RefEntry>)->bool{
++    if a.len()!=b.len(){return false}
++    for i in 0..a.len(){if a[i].name!=b[i].name||a[i].id!=b[i].id{return false}}
++    true
++}
++// Observe exact metadata identity + bytes around the read-only plan. Full
++// actual physical verification is independent at both checkpoints; these
++// pins are never used as a replacement for a content/graph verification.
++priv struct FilePin{stamp:std.sys.Stat,sum:[u8;32]}
++priv struct SourcePins{root:std.sys.Stat,meta:std.sys.Stat,objects:std.sys.Stat,refs:std.sys.Stat,files:Vec<Option<FilePin>>}
++priv fn open_root(path:str)->std.os.DirFd from {} needs {std.os.Libc} fails {pv2.CodecError}{
++    pv2.require(std.os.target() is .Linux&&!path.is_empty()&&std.bytes.find_byte(path,0,path.len(),0)==path.len(),"git-repo-path")?
++    let d=std.os.DirFd.open_dir_nofollow(if path.starts_with("/") {"/"} else {"."}) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-repo-path"}}
++    for piece in path.split("/"){
++        if piece.is_empty()||piece=="."{continue}
++        let next=d.open_dir_at_nofollow(piece) catch {std.os.Errno{..}=>{std.os.DirFd.close_quiet(move d);fail pv2.CodecError{rule:"git-repo-path"}}}
++        std.os.DirFd.close_quiet(move d);d=move next
++    }
++    d
++}
++priv fn stamp(dir:std.os.DirFd)->std.sys.Stat needs {std.os.Libc} fails {pv2.CodecError}{
++    std.sys.stat_meta(dir.borrow().fstat() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-source-stat"}})
++}
++priv fn child(dir:std.os.DirFd,name:str)->std.os.DirFd from {} needs {std.os.Libc} fails {pv2.CodecError}{
++    dir.open_dir_at_nofollow(name) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-source-dir"}}
++}
++priv fn file_pin(dir:std.os.DirFd,name:str,limit:u64)->Option<FilePin> needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
++    let fd=dir.open_at_bytes(name,657408,0) catch {std.os.Errno{code}=>{if code==2{return .None};fail pv2.CodecError{rule:"git-source-file"}}}
++    defer std.os.close_quiet(move fd)
++    let st=std.sys.stat_meta(fd.fstat() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-source-file"}})
++    pv2.require((st.mode&61440)==32768&&st.len<=limit,"git-source-file")?
++    let raw=std.sys.Fs.read_regular_bounded_fd(fd,limit) catch {std.sys.IoError{..}=>fail pv2.CodecError{rule:"git-source-file"}}
++    let named=std.sys.stat_meta(dir.fstatat(name,256) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-source-changed"}})
++    pv2.require(raw.len()==st.len&&st==named,"git-source-changed")?
++    .Some(FilePin{stamp:st,sum:std.crypto.sha256(raw.view_of())})
++}
++priv fn source_pins(path:str,entries:Vec<pv2.RefEntry>)->SourcePins needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
++    let root=open_root(path)?;defer std.os.DirFd.close_quiet(move root)
++    let meta=child(root,".pebble")?;defer std.os.DirFd.close_quiet(move meta)
++    let refs=child(meta,"refs")?;defer std.os.DirFd.close_quiet(move refs)
++    let objects=child(meta,"objects")?;defer std.os.DirFd.close_quiet(move objects)
++    let files:Vec<Option<FilePin>>=[]
++    for name in ["format","HEAD","index","worktree.guard","write.guard"]{files.push(file_pin(meta,name,8192)?)}
++    pv2.require(files[0].is_some()&&files[1].is_some(),"git-source-required")?
++    for r in entries{let pin=file_pin(refs,pv2.ref_filename(r.name)?,8192)?;pv2.require(pin.is_some(),"git-source-ref")?;files.push(move pin)}
++    SourcePins{root:stamp(root)?,meta:stamp(meta)?,objects:stamp(objects)?,refs:stamp(refs)?,files:move files}
++}
++priv fn same_pins(a:SourcePins,b:SourcePins)->bool{
++    if a.root!=b.root||a.meta!=b.meta||a.objects!=b.objects||a.refs!=b.refs||a.files.len()!=b.files.len(){return false}
++    for j in 0..a.files.len(){
++        if a.files[j] is .Some(x){let .Some(y)=b.files[j] else{return false};if x.stamp!=y.stamp||x.sum!=y.sum{return false}}
++        else if b.files[j].is_some(){return false}
++    }
++    true
++}
++priv fn put_string(mut out:std.bytes.Bytes,value:str){
++    out.push_u32_be(value.len().to_u32());out.push_str(value)
++}
++priv fn uncoupled_plan(root:str)->std.bytes.Bytes needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
++    let pre=pv2.full_fsck(root)?
++    let h=pv2.read_head(root)?
++    let .Some(target)=h.target else{fail pv2.CodecError{rule:"git-unborn-unsupported"}}
++    let refs=pv2.list_refs(root)?
++    pv2.require(refs.len()>0&&refs.len()<=MAX_OBJECTS,"git-ref-limit")?
++    ref_order_ok(refs)?
++    let pins=source_pins(root,refs)?
++    let found=for r in refs{if r.name==h.name&&r.id==target{break true}}else{false}
++    pv2.require(found,"git-head-binding")?
++    let p=empty()
++    for r in refs{let _=emit_commit(root,mut p,r.id)?}
++    // Independently verify stored copies and exact pinned ref/HEAD state
++    // again, after all typed graph reads and before any stdout publication.
++    let post=pv2.full_fsck(root)?
++    let after=pv2.read_head(root)?
++    let later=pv2.list_refs(root)?
++    pv2.require(same_inventory(pre,post)&&after.name==h.name&&after.target==h.target&&same_refs(refs,later)&&same_pins(pins,source_pins(root,later)?),"git-source-changed")?
++    let out=std.bytes.Bytes.new()
++    out.push_str("PBGITPLAN\0");out.push_u32_be(1)
++    out.push_u32_be(p.lossy_times.to_u32())
++    put_string(mut out,"refs/${h.name}")
++    out.push_u32_be(refs.len().to_u32())
++    for r in refs{
++        put_string(mut out,"refs/${r.name}")
++        let .Some(hash)=p.commits.get_cloned(r.id) else{fail pv2.CodecError{rule:"git-ref-target"}}
++        out.push_bytes(hash)
++    }
++    let keys:Vec<str>=[]
++    for id in p.commits.keys_view(){keys.push(pv2.id_text(id)?)}
++    keys.sort()
++    out.push_u32_be(keys.len().to_u32())
++    for key in keys{
++        put_string(mut out,key)
++        let .Some(hash)=p.commits.get_cloned(pv2.parse_id(key)?) else{fail pv2.CodecError{rule:"git-commit-map"}}
++        out.push_bytes(hash)
++    }
++    p.objects.sort_by {a,b=>std.bytes.cmp(a.hash,b.hash)}
++    out.push_u32_be(p.objects.len().to_u32())
++    for obj in p.objects{
++        out.push_byte(obj.kind);out.push_bytes(obj.hash);out.push_u64_be(obj.body.len());out.push_bytes(obj.body.view_of())
++    }
++    let checksum=std.crypto.sha256(out.view_of());out.push_bytes(checksum)
++    out
++}
++priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {pv2.CodecError,std.sys.IoError}{
++    pv2.require(args.len()==2&&args[0]=="plan","usage: pebble-git-export-plan plan <verified-v2-repo>")?
++    let plan=uncoupled_plan(args[1])?
++    std.sys.Stdio.write_out(plan.view_of())?
++    0
++}
++pub fn main()->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.sys.Env} fails {std.sys.IoError}{
++    run(std.os.args()) catch {pv2.CodecError{rule}=>{std.sys.Stdio.eprintln(rule);1},_=>?}
++}
++test "Git reference blob and empty tree object identities"{
++    assert std.enc.hex_str(git_id(1,"test content\n")?)=="d670460b4b4aece5915caf5c68d12f560a9fe3e4"
++    assert std.enc.hex_str(git_id(2,"")?)=="4b825dc642cb6eb9a060e54bf8d69288fbee4904"
++}
++
++test "Git canonical tree order compares directory as trailing slash"{
++    let a:[u8;20]=[1;20]
++    let b:[u8;20]=[2;20]
++    let c:[u8;20]=[3;20]
++    let entries:Vec<Entry>=[edge("a0","100644",c),edge("a","40000",b),edge("a.x","100755",a)]
++    let actual=tree_bytes(mut entries)?
++    let expected=std.bytes.Bytes.new()
++    expected.push_str("100755 a.x\0");expected.push_bytes(a)
++    expected.push_str("40000 a\0");expected.push_bytes(b)
++    expected.push_str("100644 a0\0");expected.push_bytes(c)
++    assert std.bytes.cmp(actual.view_of(),expected.view_of())==.Equal
++}
++test "Git commit bytes preserve ordered parents identity and no trailing newline"{
++    let i=pv2.Identity{author:"A",email:"a@invalid",seconds_bits:123,nanos:456,offset:"-0000",message:"message\nbody",committer:"C",committer_email:"c@invalid"}
++    let tree:[u8;20]=[1;20]
++    let p:[u8;20]=[2;20]
++    let q:[u8;20]=[3;20]
++    let raw=commit_bytes(i,tree,[q,p])?
++    let want="tree ${std.enc.hex_str(tree)}\nparent ${std.enc.hex_str(q)}\nparent ${std.enc.hex_str(p)}\nauthor A <a@invalid> 123 -0000\ncommitter C <c@invalid> 123 -0000\n\nmessage\nbody"
++    assert std.bytes.cmp(raw.view_of(),want)==.Equal
++}
++test "Git identical bytes deduplicate without trusting hash alone"{
++    let p=empty()
++    let a=std.bytes.Bytes.new();a.push_str("hello")
++    let id=put(mut p,1,move a)?
++    let b=std.bytes.Bytes.new();b.push_str("hello")
++    assert put(mut p,1,move b)?==id&&p.objects.len()==1
++    // Fault injection in the test only: simulate an address lookup
++    // collision without claiming a computed SHA-1 collision.
++    let wrong=git_id(1,"not hello")?
++    p.git_ids.insert(std.enc.hex_str(wrong),0)
++    let bad=std.bytes.Bytes.new();bad.push_str("not hello")
++    let _=put(mut p,1,move bad) catch {pv2.CodecError{rule}=>{assert rule=="git-sha1-collision";return}}
++    assert false
++}
+diff --git a/blood-port/git-export-plan/package.blood b/blood-port/git-export-plan/package.blood
+new file mode 100644
+index 0000000..d86af18
+--- /dev/null
++++ b/blood-port/git-export-plan/package.blood
+@@ -0,0 +1 @@
++Package {name:"pebble_git_export_plan",version:"0.1.0",entry:"pebble.gitexportplan.main",deps:[Dep{name:"pv2",source:.Path{path:"../format"},allow_ffi:true}],ffi:Ffi{}}
+diff --git a/blood-port/hunt-graph/.gitignore b/blood-port/hunt-graph/.gitignore
+new file mode 100644
+index 0000000..3363596
+--- /dev/null
++++ b/blood-port/hunt-graph/.gitignore
+@@ -0,0 +1 @@
++/pebble-hunt-graph
+diff --git a/blood-port/retirement-inspect/DUPLICATE-COMPACTION.md b/blood-port/retirement-inspect/DUPLICATE-COMPACTION.md
+new file mode 100644
+index 0000000..32e1729
+--- /dev/null
++++ b/blood-port/retirement-inspect/DUPLICATE-COMPACTION.md
+@@ -0,0 +1,146 @@
++# RR01C — explicit duplicate-only completed archive retirement
++
++Native explicit helper, not public dispatcher or default/automatic cleanup.
++Only the previously durable, independently byte-proven duplicated backup of
++an explicitly named **completed** nested regular restore archive is eligible.
++The displaced original OLD (potentially unique uncommitted data) is retained
++byte-for-byte in its original inode. No graph/repository objects are removed,
++no active journal recovery code changed, no refs/index/worktree accessed by
++compaction, no user files deleted.
++
++```sh
++pebble-retirement-inspect inspect /absolute/repo worktree-completed-<32-lowercase-hex>
++pebble-retirement-inspect publish-recipe /absolute/repo worktree-completed-<32-lowercase-hex> --expect <preview-sha256>
++pebble-retirement-inspect compact-duplicate /absolute/repo worktree-completed-<32-lowercase-hex> --expect <recipe-published-preview-sha256>
++```
++
++The last command requires distinct explicit authorization and an already
++durable validated canonical v1 receipt. Neither earlier command deletes
++anything. A retry of the exact receipt-published expected digest may resume
++matching quarantined or completed state; outcome on completed retry is zero
++new reclaim. Current state digest may also be used after a fresh read-only
++preview. A changed anchored root/meta/guard/archive ID, intent/ticket/recipe
++hash, supported image metadata or duplicate identity invalidates the expected
++proof. Current HEAD/ref/index is intentionally not read: proof is immutable
++archive-local, and canonical old bytes remain even if current refs move.
++There is no claim that old content is equal to committed history.
++
++## Durability and threat model
++
++Use the existing guarded exact RR01A/B private archive validation and native
++lock ordering. Re-read and re-prove original and backup as separate literal
++equal ordinary single-link files, intent/ticket and receipt wire/identity,
++mode/owner/mtime, path and directory stamps. Verify same guard/root/archive
++and closed namespace from anchored no-follow descriptors. Sync retained OLD
++and immutable receipt, duplicate and directory before moving any slot.
++
++1. Atomic renameat2(RENAME_NOREPLACE) of ONLY BEFORE to reserved
++   `duplicate-backup-pending-v1`. No replace on collision. Sync archive.
++2. Verify quarantined duplicate is the same inode and supported metadata
++   as the original checked BEFORE (rename ctime may change); exact bytes.
++   Reaffirm OLD, receipt, and duplicate; sync archive.
++3. Repeat all proofs and namespace checks at final point. The only unlink
++   operand is the literal reserved quarantine name, exact validated current
++   duplicate, never OLD or arbitrary path. Sync directory.
++4. Recheck retained data, receipt, intent/ticket and absence of both duplicate
++   names before success. No mutation of OLD, no rewriting receipt.
++   Reaffirmation after completed retry never removes anything.
++
++If interruption before or after quarantine rename/dir sync, explicit retry
++validates surviving exact state and resumes. If after unlink/dir sync,
++reaffirm the retained canonical preimage and durable recipe. Unknown entries,
++corrupt or missing images/receipt, foreign name, held/legacy/active guards,
++stale token or ambiguous state refuse; no recursive cleanup. Error after a
++checkpoint is not success; original remains independently retained. Process
++SIGKILL coverage is not simulated kernel power loss.
++
++The explicit policy reduces two independent physical copies after successful
++restore to **one durable original**. This is not a backup system. The
++Linux cooperative-lock/private namespace contract does not defend against
++arbitrary malicious same-UID process writes: Linux has no general conditional
++inode-checked pathname unlink syscall. No claim of atomic hostile-filesystem
++snapshot. Future public integration should describe this scope, preserve
++explicit consent, and keep unique archived preimages out of GC. No default
++command routing or policy adoption.
++
++## Actual qualification
++
++Base: frozen RR01B native files, source-equivalent e0b8adc4adb04fa536dfa7f8494fd296e662d343,
++tree 313c172083f658aa18f814de6a1995d41c8281c5 plus frozen RR01B delta.
++Native Blood 0.0.26 Linux. Uncached native check, 3/3 unit definitions,
++release build passed. Three lint advice (existing plain local ID Copy,
++adjacent token-role strings in prior helper and new factored token helper);
++no errors. Exact previous inspect JSON byte equality and prior suites:
++34/34 RR01A and 38/38 RR01B actual regression cases.
++
++43/43 new actual tests: matched five commits / 64 source files + config /
++16 MiB asset and four sparse 4 KiB edits; 437 exact canonical objects;
++independent full raw pack/index/catalog and 330 historical file image hashes
++before and after exactly equal. Native typed graph proof before/after on
++second fresh matched fixture identical:
++`ok 437 1502 101384000` (native tab-separated output), typed commit
++pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f.
++Native inspection returned exact selected asset; original uncommitted flipped
++byte remains in retained 16,777,216-byte OLD. Old inode, mode, modification
++time and all non-duplicate file snapshots unchanged. Reconstruction from
++durable recipe returns the exact former backup bytes, supported mode and
++mtime. Earlier qualified Python compactor recognizes completed native receipt/
++archive; actual Python recipe-published and quarantine states interrupted by
++SIGKILL were independently resumed by native compaction.
++
++| Actual file bytes (receipt already durable) | Before | After |
++|---|---:|---:|
++| Retired archive logical | 33,556,991 | 16,779,775 |
++| Retired archive allocated (st_blocks × 512) | 33,566,720 | 16,789,504 |
++| Repository metadata logical | 51,052,126 | 34,274,910 |
++| Repository metadata allocated | 51,142,656 | 34,365,440 |
++
++Reclaimed **16,777,216 logical and allocated bytes**, unchanged unique original.
++Metadata accounting covers files under metadata only, not directories or
++external add/commit intents; earlier combined add retention experiment is
++separate. These are actual storage measures, untimed.
++
++Six fault checkpoints (before-quarantine, duplicate-renamed,
++quarantine-synced, before-unlink, duplicate-unlinked, compaction-synced),
++each with real SIGKILL and injected refusal, resume exactly. Seventeen
++stale/corrupt/foreign/missing or held-lock refusals, eight injected namespace
++race cases, no unintended mutation. The explicit native command never
++deletes unique original, receipt, intent or ticket.
++
++### Correction of prior graph-evidence command
++
++Earlier archive experiment's native graph command incorrectly supplied
++literal HEAD to verify-graph (native returns `id` error), and its archived
++native-graph-check.txt had no stdout; that historic empty output is **not**
++a verified pass. The earlier independent storage/bytes tests were valid.
++Here the native codec is called with the typed commit resolved first:
++`pv2-codec verify-graph REPO "$(pv2-codec resolve REPO HEAD)"`.
++The exact prior Python compacted fixture was manually rechecked by this
++correct typed command and now actually returns `ok 437 1502 101384019`
++(see native-graph-check-corrected.txt). The new native RR01C same-fixture
++fresh before/after proof is captured in typed-graph-matched-recheck.json;
++full independent before/after histories also succeeded there. No
++retroactive association with the earlier missing output.
++
++## Reproduce (only fresh disposable fixture directories)
++
++```sh
++blood check pebble_retirementinspect
++blood test pebble_retirementinspect --engine native
++blood lint pebble_retirementinspect
++blood build pebble.retirementinspect.main --release -o retirement-inspect/pebble-retirement-inspect
++python3 retirement-inspect/test_compact_duplicate.py \
++  --helper retirement-inspect/pebble-retirement-inspect \
++  --old-helper /path/to/qualified-rr01b-helper \
++  --bundle /path/to/qualified-native-fixture-producer-bundle \
++  --reference /path/to/qualified-retired-archive-reference-experiment \
++  --raw-audit /path/to/blood-native-16m-benchmark \
++  --out /new/disposable/qualification
++```
++
++Use existing qualified reference/audit source (fixture.py and
++verify_raw_history.py); helper has no Python runtime dependency. Optional
++`--full-only` repeats the matched fixture and typed before/after evidence.
++See exact reports and checksummed provenance. Prior RR01A/B regression
++harnesses rerun unchanged against new native binary. No user repository
++paths were used.
+diff --git a/blood-port/retirement-inspect/README.md b/blood-port/retirement-inspect/README.md
+index b23c9cc..f6008b7 100644
+--- a/blood-port/retirement-inspect/README.md
++++ b/blood-port/retirement-inspect/README.md
+@@ -1,11 +1,14 @@
+-# RR-01A/B — completed restore retirement preview and explicit durable recipe
++# RR-01A/B/C — completed restore retirement preview, durable recipe and explicit duplicate compaction
+ 
+ This standalone native Blood helper proves whether the two independently
+ stored files in an explicitly named successfully retired **nested** restore
+ archive are literal duplicates. The `inspect` command does not write a receipt, rename,
+ unlink, compact, restore, remove objects or inspect worktree contents. The new
+ explicit `publish-recipe` command only publishes a durable reconstruction
+-receipt and leaves both image slots untouched; see RECIPE-PUBLICATION.md. The existing
++receipt and leaves both image slots untouched; see RECIPE-PUBLICATION.md.
++The separate explicit `compact-duplicate` command reclaims only its
++verified completed duplicate, never the canonical displaced original; see
++DUPLICATE-COMPACTION.md. The existing
+ v4 active restore and recovery implementation is unchanged.
+ 
+ ```sh
+@@ -51,8 +54,9 @@ The proof is valid under the existing cooperating locks and anchored private
+ namespace contract at its validation boundary. Same-UID processes can bypass
+ locks; no claim of atomic snapshot against a malicious arbitrary process.
+ Future explicit compaction must acquire locks anew and repeat fresh validation,
+-not trust this digest as a durable deletion authorization. No native cleanup or image-slot mutations
+-are implemented here; RR-01B only writes the explicitly requested receipt. `--pause-before-final-pin` is a documented test seam,
++not trust this digest as a durable deletion authorization. The inspect and publish-recipe commands do not delete any image. RR-01C
++adds a separate explicitly authorized duplicate-only compaction command,
++with fresh proof and recovery; never trust an inspect token alone. `--pause-before-final-pin` is a documented test seam,
+ only stderr marker + stdin wait before last pin; no successful output until
+ validation completes.
+ 
+@@ -100,4 +104,4 @@ The independent Python reference directory must contain the earlier exact
+ `compact_retired.py` and `verify_retirement.py` evidence; not runtime
+ dependencies of this native helper. Native CI inventory integration appends
+ this workspace member and standalone executable build root. This adds three
+-native unit definitions. No public dispatcher registration or cleanup. See RECIPE-PUBLICATION.md for the new explicit receipt-publishing command and qualification.
++native unit definitions. No public dispatcher registration or automatic cleanup. See RECIPE-PUBLICATION.md and DUPLICATE-COMPACTION.md for the explicit commands and qualification.
+diff --git a/blood-port/retirement-inspect/compaction-provenance.txt b/blood-port/retirement-inspect/compaction-provenance.txt
+new file mode 100644
+index 0000000..0724d2e
+--- /dev/null
++++ b/blood-port/retirement-inspect/compaction-provenance.txt
+@@ -0,0 +1,15 @@
++source_base=e0b8adc4adb04fa536dfa7f8494fd296e662d343+frozen_RR01B
++source_base_tree=313c172083f658aa18f814de6a1995d41c8281c5
++toolchain=Blood 0.0.26 Linux
++native_check=PASS
++native_tests=3 picked/3 executed/3 passed, 0 failed/skipped/refused
++native_release=PASS
++native_lint=3 advice, no errors
++actual_compaction=43/43 passed
++actual_publication_regression=38/38 passed
++actual_inspection_regression=34/34 passed
++matched_typed_prepost_recheck=4/4 passed, native typed graph exact output, 330 historical images exact
++new_helper_binary_sha256=c660f193124a80e2918e2ed0dbf9f8f0a673d191a21f4065e07324702cdde6d5
++old_helper_binary_sha256=b7dad74e88ed77afbc86360d3f039aa383f2aad5b0cfd5ad56922d6b57b857ab
++raw_audit_source_sha256=b7da665ae75b56d56a886e849dd01bdc957e9f04a82e1cb6d852ff7a7c7a7127
++raw_audit_fixture_source_sha256=58af7991151b7b6d727bd3c9129e03357af1d8cf12c692bca4ce57055b119f1d
+diff --git a/blood-port/retirement-inspect/compaction-qualification.json b/blood-port/retirement-inspect/compaction-qualification.json
+new file mode 100644
+index 0000000..06a31be
+--- /dev/null
++++ b/blood-port/retirement-inspect/compaction-qualification.json
+@@ -0,0 +1,150 @@
++{
++  "passed": 43,
++  "cases": [
++    "matched-16MiB-437-objects-330-history",
++    "original-inode-and-dirty-bytes-retained",
++    "native-reference-reader-and-recipe-reconstruction",
++    "initial-and-current-token-idempotence",
++    "reference-recipe-durable-native-resume",
++    "reference-backup-quarantined-native-resume",
++    "before-quarantine-kill",
++    "before-quarantine-fault",
++    "duplicate-renamed-kill",
++    "duplicate-renamed-fault",
++    "quarantine-synced-kill",
++    "quarantine-synced-fault",
++    "before-unlink-kill",
++    "before-unlink-fault",
++    "duplicate-unlinked-kill",
++    "duplicate-unlinked-fault",
++    "compaction-synced-kill",
++    "compaction-synced-fault",
++    "no-recipe",
++    "stale-token",
++    "bad-token",
++    "foreign-receipt",
++    "foreign-pending",
++    "duplicate-slots",
++    "active-journal",
++    "legacy-lock",
++    "old-corrupt",
++    "backup-corrupt",
++    "ticket-corrupt",
++    "intent-corrupt",
++    "hardlink",
++    "symlink",
++    "xattr",
++    "unknown-slot",
++    "held-guard",
++    "race-pending-before-quarantine",
++    "race-recipe-before-unlink",
++    "race-old-before-unlink",
++    "race-pending-before-unlink",
++    "race-archive-before-unlink",
++    "race-guard-before-unlink",
++    "race-namespace-before-unlink",
++    "race-root-after-unlink"
++  ],
++  "evidence": {
++    "matched_16m": {
++      "archive_before": {
++        "logical": 33556991,
++        "allocated": 33566720
++      },
++      "archive_after": {
++        "logical": 16779775,
++        "allocated": 16789504
++      },
++      "metadata_before": {
++        "logical": 51052126,
++        "allocated": 51142656
++      },
++      "metadata_after": {
++        "logical": 34274910,
++        "allocated": 34365440
++      },
++      "unique_preimage_bytes": 16777216,
++      "dirty_sha256": "78887ab95fd4558d3ecccdf43944fd559d65c8979f3eb1cb201aba8882cc88a6",
++      "history_before_and_after": {
++        "verified": true,
++        "scope": "synthetic native raw-pack fixture only; independent physical/typed graph/ordered historical file reconstruction, not a general fsck",
++        "partial_state_audit": false,
++        "active_journal": false,
++        "index_neutral": true,
++        "final_worktree_verified": true,
++        "typed_records": 437,
++        "ref_reachable": 437,
++        "ref_and_index_reachable": 437,
++        "verified_orphans": 0,
++        "physical_packs": 10,
++        "records_per_pack": [
++          1,
++          402,
++          1,
++          8,
++          7,
++          7,
++          1,
++          8,
++          1,
++          1
++        ],
++        "physical_pack_bytes": 17468522,
++        "historical_file_hash_checks": 330,
++        "staged_file_hash_checks": 0,
++        "native_commit_ids_newest_first": [
++          "pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f",
++          "pv2:commit:sha256:02e06040d3f7a3014ff92d09a7c1b05f91e8a54eaa7ce59e57c9880893a43e4e",
++          "pv2:commit:sha256:8112fffb66784abcd588904ffb1c0b2dc20babd75fdd3b2f9f46a7d423bfd8a0",
++          "pv2:commit:sha256:1ebd04baf2acd7c8a5486226bba5f1b80150aa530e2e5fe2790bd8784688bab8",
++          "pv2:commit:sha256:98907b2ac56d161c2870dde3bb2b54f094cb66e4b6c2e6962cb79d0497841e80"
++        ],
++        "history_oldest_first": [
++          {
++            "revision": 0,
++            "commit": "pv2:commit:sha256:98907b2ac56d161c2870dde3bb2b54f094cb66e4b6c2e6962cb79d0497841e80",
++            "historical_files": 66,
++            "asset_sha256": "7308d10c21d77e99446deae2aec2b7a174b7bb38587916c0a94051a2b8c12993"
++          },
++          {
++            "revision": 1,
++            "commit": "pv2:commit:sha256:1ebd04baf2acd7c8a5486226bba5f1b80150aa530e2e5fe2790bd8784688bab8",
++            "historical_files": 66,
++            "asset_sha256": "c670c17d82281245fab0f8d3460cb96627a58becd0f653b14edbd3d432c6ad40"
++          },
++          {
++            "revision": 2,
++            "commit": "pv2:commit:sha256:8112fffb66784abcd588904ffb1c0b2dc20babd75fdd3b2f9f46a7d423bfd8a0",
++            "historical_files": 66,
++            "asset_sha256": "503756f6c793fc0f8e7f449985a2ce296745e29fd59e275ea601d52a2302bf1c"
++          },
++          {
++            "revision": 3,
++            "commit": "pv2:commit:sha256:02e06040d3f7a3014ff92d09a7c1b05f91e8a54eaa7ce59e57c9880893a43e4e",
++            "historical_files": 66,
++            "asset_sha256": "bfd0b04cda7fe4b1ef06a22e753523d56c3685b60c61a8669f190e32556cbbe7"
++          },
++          {
++            "revision": 4,
++            "commit": "pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f",
++            "historical_files": 66,
++            "asset_sha256": "dafa01f55442753f7790648453cf6b55741b0161af3b36401329b150e1050ef5"
++          }
++        ]
++      },
++      "result": {
++        "schema": 1,
++        "state": "compacted",
++        "archive": "worktree-completed-aad9248c4955b6bfc4d7647ae9138611",
++        "expected_sha256": "f3799b0ab1da154f74a771654e5a7c9c16a6da86d53d785e49c34f4c476558ec",
++        "recipe_sha256": "d634e9125a5e357a50a254001824bfec8f79fd1e5002e6173f85c40d1ce217c9",
++        "preimage_sha256": "78887ab95fd4558d3ecccdf43944fd559d65c8979f3eb1cb201aba8882cc88a6",
++        "reclaimed_duplicate_logical_bytes": 16777216,
++        "reclaimed_duplicate_allocated_bytes": 16777216,
++        "preimage_bytes": 16777216,
++        "preimage_retained": true,
++        "history_equivalence_established": false
++      }
++    }
++  }
++}
+diff --git a/blood-port/retirement-inspect/inspection-rr01c-regression.json b/blood-port/retirement-inspect/inspection-rr01c-regression.json
+new file mode 100644
+index 0000000..d71ecf1
+--- /dev/null
++++ b/blood-port/retirement-inspect/inspection-rr01c-regression.json
+@@ -0,0 +1,171 @@
++{
++  "passed": 34,
++  "cases": [
++    "normal-16MiB",
++    "normal-repeated",
++    "compacted-reference",
++    "recipe-published",
++    "recipe-published-resumed",
++    "quarantined",
++    "quarantined-resumed",
++    "old-corrupt",
++    "before-corrupt",
++    "hardlink",
++    "symlink",
++    "active-journal",
++    "legacy-lock",
++    "receipt-corrupt",
++    "receipt-binding",
++    "ticket-corrupt",
++    "intent-duplicate",
++    "unknown-slot",
++    "xattr",
++    "archive-permission",
++    "mode-change",
++    "missing-guard",
++    "missing-backup",
++    "invalid-utf8-entry",
++    "held-guard",
++    "symlink-root",
++    "dot-root",
++    "invalid-archive",
++    "race-old",
++    "race-archive",
++    "race-guard",
++    "race-root",
++    "race-new-entry",
++    "kill-inspect"
++  ],
++  "results": {
++    "normal-16MiB": {
++      "schema": 1,
++      "archive": "worktree-completed-89b2d6f2d7f7285ad0b28ded9cc057c9",
++      "state": "duplicate-present",
++      "expected_sha256": "e33d24a2fe7c095830eff2ae66735d1c5c88e271ebe343ed7c0e0a3e7d64b7b3",
++      "intent_sha256": "6012dfa8a3be925aa5d6d8493da9c9360fc81c6571e76bcdb57f7671d5c93f9a",
++      "ticket_sha256": "8b5586587de690f1768597b5359a495eb8f5c0f22a819675ecfb13ec26faccba",
++      "preimage_sha256": "4dab201f8e6d661b62b16f6162866f0ae9b35b777cf3f0741045c0cf85196419",
++      "preimage_identity": "fe10:90130",
++      "preimage_bytes": 16777216,
++      "preimage_differs_from_restore_target": true,
++      "preimage_retained": true,
++      "history_equivalence_established": false,
++      "duplicate_logical_bytes": 16777216,
++      "duplicate_allocated_bytes": 16777216
++    },
++    "normal-repeated": {
++      "schema": 1,
++      "archive": "worktree-completed-89b2d6f2d7f7285ad0b28ded9cc057c9",
++      "state": "duplicate-present",
++      "expected_sha256": "e33d24a2fe7c095830eff2ae66735d1c5c88e271ebe343ed7c0e0a3e7d64b7b3",
++      "intent_sha256": "6012dfa8a3be925aa5d6d8493da9c9360fc81c6571e76bcdb57f7671d5c93f9a",
++      "ticket_sha256": "8b5586587de690f1768597b5359a495eb8f5c0f22a819675ecfb13ec26faccba",
++      "preimage_sha256": "4dab201f8e6d661b62b16f6162866f0ae9b35b777cf3f0741045c0cf85196419",
++      "preimage_identity": "fe10:90130",
++      "preimage_bytes": 16777216,
++      "preimage_differs_from_restore_target": true,
++      "preimage_retained": true,
++      "history_equivalence_established": false,
++      "duplicate_logical_bytes": 16777216,
++      "duplicate_allocated_bytes": 16777216
++    },
++    "compacted-reference": {
++      "schema": 1,
++      "archive": "worktree-completed-89b2d6f2d7f7285ad0b28ded9cc057c9",
++      "state": "compacted",
++      "expected_sha256": "c5cb43cfde57ae5b9d0bdf37ab49fafe2b94ea511e26dff871187255030fc8fe",
++      "intent_sha256": "6012dfa8a3be925aa5d6d8493da9c9360fc81c6571e76bcdb57f7671d5c93f9a",
++      "ticket_sha256": "8b5586587de690f1768597b5359a495eb8f5c0f22a819675ecfb13ec26faccba",
++      "preimage_sha256": "4dab201f8e6d661b62b16f6162866f0ae9b35b777cf3f0741045c0cf85196419",
++      "preimage_identity": "fe10:90130",
++      "preimage_bytes": 16777216,
++      "preimage_differs_from_restore_target": true,
++      "preimage_retained": true,
++      "history_equivalence_established": false,
++      "duplicate_logical_bytes": 0,
++      "duplicate_allocated_bytes": 0
++    },
++    "recipe-published": {
++      "schema": 1,
++      "archive": "worktree-completed-6a83361bcbb635fe0fd1cb1b738c7ebe",
++      "state": "recipe-published",
++      "expected_sha256": "468a0816fa88ee484b442e8572b50cff9d35ed973a831d43ca396ee873891b06",
++      "intent_sha256": "12ffefbff5365dc9ff57937a026695a67e88d60f134304cabee96bf866cccaea",
++      "ticket_sha256": "5b1e7e7a266ca1d5a49b9d4399df02fbcac8f60ba5e30f3d320ce9fc371d5ae1",
++      "preimage_sha256": "c09c27abb3825a3eaf247c26b5689a84d776af808885d9f1c8db0df38e78ee8c",
++      "preimage_identity": "fe10:9014c",
++      "preimage_bytes": 4096,
++      "preimage_differs_from_restore_target": true,
++      "preimage_retained": true,
++      "history_equivalence_established": false,
++      "duplicate_logical_bytes": 4096,
++      "duplicate_allocated_bytes": 4096
++    },
++    "recipe-published-resumed": {
++      "schema": 1,
++      "archive": "worktree-completed-6a83361bcbb635fe0fd1cb1b738c7ebe",
++      "state": "compacted",
++      "expected_sha256": "9db9338342167314cdb08d94f58eed1fa5403f3a7a5652197476fb3d2895769c",
++      "intent_sha256": "12ffefbff5365dc9ff57937a026695a67e88d60f134304cabee96bf866cccaea",
++      "ticket_sha256": "5b1e7e7a266ca1d5a49b9d4399df02fbcac8f60ba5e30f3d320ce9fc371d5ae1",
++      "preimage_sha256": "c09c27abb3825a3eaf247c26b5689a84d776af808885d9f1c8db0df38e78ee8c",
++      "preimage_identity": "fe10:9014c",
++      "preimage_bytes": 4096,
++      "preimage_differs_from_restore_target": true,
++      "preimage_retained": true,
++      "history_equivalence_established": false,
++      "duplicate_logical_bytes": 0,
++      "duplicate_allocated_bytes": 0
++    },
++    "quarantined": {
++      "schema": 1,
++      "archive": "worktree-completed-7841fa6bd364279c7a6ac2fbb70e1ab0",
++      "state": "quarantined",
++      "expected_sha256": "9d22d6797376dd7ff29cf546c51b8fcd880a04e10828bc5a0169b94d2de57a72",
++      "intent_sha256": "dd0db892f8f59fd8e8f172b96a27c0f2e294edac97c9d5ad462cf6b27b6f51d3",
++      "ticket_sha256": "54cfdab42d2c6f3951dff700fb40455d6350c6ce5bab49e6d6f846653888b2ea",
++      "preimage_sha256": "c09c27abb3825a3eaf247c26b5689a84d776af808885d9f1c8db0df38e78ee8c",
++      "preimage_identity": "fe10:90168",
++      "preimage_bytes": 4096,
++      "preimage_differs_from_restore_target": true,
++      "preimage_retained": true,
++      "history_equivalence_established": false,
++      "duplicate_logical_bytes": 4096,
++      "duplicate_allocated_bytes": 4096
++    },
++    "quarantined-resumed": {
++      "schema": 1,
++      "archive": "worktree-completed-7841fa6bd364279c7a6ac2fbb70e1ab0",
++      "state": "compacted",
++      "expected_sha256": "875cd09aa5c25fcf4d36232f936bc3541225bcf8321958d703367472c92649d1",
++      "intent_sha256": "dd0db892f8f59fd8e8f172b96a27c0f2e294edac97c9d5ad462cf6b27b6f51d3",
++      "ticket_sha256": "54cfdab42d2c6f3951dff700fb40455d6350c6ce5bab49e6d6f846653888b2ea",
++      "preimage_sha256": "c09c27abb3825a3eaf247c26b5689a84d776af808885d9f1c8db0df38e78ee8c",
++      "preimage_identity": "fe10:90168",
++      "preimage_bytes": 4096,
++      "preimage_differs_from_restore_target": true,
++      "preimage_retained": true,
++      "history_equivalence_established": false,
++      "duplicate_logical_bytes": 0,
++      "duplicate_allocated_bytes": 0
++    },
++    "old-corrupt": "original-image-mismatch",
++    "before-corrupt": "backup-image-mismatch",
++    "hardlink": "unsafe-file",
++    "symlink": "file-open",
++    "active-journal": "active-or-legacy-transaction",
++    "legacy-lock": "active-or-legacy-transaction",
++    "receipt-corrupt": "invalid-recipe",
++    "receipt-binding": "invalid-recipe-envelope",
++    "ticket-corrupt": "ticket-binding",
++    "intent-duplicate": "unsupported-or-corrupt-record",
++    "unknown-slot": "unexpected-archive-entry",
++    "xattr": "xattr-query",
++    "archive-permission": "archive-not-private",
++    "mode-change": "backup-image-mismatch",
++    "missing-guard": "file-open",
++    "missing-backup": "missing-recipe",
++    "invalid-utf8-entry": "archive-entry-utf8",
++    "held-guard": "guard-busy"
++  }
++}
+diff --git a/blood-port/retirement-inspect/main.blood b/blood-port/retirement-inspect/main.blood
+index df2bf9b..287a113 100644
+--- a/blood-port/retirement-inspect/main.blood
++++ b/blood-port/retirement-inspect/main.blood
+@@ -188,7 +188,7 @@ priv fn check_stored(d:std.os.DirFd,n:str,s:Stored) needs {std.os.Libc} fails {P
+ }
+ priv struct Fault{pause_at:str,fail_at:str}
+ priv fn fault_stage(s:str)->bool{
+-    s==""||s=="before-stage"||s=="stage-created"||s=="stage-written"||s=="stage-synced"||s=="before-rename"||s=="recipe-renamed"||s=="recipe-synced"
++    s==""||s=="before-stage"||s=="stage-created"||s=="stage-written"||s=="stage-synced"||s=="before-rename"||s=="recipe-renamed"||s=="recipe-synced"||s=="before-quarantine"||s=="duplicate-renamed"||s=="quarantine-synced"||s=="before-unlink"||s=="duplicate-unlinked"||s=="compaction-synced"
+ }
+ priv fn hook(f:Fault,point:str) needs {std.sys.Stdio} fails {PublishError}{
+     if f.pause_at==point{
+@@ -199,11 +199,15 @@ priv fn hook(f:Fault,point:str) needs {std.sys.Stdio} fails {PublishError}{
+     }
+     need(f.fail_at!=point,"injected-failure")?
+ }
+-priv fn preview_token(prefix:str,state:str,recipe_sha:str,source:str,old:Stored,back:Option<Stored>)->str{
++priv fn token_meta(prefix:str,state:str,recipe_sha:str,source:str,old:Stored,back:Option<MetaImage>)->str{
+     let material="$prefix$state\n$recipe_sha\n$source\n${meta_json(meta_image(old.stamp))}\n"
+-    if back is .Some(b){material.push(meta_json(meta_image(b.stamp)))}
++    if back is .Some(b){material.push(meta_json(b))}
+     std.enc.hex_32(std.crypto.sha256(material))
+ }
++priv fn preview_token(prefix:str,state:str,recipe_sha:str,source:str,old:Stored,back:Option<Stored>)->str{
++    let image:Option<MetaImage>=if back is .Some(b){.Some(meta_image(b.stamp))}else{.None}
++    token_meta(prefix,state,recipe_sha,source,old,image)
++}
+ priv fn sync_fd(f:std.os.Fd) needs {std.os.Libc} fails {PublishError}{
+     let _=std.os.Libc.fsync(f.borrow().raw_fd()) catch {std.os.Errno{code}=>fail error("retirement","file-sync",false,code)}
+ }
+@@ -301,7 +305,78 @@ priv fn publish_recipe(path:str,root:std.os.DirFd,meta:std.os.DirFd,archive:str,
+     publish_pin(path,root,meta,archive,d,wt,wr,final_entries,raw,ticket,old,back)?
+     check_stored(d,RECIPE,final)?
+ }
+-priv fn inspect(path:str,archive:str,pause:bool,expected:str,fault:Fault)->str needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,InspectNative} fails {PublishError}{
++// Scope: one explicitly named completed archive under existing cooperative
++// metadata/writer guards. Never use a recursive delete, never unlink OLD,
++// never enter an active journal or object store. The only unlink target is
++// the verified, reserved duplicate quarantine name.
++priv fn compact_pin(path:str,root:std.os.DirFd,meta:std.os.DirFd,archive:str,d:std.os.DirFd,wt:std.os.Fd,wr:std.os.Fd,entries:Vec<str>,raw:Stored,ticket:Stored,old:Stored,recipe:Stored,source:str,back:Option<Stored>) needs {std.os.Libc,std.sys.Fs,InspectNative} fails {PublishError}{
++    root_pin(path,root,meta,archive,d,wt,wr)?
++    need(namespace_entries(d)?==entries,"compact-namespace-changed")?
++    verify_current(d,INTENT,raw,1048576)?;verify_current(d,TICKET,ticket,8192)?
++    verify_current(d,OLD,old,LIMIT)?;verify_current(d,RECIPE,recipe,8192)?
++    if source==""{need(back is .None&&absent(d,BEFORE)?&&absent(d,PENDING)?,"duplicate-unexpected")?}
++    else{
++        let .Some(b)=back else{fail error("retirement","duplicate-proof-missing",false,0)}
++        need(source==BEFORE||source==PENDING,"duplicate-name")?
++        verify_current(d,source,b,LIMIT)?
++    }
++    root_pin(path,root,meta,archive,d,wt,wr)?
++    need(namespace_entries(d)?==entries,"compact-namespace-changed")?
++    check_stored(d,INTENT,raw)?;check_stored(d,TICKET,ticket)?;check_stored(d,OLD,old)?;check_stored(d,RECIPE,recipe)?
++    if back is .Some(b){check_stored(d,source,b)?}
++}
++priv fn rename_duplicate(d:std.os.DirFd) needs {std.mem.Arena,InspectNative} fails {PublishError}{
++    let a=std.ffi.CStr.from_str(BEFORE) catch {std.Malformed=>fail error("retirement","backup-name",false,0)}
++    let b=std.ffi.CStr.from_str(PENDING) catch {std.Malformed=>fail error("retirement","quarantine-name",false,0)}
++    let _=InspectNative.rename_noreplace(d.raw_fd(),a,d.raw_fd(),b,1) catch {std.os.Errno{code}=>fail error("retirement","quarantine-no-clobber",false,code)}
++}
++priv fn compact_duplicate(path:str,root:std.os.DirFd,meta:std.os.DirFd,archive:str,d:std.os.DirFd,wt:std.os.Fd,wr:std.os.Fd,entries:Vec<str>,raw:Stored,ticket:Stored,old:Stored,recipe:Stored,source:str,back:Option<Stored>,fault:Fault) needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,InspectNative} fails {PublishError}{
++    compact_pin(path,root,meta,archive,d,wt,wr,entries,raw,ticket,old,recipe,source,back)?
++    // Reaffirm durable canonical preimage and existing receipt before any
++    // archive retirement, even when an earlier invocation completed.
++    reaffirm(d,OLD,old)?;reaffirm(d,RECIPE,recipe)?;sync_dir(d)?
++    compact_pin(path,root,meta,archive,d,wt,wr,entries,raw,ticket,old,recipe,source,back)?
++    if source==""{return}
++    let .Some(b)=back else{fail error("retirement","duplicate-proof-missing",false,0)}
++    reaffirm(d,source,b)?;sync_dir(d)?
++    let quarantined_entries:Vec<str>=[]
++    for n in entries{if n!=BEFORE&&n!=PENDING{quarantined_entries.push(n.clone())}}
++    quarantined_entries.push(PENDING.clone());quarantined_entries.sort()
++    let pending=if source==BEFORE{
++        hook(fault,"before-quarantine")?
++        compact_pin(path,root,meta,archive,d,wt,wr,entries,raw,ticket,old,recipe,source,back)?
++        need(absent(d,PENDING)?,"quarantine-already-present")?
++        provide {std.mem.Arena}{rename_duplicate(d)?}
++        hook(fault,"duplicate-renamed")?
++        sync_dir(d)?
++        let q=read(d,PENDING,LIMIT)?
++        // rename can change ctime; bind exact inode, all supported metadata,
++        // and literal bytes to the previously held independently verified slot.
++        need(inode(q.stamp,b.stamp)&&meta_json(meta_image(q.stamp))==meta_json(meta_image(b.stamp))&&std.bytes.cmp(q.data.view_of(),b.data.view_of())==.Equal,"quarantine-content-changed")?
++        hook(fault,"quarantine-synced")?
++        move q
++    }else{
++        need(source==PENDING,"duplicate-name")?
++        b.clone()
++    }
++    let qproof:Option<Stored>=.Some(pending.clone())
++    compact_pin(path,root,meta,archive,d,wt,wr,quarantined_entries,raw,ticket,old,recipe,PENDING,qproof)?
++    reaffirm(d,OLD,old)?;reaffirm(d,RECIPE,recipe)?;reaffirm(d,PENDING,pending)?;sync_dir(d)?
++    hook(fault,"before-unlink")?
++    // The only unlink target is the exact checked duplicate quarantine,
++    // never OLD or a general path. The scope is cooperating same-user
++    // writers: Linux has no general conditional inode-checked unlink.
++    compact_pin(path,root,meta,archive,d,wt,wr,quarantined_entries,raw,ticket,old,recipe,PENDING,qproof)?
++    check_stored(d,PENDING,pending)?
++    d.unlink_at_bytes(PENDING,0) catch {std.os.Errno{code}=>fail error("retirement","duplicate-unlink",false,code)}
++    hook(fault,"duplicate-unlinked")?
++    sync_dir(d)?
++    hook(fault,"compaction-synced")?
++    let final_entries:Vec<str>=[]
++    for n in quarantined_entries{if n!=PENDING{final_entries.push(n.clone())}}
++    compact_pin(path,root,meta,archive,d,wt,wr,final_entries,raw,ticket,old,recipe,"",.None)?
++}
++priv fn inspect(path:str,archive:str,pause:bool,action:str,expected:str,fault:Fault)->str needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,InspectNative} fails {PublishError}{
+     need(valid_archive(archive),"archive-id")?
+     let root=root_open(path)?;defer std.os.DirFd.close_quiet(move root)
+     let meta=open_child(root,".pebble")?;defer std.os.DirFd.close_quiet(move meta)
+@@ -367,7 +442,7 @@ priv fn inspect(path:str,archive:str,pause:bool,expected:str,fault:Fault)->str n
+     let archive_id=identity(dir_stat(d)?)
+     let token_prefix="pebble-retirement-preview-v1\n$archive\n${j.root_id}\n${identity(dir_stat(meta)?)}\n$archive_id\n${identity(fd_stat(wt)?)}\n${identity(fd_stat(wr)?)}\n$intent_sha\n$ticket_sha\n"
+     let token=preview_token(token_prefix,state,recipe_sha,source,old,back)
+-    if expected!=""{
++    if action=="publish-recipe"{
+         need(valid_hex(expected,64)&&source==BEFORE,"publish-exact-duplicate-state-required")?
+         let initial_token=preview_token(token_prefix,"duplicate-present","",source,old,back)
+         need(expected==token||expected==initial_token,"preview-digest-changed")?
+@@ -380,13 +455,25 @@ priv fn inspect(path:str,archive:str,pause:bool,expected:str,fault:Fault)->str n
+         let final_token=preview_token(token_prefix,"recipe-published",digest,source,old,back)
+         return "{\"schema\":1,\"state\":\"recipe-published\",\"archive\":\"$archive\",\"expected_sha256\":\"$final_token\",\"recipe_sha256\":\"$digest\",\"preimage_sha256\":\"$content_sha\",\"duplicate_logical_bytes\":$logical,\"preimage_retained\":true,\"duplicate_retained\":true}\n"
+     }
++    if action=="compact-duplicate"{
++        need(valid_hex(expected,64)&&(state=="recipe-published"||state=="quarantined"||state=="compacted"),"durable-recipe-required")?
++        let .Some(r)=recipe else{fail error("retirement","durable-recipe-required",false,0)}
++        let decoded=parse_receipt(r.data.view_of())?
++        let original_token=token_meta(token_prefix,"recipe-published",recipe_sha,BEFORE,old,.Some(decoded.backup.clone()))
++        // A retry with the exact initial recipe-bound proof may resume a
++        // quarantine or reaffirm a completed state; a changed proof refuses.
++        need(expected==token||expected==original_token,"preview-digest-changed")?
++        compact_duplicate(path,root,meta,archive,d,wt,wr,entries,raw,ticket,old,r,source,back,fault)?
++        let final_token=token_meta(token_prefix,"compacted",recipe_sha,"",old,.None)
++        return "{\"schema\":1,\"state\":\"compacted\",\"archive\":\"$archive\",\"expected_sha256\":\"$final_token\",\"recipe_sha256\":\"$recipe_sha\",\"preimage_sha256\":\"$content_sha\",\"reclaimed_duplicate_logical_bytes\":$logical,\"reclaimed_duplicate_allocated_bytes\":$alloc,\"preimage_bytes\":${want.size},\"preimage_retained\":true,\"history_equivalence_established\":false}\n"
++    }
+     "{\"schema\":1,\"archive\":\"$archive\",\"state\":\"$state\",\"expected_sha256\":\"$token\",\"intent_sha256\":\"$intent_sha\",\"ticket_sha256\":\"$ticket_sha\",\"preimage_sha256\":\"$content_sha\",\"preimage_identity\":\"${want.identity}\",\"preimage_bytes\":${want.size},\"preimage_differs_from_restore_target\":$differs,\"preimage_retained\":true,\"history_equivalence_established\":false,\"duplicate_logical_bytes\":$logical,\"duplicate_allocated_bytes\":$alloc}\n"
+ }
+ priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,InspectNative} fails {PublishError,std.sys.IoError}{
+     let result=if (args.len()==3||args.len()==4)&&args[0]=="inspect"&&(args.len()==3||args[3]=="--pause-before-final-pin"){
+-        inspect(args[1],args[2],args.len()==4,"",Fault{pause_at:"",fail_at:""})?
++        inspect(args[1],args[2],args.len()==4,"inspect","",Fault{pause_at:"",fail_at:""})?
+     }else{
+-        need(args.len()>=5&&args.len()<=7&&args[0]=="publish-recipe"&&args[3]=="--expect"&&valid_hex(args[4],64),"usage: inspect ABS_ROOT ARCHIVE | publish-recipe ABS_ROOT ARCHIVE --expect SHA256 [--pause=STAGE] [--fail=STAGE]")?
++        need(args.len()>=5&&args.len()<=7&&(args[0]=="publish-recipe"||args[0]=="compact-duplicate")&&args[3]=="--expect"&&valid_hex(args[4],64),"usage: inspect ABS_ROOT ARCHIVE | publish-recipe|compact-duplicate ABS_ROOT ARCHIVE --expect SHA256 [--pause=STAGE] [--fail=STAGE]")?
+         let pause="";let fail_at=""
+         for i in 5..args.len(){
+             let a=args[i]
+@@ -395,7 +482,7 @@ priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,Inspe
+             else{fail error("retirement","unexpected-option",false,0)}
+         }
+         need(fault_stage(pause)&&fault_stage(fail_at),"invalid-fault-stage")?
+-        inspect(args[1],args[2],false,args[4],Fault{pause_at:pause,fail_at})?
++        inspect(args[1],args[2],false,args[0],args[4],Fault{pause_at:pause,fail_at})?
+     }
+     std.sys.Stdio.write_out(result)?
+     0
+diff --git a/blood-port/retirement-inspect/native-graph-check-corrected.txt b/blood-port/retirement-inspect/native-graph-check-corrected.txt
+new file mode 100644
+index 0000000..f9d9675
+--- /dev/null
++++ b/blood-port/retirement-inspect/native-graph-check-corrected.txt
+@@ -0,0 +1,7 @@
++resolved HEAD: pv2:commit:sha256:be8dace8ea6c7af04574e41d0b81114bb3f751a98b0ce43989c83414b9c86609
++ok	437	1502	101384019
++pv2:commit:sha256:be8dace8ea6c7af04574e41d0b81114bb3f751a98b0ce43989c83414b9c86609
++pv2:commit:sha256:cd9a688a26c5307cddb8d5bd5202f9c1c1735e2c1f6b9dd392305941d7dd94e4
++pv2:commit:sha256:89cbc7721b32bc0b9c386608232c61320e8039e164e867124bec32bdbcd5a70b
++pv2:commit:sha256:58e00a11845cc196a0dbcb3247d252cab0b72627edb9eb597d14dc127876a57a
++pv2:commit:sha256:4de26c5bb20c3a114f30959f091df5b5e25939acd3e57aa5f148254d16f2cf2b
+diff --git a/blood-port/retirement-inspect/publication-regression.json b/blood-port/retirement-inspect/publication-regression.json
+new file mode 100644
+index 0000000..5bf853f
+--- /dev/null
++++ b/blood-port/retirement-inspect/publication-regression.json
+@@ -0,0 +1,63 @@
++{
++  "passed": 38,
++  "cases": [
++    "16MiB-native-exact-reference-receipt",
++    "initial-and-current-token-idempotence",
++    "old-native-inspector-byte-identical-before-after",
++    "native-receipt-consumable-by-reference-compactor",
++    "before-stage-kill",
++    "before-stage-fault",
++    "stage-created-kill",
++    "stage-created-fault",
++    "stage-written-kill",
++    "stage-written-fault",
++    "stage-synced-kill",
++    "stage-synced-fault",
++    "before-rename-kill",
++    "before-rename-fault",
++    "recipe-renamed-kill",
++    "recipe-renamed-fault",
++    "recipe-synced-kill",
++    "recipe-synced-fault",
++    "stale-token",
++    "bad-token",
++    "foreign-receipt",
++    "foreign-stage",
++    "duplicate-receipt-stage",
++    "active-journal",
++    "legacy-lock",
++    "old-corrupt",
++    "backup-corrupt",
++    "ticket-corrupt",
++    "intent-corrupt",
++    "compacted-refusal",
++    "race-before-stage",
++    "race-receipt-before-rename",
++    "race-stage-before-rename",
++    "race-old-before-rename",
++    "race-archive-before-rename",
++    "race-recipe-after-rename",
++    "race-guard-after-rename",
++    "race-root-after-sync"
++  ],
++  "evidence": {
++    "16m": {
++      "old_sha256": "4dab201f8e6d661b62b16f6162866f0ae9b35b777cf3f0741045c0cf85196419",
++      "receipt_sha256": "ab5b054ccd72e44fdfc4946025761cb53130fc5bd349751344bf67b6cd64494f",
++      "receipt_bytes": 669,
++      "duplicate_bytes_still_retained": 16777216,
++      "preimage_bytes_still_retained": 16777216,
++      "result": {
++        "schema": 1,
++        "state": "recipe-published",
++        "archive": "worktree-completed-bab58bf4c01f9f88880c47401dcdff78",
++        "expected_sha256": "731bacc3f5a677900f45a6c57c10063ec43d4d03f3dbc8679443cd0cb2906f89",
++        "recipe_sha256": "ab5b054ccd72e44fdfc4946025761cb53130fc5bd349751344bf67b6cd64494f",
++        "preimage_sha256": "4dab201f8e6d661b62b16f6162866f0ae9b35b777cf3f0741045c0cf85196419",
++        "duplicate_logical_bytes": 16777216,
++        "preimage_retained": true,
++        "duplicate_retained": true
++      }
++    }
++  }
++}
+diff --git a/blood-port/retirement-inspect/test_compact_duplicate.py b/blood-port/retirement-inspect/test_compact_duplicate.py
+new file mode 100644
+index 0000000..55204e4
+--- /dev/null
++++ b/blood-port/retirement-inspect/test_compact_duplicate.py
+@@ -0,0 +1,161 @@
++#!/usr/bin/env python3
++"""Native RR01C actual duplicate-only compaction and recovery qualification."""
++import argparse,fcntl,hashlib,json,os,random,signal,stat,subprocess,sys
++from pathlib import Path
++from test_integration import snap
++
++STAGE='duplicate-backup-recipe-stage-v1.json'
++RECIPE='duplicate-backup-recipe-v1.json'
++BEFORE='before-000000'; OLD='old-000000'; PENDING='duplicate-backup-pending-v1'
++def main():
++    p=argparse.ArgumentParser()
++    for option in ('helper','old-helper','bundle','reference','raw-audit','out'):
++        p.add_argument('--'+option,type=Path,required=True)
++    p.add_argument('--full-only',action='store_true');a=p.parse_args();a.out.mkdir(parents=True,exist_ok=False)
++    sys.path.insert(0,str(a.reference.resolve()))
++    sys.path.insert(0,str(a.raw_audit.resolve()))
++    from verify_retirement import make,execute
++    from compact_retired import compact,ser,sha,metadata,envelope
++    import fixture as matched,verify_raw_history as audit
++    helper=a.helper.resolve();oldhelper=a.old_helper.resolve();bundle=a.bundle.resolve()
++    cases=[];evidence={}
++    def fixture(name,size=4096):
++        return make(a.out/name,bundle,size)
++    def full_fixture():
++        base=a.out/'full-16m';base.mkdir()
++        seed=base/'seed.bin';seed.write_bytes(random.Random(matched.SEED).randbytes(16<<20))
++        r=base/'repo';matched.prepare_tree(r,seed)
++        execute([bundle/'pebble-repo','init'],r)
++        for rev in range(5):
++            if rev:matched.change(r,rev,16<<20)
++            paths=matched.select_initial() if rev==0 else ['assets/scene.bin','src/file000.py']
++            st=base/f'stage-{rev}';st.mkdir();execute([bundle/'pebble-native-add','add',r,st,*[x for n in paths for x in ('--file',n)]],r)
++            co=base/f'commit-{rev}';co.mkdir();execute([bundle/'pebble-native-commit','commit',r,co,*matched.identity(rev,'initial' if rev==0 else f'edit {rev}')],r)
++        asset=r/'assets/scene.bin';want=asset.read_bytes()
++        with asset.open('r+b') as f:f.write(bytes([want[0]^255]))
++        dirty=asset.read_bytes();assert dirty!=want
++        execute([bundle/'pebble-nestedrestore','restore',r,'HEAD','assets/scene.bin'],r)
++        assert asset.read_bytes()==want
++        dirs=list((r/'.pebble').glob('worktree-completed-*'));assert len(dirs)==1
++        return r,dirs[0],asset,dirty,seed
++    def invariant(r):
++        return {k:v for k,v in snap(r).items() if not (k.endswith('/'+BEFORE) or k.endswith('/'+PENDING) or 'worktree-completed-' in k and v[-1] is None)}
++    def usage(r):
++        files=[x for x in r.rglob('*') if x.is_file() and not x.is_symlink()]
++        return {'logical':sum(x.stat().st_size for x in files),'allocated':sum(x.stat().st_blocks*512 for x in files)}
++    def inspect(r,d,exe=helper):
++        c=subprocess.run([str(exe),'inspect',str(r),d.name],capture_output=True,timeout=90)
++        assert c.returncode==0,(c.returncode,c.stderr);return c.stdout
++    def token(r,d):return json.loads(inspect(r,d))['expected_sha256']
++    def publish(r,d):
++        t=token(r,d);c=subprocess.run([str(helper),'publish-recipe',str(r),d.name,'--expect',t],capture_output=True,timeout=120)
++        assert c.returncode==0,(c.returncode,c.stderr);return json.loads(c.stdout)['expected_sha256']
++    def command(r,d,t,extra=()):
++        return [str(helper),'compact-duplicate',str(r),d.name,'--expect',t,*extra]
++    def call(r,d,t,extra=(),ok=True):
++        before=invariant(r)
++        c=subprocess.run(command(r,d,t,extra),capture_output=True,timeout=120)
++        assert (c.returncode==0)==ok,(c.returncode,c.stderr,c.stdout)
++        if not ok:assert c.returncode==1 and not c.stdout,(c.returncode,c.stderr,c.stdout)
++        assert invariant(r)==before,'non-duplicate mutation'
++        return json.loads(c.stdout) if ok else c.stderr.decode().strip()
++    def exact(r,d,dirty,want):
++        assert (d/OLD).read_bytes()==dirty
++        assert (d/RECIPE).read_bytes()==want and not (d/BEFORE).exists() and not (d/PENDING).exists()
++        q=json.loads(inspect(r,d));assert q['state']=='compacted' and q['duplicate_logical_bytes']==0
++        return q
++    r,d,asset,dirty,seed=full_fixture()
++    pre=audit.verify(r,seed,4);tip=execute([bundle/'pv2-codec','resolve',r,'HEAD'],r).decode().strip();native_pre=execute([bundle/'pv2-codec','verify-graph',r,tip],r).decode().strip();assert native_pre.startswith('ok\t');assert pre['historical_file_hash_checks']==330 and pre['typed_records']==437
++    t=publish(r,d);want=(d/RECIPE).read_bytes();old=(d/OLD).stat();before_a=usage(d);before_m=usage(r/'.pebble')
++    before=invariant(r);assert inspect(r,d)==inspect(r,d,oldhelper)
++    z=call(r,d,t);q=exact(r,d,dirty,want)
++    assert z['expected_sha256']==q['expected_sha256'] and z['reclaimed_duplicate_logical_bytes']==len(dirty) and z['reclaimed_duplicate_allocated_bytes']==16<<20
++    assert z['preimage_retained'] and not z['history_equivalence_established']
++    assert (d/OLD).stat().st_ino==old.st_ino and invariant(r)==before
++    after_a=usage(d);after_m=usage(r/'.pebble')
++    assert before_a['logical']-after_a['logical']==len(dirty)==before_m['logical']-after_m['logical']
++    assert before_a['allocated']-after_a['allocated']==16<<20
++    post=audit.verify(r,seed,4);assert post==pre
++    tip_after=execute([bundle/'pv2-codec','resolve',r,'HEAD'],r).decode().strip();native_post=execute([bundle/'pv2-codec','verify-graph',r,tip_after],r).decode().strip();assert tip_after==tip and native_post==native_pre
++    assert execute([bundle/'pebble-inspect','show',r,'HEAD','--','assets/scene.bin'],r)==asset.read_bytes()
++    assert inspect(r,d)==inspect(r,d,oldhelper)
++    stable=snap(r)
++    for expected in (t,q['expected_sha256']):
++        retry=call(r,d,expected);assert retry['reclaimed_duplicate_logical_bytes']==0 and snap(r)==stable
++    # The Python reference recognizes native compaction; reconstruct the exact
++    # former duplicate bytes + supported recorded metadata from retained OLD.
++    assert compact(r,d.name)['already_compacted']
++    receipt=envelope(want,1);rebuilt=a.out/'reconstructed-before';rebuilt.write_bytes((d/OLD).read_bytes())
++    os.chmod(rebuilt,receipt['backup']['mode']);os.utime(rebuilt,ns=(receipt['backup']['mtime_ns'],receipt['backup']['mtime_ns']))
++    assert rebuilt.read_bytes()==dirty and rebuilt.stat().st_mtime_ns==receipt['backup']['mtime_ns']
++    cases.extend(['matched-16MiB-437-objects-330-history','original-inode-and-dirty-bytes-retained','native-reference-reader-and-recipe-reconstruction','initial-and-current-token-idempotence'])
++    evidence['matched_16m']={'archive_before':before_a,'archive_after':after_a,'metadata_before':before_m,'metadata_after':after_m,'unique_preimage_bytes':len(dirty),'dirty_sha256':sha(dirty),'history_before_and_after':pre,'native_graph_before_and_after':native_pre,'verified_typed_tip':tip,'result':z}
++    if a.full_only:
++        (a.out/'report.json').write_text(json.dumps({'passed':len(cases),'cases':cases,'evidence':evidence},indent=2)+'\n');print(json.dumps({'passed':len(cases),'cases':cases},indent=2));return
++    # Reverse interoperability: Python receipt-published / quarantined state
++    # after actual process death is accepted by explicit native compaction.
++    for point in ('recipe-durable','backup-quarantined'):
++        r,d,asset,dirty=fixture('python-'+point)
++        pid=os.fork()
++        if pid==0:
++            def kill(x):
++                if x==point:os.kill(os.getpid(),signal.SIGKILL)
++            compact(r,d.name,fault=kill);os._exit(99)
++        _,status=os.waitpid(pid,0);assert os.WIFSIGNALED(status)
++        t=token(r,d);want=(d/RECIPE).read_bytes();call(r,d,t);exact(r,d,dirty,want);cases.append('reference-'+point+'-native-resume')
++    points=['before-quarantine','duplicate-renamed','quarantine-synced','before-unlink','duplicate-unlinked','compaction-synced']
++    for point in points:
++        for how in ('kill','fault'):
++            label=point+'-'+how;r,d,asset,dirty=fixture(label);t=publish(r,d);want=(d/RECIPE).read_bytes();before=invariant(r)
++            if how=='kill':
++                c=subprocess.Popen(command(r,d,t,('--pause='+point,)),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
++                assert c.stderr.readline()==('PAUSED '+point+'\n').encode(),(label,c.poll())
++                c.kill();out,err=c.communicate(timeout=10);assert c.returncode==-signal.SIGKILL and not out
++                assert invariant(r)==before
++            else:call(r,d,t,('--fail='+point,),False)
++            assert (d/OLD).read_bytes()==dirty
++            call(r,d,t);exact(r,d,dirty,want);cases.append(label)
++    for kind in ('no-recipe','stale-token','bad-token','foreign-receipt','foreign-pending','duplicate-slots','active-journal','legacy-lock','old-corrupt','backup-corrupt','ticket-corrupt','intent-corrupt','hardlink','symlink','xattr','unknown-slot','held-guard'):
++        r,d,asset,dirty=fixture(kind);t=token(r,d) if kind=='no-recipe' else publish(r,d)
++        if kind=='stale-token':
++            g=r/'.pebble/write.guard';g.rename(r/'old-guard');g.write_bytes(b'');g.chmod(0o600)
++        if kind=='bad-token':t='0'*64
++        if kind=='foreign-receipt':(d/RECIPE).write_bytes(b'foreign')
++        if kind=='foreign-pending':(d/BEFORE).rename(r/'saved-backup');(d/PENDING).write_bytes(b'foreign')
++        if kind=='duplicate-slots':(d/PENDING).write_bytes(b'foreign')
++        if kind=='active-journal':(r/'.pebble/worktree-journal').mkdir()
++        if kind=='legacy-lock':(r/'.pebble/write.lock').write_bytes(b'legacy')
++        if kind=='old-corrupt':(d/OLD).write_bytes(b'foreign')
++        if kind=='backup-corrupt':(d/BEFORE).write_bytes(b'foreign')
++        if kind=='ticket-corrupt':(d/'move-install-000000.json').write_bytes(b'foreign')
++        if kind=='intent-corrupt':(d/'intent.json').write_bytes(b'foreign')
++        if kind=='hardlink':os.link(d/BEFORE,r/'foreign-hardlink')
++        if kind=='symlink':(d/BEFORE).rename(r/'saved-backup');(d/BEFORE).symlink_to(r/'saved-backup')
++        if kind=='xattr':os.setxattr(d/BEFORE,b'user.test',b'foreign')
++        if kind=='unknown-slot':(d/'foreign').write_bytes(b'foreign')
++        s=snap(r)
++        if kind=='held-guard':
++            with (r/'.pebble/write.guard').open('rb') as f:
++                fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB);call(r,d,t,ok=False)
++        else:call(r,d,t,ok=False)
++        assert snap(r)==s;cases.append(kind)
++    for kind,point in [('race-pending-before-quarantine','before-quarantine'),('race-recipe-before-unlink','before-unlink'),('race-old-before-unlink','before-unlink'),('race-pending-before-unlink','before-unlink'),('race-archive-before-unlink','before-unlink'),('race-guard-before-unlink','before-unlink'),('race-namespace-before-unlink','before-unlink'),('race-root-after-unlink','duplicate-unlinked')]:
++        r,d,asset,dirty=fixture(kind);t=publish(r,d)
++        c=subprocess.Popen(command(r,d,t,('--pause='+point,)),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
++        assert c.stderr.readline()==('PAUSED '+point+'\n').encode(),(kind,c.poll())
++        if kind=='race-pending-before-quarantine':(d/PENDING).write_bytes(b'foreign')
++        if kind=='race-recipe-before-unlink':(d/RECIPE).rename(r/'saved-recipe');(d/RECIPE).write_bytes(b'foreign')
++        if kind=='race-old-before-unlink':(d/OLD).rename(r/'saved-old');(d/OLD).write_bytes(b'foreign')
++        if kind=='race-pending-before-unlink':(d/PENDING).rename(r/'saved-backup');(d/PENDING).write_bytes(b'foreign')
++        if kind=='race-archive-before-unlink':d.rename(r/'saved-archive');d.mkdir()
++        if kind=='race-guard-before-unlink':
++            g=r/'.pebble/write.guard';g.rename(r/'saved-guard');g.write_bytes(b'foreign')
++        if kind=='race-namespace-before-unlink':(d/'foreign').write_bytes(b'foreign')
++        if kind=='race-root-after-unlink':r.rename(r.with_name('moved-repo'));r.mkdir()
++        s=snap(r);out,err=c.communicate(b'1',timeout=120)
++        assert c.returncode==1 and not out and snap(r)==s,(kind,c.returncode,out,err)
++        cases.append(kind)
++    report={'passed':len(cases),'cases':cases,'evidence':evidence}
++    (a.out/'report.json').write_text(json.dumps(report,indent=2)+'\n')
++    print(json.dumps({'passed':len(cases),'cases':cases},indent=2))
++if __name__=='__main__':main()
+diff --git a/blood-port/retirement-inspect/typed-graph-matched-recheck.json b/blood-port/retirement-inspect/typed-graph-matched-recheck.json
+new file mode 100644
+index 0000000..b32881e
+--- /dev/null
++++ b/blood-port/retirement-inspect/typed-graph-matched-recheck.json
+@@ -0,0 +1,113 @@
++{
++  "passed": 4,
++  "cases": [
++    "matched-16MiB-437-objects-330-history",
++    "original-inode-and-dirty-bytes-retained",
++    "native-reference-reader-and-recipe-reconstruction",
++    "initial-and-current-token-idempotence"
++  ],
++  "evidence": {
++    "matched_16m": {
++      "archive_before": {
++        "logical": 33556991,
++        "allocated": 33566720
++      },
++      "archive_after": {
++        "logical": 16779775,
++        "allocated": 16789504
++      },
++      "metadata_before": {
++        "logical": 51052126,
++        "allocated": 51142656
++      },
++      "metadata_after": {
++        "logical": 34274910,
++        "allocated": 34365440
++      },
++      "unique_preimage_bytes": 16777216,
++      "dirty_sha256": "78887ab95fd4558d3ecccdf43944fd559d65c8979f3eb1cb201aba8882cc88a6",
++      "history_before_and_after": {
++        "verified": true,
++        "scope": "synthetic native raw-pack fixture only; independent physical/typed graph/ordered historical file reconstruction, not a general fsck",
++        "partial_state_audit": false,
++        "active_journal": false,
++        "index_neutral": true,
++        "final_worktree_verified": true,
++        "typed_records": 437,
++        "ref_reachable": 437,
++        "ref_and_index_reachable": 437,
++        "verified_orphans": 0,
++        "physical_packs": 10,
++        "records_per_pack": [
++          1,
++          402,
++          1,
++          8,
++          7,
++          7,
++          1,
++          8,
++          1,
++          1
++        ],
++        "physical_pack_bytes": 17468522,
++        "historical_file_hash_checks": 330,
++        "staged_file_hash_checks": 0,
++        "native_commit_ids_newest_first": [
++          "pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f",
++          "pv2:commit:sha256:02e06040d3f7a3014ff92d09a7c1b05f91e8a54eaa7ce59e57c9880893a43e4e",
++          "pv2:commit:sha256:8112fffb66784abcd588904ffb1c0b2dc20babd75fdd3b2f9f46a7d423bfd8a0",
++          "pv2:commit:sha256:1ebd04baf2acd7c8a5486226bba5f1b80150aa530e2e5fe2790bd8784688bab8",
++          "pv2:commit:sha256:98907b2ac56d161c2870dde3bb2b54f094cb66e4b6c2e6962cb79d0497841e80"
++        ],
++        "history_oldest_first": [
++          {
++            "revision": 0,
++            "commit": "pv2:commit:sha256:98907b2ac56d161c2870dde3bb2b54f094cb66e4b6c2e6962cb79d0497841e80",
++            "historical_files": 66,
++            "asset_sha256": "7308d10c21d77e99446deae2aec2b7a174b7bb38587916c0a94051a2b8c12993"
++          },
++          {
++            "revision": 1,
++            "commit": "pv2:commit:sha256:1ebd04baf2acd7c8a5486226bba5f1b80150aa530e2e5fe2790bd8784688bab8",
++            "historical_files": 66,
++            "asset_sha256": "c670c17d82281245fab0f8d3460cb96627a58becd0f653b14edbd3d432c6ad40"
++          },
++          {
++            "revision": 2,
++            "commit": "pv2:commit:sha256:8112fffb66784abcd588904ffb1c0b2dc20babd75fdd3b2f9f46a7d423bfd8a0",
++            "historical_files": 66,
++            "asset_sha256": "503756f6c793fc0f8e7f449985a2ce296745e29fd59e275ea601d52a2302bf1c"
++          },
++          {
++            "revision": 3,
++            "commit": "pv2:commit:sha256:02e06040d3f7a3014ff92d09a7c1b05f91e8a54eaa7ce59e57c9880893a43e4e",
++            "historical_files": 66,
++            "asset_sha256": "bfd0b04cda7fe4b1ef06a22e753523d56c3685b60c61a8669f190e32556cbbe7"
++          },
++          {
++            "revision": 4,
++            "commit": "pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f",
++            "historical_files": 66,
++            "asset_sha256": "dafa01f55442753f7790648453cf6b55741b0161af3b36401329b150e1050ef5"
++          }
++        ]
++      },
++      "native_graph_before_and_after": "ok\t437\t1502\t101384000",
++      "verified_typed_tip": "pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f",
++      "result": {
++        "schema": 1,
++        "state": "compacted",
++        "archive": "worktree-completed-2fed3d0e5a0c6960e0a7d6c95011612d",
++        "expected_sha256": "45238a09a6ba4b3521470e9aa1d6fa5f45b725ef14ab3579fa8d55147603f88c",
++        "recipe_sha256": "df43c75d83a42c2690eeed0c5f061b3c191b5f4fdd7c52b0ac79430ac897a63e",
++        "preimage_sha256": "78887ab95fd4558d3ecccdf43944fd559d65c8979f3eb1cb201aba8882cc88a6",
++        "reclaimed_duplicate_logical_bytes": 16777216,
++        "reclaimed_duplicate_allocated_bytes": 16777216,
++        "preimage_bytes": 16777216,
++        "preimage_retained": true,
++        "history_equivalence_established": false
++      }
++    }
++  }
++}
+diff --git a/blood-port/workspace.blood b/blood-port/workspace.blood
+index 7a35c69..14494c8 100644
+--- a/blood-port/workspace.blood
++++ b/blood-port/workspace.blood
+@@ -1 +1 @@
+-Workspace { members: ["format", "format-cli", "durability", "repo-foundation", "pack-writer", "ref-writer", "ingest", "staging", "pack-append", "pack-append-cli", "packed-ref-writer", "stage-transport", "stage-writer", "stage-writer-cli", "add-workflow", "commit-intent", "commit-intent-cli", "commit-writer", "inspection", "restore-preview", "diff-log", "single-restore", "nested-restore", "guarded-checkout", "commit-workflow", "public-cli", "reconcile-preview", "planner", "retention-receipt", "hunt-graph", "retention-compact", "retirement-inspect", "retention-inventory", "integrity-codec"] }
++Workspace { members: ["format", "format-cli", "durability", "repo-foundation", "pack-writer", "ref-writer", "ingest", "staging", "pack-append", "pack-append-cli", "packed-ref-writer", "stage-transport", "stage-writer", "stage-writer-cli", "add-workflow", "commit-intent", "commit-intent-cli", "commit-writer", "inspection", "restore-preview", "diff-log", "single-restore", "nested-restore", "guarded-checkout", "commit-workflow", "public-cli", "reconcile-preview", "planner", "retention-receipt", "hunt-graph", "retention-compact", "retirement-inspect", "retention-inventory", "integrity-codec", "git-export-plan", "authority-anchor"] }

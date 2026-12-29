@@ -1,0 +1,113 @@
+{
+  "passed": 4,
+  "cases": [
+    "matched-16MiB-437-objects-330-history",
+    "original-inode-and-dirty-bytes-retained",
+    "native-reference-reader-and-recipe-reconstruction",
+    "initial-and-current-token-idempotence"
+  ],
+  "evidence": {
+    "matched_16m": {
+      "archive_before": {
+        "logical": 33556991,
+        "allocated": 33566720
+      },
+      "archive_after": {
+        "logical": 16779775,
+        "allocated": 16789504
+      },
+      "metadata_before": {
+        "logical": 51052126,
+        "allocated": 51142656
+      },
+      "metadata_after": {
+        "logical": 34274910,
+        "allocated": 34365440
+      },
+      "unique_preimage_bytes": 16777216,
+      "dirty_sha256": "78887ab95fd4558d3ecccdf43944fd559d65c8979f3eb1cb201aba8882cc88a6",
+      "history_before_and_after": {
+        "verified": true,
+        "scope": "synthetic native raw-pack fixture only; independent physical/typed graph/ordered historical file reconstruction, not a general fsck",
+        "partial_state_audit": false,
+        "active_journal": false,
+        "index_neutral": true,
+        "final_worktree_verified": true,
+        "typed_records": 437,
+        "ref_reachable": 437,
+        "ref_and_index_reachable": 437,
+        "verified_orphans": 0,
+        "physical_packs": 10,
+        "records_per_pack": [
+          1,
+          402,
+          1,
+          8,
+          7,
+          7,
+          1,
+          8,
+          1,
+          1
+        ],
+        "physical_pack_bytes": 17468522,
+        "historical_file_hash_checks": 330,
+        "staged_file_hash_checks": 0,
+        "native_commit_ids_newest_first": [
+          "pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f",
+          "pv2:commit:sha256:02e06040d3f7a3014ff92d09a7c1b05f91e8a54eaa7ce59e57c9880893a43e4e",
+          "pv2:commit:sha256:8112fffb66784abcd588904ffb1c0b2dc20babd75fdd3b2f9f46a7d423bfd8a0",
+          "pv2:commit:sha256:1ebd04baf2acd7c8a5486226bba5f1b80150aa530e2e5fe2790bd8784688bab8",
+          "pv2:commit:sha256:98907b2ac56d161c2870dde3bb2b54f094cb66e4b6c2e6962cb79d0497841e80"
+        ],
+        "history_oldest_first": [
+          {
+            "revision": 0,
+            "commit": "pv2:commit:sha256:98907b2ac56d161c2870dde3bb2b54f094cb66e4b6c2e6962cb79d0497841e80",
+            "historical_files": 66,
+            "asset_sha256": "7308d10c21d77e99446deae2aec2b7a174b7bb38587916c0a94051a2b8c12993"
+          },
+          {
+            "revision": 1,
+            "commit": "pv2:commit:sha256:1ebd04baf2acd7c8a5486226bba5f1b80150aa530e2e5fe2790bd8784688bab8",
+            "historical_files": 66,
+            "asset_sha256": "c670c17d82281245fab0f8d3460cb96627a58becd0f653b14edbd3d432c6ad40"
+          },
+          {
+            "revision": 2,
+            "commit": "pv2:commit:sha256:8112fffb66784abcd588904ffb1c0b2dc20babd75fdd3b2f9f46a7d423bfd8a0",
+            "historical_files": 66,
+            "asset_sha256": "503756f6c793fc0f8e7f449985a2ce296745e29fd59e275ea601d52a2302bf1c"
+          },
+          {
+            "revision": 3,
+            "commit": "pv2:commit:sha256:02e06040d3f7a3014ff92d09a7c1b05f91e8a54eaa7ce59e57c9880893a43e4e",
+            "historical_files": 66,
+            "asset_sha256": "bfd0b04cda7fe4b1ef06a22e753523d56c3685b60c61a8669f190e32556cbbe7"
+          },
+          {
+            "revision": 4,
+            "commit": "pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f",
+            "historical_files": 66,
+            "asset_sha256": "dafa01f55442753f7790648453cf6b55741b0161af3b36401329b150e1050ef5"
+          }
+        ]
+      },
+      "native_graph_before_and_after": "ok\t437\t1502\t101384000",
+      "verified_typed_tip": "pv2:commit:sha256:0d41b241b589c742b7583b31b3597595fba0c4b831242b504d5757316893ae5f",
+      "result": {
+        "schema": 1,
+        "state": "compacted",
+        "archive": "worktree-completed-2fed3d0e5a0c6960e0a7d6c95011612d",
+        "expected_sha256": "45238a09a6ba4b3521470e9aa1d6fa5f45b725ef14ab3579fa8d55147603f88c",
+        "recipe_sha256": "df43c75d83a42c2690eeed0c5f061b3c191b5f4fdd7c52b0ac79430ac897a63e",
+        "preimage_sha256": "78887ab95fd4558d3ecccdf43944fd559d65c8979f3eb1cb201aba8882cc88a6",
+        "reclaimed_duplicate_logical_bytes": 16777216,
+        "reclaimed_duplicate_allocated_bytes": 16777216,
+        "preimage_bytes": 16777216,
+        "preimage_retained": true,
+        "history_equivalence_established": false
+      }
+    }
+  }
+}

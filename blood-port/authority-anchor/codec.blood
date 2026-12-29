@@ -1,0 +1,71 @@
+namespace pebble.authorityanchor
+
+pub const MAX_EVENT:u64=262144
+pub const MAX_EVENTS:u64=128
+pub const MAX_DRAFTS:u64=64
+pub struct Error {pub stage:str,pub reason:str,pub uncertain:bool,pub code:i32}
+priv fn err(stage:str,reason:str,uncertain:bool,code:i32)->Error{Error{stage:stage.clone(),reason:reason.clone(),uncertain,code}}
+priv fn need(ok:bool,stage:str,reason:str,uncertain:bool) fails {Error}{if !ok{fail err(stage,reason,uncertain,0)}}
+@derive(Eq)
+pub struct Binding {pub uuid:[u8;16],pub owner:u32,pub auth_dev:u64,pub auth_ino:u64,pub repo_dev:u64,pub repo_ino:u64,pub guard_dev:u64,pub guard_ino:u64,pub marker_dev:u64,pub marker_ino:u64,pub marker:[u8;32]}
+pub struct Event {pub seq:u64,pub prior:[u8;32],pub op:u8,pub binding:Binding,pub old:std.bytes.Bytes,pub next:std.bytes.Bytes,pub journal:std.bytes.Bytes}
+pub struct State {pub seq:u64,pub token:[u8;32],pub binding:Binding,pub epoch:u64,pub root:pebble.integritycodec.Address,pub pending_root:pebble.integritycodec.Address,pub pending_journal:pebble.integritycodec.Address,pub pending_epoch:u64}
+priv fn hash(domain:str,b:[u8])->[u8;32]{let h=std.crypto.Sha256.new();h.update(domain);h.update(b);h.finish()}
+priv fn r8(mut r:std.bytes.Reader)->u8 fails {Error}{let .Some(x)=r.u8() else{fail err("event","truncated",false,0)};x}
+priv fn r32(mut r:std.bytes.Reader)->u32 fails {Error}{let .Some(x)=r.u32_be() else{fail err("event","truncated",false,0)};x}
+priv fn r64(mut r:std.bytes.Reader)->u64 fails {Error}{let .Some(x)=r.u64_be() else{fail err("event","truncated",false,0)};x}
+priv fn dig(mut r:std.bytes.Reader)->[u8;32] fails {Error}{let .Some(x)=r.take(32) else{fail err("event","truncated",false,0)};let a:[u8;32]=[0;32];for i in 0..32{a[i]=x[i]};a}
+priv fn uuid(mut r:std.bytes.Reader)->[u8;16] fails {Error}{let .Some(x)=r.take(16) else{fail err("event","truncated",false,0)};let a:[u8;16]=[0;16];for i in 0..16{a[i]=x[i]};a}
+priv fn blob(mut r:std.bytes.Reader)->std.bytes.Bytes fails {Error}{let n=r32(mut r)?.to_u64();need(n<=MAX_EVENT,"event","evidence-limit",false)?;let .Some(x)=r.take(n) else{fail err("event","truncated",false,0)};let b=std.bytes.Bytes.with_capacity(n);b.push_bytes(x);b}
+priv fn bw(mut b:std.bytes.Bytes,x:std.bytes.Bytes){b.push_u32_be(x.len().to_u32());b.push_bytes(x.view_of())}
+priv fn valid_binding(b:Binding)->bool{b.uuid!=[0;16]&&b.auth_ino!=0&&b.repo_ino!=0&&b.guard_ino!=0&&b.marker_ino!=0&&b.marker!=[0;32]&&!(b.auth_dev==b.repo_dev&&b.auth_ino==b.repo_ino)}
+priv fn check_shape(e:Event) fails {Error}{
+    need(e.seq<MAX_EVENTS&&e.op<=3&&valid_binding(e.binding),"event","header",false)?
+    need(if e.op==0{e.seq==0&&e.prior==[0;32]&&e.old.is_empty()&&!e.next.is_empty()&&e.journal.is_empty()}else{e.seq>0&&e.prior!=[0;32]&&!e.old.is_empty()&&!e.next.is_empty()&&!e.journal.is_empty()},"event","evidence-shape",false)?
+    need(e.old.len()<=MAX_EVENT&&e.next.len()<=MAX_EVENT-e.old.len()&&e.journal.len()<=MAX_EVENT-e.old.len()-e.next.len(),"event","evidence-limit",false)?
+}
+pub fn encode(e:Event)->std.bytes.Bytes fails {Error}{
+    check_shape(e)?;let b=std.bytes.Bytes.new();b.push_str("PBAU");b.push_byte(1);b.push_byte(e.op);b.push_u64_be(e.seq);b.push_bytes(e.prior)
+    let x=e.binding;b.push_bytes(x.uuid);b.push_u32_be(x.owner);b.push_u64_be(x.auth_dev);b.push_u64_be(x.auth_ino);b.push_u64_be(x.repo_dev);b.push_u64_be(x.repo_ino);b.push_u64_be(x.guard_dev);b.push_u64_be(x.guard_ino);b.push_u64_be(x.marker_dev);b.push_u64_be(x.marker_ino);b.push_bytes(x.marker)
+    bw(mut b,e.old);bw(mut b,e.next);bw(mut b,e.journal);need(b.len()<=MAX_EVENT-32,"event","wire-limit",false)?;let sum=hash("PBAU-check-v1\0",b.view_of());b.push_bytes(sum);b
+}
+pub fn decode(w:[u8])->Event fails {Error}{
+    need(w.len()>=206&&w.len()<=MAX_EVENT&&std.bytes.cmp(w[..4],"PBAU")==.Equal&&w[4]==1,"event","envelope",false)?
+    let end=w.len()-32;need(std.bytes.cmp(w[end..],hash("PBAU-check-v1\0",w[..end]))==.Equal,"event","checksum",false)?
+    let r=std.bytes.Reader.new(w[5..end]);let op=r8(mut r)?;let seq=r64(mut r)?;let prior=dig(mut r)?
+    let binding=Binding{uuid:uuid(mut r)?,owner:r32(mut r)?,auth_dev:r64(mut r)?,auth_ino:r64(mut r)?,repo_dev:r64(mut r)?,repo_ino:r64(mut r)?,guard_dev:r64(mut r)?,guard_ino:r64(mut r)?,marker_dev:r64(mut r)?,marker_ino:r64(mut r)?,marker:dig(mut r)?}
+    let e=Event{seq,prior,op,binding,old:blob(mut r)?,next:blob(mut r)?,journal:blob(mut r)?};need(r.is_empty()&&std.bytes.cmp(w,encode(e)?.view_of())==.Equal,"event","noncanonical",false)?;e
+}
+pub fn token(e:Event)->[u8;32] fails {Error}{hash("PBAU-event-v1\0",encode(e)?.view_of())}
+priv fn generation(w:[u8])->pebble.integritycodec.Generation fails {Error}{
+    let r=pebble.integritycodec.decode(w) catch {pebble.integritycodec.Error{rule}=>fail err("iv01",rule,false,0)}
+    let .Generation{v}=r else{fail err("iv01","generation-required",false,0)};v
+}
+priv fn journal(w:[u8])->pebble.integritycodec.Journal fails {Error}{
+    let r=pebble.integritycodec.decode(w) catch {pebble.integritycodec.Error{rule}=>fail err("iv01",rule,false,0)}
+    let .Journal{v}=r else{fail err("iv01","journal-required",false,0)};v
+}
+priv fn address(w:[u8])->pebble.integritycodec.Address fails {Error}{pebble.integritycodec.address(w) catch {pebble.integritycodec.Error{rule}=>fail err("iv01",rule,false,0)}}
+pub fn genesis(e:Event)->State fails {Error}{
+    check_shape(e)?;need(e.op==0,"chain","genesis-required",false)?;let g=generation(e.next.view_of())?;need(g.epoch==0&&g.repo==e.binding.uuid,"chain","genesis-binding",false)?
+    let z=pebble.integritycodec.empty();State{seq:0,token:token(e)?,binding:e.binding.clone(),epoch:0,root:address(e.next.view_of())?,pending_root:z,pending_journal:z,pending_epoch:0}
+}
+pub fn apply(e:Event,s:State)->State fails {Error}{
+    check_shape(e)?;need(e.op>0&&e.seq==s.seq+1&&e.prior==s.token&&e.binding==s.binding,"chain","prior-or-binding",false)?
+    let old=generation(e.old.view_of())?;let next=generation(e.next.view_of())?;let j=journal(e.journal.view_of())?
+    pebble.integritycodec.transition(old,next,j) catch {pebble.integritycodec.Error{rule}=>fail err("iv01",rule,false,0)}
+    let oa=address(e.old.view_of())?;let na=address(e.next.view_of())?;let ja=address(e.journal.view_of())?;let z=pebble.integritycodec.empty()
+    need(old.repo==e.binding.uuid&&old.epoch==s.epoch&&oa==s.root,"cas","stale-generation",false)?
+    if e.op==1{
+        need(s.pending_root==z&&s.pending_journal==z&&s.pending_epoch==0,"cas","reservation-exists",false)?
+        return State{seq:e.seq,token:token(e)?,binding:s.binding.clone(),epoch:s.epoch,root:s.root,pending_root:na,pending_journal:ja,pending_epoch:next.epoch}
+    }
+    need(s.pending_root==na&&s.pending_journal==ja&&s.pending_epoch==next.epoch,"cas","reservation-mismatch",false)?
+    // Cancel is valid only as a structural synthetic lease event. Physical CLI
+    // checks fixture-only repository; real cancellation needs durable absence
+    // evidence from future repository coordinator, not merely this function.
+    let advanced=e.op==2;State{seq:e.seq,token:token(e)?,binding:s.binding.clone(),epoch:if advanced{next.epoch}else{s.epoch},root:if advanced{na}else{s.root},pending_root:z,pending_journal:z,pending_epoch:0}
+}
+priv fn event_name(seq:u64)->str{let b=std.bytes.Bytes.new();b.push_u64_be(seq);"event-${std.enc.hex_str(b.view_of())}"}
+priv fn token_text(d:[u8;32])->str{std.enc.hex_32(d)}
+priv fn parse_token(s:str)->[u8;32] fails {Error}{need(s.len()==64&&std.enc.is_lower_hex(s),"args","expected-token-required",false)?;let d:[u8;32]=[0;32];let n=std.enc.hex_decode(s,mut d) catch {std.Malformed{..}=>fail err("args","token",false,0)};need(n==32&&d!=[0;32],"args","token",false)?;d}

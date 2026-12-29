@@ -1,0 +1,45 @@
+PASS actual activation preserves former marker exact inode, all repo payloads unchanged
+PASS actual pre-opened pinned Go Store WriteIndex and RebuildPackIndexes both refused
+PREOPENED REFUSED index=[NOT_INITIALIZED] v2 marker required; no implicit migration: unsupported or incomplete v2 repository
+unsupported or incomplete v2 repository rebuild=[NOT_INITIALIZED] v2 marker required; no implicit migration: unsupported or incomplete v2 repository
+unsupported or incomplete v2 repository
+PASS legacy Go read and valid commit mutation refused
+PASS current public native status and actual native add resume refused
+PASS exact repeat activation only verifies and syncs existing evidence
+PASS fault prepare-write exact monotonic retry
+PASS fault prepare-sync exact monotonic retry
+PASS fault prepare-close exact monotonic retry
+PASS fault prepare-visible exact monotonic retry
+PASS fault prepare-durable exact monotonic retry
+PASS fault marker-write exact monotonic retry
+PASS fault marker-sync exact monotonic retry
+PASS fault marker-close exact monotonic retry
+PASS fault marker-visible exact monotonic retry
+PASS fault marker-durable exact monotonic retry
+PASS fault before-exchange exact monotonic retry
+PASS fault exchanged exact monotonic retry
+PASS fault exchange-durable exact monotonic retry
+PASS SIGKILL prepare-visible exact retry
+PASS SIGKILL marker-durable exact retry
+PASS SIGKILL before-exchange exact retry
+PASS SIGKILL exchanged exact retry
+PASS SIGKILL exchange-durable exact retry
+PASS corrupt-receipt fails closed without publication
+PASS missing-pin fails closed without publication
+PASS missing-receipt fails closed without publication
+PASS corrupt-pack fails closed without publication
+PASS unknown-marker fails closed without publication
+PASS foreign-preparation fails closed without publication
+PASS orphan-candidate fails closed without publication
+PASS genuine prepared proof from another root refuses activation
+PASS same-byte foreign old marker inode invalidates genuine preparation
+PASS stale prepared receipt refuses marker exchange
+PASS legacy mutation after prepare makes proof stale; no silent marker activation
+PASS active marker with missing preparation remains active and fails closed
+PASS active retained old marker inode substitution fails closed
+PASS active marker with damaged retained evidence fails closed; no downgrade
+PASS foreign receipt change during held guards refused before exchange
+PASS existing worktree.guard lease refuses activation
+PASS existing write.guard lease refuses activation
+PASS outside generated fixture path refused
+PASS 41/41 synthetic actual checks

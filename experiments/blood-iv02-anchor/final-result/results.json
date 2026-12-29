@@ -1,0 +1,420 @@
+{
+  "groups": {
+    "fault": 19,
+    "limitation": 1,
+    "model": 15,
+    "process-kill": 4,
+    "race": 15,
+    "refusal": 25,
+    "syscall": 5
+  },
+  "passed": 84,
+  "scope": "cooperative synthetic authority only, independent byte/state model, no production trust or actual FS crash guarantee",
+  "tests": [
+    {
+      "group": "model",
+      "name": "genesis exact bytes"
+    },
+    {
+      "group": "model",
+      "name": "genesis exact replay"
+    },
+    {
+      "group": "model",
+      "name": "reserve exact bytes"
+    },
+    {
+      "group": "model",
+      "name": "reserve exact replay"
+    },
+    {
+      "exit": 1,
+      "group": "model",
+      "name": "conflicting successor"
+    },
+    {
+      "exit": 1,
+      "group": "model",
+      "name": "pending duplicate from current token"
+    },
+    {
+      "exit": 1,
+      "group": "model",
+      "name": "advance mismatched pending journal"
+    },
+    {
+      "group": "model",
+      "name": "cancel preserves epoch"
+    },
+    {
+      "group": "model",
+      "name": "cancel exact replay"
+    },
+    {
+      "exit": 1,
+      "group": "model",
+      "name": "advance absent reservation"
+    },
+    {
+      "group": "model",
+      "name": "advance epoch monotonic"
+    },
+    {
+      "group": "model",
+      "name": "advance exact replay"
+    },
+    {
+      "group": "model",
+      "name": "subsequent full transition"
+    },
+    {
+      "group": "model",
+      "name": "subsequent full transition"
+    },
+    {
+      "group": "model",
+      "name": "read-only exact token inspect"
+    },
+    {
+      "exit": 1,
+      "group": "refusal",
+      "name": "stale inspected token"
+    },
+    {
+      "exit": 1,
+      "group": "refusal",
+      "name": "stale older expected token"
+    },
+    {
+      "exit": 1,
+      "group": "refusal",
+      "name": "wrong generation under current token"
+    },
+    {
+      "exit": 1,
+      "group": "refusal",
+      "name": "bootstrap already advanced"
+    },
+    {
+      "group": "fault",
+      "name": "fault-init-write",
+      "reaffirmed": false,
+      "visible": false
+    },
+    {
+      "group": "fault",
+      "name": "fault-init-sync",
+      "reaffirmed": false,
+      "visible": false
+    },
+    {
+      "group": "fault",
+      "name": "fault-init-staged",
+      "reaffirmed": false,
+      "visible": false
+    },
+    {
+      "group": "fault",
+      "name": "fault-init-before-publish",
+      "reaffirmed": false,
+      "visible": false
+    },
+    {
+      "group": "fault",
+      "name": "fault-init-visible",
+      "reaffirmed": true,
+      "visible": true
+    },
+    {
+      "group": "fault",
+      "name": "fault-init-durable",
+      "reaffirmed": true,
+      "visible": true
+    },
+    {
+      "group": "fault",
+      "name": "fault-reserve-write",
+      "reaffirmed": false,
+      "visible": false
+    },
+    {
+      "group": "fault",
+      "name": "fault-reserve-sync",
+      "reaffirmed": false,
+      "visible": false
+    },
+    {
+      "group": "fault",
+      "name": "fault-reserve-staged",
+      "reaffirmed": false,
+      "visible": false
+    },
+    {
+      "group": "fault",
+      "name": "fault-reserve-before-publish",
+      "reaffirmed": false,
+      "visible": false
+    },
+    {
+      "group": "fault",
+      "name": "fault-reserve-visible",
+      "reaffirmed": true,
+      "visible": true
+    },
+    {
+      "group": "fault",
+      "name": "fault-reserve-durable",
+      "reaffirmed": true,
+      "visible": true
+    },
+    {
+      "group": "fault",
+      "name": "fault-advance-write",
+      "reaffirmed": false,
+      "visible": false
+    },
+    {
+      "group": "fault",
+      "name": "fault-advance-sync",
+      "reaffirmed": false,
+      "visible": false
+    },
+    {
+      "group": "fault",
+      "name": "fault-advance-staged",
+      "reaffirmed": false,
+      "visible": false
+    },
+    {
+      "group": "fault",
+      "name": "fault-advance-before-publish",
+      "reaffirmed": false,
+      "visible": false
+    },
+    {
+      "group": "fault",
+      "name": "fault-advance-visible",
+      "reaffirmed": true,
+      "visible": true
+    },
+    {
+      "group": "fault",
+      "name": "fault-advance-durable",
+      "reaffirmed": true,
+      "visible": true
+    },
+    {
+      "group": "process-kill",
+      "name": "staged",
+      "visible": false
+    },
+    {
+      "group": "process-kill",
+      "name": "before-publish",
+      "visible": false
+    },
+    {
+      "group": "process-kill",
+      "name": "visible",
+      "visible": true
+    },
+    {
+      "group": "process-kill",
+      "name": "durable",
+      "visible": true
+    },
+    {
+      "group": "fault",
+      "name": "lost replay sync acknowledgement"
+    },
+    {
+      "exit": 1,
+      "group": "refusal",
+      "name": "concurrent guard held"
+    },
+    {
+      "group": "race",
+      "name": "one accepted writer under flock"
+    },
+    {
+      "group": "race",
+      "name": "authority-rebind"
+    },
+    {
+      "group": "race",
+      "name": "repo-rebind"
+    },
+    {
+      "group": "race",
+      "name": "marker-same-bytes-replaced"
+    },
+    {
+      "group": "race",
+      "name": "marker-bytes"
+    },
+    {
+      "group": "race",
+      "name": "foreign-repo-file"
+    },
+    {
+      "group": "race",
+      "name": "guard-identity"
+    },
+    {
+      "group": "race",
+      "name": "prior-event-identity"
+    },
+    {
+      "group": "race",
+      "name": "prior-event-corruption"
+    },
+    {
+      "group": "race",
+      "name": "draft-identity"
+    },
+    {
+      "group": "race",
+      "name": "draft-bytes"
+    },
+    {
+      "group": "race",
+      "name": "unexpected-event"
+    },
+    {
+      "group": "race",
+      "name": "foreign-authority-name"
+    },
+    {
+      "group": "syscall",
+      "name": "renameat2 no-clobber foreign contender"
+    },
+    {
+      "group": "syscall",
+      "name": "file fsync EIO, exact retry"
+    },
+    {
+      "group": "syscall",
+      "name": "dir fsync EIO, exact retry"
+    },
+    {
+      "group": "syscall",
+      "name": "rename EIO before visibility, uncertain then exact retry"
+    },
+    {
+      "group": "syscall",
+      "name": "rename EIO after visibility, uncertain then exact retry"
+    },
+    {
+      "group": "race",
+      "name": "same-byte new event rebind after visible before acknowledgement"
+    },
+    {
+      "group": "race",
+      "name": "reaffirm exact logical successor after uncertainty"
+    },
+    {
+      "exit": 1,
+      "group": "refusal",
+      "name": "event-hardlink"
+    },
+    {
+      "exit": 1,
+      "group": "refusal",
+      "name": "event-symlink"
+    },
+    {
+      "exit": 1,
+      "group": "refusal",
+      "name": "duplicate-sequence"
+    },
+    {
+      "exit": 1,
+      "group": "refusal",
+      "name": "missing-sequence"
+    },
+    {
+      "exit": 1,
+      "group": "refusal",
+      "name": "event-corrupt"
+    },
+    {
+      "exit": 1,
+      "group": "refusal",
+      "name": "guard-replaced"
+    },
+    {
+      "exit": 1,
+      "group": "refusal",
+      "name": "marker-replaced"
+    },
+    {
+      "exit": 1,
+      "group": "refusal",
+      "name": "permission"
+    },
+    {
+      "exit": 1,
+      "group": "refusal",
+      "name": "foreign-repo-data"
+    },
+    {
+      "exit": 1,
+      "group": "refusal",
+      "name": "valid log rollback against current trusted token"
+    },
+    {
+      "group": "limitation",
+      "name": "if caller also rolls back its expected token, cooperative helper observes old prefix; no anti-rollback claim against same-UID authority compromise"
+    },
+    {
+      "exit": 1,
+      "group": "refusal",
+      "name": "missing initialized authority"
+    },
+    {
+      "exit": 1,
+      "group": "refusal",
+      "name": "expected token absent"
+    },
+    {
+      "exit": 1,
+      "group": "refusal",
+      "name": "non-private authority root"
+    },
+    {
+      "exit": 1,
+      "group": "refusal",
+      "name": "not synthetic fixture"
+    },
+    {
+      "exit": 1,
+      "group": "refusal",
+      "name": "authority inside repo"
+    },
+    {
+      "exit": 1,
+      "group": "refusal",
+      "name": "same directory"
+    },
+    {
+      "exit": 1,
+      "group": "refusal",
+      "name": "symlink authority"
+    },
+    {
+      "exit": 1,
+      "group": "refusal",
+      "name": "missing authority directory"
+    },
+    {
+      "exit": 1,
+      "group": "refusal",
+      "name": "max event count"
+    },
+    {
+      "exit": 1,
+      "group": "refusal",
+      "name": "max inert draft count"
+    }
+  ]
+}

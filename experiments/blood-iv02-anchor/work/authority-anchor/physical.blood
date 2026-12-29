@@ -1,0 +1,147 @@
+namespace pebble.authorityanchor
+
+extern service Native {
+    fn rename_noreplace(from_fd:i32,from:std.ffi.CStr,to_fd:i32,to:std.ffi.CStr,flags:u32)->i32 fails {std.os.Errno} = "renameat2"
+    fn euid()->u32 = "geteuid"
+}
+priv const READ_SAFE:i32=657408
+priv const OPEN_GUARD:i32=657410
+priv const CREATE_NEW:i32=655553
+priv const CREATE_GUARD:i32=655554
+priv const NOFOLLOW:i32=256
+priv const MARKER:str="iv02-fixture"
+priv const GUARD:str="authority.guard"
+priv struct Fault{fail_at:str,pause_at:str}
+priv fn hook(f:Fault,label:str,uncertain:bool) needs {std.sys.Stdio} fails {Error}{
+    if f.pause_at==label{std.sys.Stdio.write_out("PAUSED $label\n") catch {std.sys.IoError{..}=>fail err(label,"pause-output",uncertain,0)};let b=std.bytes.Bytes.new();let n=std.sys.Stdio.read_in_max(mut b,1) catch {std.sys.IoError{..}=>fail err(label,"pause-input",uncertain,0)};need(n==1,label,"pause-eof",uncertain)?}
+    if f.fail_at==label{fail err(label,"injected-failure",uncertain,0)}
+}
+priv fn same_inode(a:std.sys.CStat,b:std.sys.CStat)->bool{std.sys.stat_dev(a)==std.sys.stat_dev(b)&&std.sys.stat_ino(a)==std.sys.stat_ino(b)}
+priv fn stable(a:std.sys.CStat,b:std.sys.CStat)->bool{same_inode(a,b)&&std.sys.stat_size(a)==std.sys.stat_size(b)&&std.sys.stat_mode(a)==std.sys.stat_mode(b)&&std.sys.stat_uid(a)==std.sys.stat_uid(b)&&std.sys.stat_nlink(a)==std.sys.stat_nlink(b)&&std.sys.stat_meta(a).modified.ns==std.sys.stat_meta(b).modified.ns&&std.sys.stat_meta(a).changed.ns==std.sys.stat_meta(b).changed.ns}
+priv fn private_file(s:std.sys.CStat)->bool needs {Native}{(std.sys.stat_mode(s)&61440)==32768&&(std.sys.stat_mode(s)&4095)==384&&std.sys.stat_uid(s)==Native.euid()&&std.sys.stat_nlink(s)==1}
+priv fn dir_stat(d:std.os.DirFd)->std.sys.CStat needs {std.os.Libc} fails {Error}{d.borrow().fstat() catch {std.os.Errno{code}=>fail err("pins","dir-stat",false,code)}}
+priv fn private_dir(d:std.os.DirFd)->std.sys.CStat needs {std.os.Libc,Native} fails {Error}{let s=dir_stat(d)?;need((std.sys.stat_mode(s)&4095)==448&&std.sys.stat_uid(s)==Native.euid(),"authority","private-owner-0700-required",false)?;s}
+priv fn child(d:std.os.DirFd,name:str)->std.os.DirFd from {} needs {std.os.Libc} fails {Error}{d.open_dir_at_nofollow(name) catch {std.os.Errno{code}=>fail err("open","unsafe-path",false,code)}}
+priv fn open_root(path:str)->std.os.DirFd from {} needs {std.os.Libc} fails {Error}{
+    need(std.os.target() is .Linux&&!path.is_empty()&&std.bytes.find_byte(path,0,path.len(),0)==path.len(),"open","unsafe-path",false)?
+    let base=if path.starts_with("/"){"/"}else{"."};let d=std.os.DirFd.open_dir_nofollow(base) catch {std.os.Errno{code}=>fail err("open","unsafe-path",false,code)}
+    for part in path.split("/"){
+        if part.is_empty()||part=="."{continue}
+        if part==".."{std.os.DirFd.close_quiet(move d);fail err("open","parent-forbidden",false,0)}
+        let n=child(d,part) catch {Error{stage,reason,uncertain,code}=>{std.os.DirFd.close_quiet(move d);fail Error{stage,reason,uncertain,code}}};std.os.DirFd.close_quiet(move d);d=move n
+    }
+    move d
+}
+priv fn excludes_ancestor(d:std.os.DirFd,other:std.sys.CStat) needs {std.os.Libc} fails {Error}{
+    let at=child(d,".")?;let depth:u64=0
+    let result=try{loop{let s=dir_stat(at)?;need(!same_inode(s,other)&&depth<256,"authority","authority-repository-overlap",false)?;depth+=1;let up=child(at,"..")?;let st=dir_stat(up) catch {Error{stage,reason,uncertain,code}=>{std.os.DirFd.close_quiet(move up);fail Error{stage,reason,uncertain,code}}};if same_inode(s,st){std.os.DirFd.close_quiet(move up);break};std.os.DirFd.close_quiet(move at);at=move up}}
+    std.os.DirFd.close_quiet(move at);result?
+}
+priv fn separate(a:std.os.DirFd,r:std.os.DirFd) needs {std.os.Libc} fails {Error}{excludes_ancestor(a,dir_stat(r)?)?;excludes_ancestor(r,dir_stat(a)?)?}
+priv struct Name {name:str,stamp:std.sys.CStat}
+priv fn names(d:std.os.DirFd)->Vec<Name> needs {std.os.Libc} fails {Error}{
+    let scan=child(d,".")?;defer std.os.DirFd.close_quiet(move scan);let c=std.os.DirCursor.new();let buffer=std.bytes.Bytes.new();let out:Vec<Name>=[]
+    loop{let next=c.next(scan,mut buffer,32768) catch {std.os.Errno{code}=>fail err("namespace","read",false,code)};let .Some(e)=next else{break};need(out.len()<MAX_EVENTS+MAX_DRAFTS+2&&e.name_off<=buffer.len()&&e.name_len<=buffer.len()-e.name_off,"namespace","limit",false)?;let raw=buffer.view_of()[e.name_off..e.name_off+e.name_len];if std.bytes.cmp(raw,".")==.Equal||std.bytes.cmp(raw,"..")==.Equal{continue};let n=std.text.from_utf8_slice(raw) catch {std.Malformed{..}=>fail err("namespace","nonutf8",false,0)};let st=d.fstatat_bytes(raw,NOFOLLOW) catch {std.os.Errno{code}=>fail err("namespace","stat",false,code)};out.push(Name{name:move n,stamp:st})}
+    out.sort_by {a,b=>std.bytes.cmp(a.name,b.name)};out
+}
+priv struct Pinned {bytes:std.bytes.Bytes,stamp:std.sys.CStat}
+priv fn read_private(d:std.os.DirFd,name:str,max:u64)->Pinned needs {std.os.Libc,std.sys.Fs,Native} fails {Error}{
+    let fd=d.open_at_bytes(name,READ_SAFE,0) catch {std.os.Errno{code}=>fail err("read","open",false,code)};defer std.os.close_quiet(move fd)
+    let st=fd.fstat() catch {std.os.Errno{code}=>fail err("read","stat",false,code)};need(private_file(st)&&std.sys.stat_size(st)>=0&&std.sys.stat_size(st).to_u64()<=max,"read","private-file-or-size",false)?
+    let bytes=std.sys.Fs.read_regular_bounded_fd(fd,max) catch {std.sys.IoError{..}=>fail err("read","bytes",false,0)}
+    let after=fd.fstat() catch {std.os.Errno{code}=>fail err("read","stat",false,code)};let named=d.fstatat_bytes(name,NOFOLLOW) catch {std.os.Errno{code}=>fail err("read","named-stat",false,code)}
+    need(stable(st,after)&&stable(st,named)&&private_file(named)&&bytes.len()==std.sys.stat_size(st).to_u64(),"read","identity-changed",false)?;Pinned{bytes:move bytes,stamp:st}
+}
+priv fn marker(r:std.os.DirFd)->Pinned needs {std.os.Libc,std.sys.Fs,Native} fails {Error}{let ns=names(r)?;need(ns.len()==1&&ns[0].name==MARKER,"fixture","fixture-only-directory-required",false)?;let p=read_private(r,MARKER,64)?;need(p.bytes.len()==50&&std.bytes.cmp(p.bytes.view_of()[..16],"PBIV02-FIXTURE 1")==.Equal&&p.bytes.view_of()[16]==10&&p.bytes.view_of()[49]==10,"fixture","marker-frame",false)?;p}
+priv fn marker_uuid(p:Pinned)->[u8;16] fails {Error}{let s=std.text.from_utf8_slice(p.bytes.view_of()[17..49]) catch {std.Malformed{..}=>fail err("fixture","uuid",false,0)};need(s.len()==32&&std.enc.is_lower_hex(s),"fixture","uuid",false)?;let out:[u8;16]=[0;16];let n=std.enc.hex_decode(s,mut out) catch {std.Malformed{..}=>fail err("fixture","uuid",false,0)};need(n==16&&out!=[0;16],"fixture","uuid",false)?;out}
+priv fn sync_fd(fd:std.os.Fd,uncertain:bool) needs {std.os.Libc} fails {Error}{let _=std.os.Libc.fsync(fd.borrow().raw_fd()) catch {std.os.Errno{code}=>fail err("sync","file",uncertain,code)}}
+priv fn sync_dir(d:std.os.DirFd,uncertain:bool) needs {std.os.Libc} fails {Error}{d.sync() catch {std.os.Errno{code}=>fail err("sync","directory",uncertain,code)}}
+priv fn guard_pin(a:std.os.DirFd,fd:std.os.Fd)->std.sys.CStat needs {std.os.Libc,Native} fails {Error}{let st=fd.fstat() catch {std.os.Errno{code}=>fail err("guard","stat",false,code)};let named=a.fstatat_bytes(GUARD,NOFOLLOW) catch {std.os.Errno{code}=>fail err("guard","named-stat",false,code)};need(private_file(st)&&std.sys.stat_size(st)==0&&stable(st,named),"guard","replaced-or-invalid",false)?;st}
+priv fn acquire(a:std.os.DirFd,init:bool)->std.os.Fd from {} needs {std.os.Libc,Native} fails {Error}{
+    let ns=names(a)?;let has=false;for n in ns{if n.name==GUARD{has=true}}
+    let fd=if has{a.open_at_bytes(GUARD,OPEN_GUARD,0) catch {std.os.Errno{code}=>fail err("guard","open",false,code)}}else{
+        need(init&&ns.is_empty(),"authority","missing-authority-guard",false)?;a.open_at_bytes(GUARD,CREATE_GUARD,384) catch {std.os.Errno{code}=>fail err("guard","exclusive-create",false,code)}
+    }
+    let checked=try{let _=guard_pin(a,fd)?;let _=std.os.Libc.flock(fd.borrow().raw_fd(),6) catch {std.os.Errno{code}=>fail err("guard","locked",false,code)};let _=guard_pin(a,fd)?;if init{sync_fd(fd,false)?;sync_dir(a,false)?}}
+    checked? catch {Error{stage,reason,uncertain,code}=>{std.os.close_quiet(move fd);fail Error{stage,reason,uncertain,code}}};move fd
+}
+priv fn binding(a:std.os.DirFd,r:std.os.DirFd,fd:std.os.Fd)->Binding needs {std.os.Libc,std.sys.Fs,Native} fails {Error}{
+    let ast=private_dir(a)?;let rst=private_dir(r)?;separate(a,r)?;let m=marker(r)?;let g=guard_pin(a,fd)?
+    Binding{uuid:marker_uuid(m)?,owner:Native.euid(),auth_dev:std.sys.stat_dev(ast),auth_ino:std.sys.stat_ino(ast),repo_dev:std.sys.stat_dev(rst),repo_ino:std.sys.stat_ino(rst),guard_dev:std.sys.stat_dev(g),guard_ino:std.sys.stat_ino(g),marker_dev:std.sys.stat_dev(m.stamp),marker_ino:std.sys.stat_ino(m.stamp),marker:std.crypto.sha256(m.bytes.view_of())}
+}
+priv fn pins(ap:str,rp:str,a:std.os.DirFd,r:std.os.DirFd,fd:std.os.Fd,want:Binding) needs {std.os.Libc,std.sys.Fs,Native} fails {Error}{
+    let na=open_root(ap)?;defer std.os.DirFd.close_quiet(move na);let nr=open_root(rp)?;defer std.os.DirFd.close_quiet(move nr)
+    need(same_inode(dir_stat(a)?,dir_stat(na)?)&&same_inode(dir_stat(r)?,dir_stat(nr)?),"pins","directory-rebind",false)?
+    need(binding(na,nr,fd)?==want&&binding(a,r,fd)?==want,"pins","binding-changed",false)?
+}
+
+priv struct Pin{name:str,stamp:std.sys.CStat,digest:[u8;32]}
+priv struct Scan{state:Option<State>,previous:Option<State>,events:Vec<Pin>,drafts:Vec<Pin>,head_wire:std.bytes.Bytes}
+priv fn scan(a:std.os.DirFd,fd:std.os.Fd,b:Binding)->Scan needs {std.os.Libc,std.sys.Fs,Native} fails {Error}{
+    let ns=names(a)?;let events:Vec<Pin>=[];let drafts:Vec<Pin>=[];let state:Option<State>=.None;let previous:Option<State>=.None;let head_wire=std.bytes.Bytes.new();let saw=false
+    for n in ns{
+        if n.name==GUARD{need(!saw&&stable(n.stamp,guard_pin(a,fd)?),"guard","changed",false)?;saw=true;continue}
+        need(private_file(n.stamp)&&std.sys.stat_size(n.stamp)>=0&&std.sys.stat_size(n.stamp).to_u64()<=MAX_EVENT,"namespace","unsafe-leaf",false)?
+        if n.name.starts_with("draft-"){
+            need(n.name.len()==38&&std.enc.is_lower_hex(n.name[6..])&&drafts.len()<MAX_DRAFTS,"namespace","draft-name-or-limit",false)?
+            // Drafts are inert, never interpreted as events, never removed or
+            // reused by this prototype. Exact identity pinned across calls.
+            drafts.push(Pin{name:n.name.clone(),stamp:n.stamp,digest:[0;32]});continue
+        }
+        need(n.name==event_name(events.len())&&events.len()<MAX_EVENTS,"namespace","foreign-or-noncontiguous-event",false)?
+        let p=read_private(a,n.name,MAX_EVENT)?;need(stable(n.stamp,p.stamp),"namespace","event-identity-changed",false)?
+        let e=decode(p.bytes.view_of())?;need(e.seq==events.len()&&e.binding==b,"chain","sequence-or-binding",false)?
+        if state is .Some(s){previous=.Some(s.clone());state=.Some(apply(e,s)?)}else{state=.Some(genesis(e)?)}
+        events.push(Pin{name:n.name.clone(),stamp:p.stamp,digest:std.crypto.sha256(p.bytes.view_of())});head_wire=move p.bytes
+    }
+    need(saw,"authority","guard-missing",false)?;Scan{state:move state,previous:move previous,events:move events,drafts:move drafts,head_wire:move head_wire}
+}
+priv fn pin_eq(a:Pin,b:Pin)->bool{a.name==b.name&&stable(a.stamp,b.stamp)&&a.digest==b.digest}
+priv fn same_pins(a:Vec<Pin>,b:Vec<Pin>)->bool{if a.len()!=b.len(){return false};for i in 0..a.len(){if !pin_eq(a[i],b[i]){return false}};true}
+priv fn same_scan(a:Scan,b:Scan)->bool{same_pins(a.events,b.events)&&same_pins(a.drafts,b.drafts)}
+priv fn drafts_plus(old:Vec<Pin>,fresh:Vec<Pin>,draft:str,stamp:std.sys.CStat)->bool{
+    if fresh.len()!=old.len()+1{return false};let j:u64=0;let seen=false
+    for p in fresh{if p.name==draft{if seen||!stable(stamp,p.stamp){return false};seen=true}else{if j>=old.len()||!pin_eq(old[j],p){return false};j+=1}}
+    seen&&j==old.len()
+}
+priv struct Staged{name:str,stamp:std.sys.CStat}
+priv fn stage(a:std.os.DirFd,wire:[u8],fault:Fault)->Staged needs {std.os.Libc,std.sys.Random,std.sys.Stdio,Native} fails {Error}{
+    let rnd=std.sys.Random.bytes(16) catch {std.os.Errno{code}=>fail err("draft","random",false,code)};let name="draft-${std.enc.hex_str(rnd)}";let fd=a.open_at_bytes(name,CREATE_NEW,384) catch {std.os.Errno{code}=>fail err("draft","exclusive-create",false,code)}
+    let result=try{
+        if fault.fail_at=="write"{std.os.write_all(fd,wire[..wire.len()/2]) catch {std.os.Errno{code}=>fail err("draft","partial-write",false,code)}}
+        hook(fault,"write",false)?;std.os.write_all(fd,wire) catch {std.os.Errno{code}=>fail err("draft","write",false,code)}
+        let st=fd.fstat() catch {std.os.Errno{code}=>fail err("draft","stat",false,code)};need(private_file(st)&&std.sys.stat_size(st)==wire.len().to_i64(),"draft","size",false)?
+        hook(fault,"sync",false)?;sync_fd(fd,false)?;let after=fd.fstat() catch {std.os.Errno{code}=>fail err("draft","stat",false,code)};need(stable(st,after),"draft","changed",false)?;after
+    }
+    let closed=try std.os.close(move fd);let stamp=result?;closed? catch {std.os.Errno{code}=>fail err("draft","close",false,code)};hook(fault,"staged",false)?;Staged{name:move name,stamp}
+}
+priv fn publish(ap:str,rp:str,a:std.os.DirFd,r:std.os.DirFd,fd:std.os.Fd,b:Binding,old:Scan,e:Event,fault:Fault)->State needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {Error}{
+    let next=if old.state is .Some(s){apply(e,s)?}else{genesis(e)?};let wire=encode(e)?;let leaf=event_name(e.seq)
+    need(old.drafts.len()<MAX_DRAFTS,"draft","draft-limit",false)?;let st=stage(a,wire.view_of(),fault)?
+    hook(fault,"before-publish",false)?;pins(ap,rp,a,r,fd,b)?;let before=scan(a,fd,b)?
+    need(same_pins(old.events,before.events)&&drafts_plus(old.drafts,before.drafts,st.name,st.stamp),"cas","namespace-changed",false)?
+    let checked=read_private(a,st.name,MAX_EVENT)?;need(stable(st.stamp,checked.stamp)&&std.bytes.cmp(checked.bytes.view_of(),wire.view_of())==.Equal,"cas","draft-changed",false)?
+    pins(ap,rp,a,r,fd,b)?
+    provide {std.mem.Arena}{
+        let from=std.ffi.CStr.from_str(st.name) catch {std.Malformed=>fail err("publish","name",false,0)};let to=std.ffi.CStr.from_str(leaf) catch {std.Malformed=>fail err("publish","name",false,0)}
+        let _=Native.rename_noreplace(a.raw_fd(),from,a.raw_fd(),to,1) catch {std.os.Errno{code}=>fail err("publish","no-clobber",code!=17,code)}
+    }
+    let result=try{
+        hook(fault,"visible",true)?;sync_dir(a,true)?;hook(fault,"durable",true)?;pins(ap,rp,a,r,fd,b)?;let after=scan(a,fd,b)?
+        need(after.events.len()==old.events.len()+1&&same_pins(old.drafts,after.drafts),"publish","namespace-changed",true)?
+        for i in 0..old.events.len(){need(pin_eq(old.events[i],after.events[i]),"publish","prior-history-changed",true)?}
+        let last=after.events[after.events.len()-1];need(last.name==leaf&&same_inode(last.stamp,st.stamp)&&std.bytes.cmp(after.head_wire.view_of(),wire.view_of())==.Equal,"publish","published-identity-or-bytes",true)?
+        let .Some(s)=after.state else{fail err("publish","missing-state",true,0)};need(s.token==next.token,"publish","token-mismatch",true)?;move s
+    }
+    result? catch {Error{stage,reason,code,..}=>fail err(stage,reason,true,code)}
+}
+priv fn reaffirm(ap:str,rp:str,a:std.os.DirFd,r:std.os.DirFd,guard:std.os.Fd,b:Binding,old:Scan,fault:Fault)->State needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,Native} fails {Error}{
+    let result=try{
+        hook(fault,"replay-sync",true)?;pins(ap,rp,a,r,guard,b)?;let same=scan(a,guard,b)?;need(same_scan(old,same),"replay","history-changed",true)?
+        let last=old.events[old.events.len()-1];let fd=a.open_at_bytes(last.name,READ_SAFE,0) catch {std.os.Errno{code}=>fail err("replay","open",true,code)};defer std.os.close_quiet(move fd)
+        let st=fd.fstat() catch {std.os.Errno{code}=>fail err("replay","stat",true,code)};need(stable(last.stamp,st)&&private_file(st),"replay","identity-changed",true)?
+        let bytes=std.sys.Fs.read_regular_bounded_fd(fd,MAX_EVENT) catch {std.sys.IoError{..}=>fail err("replay","read",true,0)};need(std.bytes.cmp(bytes.view_of(),old.head_wire.view_of())==.Equal,"replay","bytes-changed",true)?;sync_fd(fd,true)?;sync_dir(a,true)?
+        pins(ap,rp,a,r,guard,b)?;let final=scan(a,guard,b)?;need(same_scan(old,final),"replay","history-changed",true)?;let .Some(s)=final.state else{fail err("replay","missing-state",true,0)};move s
+    }
+    result? catch {Error{stage,reason,code,..}=>fail err(stage,reason,true,code)}
+}

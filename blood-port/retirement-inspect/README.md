@@ -1,11 +1,14 @@
-# RR-01A/B — completed restore retirement preview and explicit durable recipe
+# RR-01A/B/C — completed restore retirement preview, durable recipe and explicit duplicate compaction
 
 This standalone native Blood helper proves whether the two independently
 stored files in an explicitly named successfully retired **nested** restore
 archive are literal duplicates. The `inspect` command does not write a receipt, rename,
 unlink, compact, restore, remove objects or inspect worktree contents. The new
 explicit `publish-recipe` command only publishes a durable reconstruction
-receipt and leaves both image slots untouched; see RECIPE-PUBLICATION.md. The existing
+receipt and leaves both image slots untouched; see RECIPE-PUBLICATION.md.
+The separate explicit `compact-duplicate` command reclaims only its
+verified completed duplicate, never the canonical displaced original; see
+DUPLICATE-COMPACTION.md. The existing
 v4 active restore and recovery implementation is unchanged.
 
 ```sh
@@ -51,8 +54,9 @@ The proof is valid under the existing cooperating locks and anchored private
 namespace contract at its validation boundary. Same-UID processes can bypass
 locks; no claim of atomic snapshot against a malicious arbitrary process.
 Future explicit compaction must acquire locks anew and repeat fresh validation,
-not trust this digest as a durable deletion authorization. No native cleanup or image-slot mutations
-are implemented here; RR-01B only writes the explicitly requested receipt. `--pause-before-final-pin` is a documented test seam,
+not trust this digest as a durable deletion authorization. The inspect and publish-recipe commands do not delete any image. RR-01C
+adds a separate explicitly authorized duplicate-only compaction command,
+with fresh proof and recovery; never trust an inspect token alone. `--pause-before-final-pin` is a documented test seam,
 only stderr marker + stdin wait before last pin; no successful output until
 validation completes.
 
@@ -100,4 +104,4 @@ The independent Python reference directory must contain the earlier exact
 `compact_retired.py` and `verify_retirement.py` evidence; not runtime
 dependencies of this native helper. Native CI inventory integration appends
 this workspace member and standalone executable build root. This adds three
-native unit definitions. No public dispatcher registration or cleanup. See RECIPE-PUBLICATION.md for the new explicit receipt-publishing command and qualification.
+native unit definitions. No public dispatcher registration or automatic cleanup. See RECIPE-PUBLICATION.md and DUPLICATE-COMPACTION.md for the explicit commands and qualification.

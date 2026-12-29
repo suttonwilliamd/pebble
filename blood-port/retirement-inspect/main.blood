@@ -188,7 +188,7 @@ priv fn check_stored(d:std.os.DirFd,n:str,s:Stored) needs {std.os.Libc} fails {P
 }
 priv struct Fault{pause_at:str,fail_at:str}
 priv fn fault_stage(s:str)->bool{
-    s==""||s=="before-stage"||s=="stage-created"||s=="stage-written"||s=="stage-synced"||s=="before-rename"||s=="recipe-renamed"||s=="recipe-synced"
+    s==""||s=="before-stage"||s=="stage-created"||s=="stage-written"||s=="stage-synced"||s=="before-rename"||s=="recipe-renamed"||s=="recipe-synced"||s=="before-quarantine"||s=="duplicate-renamed"||s=="quarantine-synced"||s=="before-unlink"||s=="duplicate-unlinked"||s=="compaction-synced"
 }
 priv fn hook(f:Fault,point:str) needs {std.sys.Stdio} fails {PublishError}{
     if f.pause_at==point{
@@ -199,10 +199,14 @@ priv fn hook(f:Fault,point:str) needs {std.sys.Stdio} fails {PublishError}{
     }
     need(f.fail_at!=point,"injected-failure")?
 }
-priv fn preview_token(prefix:str,state:str,recipe_sha:str,source:str,old:Stored,back:Option<Stored>)->str{
+priv fn token_meta(prefix:str,state:str,recipe_sha:str,source:str,old:Stored,back:Option<MetaImage>)->str{
     let material="$prefix$state\n$recipe_sha\n$source\n${meta_json(meta_image(old.stamp))}\n"
-    if back is .Some(b){material.push(meta_json(meta_image(b.stamp)))}
+    if back is .Some(b){material.push(meta_json(b))}
     std.enc.hex_32(std.crypto.sha256(material))
+}
+priv fn preview_token(prefix:str,state:str,recipe_sha:str,source:str,old:Stored,back:Option<Stored>)->str{
+    let image:Option<MetaImage>=if back is .Some(b){.Some(meta_image(b.stamp))}else{.None}
+    token_meta(prefix,state,recipe_sha,source,old,image)
 }
 priv fn sync_fd(f:std.os.Fd) needs {std.os.Libc} fails {PublishError}{
     let _=std.os.Libc.fsync(f.borrow().raw_fd()) catch {std.os.Errno{code}=>fail error("retirement","file-sync",false,code)}
@@ -301,7 +305,78 @@ priv fn publish_recipe(path:str,root:std.os.DirFd,meta:std.os.DirFd,archive:str,
     publish_pin(path,root,meta,archive,d,wt,wr,final_entries,raw,ticket,old,back)?
     check_stored(d,RECIPE,final)?
 }
-priv fn inspect(path:str,archive:str,pause:bool,expected:str,fault:Fault)->str needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,InspectNative} fails {PublishError}{
+// Scope: one explicitly named completed archive under existing cooperative
+// metadata/writer guards. Never use a recursive delete, never unlink OLD,
+// never enter an active journal or object store. The only unlink target is
+// the verified, reserved duplicate quarantine name.
+priv fn compact_pin(path:str,root:std.os.DirFd,meta:std.os.DirFd,archive:str,d:std.os.DirFd,wt:std.os.Fd,wr:std.os.Fd,entries:Vec<str>,raw:Stored,ticket:Stored,old:Stored,recipe:Stored,source:str,back:Option<Stored>) needs {std.os.Libc,std.sys.Fs,InspectNative} fails {PublishError}{
+    root_pin(path,root,meta,archive,d,wt,wr)?
+    need(namespace_entries(d)?==entries,"compact-namespace-changed")?
+    verify_current(d,INTENT,raw,1048576)?;verify_current(d,TICKET,ticket,8192)?
+    verify_current(d,OLD,old,LIMIT)?;verify_current(d,RECIPE,recipe,8192)?
+    if source==""{need(back is .None&&absent(d,BEFORE)?&&absent(d,PENDING)?,"duplicate-unexpected")?}
+    else{
+        let .Some(b)=back else{fail error("retirement","duplicate-proof-missing",false,0)}
+        need(source==BEFORE||source==PENDING,"duplicate-name")?
+        verify_current(d,source,b,LIMIT)?
+    }
+    root_pin(path,root,meta,archive,d,wt,wr)?
+    need(namespace_entries(d)?==entries,"compact-namespace-changed")?
+    check_stored(d,INTENT,raw)?;check_stored(d,TICKET,ticket)?;check_stored(d,OLD,old)?;check_stored(d,RECIPE,recipe)?
+    if back is .Some(b){check_stored(d,source,b)?}
+}
+priv fn rename_duplicate(d:std.os.DirFd) needs {std.mem.Arena,InspectNative} fails {PublishError}{
+    let a=std.ffi.CStr.from_str(BEFORE) catch {std.Malformed=>fail error("retirement","backup-name",false,0)}
+    let b=std.ffi.CStr.from_str(PENDING) catch {std.Malformed=>fail error("retirement","quarantine-name",false,0)}
+    let _=InspectNative.rename_noreplace(d.raw_fd(),a,d.raw_fd(),b,1) catch {std.os.Errno{code}=>fail error("retirement","quarantine-no-clobber",false,code)}
+}
+priv fn compact_duplicate(path:str,root:std.os.DirFd,meta:std.os.DirFd,archive:str,d:std.os.DirFd,wt:std.os.Fd,wr:std.os.Fd,entries:Vec<str>,raw:Stored,ticket:Stored,old:Stored,recipe:Stored,source:str,back:Option<Stored>,fault:Fault) needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,InspectNative} fails {PublishError}{
+    compact_pin(path,root,meta,archive,d,wt,wr,entries,raw,ticket,old,recipe,source,back)?
+    // Reaffirm durable canonical preimage and existing receipt before any
+    // archive retirement, even when an earlier invocation completed.
+    reaffirm(d,OLD,old)?;reaffirm(d,RECIPE,recipe)?;sync_dir(d)?
+    compact_pin(path,root,meta,archive,d,wt,wr,entries,raw,ticket,old,recipe,source,back)?
+    if source==""{return}
+    let .Some(b)=back else{fail error("retirement","duplicate-proof-missing",false,0)}
+    reaffirm(d,source,b)?;sync_dir(d)?
+    let quarantined_entries:Vec<str>=[]
+    for n in entries{if n!=BEFORE&&n!=PENDING{quarantined_entries.push(n.clone())}}
+    quarantined_entries.push(PENDING.clone());quarantined_entries.sort()
+    let pending=if source==BEFORE{
+        hook(fault,"before-quarantine")?
+        compact_pin(path,root,meta,archive,d,wt,wr,entries,raw,ticket,old,recipe,source,back)?
+        need(absent(d,PENDING)?,"quarantine-already-present")?
+        provide {std.mem.Arena}{rename_duplicate(d)?}
+        hook(fault,"duplicate-renamed")?
+        sync_dir(d)?
+        let q=read(d,PENDING,LIMIT)?
+        // rename can change ctime; bind exact inode, all supported metadata,
+        // and literal bytes to the previously held independently verified slot.
+        need(inode(q.stamp,b.stamp)&&meta_json(meta_image(q.stamp))==meta_json(meta_image(b.stamp))&&std.bytes.cmp(q.data.view_of(),b.data.view_of())==.Equal,"quarantine-content-changed")?
+        hook(fault,"quarantine-synced")?
+        move q
+    }else{
+        need(source==PENDING,"duplicate-name")?
+        b.clone()
+    }
+    let qproof:Option<Stored>=.Some(pending.clone())
+    compact_pin(path,root,meta,archive,d,wt,wr,quarantined_entries,raw,ticket,old,recipe,PENDING,qproof)?
+    reaffirm(d,OLD,old)?;reaffirm(d,RECIPE,recipe)?;reaffirm(d,PENDING,pending)?;sync_dir(d)?
+    hook(fault,"before-unlink")?
+    // The only unlink target is the exact checked duplicate quarantine,
+    // never OLD or a general path. The scope is cooperating same-user
+    // writers: Linux has no general conditional inode-checked unlink.
+    compact_pin(path,root,meta,archive,d,wt,wr,quarantined_entries,raw,ticket,old,recipe,PENDING,qproof)?
+    check_stored(d,PENDING,pending)?
+    d.unlink_at_bytes(PENDING,0) catch {std.os.Errno{code}=>fail error("retirement","duplicate-unlink",false,code)}
+    hook(fault,"duplicate-unlinked")?
+    sync_dir(d)?
+    hook(fault,"compaction-synced")?
+    let final_entries:Vec<str>=[]
+    for n in quarantined_entries{if n!=PENDING{final_entries.push(n.clone())}}
+    compact_pin(path,root,meta,archive,d,wt,wr,final_entries,raw,ticket,old,recipe,"",.None)?
+}
+priv fn inspect(path:str,archive:str,pause:bool,action:str,expected:str,fault:Fault)->str needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,InspectNative} fails {PublishError}{
     need(valid_archive(archive),"archive-id")?
     let root=root_open(path)?;defer std.os.DirFd.close_quiet(move root)
     let meta=open_child(root,".pebble")?;defer std.os.DirFd.close_quiet(move meta)
@@ -367,7 +442,7 @@ priv fn inspect(path:str,archive:str,pause:bool,expected:str,fault:Fault)->str n
     let archive_id=identity(dir_stat(d)?)
     let token_prefix="pebble-retirement-preview-v1\n$archive\n${j.root_id}\n${identity(dir_stat(meta)?)}\n$archive_id\n${identity(fd_stat(wt)?)}\n${identity(fd_stat(wr)?)}\n$intent_sha\n$ticket_sha\n"
     let token=preview_token(token_prefix,state,recipe_sha,source,old,back)
-    if expected!=""{
+    if action=="publish-recipe"{
         need(valid_hex(expected,64)&&source==BEFORE,"publish-exact-duplicate-state-required")?
         let initial_token=preview_token(token_prefix,"duplicate-present","",source,old,back)
         need(expected==token||expected==initial_token,"preview-digest-changed")?
@@ -380,13 +455,25 @@ priv fn inspect(path:str,archive:str,pause:bool,expected:str,fault:Fault)->str n
         let final_token=preview_token(token_prefix,"recipe-published",digest,source,old,back)
         return "{\"schema\":1,\"state\":\"recipe-published\",\"archive\":\"$archive\",\"expected_sha256\":\"$final_token\",\"recipe_sha256\":\"$digest\",\"preimage_sha256\":\"$content_sha\",\"duplicate_logical_bytes\":$logical,\"preimage_retained\":true,\"duplicate_retained\":true}\n"
     }
+    if action=="compact-duplicate"{
+        need(valid_hex(expected,64)&&(state=="recipe-published"||state=="quarantined"||state=="compacted"),"durable-recipe-required")?
+        let .Some(r)=recipe else{fail error("retirement","durable-recipe-required",false,0)}
+        let decoded=parse_receipt(r.data.view_of())?
+        let original_token=token_meta(token_prefix,"recipe-published",recipe_sha,BEFORE,old,.Some(decoded.backup.clone()))
+        // A retry with the exact initial recipe-bound proof may resume a
+        // quarantine or reaffirm a completed state; a changed proof refuses.
+        need(expected==token||expected==original_token,"preview-digest-changed")?
+        compact_duplicate(path,root,meta,archive,d,wt,wr,entries,raw,ticket,old,r,source,back,fault)?
+        let final_token=token_meta(token_prefix,"compacted",recipe_sha,"",old,.None)
+        return "{\"schema\":1,\"state\":\"compacted\",\"archive\":\"$archive\",\"expected_sha256\":\"$final_token\",\"recipe_sha256\":\"$recipe_sha\",\"preimage_sha256\":\"$content_sha\",\"reclaimed_duplicate_logical_bytes\":$logical,\"reclaimed_duplicate_allocated_bytes\":$alloc,\"preimage_bytes\":${want.size},\"preimage_retained\":true,\"history_equivalence_established\":false}\n"
+    }
     "{\"schema\":1,\"archive\":\"$archive\",\"state\":\"$state\",\"expected_sha256\":\"$token\",\"intent_sha256\":\"$intent_sha\",\"ticket_sha256\":\"$ticket_sha\",\"preimage_sha256\":\"$content_sha\",\"preimage_identity\":\"${want.identity}\",\"preimage_bytes\":${want.size},\"preimage_differs_from_restore_target\":$differs,\"preimage_retained\":true,\"history_equivalence_established\":false,\"duplicate_logical_bytes\":$logical,\"duplicate_allocated_bytes\":$alloc}\n"
 }
 priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,InspectNative} fails {PublishError,std.sys.IoError}{
     let result=if (args.len()==3||args.len()==4)&&args[0]=="inspect"&&(args.len()==3||args[3]=="--pause-before-final-pin"){
-        inspect(args[1],args[2],args.len()==4,"",Fault{pause_at:"",fail_at:""})?
+        inspect(args[1],args[2],args.len()==4,"inspect","",Fault{pause_at:"",fail_at:""})?
     }else{
-        need(args.len()>=5&&args.len()<=7&&args[0]=="publish-recipe"&&args[3]=="--expect"&&valid_hex(args[4],64),"usage: inspect ABS_ROOT ARCHIVE | publish-recipe ABS_ROOT ARCHIVE --expect SHA256 [--pause=STAGE] [--fail=STAGE]")?
+        need(args.len()>=5&&args.len()<=7&&(args[0]=="publish-recipe"||args[0]=="compact-duplicate")&&args[3]=="--expect"&&valid_hex(args[4],64),"usage: inspect ABS_ROOT ARCHIVE | publish-recipe|compact-duplicate ABS_ROOT ARCHIVE --expect SHA256 [--pause=STAGE] [--fail=STAGE]")?
         let pause="";let fail_at=""
         for i in 5..args.len(){
             let a=args[i]
@@ -395,7 +482,7 @@ priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,Inspe
             else{fail error("retirement","unexpected-option",false,0)}
         }
         need(fault_stage(pause)&&fault_stage(fail_at),"invalid-fault-stage")?
-        inspect(args[1],args[2],false,args[4],Fault{pause_at:pause,fail_at})?
+        inspect(args[1],args[2],false,args[0],args[4],Fault{pause_at:pause,fail_at})?
     }
     std.sys.Stdio.write_out(result)?
     0

@@ -157,3 +157,5 @@ installed in the default public bundle. The native qualification script runs
 its independent Python binary vector and full Patricia reconstruction oracle
 (1,204 checks) against the newly built executable. No repository format,
 authority, AOD mode or production integration is activated.
+
+The Git export planner emits only a verified deterministic plan; no live Git write, import or publication. The authority-anchor is a cooperative fixture-only external-token prototype, not a production trust anchor. The IV01 executable uses the verified reduced dependency closure as it is now also a library dependency of IV02. RR01C is explicit retired archive duplicate-only compaction; no automatic cleanup or deletion of unique preimages. All are separate from the public launcher.

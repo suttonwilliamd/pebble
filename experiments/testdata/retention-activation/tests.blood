@@ -1,0 +1,11 @@
+namespace pebble.retentionactivation
+test "candidate preserves old marker and proposes an unknown exact capability" {
+    let bytes=std.bytes.Bytes.new()
+    bytes.push_str("pebble-format 2\nrequires filesystem-v1\nrequires staging-v1\n")
+    let old=Old{exists:true,bytes:move bytes,stamp:.None}
+    let candidate=marker_candidate(old)
+    assert std.bytes.cmp(candidate.view_of(),"pebble-format 2\nrequires filesystem-v1\nrequires staging-v1\nrequires retention-v1\n")==.Equal
+    let rejected=false
+    let _=pv2.marker_caps(candidate.view_of()) catch {pv2.CodecError{rule}=>{assert rule=="version";rejected=true;pv2.StoreCaps{filesystem:false,staging:false}}}
+    assert rejected
+}

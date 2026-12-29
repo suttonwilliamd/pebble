@@ -1,0 +1,383 @@
+namespace pebble.gitexportplan
+
+// Read-only deterministic unsigned SHA-1 Git object plan. Git object hashes
+// identify normalized interoperability data only; v2 SHA-256 remains authority.
+priv const MAX_OBJECTS:u64=16384
+priv const MAX_COMMITS:u64=4096
+priv const MAX_BYTES:u64=67108864
+priv const MAX_BLOB:u64=33554432
+priv const MAX_LEAVES:u64=10000
+priv const MAX_PATH_WORK:u64=1000000
+priv const MAX_PATH_WORK_BYTES:u64=67108864
+priv const MAX_REF_TEXT_BYTES:u64=4194304
+priv struct Object {kind:u8,hash:[u8;20],body:std.bytes.Bytes}
+priv struct Plan {
+    objects:Vec<Object>,git_ids:Map<str,u64>,commits:Map<pv2.ID,[u8;20]>,
+    blobs:Map<pv2.ID,[u8;20]>,trees:Map<pv2.ID,[u8;20]>,
+    bytes:u64,work:u64,path_bytes:u64,lossy_times:u64,
+}
+priv fn empty()->Plan {
+    Plan{objects:[],git_ids:Map.new<str,u64>(),commits:Map.new<pv2.ID,[u8;20]>(),blobs:Map.new<pv2.ID,[u8;20]>(),trees:Map.new<pv2.ID,[u8;20]>(),bytes:0,work:0,path_bytes:0,lossy_times:0}
+}
+priv fn kind_text(kind:u8)->str fails {pv2.CodecError}{
+    if kind==1{"blob"}else if kind==2{"tree"}else if kind==3{"commit"}else{fail pv2.CodecError{rule:"git-object-kind"}}
+}
+priv fn git_id(kind:u8,data:[u8])->[u8;20] fails {pv2.CodecError}{
+    let h=std.crypto.Sha1.new()
+    let header="${kind_text(kind)?} ${data.len()}\0"
+    h.update(header);h.update(data);h.finish()
+}
+priv fn put(mut p:Plan,kind:u8,move data:std.bytes.Bytes)->[u8;20] fails {pv2.CodecError}{
+    let id=git_id(kind,data.view_of())?
+    let key=std.enc.hex_str(id)
+    if p.git_ids.get_cloned(key) is .Some(i){
+        // SHA-1 alone is never used as an equality oracle.
+        pv2.require(p.objects[i].kind==kind&&std.bytes.cmp(p.objects[i].body.view_of(),data.view_of())==.Equal,"git-sha1-collision")?
+        return id
+    }
+    pv2.require(p.objects.len()<MAX_OBJECTS&&data.len()<=MAX_BYTES-p.bytes,"git-plan-limit")?
+    p.bytes+=data.len();p.git_ids.insert(key,p.objects.len())
+    p.objects.push(Object{kind,hash:id,body:move data});id
+}
+priv fn read_manifest(root:str,mut p:Plan,id:pv2.ID)->[u8;20] needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    if p.blobs.get_cloned(id) is .Some(hash){return hash}
+    pv2.require(id.kind==3,"manifest-type")?
+    let data=pv2.materialize_manifest(root,id,MAX_BLOB)?
+    let hash=put(mut p,1,move data)?
+    p.blobs.insert(id,hash);hash
+}
+priv fn portable_path(path:str)->bool{
+    if !pv2.valid_path(path){return false}
+    for part in path.split("/"){
+        // Reject invisible/bidi format characters rather than emit
+        // filesystem-specific aliases of special Git names.
+        for c in part.chars(){if c==173||(c>=8203&&c<=8207)||(c>=8234&&c<=8238)||(c>=8288&&c<=8303)||c==65279{return false}}
+        if part.ends_with(".")||part.ends_with(" ")||part.contains("<")||part.contains(">")||part.contains("\"")||part.contains("|")||part.contains("?")||part.contains("*"){return false}
+        let base=std.text.upper(part.split(".")[0]).trim_end()
+        for reserved in ["CON","PRN","AUX","NUL","CLOCK$","CONIN$","CONOUT$","GIT~1"]{if base==reserved{return false}}
+        for prefix in ["COM","LPT"]{if base.starts_with(prefix){for d in ["1","2","3","4","5","6","7","8","9","¹","²","³"]{if base[3..]==d{return false}}}}
+    }
+    true
+}
+priv struct Entry {name:str,mode:str,order:str,hash:[u8;20]}
+priv struct Directory {path:str,parent:u64,name:str,entries:Vec<Entry>}
+priv fn edge(name:str,mode:str,hash:[u8;20])->Entry{
+    let order=if mode=="40000"{"$name/"}else{name.clone()}
+    Entry{name:name.clone(),mode:mode.clone(),order,hash}
+}
+priv fn tree_bytes(mut entries:Vec<Entry>)->std.bytes.Bytes fails {pv2.CodecError}{
+    entries.sort_by {a,b=>std.bytes.cmp(a.order,b.order)}
+    let out=std.bytes.Bytes.new()
+    let seen=Set.new<str>()
+    for e in entries{
+        pv2.require(seen.insert(e.name.clone()),"git-path-collision")?
+        out.push_str(e.mode);out.push_byte(32);out.push_str(e.name);out.push_byte(0);out.push_bytes(e.hash)
+    }
+    out
+}
+priv fn emit_tree(root:str,mut p:Plan,id:pv2.ID)->[u8;20] needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    if p.trees.get_cloned(id) is .Some(hash){return hash}
+    let t=pv2.read_loose(root,id)?.record
+    pv2.require(t.kind==4&&t.edges.len()<=MAX_LEAVES,"git-tree-limit")?
+    let dirs:Vec<Directory>=[Directory{path:"",parent:0,name:"",entries:[]}]
+    let indices=Map.new<str,u64>();indices.insert("",0)
+    let spellings=Map.new<str,str>()
+    let leaves=Set.new<str>()
+    for e in t.edges{
+        pv2.require(portable_path(e.path),"git-path")?
+        pv2.require(e.mode<=2,"git-directory-link-hint-unsupported")?
+        let path=e.path.split("/")
+        pv2.require(path.len()<=128,"git-path-depth")?
+        let prefix=""
+        for component in path{
+            p.work+=1;pv2.require(p.work<=MAX_PATH_WORK,"git-plan-limit")?
+            if !prefix.is_empty(){prefix.push("/")}
+            prefix.push(component)
+            pv2.require(prefix.len()<=MAX_PATH_WORK_BYTES-p.path_bytes,"git-plan-limit")?
+            p.path_bytes+=prefix.len()
+            let folded=std.text.lower(prefix)
+            if spellings.get_view(folded) is .Some(old){pv2.require(old==prefix,"git-path-alias")?}
+            else{spellings.insert(folded,prefix.clone())}
+        }
+        pv2.require(leaves.insert(std.text.lower(e.path)),"git-path-alias")?
+    }
+    for e in t.edges{
+        let parts=e.path.split("/")
+        let parent:u64=0
+        let prefix=""
+        for i in 0..parts.len()-1{
+            if !prefix.is_empty(){prefix.push("/")}
+            prefix.push(parts[i])
+            pv2.require(!leaves.contains(std.text.lower(prefix)),"git-path-collision")?
+            if indices.get_cloned(prefix) is .Some(j){parent=j}
+            else{
+                pv2.require(dirs.len()<MAX_OBJECTS,"git-directory-limit")?
+                let j=dirs.len();indices.insert(prefix.clone(),j)
+                dirs.push(Directory{path:prefix.clone(),parent,name:parts[i].clone(),entries:[]})
+                parent=j
+            }
+        }
+        let mode=if e.mode==0{"100644"}else if e.mode==1{"100755"}else{"120000"}
+        let leaf=parts[parts.len()-1]
+        if e.mode==2{
+            pv2.require(!std.text.eq_ignore_ascii_case(leaf,".gitmodules")&&!std.text.eq_ignore_ascii_case(leaf,".gitattributes")&&!std.text.eq_ignore_ascii_case(leaf,".gitignore"),"git-unsafe-metadata-link")?
+        }
+        let blob=read_manifest(root,mut p,e.id)?
+        dirs[parent].entries.push(edge(leaf,mode,blob))
+    }
+    let hash:[u8;20]=[0;20]
+    // Parent created before child: reverse insertion order is a valid
+    // bottom-up directory traversal; actual canonical tree bytes sort names.
+    for k in 0..dirs.len(){
+        let j=dirs.len()-1-k
+        let parent=dirs[j].parent
+        let name=dirs[j].name.clone()
+        let data=tree_bytes(mut dirs[j].entries)?
+        let current=put(mut p,2,move data)?
+        if j==0{hash=current}
+        else{dirs[parent].entries.push(edge(name,"40000",current))}
+    }
+    p.trees.insert(id,hash);hash
+}
+priv fn seconds(bits:u64)->i64{
+    if bits<=9223372036854775807{bits.to_i64()}else{-1-(18446744073709551615u64-bits).to_i64()}
+}
+priv fn safe_signature(name:str,email:str)->bool{
+    !name.is_empty()&&!email.is_empty()&&name==name.trim()&&email==email.trim()&&!name.contains("<")&&!name.contains(">")&&!email.contains("<")&&!email.contains(">")&&!email.contains(" ")
+}
+priv fn commit_bytes(i:pv2.Identity,tree:[u8;20],parents:Vec<[u8;20]>)->std.bytes.Bytes fails {pv2.CodecError}{
+    let name=if i.committer.is_empty(){i.author.clone()}else{i.committer.clone()}
+    let email=if i.committer.is_empty(){i.email.clone()}else{i.committer_email.clone()}
+    pv2.require(safe_signature(i.author,i.email)&&safe_signature(name,email),"git-signature-ambiguous")?
+    let secs=seconds(i.seconds_bits)
+    // Git strict fsck rejects dates preceding epoch and dates exceeding its
+    // signed seconds format. Existing Pebble may have such commits.
+    pv2.require(secs>=0,"git-negative-time-unsupported")?
+    let out=std.bytes.Bytes.new()
+    out.push_str("tree ${std.enc.hex_str(tree)}\n")
+    for parent in parents{out.push_str("parent ${std.enc.hex_str(parent)}\n")}
+    out.push_str("author ${i.author} <${i.email}> $secs ${i.offset}\ncommitter $name <$email> $secs ${i.offset}\n\n")
+    out.push_str(i.message)
+    out
+}
+@derive(Copy)
+priv struct Frame {id:pv2.ID,post:bool}
+priv fn emit_commit(root:str,mut p:Plan,start:pv2.ID)->[u8;20] needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let stack:Vec<Frame>=[Frame{id:start,post:false}]
+    let visiting=Set.new<pv2.ID>()
+    loop{
+        let f=stack.pop() catch {std.NotFound=>break}
+        if p.commits.contains(f.id){continue}
+        pv2.require(stack.len()<=MAX_PATH_WORK&&p.commits.len()<MAX_COMMITS&&f.id.kind==5,"git-commit-limit")?
+        let c=pv2.read_loose(root,f.id)?.record
+        pv2.require(c.kind==5&&c.edges.len()>0,"git-commit-type")?
+        if !f.post{
+            // Strict source verification before traversal already proved a DAG.
+            // Also defend the local traversal from cycles and duplicated frames.
+            pv2.require(visiting.insert(f.id),"git-commit-cycle")?
+            stack.push(Frame{id:f.id,post:true})
+            for j in 0..c.edges.len()-1{
+                let parent=c.edges[c.edges.len()-1-j].id
+                if !p.commits.contains(parent){stack.push(Frame{id:parent,post:false})}
+            }
+            continue
+        }
+        let parents:Vec<[u8;20]>=[]
+        for j in 1..c.edges.len(){
+            let .Some(parent)=p.commits.get_cloned(c.edges[j].id) else{fail pv2.CodecError{rule:"git-parent-missing"}}
+            parents.push(parent)
+        }
+        let tree=emit_tree(root,mut p,c.edges[0].id)?
+        let data=commit_bytes(c.identity,tree,parents)?
+        let hash=put(mut p,3,move data)?
+        if c.identity.nanos!=0{p.lossy_times+=1}
+        p.commits.insert(f.id,hash)
+    }
+    let .Some(hash)=p.commits.get_cloned(start) else{fail pv2.CodecError{rule:"git-commit-missing"}}
+    hash
+}
+priv fn ref_order_ok(entries:Vec<pv2.RefEntry>) fails {pv2.CodecError}{
+    let seen=Set.new<str>()
+    let prefixes=Set.new<str>()
+    let ref_bytes:u64=0
+    let spellings=Map.new<str,str>()
+    for entry in entries{
+        let name=entry.name
+        pv2.require(name.len()<=MAX_REF_TEXT_BYTES-ref_bytes,"git-ref-limit")?
+        ref_bytes+=name.len()
+        pv2.require(pv2.valid_ref(name)&&!name.contains(".."),"git-ref-grammar")?
+        pv2.require(entry.id.kind==5,"git-annotated-or-noncommit-tag-unsupported")?
+        let path=name.split("/")
+        let prefix=""
+        for j in 0..path.len(){
+            if j!=0{prefix.push("/")}
+            prefix.push(path[j])
+            let key=std.text.lower(prefix)
+            if spellings.get_view(key) is .Some(old){pv2.require(old==prefix,"git-ref-alias")?}
+            else{spellings.insert(key.clone(),prefix.clone())}
+            if j+1==path.len(){
+                pv2.require(!prefixes.contains(key)&&seen.insert(key),"git-ref-collision")?
+            }else{
+                pv2.require(!seen.contains(key),"git-ref-collision")?;let _=prefixes.insert(key)
+            }
+        }
+    }
+}
+priv fn same_inventory(a:pv2.FsckResult,b:pv2.FsckResult)->bool{
+    if a.ids.len()!=b.ids.len()||a.reachable.len()!=b.reachable.len()||a.loose_copies!=b.loose_copies||a.packed_copies!=b.packed_copies||a.refs!=b.refs||a.packs!=b.packs||a.missing_indexes!=b.missing_indexes||a.invalid_indexes!=b.invalid_indexes||a.catalog!=b.catalog||a.index_state!=b.index_state{return false}
+    for i in 0..a.ids.len(){if a.ids[i]!=b.ids[i]{return false}}
+    for id in a.ids{if a.reachable.contains(id)!=b.reachable.contains(id){return false}}
+    true
+}
+priv fn same_refs(a:Vec<pv2.RefEntry>,b:Vec<pv2.RefEntry>)->bool{
+    if a.len()!=b.len(){return false}
+    for i in 0..a.len(){if a[i].name!=b[i].name||a[i].id!=b[i].id{return false}}
+    true
+}
+// Observe exact metadata identity + bytes around the read-only plan. Full
+// actual physical verification is independent at both checkpoints; these
+// pins are never used as a replacement for a content/graph verification.
+priv struct FilePin{stamp:std.sys.Stat,sum:[u8;32]}
+priv struct SourcePins{root:std.sys.Stat,meta:std.sys.Stat,objects:std.sys.Stat,refs:std.sys.Stat,files:Vec<Option<FilePin>>}
+priv fn open_root(path:str)->std.os.DirFd from {} needs {std.os.Libc} fails {pv2.CodecError}{
+    pv2.require(std.os.target() is .Linux&&!path.is_empty()&&std.bytes.find_byte(path,0,path.len(),0)==path.len(),"git-repo-path")?
+    let d=std.os.DirFd.open_dir_nofollow(if path.starts_with("/") {"/"} else {"."}) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-repo-path"}}
+    for piece in path.split("/"){
+        if piece.is_empty()||piece=="."{continue}
+        let next=d.open_dir_at_nofollow(piece) catch {std.os.Errno{..}=>{std.os.DirFd.close_quiet(move d);fail pv2.CodecError{rule:"git-repo-path"}}}
+        std.os.DirFd.close_quiet(move d);d=move next
+    }
+    d
+}
+priv fn stamp(dir:std.os.DirFd)->std.sys.Stat needs {std.os.Libc} fails {pv2.CodecError}{
+    std.sys.stat_meta(dir.borrow().fstat() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-source-stat"}})
+}
+priv fn child(dir:std.os.DirFd,name:str)->std.os.DirFd from {} needs {std.os.Libc} fails {pv2.CodecError}{
+    dir.open_dir_at_nofollow(name) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-source-dir"}}
+}
+priv fn file_pin(dir:std.os.DirFd,name:str,limit:u64)->Option<FilePin> needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let fd=dir.open_at_bytes(name,657408,0) catch {std.os.Errno{code}=>{if code==2{return .None};fail pv2.CodecError{rule:"git-source-file"}}}
+    defer std.os.close_quiet(move fd)
+    let st=std.sys.stat_meta(fd.fstat() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-source-file"}})
+    pv2.require((st.mode&61440)==32768&&st.len<=limit,"git-source-file")?
+    let raw=std.sys.Fs.read_regular_bounded_fd(fd,limit) catch {std.sys.IoError{..}=>fail pv2.CodecError{rule:"git-source-file"}}
+    let named=std.sys.stat_meta(dir.fstatat(name,256) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"git-source-changed"}})
+    pv2.require(raw.len()==st.len&&st==named,"git-source-changed")?
+    .Some(FilePin{stamp:st,sum:std.crypto.sha256(raw.view_of())})
+}
+priv fn source_pins(path:str,entries:Vec<pv2.RefEntry>)->SourcePins needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let root=open_root(path)?;defer std.os.DirFd.close_quiet(move root)
+    let meta=child(root,".pebble")?;defer std.os.DirFd.close_quiet(move meta)
+    let refs=child(meta,"refs")?;defer std.os.DirFd.close_quiet(move refs)
+    let objects=child(meta,"objects")?;defer std.os.DirFd.close_quiet(move objects)
+    let files:Vec<Option<FilePin>>=[]
+    for name in ["format","HEAD","index","worktree.guard","write.guard"]{files.push(file_pin(meta,name,8192)?)}
+    pv2.require(files[0].is_some()&&files[1].is_some(),"git-source-required")?
+    for r in entries{let pin=file_pin(refs,pv2.ref_filename(r.name)?,8192)?;pv2.require(pin.is_some(),"git-source-ref")?;files.push(move pin)}
+    SourcePins{root:stamp(root)?,meta:stamp(meta)?,objects:stamp(objects)?,refs:stamp(refs)?,files:move files}
+}
+priv fn same_pins(a:SourcePins,b:SourcePins)->bool{
+    if a.root!=b.root||a.meta!=b.meta||a.objects!=b.objects||a.refs!=b.refs||a.files.len()!=b.files.len(){return false}
+    for j in 0..a.files.len(){
+        if a.files[j] is .Some(x){let .Some(y)=b.files[j] else{return false};if x.stamp!=y.stamp||x.sum!=y.sum{return false}}
+        else if b.files[j].is_some(){return false}
+    }
+    true
+}
+priv fn put_string(mut out:std.bytes.Bytes,value:str){
+    out.push_u32_be(value.len().to_u32());out.push_str(value)
+}
+priv fn uncoupled_plan(root:str)->std.bytes.Bytes needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let pre=pv2.full_fsck(root)?
+    let h=pv2.read_head(root)?
+    let .Some(target)=h.target else{fail pv2.CodecError{rule:"git-unborn-unsupported"}}
+    let refs=pv2.list_refs(root)?
+    pv2.require(refs.len()>0&&refs.len()<=MAX_OBJECTS,"git-ref-limit")?
+    ref_order_ok(refs)?
+    let pins=source_pins(root,refs)?
+    let found=for r in refs{if r.name==h.name&&r.id==target{break true}}else{false}
+    pv2.require(found,"git-head-binding")?
+    let p=empty()
+    for r in refs{let _=emit_commit(root,mut p,r.id)?}
+    // Independently verify stored copies and exact pinned ref/HEAD state
+    // again, after all typed graph reads and before any stdout publication.
+    let post=pv2.full_fsck(root)?
+    let after=pv2.read_head(root)?
+    let later=pv2.list_refs(root)?
+    pv2.require(same_inventory(pre,post)&&after.name==h.name&&after.target==h.target&&same_refs(refs,later)&&same_pins(pins,source_pins(root,later)?),"git-source-changed")?
+    let out=std.bytes.Bytes.new()
+    out.push_str("PBGITPLAN\0");out.push_u32_be(1)
+    out.push_u32_be(p.lossy_times.to_u32())
+    put_string(mut out,"refs/${h.name}")
+    out.push_u32_be(refs.len().to_u32())
+    for r in refs{
+        put_string(mut out,"refs/${r.name}")
+        let .Some(hash)=p.commits.get_cloned(r.id) else{fail pv2.CodecError{rule:"git-ref-target"}}
+        out.push_bytes(hash)
+    }
+    let keys:Vec<str>=[]
+    for id in p.commits.keys_view(){keys.push(pv2.id_text(id)?)}
+    keys.sort()
+    out.push_u32_be(keys.len().to_u32())
+    for key in keys{
+        put_string(mut out,key)
+        let .Some(hash)=p.commits.get_cloned(pv2.parse_id(key)?) else{fail pv2.CodecError{rule:"git-commit-map"}}
+        out.push_bytes(hash)
+    }
+    p.objects.sort_by {a,b=>std.bytes.cmp(a.hash,b.hash)}
+    out.push_u32_be(p.objects.len().to_u32())
+    for obj in p.objects{
+        out.push_byte(obj.kind);out.push_bytes(obj.hash);out.push_u64_be(obj.body.len());out.push_bytes(obj.body.view_of())
+    }
+    let checksum=std.crypto.sha256(out.view_of());out.push_bytes(checksum)
+    out
+}
+priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {pv2.CodecError,std.sys.IoError}{
+    pv2.require(args.len()==2&&args[0]=="plan","usage: pebble-git-export-plan plan <verified-v2-repo>")?
+    let plan=uncoupled_plan(args[1])?
+    std.sys.Stdio.write_out(plan.view_of())?
+    0
+}
+pub fn main()->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.sys.Env} fails {std.sys.IoError}{
+    run(std.os.args()) catch {pv2.CodecError{rule}=>{std.sys.Stdio.eprintln(rule);1},_=>?}
+}
+test "Git reference blob and empty tree object identities"{
+    assert std.enc.hex_str(git_id(1,"test content\n")?)=="d670460b4b4aece5915caf5c68d12f560a9fe3e4"
+    assert std.enc.hex_str(git_id(2,"")?)=="4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+}
+
+test "Git canonical tree order compares directory as trailing slash"{
+    let a:[u8;20]=[1;20]
+    let b:[u8;20]=[2;20]
+    let c:[u8;20]=[3;20]
+    let entries:Vec<Entry>=[edge("a0","100644",c),edge("a","40000",b),edge("a.x","100755",a)]
+    let actual=tree_bytes(mut entries)?
+    let expected=std.bytes.Bytes.new()
+    expected.push_str("100755 a.x\0");expected.push_bytes(a)
+    expected.push_str("40000 a\0");expected.push_bytes(b)
+    expected.push_str("100644 a0\0");expected.push_bytes(c)
+    assert std.bytes.cmp(actual.view_of(),expected.view_of())==.Equal
+}
+test "Git commit bytes preserve ordered parents identity and no trailing newline"{
+    let i=pv2.Identity{author:"A",email:"a@invalid",seconds_bits:123,nanos:456,offset:"-0000",message:"message\nbody",committer:"C",committer_email:"c@invalid"}
+    let tree:[u8;20]=[1;20]
+    let p:[u8;20]=[2;20]
+    let q:[u8;20]=[3;20]
+    let raw=commit_bytes(i,tree,[q,p])?
+    let want="tree ${std.enc.hex_str(tree)}\nparent ${std.enc.hex_str(q)}\nparent ${std.enc.hex_str(p)}\nauthor A <a@invalid> 123 -0000\ncommitter C <c@invalid> 123 -0000\n\nmessage\nbody"
+    assert std.bytes.cmp(raw.view_of(),want)==.Equal
+}
+test "Git identical bytes deduplicate without trusting hash alone"{
+    let p=empty()
+    let a=std.bytes.Bytes.new();a.push_str("hello")
+    let id=put(mut p,1,move a)?
+    let b=std.bytes.Bytes.new();b.push_str("hello")
+    assert put(mut p,1,move b)?==id&&p.objects.len()==1
+    // Fault injection in the test only: simulate an address lookup
+    // collision without claiming a computed SHA-1 collision.
+    let wrong=git_id(1,"not hello")?
+    p.git_ids.insert(std.enc.hex_str(wrong),0)
+    let bad=std.bytes.Bytes.new();bad.push_str("not hello")
+    let _=put(mut p,1,move bad) catch {pv2.CodecError{rule}=>{assert rule=="git-sha1-collision";return}}
+    assert false
+}

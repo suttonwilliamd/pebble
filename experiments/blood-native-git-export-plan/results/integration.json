@@ -1,0 +1,245 @@
+{
+  "passed": 28,
+  "cases": [
+    {
+      "case": "native-packed-branch-tag-nanos",
+      "pass": true,
+      "commits": 2,
+      "objects": 18,
+      "refs": 3,
+      "exact_go_export": true,
+      "stock_git_reconstructed": true,
+      "exact_original_git_ids": false,
+      "lossy_nanos": 1,
+      "raw_plan_sha256": "50d6f094cf656977f939ba385150132230671725d70be6e594eaf23150225368",
+      "read_only": true
+    },
+    {
+      "case": "committed-export-ignores-working-and-staged-bytes",
+      "pass": true,
+      "exact_plan": true,
+      "read_only": true
+    },
+    {
+      "case": "go-loose-authored-history",
+      "pass": true,
+      "commits": 2,
+      "objects": 12,
+      "refs": 2,
+      "exact_go_export": true,
+      "stock_git_reconstructed": true,
+      "exact_original_git_ids": false,
+      "lossy_nanos": 2,
+      "raw_plan_sha256": "a4d09d08af1a809d9412c5af4f8d5e5a5ef7aa4856bb9af7aa36fbdc80dc3f01",
+      "read_only": true
+    },
+    {
+      "case": "actual-stock-git-packed-import-merge-roundtrip",
+      "pass": true,
+      "commits": 4,
+      "objects": 21,
+      "refs": 3,
+      "exact_go_export": true,
+      "stock_git_reconstructed": true,
+      "exact_original_git_ids": true,
+      "lossy_nanos": 0,
+      "raw_plan_sha256": "56aa74af1c050002dfcad235962e824021646ce9755857f18f0b973b77b04feb",
+      "read_only": true
+    },
+    {
+      "case": "merge-parent-order-and-original-commit-identities",
+      "pass": true,
+      "exact": true
+    },
+    {
+      "case": "import-normalized-losses-go-export",
+      "pass": true,
+      "commits": 5,
+      "objects": 24,
+      "refs": 4,
+      "exact_go_export": true,
+      "stock_git_reconstructed": true,
+      "exact_original_git_ids": false,
+      "lossy_nanos": 0,
+      "raw_plan_sha256": "e90cec7625bbb4590a9223f2ee37ca274283c20761c180477786052fdeddb856",
+      "read_only": true
+    },
+    {
+      "case": "original-import-loss-disclosed-not-original-identity",
+      "pass": true,
+      "exact_normalized": true
+    },
+    {
+      "case": "unborn-refused",
+      "pass": true,
+      "reason": "git-unborn-unsupported",
+      "refused": true,
+      "read_only": true
+    },
+    {
+      "case": "git-invalid-double-dot-ref",
+      "pass": true,
+      "reason": "git-ref-grammar",
+      "refused": true,
+      "read_only": true
+    },
+    {
+      "case": "git-case-alias-ref-prefix",
+      "pass": true,
+      "reason": "git-ref-alias",
+      "refused": true,
+      "read_only": true
+    },
+    {
+      "case": "native-annotated-tag-refused",
+      "pass": true,
+      "reason": "git-annotated-or-noncommit-tag-unsupported",
+      "refused": true,
+      "read_only": true
+    },
+    {
+      "case": "directory-link-hint-refused",
+      "pass": true,
+      "reason": "git-directory-link-hint-unsupported",
+      "refused": true,
+      "read_only": true
+    },
+    {
+      "case": "nonportable-path-refused",
+      "pass": true,
+      "reason": "fsck-nonportable-effective-tree",
+      "refused": true,
+      "read_only": true
+    },
+    {
+      "case": "ambiguous-identity-refused",
+      "pass": true,
+      "reason": "git-signature-ambiguous",
+      "refused": true,
+      "read_only": true
+    },
+    {
+      "case": "negative-git-time-refused",
+      "pass": true,
+      "reason": "git-negative-time-unsupported",
+      "refused": true,
+      "read_only": true
+    },
+    {
+      "case": "invisible-special-git-path-refused",
+      "pass": true,
+      "reason": "git-path",
+      "refused": true,
+      "read_only": true
+    },
+    {
+      "case": "path-prefix-alias-refused",
+      "pass": true,
+      "reason": "fsck-path-alias",
+      "refused": true,
+      "read_only": true
+    },
+    {
+      "case": "two-v2-identities-one-normalized-git-object",
+      "pass": true,
+      "commits": 3,
+      "objects": 12,
+      "refs": 3,
+      "exact_go_export": true,
+      "stock_git_reconstructed": true,
+      "exact_original_git_ids": false,
+      "lossy_nanos": 3,
+      "raw_plan_sha256": "70fa82196d680463e10594e9c335367baf15e478a003c655890e8c710344da66",
+      "read_only": true
+    },
+    {
+      "case": "normalization-dedup-retains-both-source-id-mappings",
+      "pass": true,
+      "exact": true
+    },
+    {
+      "case": "bounded-oversize-blob-refused",
+      "pass": true,
+      "reason": "manifest-limit",
+      "refused": true,
+      "read_only": true
+    },
+    {
+      "case": "bounded-aggregate-plan-refused",
+      "pass": true,
+      "reason": "git-plan-limit",
+      "refused": true,
+      "read_only": true
+    },
+    {
+      "case": "corrupt-packed-data-refused",
+      "pass": true,
+      "reason": "pack-checksum",
+      "refused": true,
+      "read_only": true
+    },
+    {
+      "case": "corrupt-loose-object-refused",
+      "pass": true,
+      "reason": "address",
+      "refused": true,
+      "read_only": true
+    },
+    {
+      "case": "late-ref-same-bytes-rebind",
+      "pass": true,
+      "observed": true,
+      "refused": true,
+      "external_change_preserved": true,
+      "reason": "git-source-changed"
+    },
+    {
+      "case": "late-index-same-bytes-rebind",
+      "pass": true,
+      "observed": true,
+      "refused": true,
+      "external_change_preserved": true,
+      "reason": "git-source-changed"
+    },
+    {
+      "case": "late-ref-target-changed",
+      "pass": true,
+      "observed": true,
+      "refused": true,
+      "external_change_preserved": true,
+      "reason": "stale-index"
+    },
+    {
+      "case": "late-pack-corruption",
+      "pass": true,
+      "observed": true,
+      "refused": true,
+      "external_change_preserved": true,
+      "reason": "pack-checksum"
+    },
+    {
+      "case": "late-journal-created",
+      "pass": true,
+      "observed": true,
+      "refused": true,
+      "external_change_preserved": true,
+      "reason": "fsck-recovery-required"
+    }
+  ],
+  "planner_sha256": "7069dc119e4c7c1943bd64648298fd00a0d32b6bc3dba5d9769ba1dd4518885f",
+  "go_sha256": "d98fbf932b480c5035af8b50dac9aec34d99f974fe192106e84dac2d30af0402",
+  "git_sha256": "97544cf49c1d8cd7e4963e396bea2b7a54c408992c7afbea6ecee013fe51a755",
+  "native_bundle_sha256": {
+    "pebble-singlerestore": "650d69993bf323d446481e0f4e18573d86c4c63f419a755632190780e517dadc",
+    "pv2-codec": "badbd93d2bfbfb4453ed2ca36f7d2219d878eb5277c6d3b0b28f6631effe2cae",
+    "pebble-native-commit": "346224bbd3a71d8fcfb9cda36b0bb384ced87ffa30110b5e948eecece1fe4d92",
+    "pebble-blood": "d7617104897653cace5b1f0f5dfee262020197dbc2236e1198d4633299daefc5",
+    "pebble-guardedcheckout": "10c96411c3c51f25470c225b06ffa11125d3371259854e59e9070b1cb442ed83",
+    "pebble-inspect": "0d7f8221c30869c1ab7f86226cb4cb832e5bd9d9265d72eb1a26b49188a2bdc1",
+    "pebble-packedref": "27369733068120e3c9eedab14baa70a3bac6ca747bc8a03ec7fd8c8665d62a00",
+    "pebble-native-add": "9916bd165398574d37b49644e20e8825b9593412782a0475e674216fd8f658c7",
+    "pebble-diff-log": "82a68fe29b42fef5e03cdd1c3e41a43f439290b05324c7de8e74d9bd52be3306",
+    "pebble-nestedrestore": "a2ffc7a87e4df67a82dff514a1ee72b21c69a6a11bb77da3b507189a83f85abc",
+    "pebble-repo": "33cc7061a64092dcca08f6758c2e14cb8aa4eb4da93e011f3ef29f56093d8b60"
+  }
+}

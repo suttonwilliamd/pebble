@@ -1,0 +1,18 @@
+namespace pebble.authorityanchor
+
+priv fn test_binding()->Binding{Binding{uuid:[1;16],owner:1,auth_dev:1,auth_ino:2,repo_dev:1,repo_ino:3,guard_dev:1,guard_ino:4,marker_dev:1,marker_ino:5,marker:[1;32]}}
+priv fn test_genesis()->std.bytes.Bytes fails {pebble.integritycodec.Error}{let z=pebble.integritycodec.empty();let none=pv2.ID{kind:0,digest:[0;32]};pebble.integritycodec.encode(pebble.integritycodec.Record.Generation{v:pebble.integritycodec.Generation{repo:[1;16],epoch:0,previous:z,validator:1,mode:1,objects:z,segments:z,refs:z,head:"heads/main",target:none,staged:none,staged_base:none}})?}
+priv fn test_successor(old:[u8])->std.bytes.Bytes fails {pebble.integritycodec.Error}{let z=pebble.integritycodec.empty();let none=pv2.ID{kind:0,digest:[0;32]};pebble.integritycodec.encode(pebble.integritycodec.Record.Generation{v:pebble.integritycodec.Generation{repo:[1;16],epoch:1,previous:pebble.integritycodec.address(old)?,validator:1,mode:1,objects:z,segments:z,refs:z,head:"heads/main",target:none,staged:pv2.ID{kind:4,digest:[2;32]},staged_base:none}})?}
+priv fn test_j(old:[u8],next:[u8])->std.bytes.Bytes fails {pebble.integritycodec.Error}{pebble.integritycodec.encode(pebble.integritycodec.Record.Journal{v:pebble.integritycodec.Journal{repo:[1;16],old_epoch:0,new_epoch:1,old_root:pebble.integritycodec.address(old)?,new_root:pebble.integritycodec.address(next)?,operation:1,intent:[3;32],segments:[]}})?}
+test "IV02 exact immutable genesis and reservation epoch" {
+    let b=test_binding();let g=test_genesis()?;let n=test_successor(g.view_of())?;let j=test_j(g.view_of(),n.view_of())?
+    let e=Event{seq:0,prior:[0;32],op:0,binding:b.clone(),old:std.bytes.Bytes.new(),next:g.clone(),journal:std.bytes.Bytes.new()};let wire=encode(e)?;let s=genesis(decode(wire.view_of())?)?;assert s.epoch==0&&s.seq==0&&s.token==token(e)?
+    let reserve=Event{seq:1,prior:s.token,op:1,binding:b.clone(),old:g.clone(),next:n.clone(),journal:j.clone()};let p=apply(reserve,s)?;assert p.epoch==0&&p.seq==1&&p.pending_epoch==1&&p.root==s.root
+    let advance=Event{seq:2,prior:p.token,op:2,binding:b.clone(),old:g.clone(),next:n.clone(),journal:j.clone()};let q=apply(advance,p)?;assert q.epoch==1&&q.seq==2&&q.pending_root==pebble.integritycodec.empty()&&q.root==pebble.integritycodec.address(n.view_of())?
+    let stale=try apply(advance,s);assert stale is .Err(_)
+    let cancel=Event{seq:2,prior:p.token,op:3,binding:b.clone(),old:g.clone(),next:n.clone(),journal:j.clone()};let x=apply(cancel,p)?;assert x.epoch==0&&x.root==s.root&&x.pending_root==pebble.integritycodec.empty()
+}
+test "IV02 checksum corruption and event cap refused" {
+    let g=test_genesis()?;let e=Event{seq:0,prior:[0;32],op:0,binding:test_binding(),old:std.bytes.Bytes.new(),next:g,journal:std.bytes.Bytes.new()};let w=encode(e)?;let x=std.bytes.Bytes.new();x.push_bytes(w.view_of()[..w.len()-1]);x.push_byte(w.view_of()[w.len()-1]^1);let corrupted=try decode(x.view_of());assert corrupted is .Err(_)
+    let bad=e.clone();bad.seq=MAX_EVENTS;let invalid=try encode(bad);assert invalid is .Err(_)
+}
