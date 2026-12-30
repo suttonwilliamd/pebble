@@ -1,0 +1,180 @@
+--- a/blood-port/format/restore_session.blood
++++ b/blood-port/format/restore_session.blood
+@@ -1,7 +1,8 @@
+ namespace pv2
+ 
+-// Only a neutral, packed-only, single canonical branch whose exact target is
+-// symbolic HEAD. The old HEAD proof and full catalog proof have identical
++// Only a neutral, packed-only, single canonical branch. Historical selection
++// is restricted to an exact typed commit reachable in the verified HEAD graph. 
++// The old HEAD proof and full catalog proof have identical
+ // root vectors and limits in this case. Never reuse a graph across calls or
+ // independent publication checkpoints. All other shapes use strict fallback.
+ // The worktree journal is allowed here: callers intentionally verify it at
+@@ -13,12 +14,12 @@
+     require(std.bytes.cmp(index,read_at(meta,"index",8192,8192,"missing-index")?.view_of())==.Equal,"metadata-changed")?
+ }
+ pub struct RestoreTarget {pub size:u64,pub checksum:[u8;32],pub mode:u8,pub data:std.bytes.Bytes}
+-pub struct RestoreSelectionSession {pub state:RestoreSession,pub entries:Vec<Edge>,pub target:Option<RestoreTarget>}
++pub struct RestoreSelectionSession {pub state:RestoreSession,pub source:ID,pub prior_entries:Vec<Edge>,pub entries:Vec<Edge>,pub target:Option<RestoreTarget>}
+ // When selection is requested, materialize the selected target using the
+ // same freshly verified closure/catalog. No proof crosses a transaction seam.
+ // The summary-only path is for journal verification: the graph proof has
+ // already reconstructed the complete manifest checksum over its raw chunks.
+-priv fn restore_one_root(root_path:str,caller_meta:std.os.DirFd,marker:[u8],head_wire:[u8],index:[u8],leaf:Option<str>,want_data:bool)->Option<RestoreSelectionSession> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++priv fn restore_one_root(root_path:str,caller_meta:std.os.DirFd,marker:[u8],head_wire:[u8],index:[u8],leaf:Option<str>,want_data:bool,historical:Option<ID>)->Option<RestoreSelectionSession> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+     if std.bytes.cmp(index,"pebble-index 1\nempty\n")!=.Equal{return .None}
+     let caps=marker_caps(marker)?
+     require(caps.staging,"staging-capability")?
+@@ -48,11 +49,27 @@
+     // independent full pre/post framing and exact namespace/metadata pins.
+     let graph=verify_roots_chunk_mode(meta,objects,packs,[exact.id],caps,true)?
+     tag_binding(entries[0],graph)?
++    let source=exact.id
++    if historical is .Some(id){
++        // A distinct root outside HEAD closure requires independent proofs.
++        // Exact typed input has already been parsed by the caller.
++        if id.kind!=5||!graph.index.contains(id){return .None}
++        require(graph.nodes[node_index(graph.index,id)?].kind==5,"not-commit-revision")?
++        source=id
++    }
++    let prior_entries:Vec<Edge>=[]
+     let tree_entries:Vec<Edge>=[]
+     let target:Option<RestoreTarget>=.None
+     if leaf is .Some(selected){
+-        let budget=graph.budget
+-        let commit=load_object(meta,objects,packs,exact.id,mut budget)?
++        let budget=if historical is .Some(_){MAX_GRAPH_READ}else{graph.budget}
++        if source!=exact.id{
++            let current=load_object(meta,objects,packs,exact.id,mut budget)?
++            require(current.record.kind==5&&current.record.edges.len()>0,"not-commit-revision")?
++            let prior_tree=load_object(meta,objects,packs,current.record.edges[0].id,mut budget)?
++            require(prior_tree.record.kind==4,"tree-kind")?
++            for edge in prior_tree.record.edges{prior_entries.push(edge.clone())}
++        }
++        let commit=load_object(meta,objects,packs,source,mut budget)?
+         require(commit.record.kind==5&&commit.record.edges.len()>0,"not-commit-revision")?
+         let tree=load_object(meta,objects,packs,commit.record.edges[0].id,mut budget)?
+         require(tree.record.kind==4,"tree-kind")?
+@@ -105,12 +122,18 @@
+     require(std.bytes.cmp(before.view_of(),after.view_of())==.Equal,"ref-changed")?
+     require(same_stage_meta(pins,stage_meta_pins(named_meta,named_refs,name)?),"metadata-changed")?
+     restore_exact_metadata(named_meta,marker,head_wire,index)?
+-    .Some(RestoreSelectionSession{state:RestoreSession{name:move name,current:exact.id,refs:move entries},entries:move tree_entries,target:move target})
++    .Some(RestoreSelectionSession{state:RestoreSession{name:move name,current:exact.id,refs:move entries},source,prior_entries:move prior_entries,entries:move tree_entries,target:move target})
+ }
+ pub fn restore_single_root_session(root_path:str,caller_meta:std.os.DirFd,marker:[u8],head_wire:[u8],index:[u8])->Option<RestoreSession> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+-    let result=restore_one_root(root_path,caller_meta,marker,head_wire,index,.None,false)?
++    let result=restore_one_root(root_path,caller_meta,marker,head_wire,index,.None,false,.None)?
+     if result is .Some(r){.Some(move r.state)}else{.None}
+ }
+ pub fn restore_current_selection_session(root_path:str,caller_meta:std.os.DirFd,marker:[u8],head_wire:[u8],index:[u8],leaf:str,want_data:bool)->Option<RestoreSelectionSession> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+-    restore_one_root(root_path,caller_meta,marker,head_wire,index,.Some(leaf.clone()),want_data)?
++    restore_one_root(root_path,caller_meta,marker,head_wire,index,.Some(leaf.clone()),want_data,.None)?
++}
++
++// Internal selection only; exact typed commit and both paths are verified by
++// nested restore before any publication. No proof is passed into recovery.
++pub fn restore_historical_selection_session(root_path:str,caller_meta:std.os.DirFd,marker:[u8],head_wire:[u8],index:[u8],leaf:str,source:ID)->Option<RestoreSelectionSession> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    restore_one_root(root_path,caller_meta,marker,head_wire,index,.Some(leaf.clone()),true,.Some(source))?
+ }
+--- a/blood-port/nested-restore/main.blood
++++ b/blood-port/nested-restore/main.blood
+@@ -402,13 +402,13 @@
+     let current=snapshot(path,meta) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+     require(current.head==s.head&&current.current==s.current&&current.index==s.index&&same_old(current.head_raw,s.head_raw)&&same_old(current.index_raw,s.index_raw)&&same_old(current.marker,s.marker)&&equal_catalog(current.refs,s.refs),"pins","repository-state-changed",uncertain)?
+ }
+-// Fresh guarded literal-HEAD preparation only. The complete initial root
++// Fresh guarded literal-HEAD or exact reachable historical preparation only. The complete initial root
+ // proof is bound to the exact captured raw packs and canonical ref by execute.
+ // No value survives the operation; fresh recovery never receives a summary.
+-priv struct HeadTargetSummary{path:str,current:pv2.ID,manifest:pv2.ID,size:u64,checksum:[u8;32],mode:u8}
++priv struct HeadTargetSummary{path:str,current:pv2.ID,source:pv2.ID,manifest:pv2.ID,size:u64,checksum:[u8;32],mode:u8}
+ priv struct PreparedHeadTarget{summary:HeadTargetSummary,data:std.bytes.Bytes}
+ priv struct PreparedHeadSnapshot{state:Snapshot,target:PreparedHeadTarget}
+-priv fn prepare_head_snapshot(path:str,meta:std.os.DirFd,leaf:str)->Option<PreparedHeadSnapshot> needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++priv fn prepare_head_snapshot(path:str,meta:std.os.DirFd,leaf:str,historical:Option<pv2.ID>)->Option<PreparedHeadSnapshot> needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+     let caps=guard(meta)?
+     require(caps.staging,"guard","staging-enabled-required",false)?
+     let marker=old_value(meta,"format",128)?
+@@ -416,15 +416,36 @@
+     let idx=old_value(meta,"index",8192)?
+     require(h.exists&&idx.exists,"guard","missing-head-or-index",false)?
+     if !marker.exists||std.bytes.cmp(idx.bytes.view_of(),pebble.staging.NEUTRAL)!=.Equal{return .None}
+-    let shared=pv2.restore_current_selection_session(path,meta,marker.bytes.view_of(),h.bytes.view_of(),idx.bytes.view_of(),leaf,true) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    let shared=if historical is .Some(id){
++        pv2.restore_historical_selection_session(path,meta,marker.bytes.view_of(),h.bytes.view_of(),idx.bytes.view_of(),leaf,id) catch {pv2.CodecError{rule}=>{
++            // A combined session may exhaust its bounded load allowance
++            // where independent old checkpoints did not. Re-run strict
++            // old proofs on that resource limit; never mask corruption.
++            if rule=="graph-limit"{return .None}
++            fail codec(rule)
++        }}
++    }else{
++        pv2.restore_current_selection_session(path,meta,marker.bytes.view_of(),h.bytes.view_of(),idx.bytes.view_of(),leaf,true) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    }
+     let .Some(r)=shared else{return .None}
+     require(same_old(marker,old_value(meta,"format",128)?)&&same_old(h,old_value(meta,"HEAD",4102)?)&&same_old(idx,old_value(meta,"index",8192)?),"guard","metadata-changed",false)?
+     require(safe_nested(leaf)&&r.state.current.kind==5,"source","nested-regular-path-only",false)?
+     check_entries(r.entries) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    if historical is .Some(id){
++        require(r.source==id,"source","selected-proof-binding",false)?
++        if id!=r.state.current{
++            check_entries(r.prior_entries) catch {pv2.CodecError{rule}=>fail codec(rule)}
++            // This optimization only handles existing tracked targets in
++            // both trees. Historical deletions and untracked targets retain
++            // the old path and its exact refusal / replacement semantics.
++            if single_entry(r.prior_entries,leaf)? is .None{return .None}
++        }
++        if single_entry(r.entries,leaf)? is .None{return .None}
++    }
+     let .Some(e)=single_entry(r.entries,leaf)? else{fail error("source","path-absent",false,0)}
+     let .Some(t)=r.target else{fail error("source","path-absent",false,0)}
+     require(t.mode<2&&e.mode==t.mode&&e.id.kind==3,"source","regular-target-required",false)?
+-    let summary=HeadTargetSummary{path:leaf.clone(),current:r.state.current,manifest:e.id,size:t.size,checksum:t.checksum,mode:t.mode}
++    let summary=HeadTargetSummary{path:leaf.clone(),current:r.state.current,source:r.source,manifest:e.id,size:t.size,checksum:t.checksum,mode:t.mode}
+     let state=Snapshot{head:move r.state.name,current:r.state.current,index:.None,head_raw:move h,index_raw:move idx,marker:move marker,refs:move r.state.refs,physical:.None,branch_raw:.None}
+     .Some(PreparedHeadSnapshot{state:move state,target:PreparedHeadTarget{summary:move summary,data:move t.data}})
+ }
+@@ -518,7 +539,7 @@
+     let tracked=if head_proof is .Some(t){
+         // Caller just completed a fresh full exact-byte pins checkpoint,
+         // re-establishing all physical/namespace/guard/ref/metadata binding.
+-        require(j.source==s.current&&t.current==s.current&&t.path==j.path&&s.physical is .Some(_)&&s.index is .None&&t.manifest.kind==3,"journal","selected-proof-binding",true)?
++        require(j.source==t.source&&t.current==s.current&&t.path==j.path&&s.physical is .Some(_)&&s.index is .None&&t.manifest.kind==3,"journal","selected-proof-binding",true)?
+         let .Some(target)=j.target else{fail error("journal","missing-target",true,0)}
+         require(target.size==t.size&&target.sum==t.checksum&&!target.symlink&&target.executable==(t.mode==1)&&t.mode<2,"journal","target-content",true)?
+         true
+@@ -795,7 +816,12 @@
+     let head_proof:Option<HeadTargetSummary>=.None
+     if prepared is .Some(p){
+         let t=move p.summary
+-        require(revision=="HEAD"&&s.physical is .Some(_)&&s.index is .None&&t.path==leaf&&t.current==s.current&&t.manifest.kind==3&&t.mode<2&&p.data.len()==t.size,"source","selected-proof-binding",false)?
++        let binding=if revision=="HEAD"{t.source==s.current}else{
++            let selected=pv2.parse_id(revision) catch {pv2.CodecError{rule}=>fail codec(rule)}
++            selected==t.source
++        }
++        require(binding&&s.physical is .Some(_)&&s.index is .None&&t.path==leaf&&t.current==s.current&&t.manifest.kind==3&&t.mode<2&&p.data.len()==t.size,"source","selected-proof-binding",false)?
++        source=t.source
+         tracked=true
+         target=.Some(Target{data:move p.data,mode:t.mode})
+         head_proof=.Some(move t)
+@@ -907,9 +933,17 @@
+             let physical=capture_physical(meta,objects)?
+             // Merge initial HEAD/catalog and selected-target proofs only
+             // before journal creation, in the already-bounded packed shape.
++            // Exact historical IDs are admitted only if HEAD closure includes
++            // the commit and both trees retain the selected regular leaf.
+             // Every fallback keeps the original independent proof path.
+             let prepared:Option<PreparedHeadTarget>=.None
+-            let selected:Option<PreparedHeadSnapshot>=if !recover&&revision=="HEAD"&&safe_nested(leaf)&&physical is .Some(_){prepare_head_snapshot(path,meta,leaf)?}else{.None}
++            let selected:Option<PreparedHeadSnapshot>=if !recover&&safe_nested(leaf)&&physical is .Some(_){
++                if revision=="HEAD"{prepare_head_snapshot(path,meta,leaf,.None)?}
++                else if revision.starts_with("pv2:commit:sha256:")&&revision.len()==82{
++                    let source=pv2.parse_id(revision) catch {pv2.CodecError{rule}=>fail codec(rule)}
++                    prepare_head_snapshot(path,meta,leaf,.Some(source))?
++                }else{.None}
++            }else{.None}
+             let s=if selected is .Some(p){prepared=.Some(move p.target);move p.state}else{snapshot(path,meta)?}
+             if physical is .Some(proof){
+                 if s.index is .None&&s.refs.len()==1&&s.refs[0].name==s.head&&std.bytes.cmp(s.index_raw.bytes.view_of(),pebble.staging.NEUTRAL)==.Equal{
