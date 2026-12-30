@@ -1,0 +1,207 @@
+diff -ruN base/blood-port/add-workflow/enable.blood source/blood-port/add-workflow/enable.blood
+--- base/blood-port/add-workflow/enable.blood	2026-12-30 16:36:10.267898046 -0600
++++ source/blood-port/add-workflow/enable.blood	2026-12-30 16:37:02.472618643 -0600
+@@ -82,7 +82,7 @@
+     // catalogue (whose original distinct graph limits stay independent).
+     let observed=pebble.staging.inspect_for_add(path) catch {pv2.CodecError{rule}=>fail codec(rule)}
+     require(observed.head==name&&observed.metadata.caps.staging==caps.staging&&observed.metadata.caps.filesystem==caps.filesystem&&observed.metadata.fingerprint==std.enc.hex_32(std.crypto.sha256(index.bytes.view_of())),"cas","capability-metadata-changed",false)?
+-    let refs=catalog(path)?
++    let refs=pv2.list_refs_image_for_add_at(meta,objects,refs_dir,caps) catch {pv2.CodecError{rule}=>fail codec(rule)}
+     if observed.current==pebble.staging.zero(){require(name=="heads/main"&&refs.is_empty(),"cas","unborn-head",false)?}
+     else{require(find(refs,name)==.Some(observed.current),"cas","ref-catalog-changed",false)?}
+     // Preserve the *separate* old semantic proof limits: do not combine the
+diff -ruN base/blood-port/format/pack.blood source/blood-port/format/pack.blood
+--- base/blood-port/format/pack.blood	2026-12-30 16:36:10.267801190 -0600
++++ source/blood-port/format/pack.blood	2026-12-30 16:37:02.471892591 -0600
+@@ -21,6 +21,8 @@
+     pub name: str,
+     pub entries: Vec<PackEntry>,
+     pub stamp: std.sys.Stat,
++    // Only a caller-bracketed, bounded physical proof epoch may retain bytes.
++    image: Option<std.bytes.Bytes>,
+ }
+ 
+ priv fn id_less(a: ID,b: ID) -> bool {
+@@ -120,7 +122,54 @@
+     let sum=digest.finish()
+     require(std.bytes.cmp(footer.view_of(),sum)==.Equal && std.enc.hex_32(sum)==name,"pack-checksum")?
+     require(regular_pack_stamp(fd)?==stamp,"pack-changed")?
+-    PackInfo{name:name.clone(),entries:move entries,stamp}
++    PackInfo{name:name.clone(),entries:move entries,stamp,image:.None}
++}
++
++// First candidate: single contiguous authenticated raw image, never across
++// a mutation or outside a caller's independently closed physical proof.
++// The uncached scanner remains the authority for oversized/compressed data.
++priv const PROOF_IMAGE_BYTES:u64=33554432
++priv fn scan_pack_image(meta:std.os.DirFd,name:str,mut remaining:u64)->PackInfo needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    let fd=open_pack(meta,name)?
++    defer std.os.close_quiet(move fd)
++    let stamp=regular_pack_stamp(fd)?
++    require(stamp.len>=44&&stamp.len<=MAX_PACK_BYTES,"pack-size")?
++    if stamp.len>remaining{return scan_pack(meta,name)?}
++    let image=pread_bytes(fd,0,stamp.len)?
++    let data=image.view_of()
++    let body=stamp.len-32
++    require(pack_magic(data[..12],"PBPACK"),"pack-version")?
++    let r=std.bytes.Reader.new(data[8..12])
++    let count=read_u32(mut r)?.to_u64()
++    require(count>0&&count<=MAX_PACK_OBJECTS,"pack-count")?
++    require(count<=(body-12)/(RECORD_HEADER+1),"pack-truncated")?
++    let entries=Vec.with_capacity<PackEntry>(count)
++    let offset:u64=12
++    let raw=true
++    for i in 0..count{
++        require(offset<=body&&RECORD_HEADER<=body-offset,"pack-truncated")?
++        let e=parse_pack_header(data[offset..offset+RECORD_HEADER],offset+RECORD_HEADER)?
++        require(e.offset<=body&&e.stored_size<=body-e.offset,"pack-record-bounds")?
++        if i>0{require(id_less(entries[i-1].id,e.id),"pack-order")?}
++        if e.codec!=0{raw=false}
++        offset=e.offset+e.stored_size
++        entries.push(e)
++    }
++    require(offset==body,"pack-trailing")?
++    let sum=std.crypto.sha256(data[..body])
++    require(std.bytes.cmp(data[body..],sum)==.Equal&&std.enc.hex_32(sum)==name,"pack-checksum")?
++    require(regular_pack_stamp(fd)?==stamp,"pack-changed")?
++    // No compressed reuse in this candidate; the ordinary reader retains
++    // its original decompress/consumed-length checks.
++    if raw{
++        remaining-=stamp.len
++        return PackInfo{name:name.clone(),entries:move entries,stamp,image:.Some(move image)}
++    }
++    scan_pack(meta,name)?
++}
++priv fn image_named_stamp(meta:std.os.DirFd,pack:PackInfo) needs {std.os.Libc} fails {CodecError}{
++    let st=meta.fstatat_bytes("pack-${pack.name}.pack",256) catch {std.os.Errno{..}=>fail CodecError{rule:"unsafe-object-path"}}
++    require((std.sys.stat_mode(st)&61440)==32768&&std.sys.stat_meta(st)==pack.stamp,"pack-changed")?
+ }
+ 
+ // Exact index cache comparison. A malformed or missing index is not an
+@@ -143,6 +192,21 @@
+ 
+ priv fn read_packed_record(meta: std.os.DirFd,pack: PackInfo,e: PackEntry,mut budget: u64) -> LooseObject needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+     require(e.raw_size<=budget,"graph-limit")?
++    if pack.image is .Some(image){
++        require(e.codec==0&&e.offset>=RECORD_HEADER&&e.offset<=image.len()-32&&e.stored_size<=image.len()-32-e.offset,"pack-record-bounds")?
++        image_named_stamp(meta,pack)?
++        let actual=parse_pack_header(image.view_of()[e.offset-RECORD_HEADER..e.offset],e.offset)?
++        require(actual.id==e.id&&actual.codec==e.codec&&actual.raw_size==e.raw_size&&actual.stored_size==e.stored_size,"pack-changed")?
++        let raw=image.view_of()[e.offset..e.offset+e.stored_size]
++        require(raw.len()==e.raw_size,"pack-raw-length")?
++        let rec=decode(raw)?
++        require(rec.kind==e.id.kind,"id-type")?
++        require(std.crypto.sha256(raw)==e.id.digest,"address")?
++        image_named_stamp(meta,pack)?
++        let wire=std.bytes.Bytes.with_capacity(raw.len());wire.push_bytes(raw)
++        budget-=e.raw_size
++        return LooseObject{record:move rec,wire:move wire}
++    }
+     let fd=open_pack(meta,pack.name)?
+     defer std.os.close_quiet(move fd)
+     require(regular_pack_stamp(fd)?==pack.stamp,"pack-changed")?
+@@ -171,8 +235,8 @@
+     LooseObject{record:move rec,wire:move wire}
+ }
+ 
+-priv fn read_pack(meta: std.os.DirFd,name: str) -> PackInfo needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+-    let pack=scan_pack(meta,name)?
++priv fn read_pack_mode(meta: std.os.DirFd,name: str,use_image:bool,mut remaining:u64) -> PackInfo needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
++    let pack=if use_image{scan_pack_image(meta,name,mut remaining)?}else{scan_pack(meta,name)?}
+     let index=read_at(meta,"pack-${name}.idx",44+INDEX_ENTRY*MAX_PACK_OBJECTS+32,44+INDEX_ENTRY*MAX_PACK_OBJECTS+32,"missing") catch {
+         CodecError{rule}=>{
+             if rule=="missing" || rule=="physical-length" {std.bytes.Bytes.new()}
+@@ -184,11 +248,21 @@
+         let budget=MAX_GRAPH_READ
+         // Recovery is strictly in memory. Every logical record must validate
+         // before an invalid/missing derived index may be ignored.
++        if use_image{
++            let strict=scan_pack(meta,name)?
++            require(strict.stamp==pack.stamp,"pack-changed")?
++            for e in strict.entries {let _=read_packed_record(meta,strict,e,mut budget)?}
++            return strict
++        }
+         for e in pack.entries {let _=read_packed_record(meta,pack,e,mut budget)?}
+     }
+     pack
+ }
+ 
++priv fn read_pack(meta:std.os.DirFd,name:str)->PackInfo needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    let remaining:u64=0
++    read_pack_mode(meta,name,false,mut remaining)?
++}
+ priv fn validate_catalog(meta: std.os.DirFd,names: Vec<str>) needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+     let catalog=read_at(meta,"pack-catalog",12+32*MAX_PACKS+32,12+32*MAX_PACKS+32,"missing") catch {
+         CodecError{rule}=>{
+@@ -210,7 +284,7 @@
+ 
+ // All physical packs verified once at the operation boundary. Subsequent
+ // lookups reopen only a matching pack and verify the scanned identity/stamp.
+-priv fn scan_packs(meta: std.os.DirFd) -> Vec<PackInfo> needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
++priv fn scan_packs_mode(meta: std.os.DirFd,use_image:bool) -> Vec<PackInfo> needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+     // The text directory list silently omits undecodable filenames on Linux.
+     // Parse raw dirents in bounded 32KiB chunks and reject malformed entries
+     // inside the reserved ASCII pack namespace, even if they are non-UTF8.
+@@ -247,8 +321,9 @@
+     validate_catalog(meta,names)?
+     let packs: Vec<PackInfo>=[]
+     let total:u64=0
++    let remaining=PROOF_IMAGE_BYTES
+     for name in names {
+-        let pack=read_pack(meta,name)?
++        let pack=read_pack_mode(meta,name,use_image,mut remaining)?
+         require(pack.entries.len()<=MAX_PACK_OBJECTS-total,"graph-limit")?
+         total+=pack.entries.len()
+         packs.push(move pack)
+@@ -256,6 +331,9 @@
+     packs
+ }
+ 
++priv fn scan_packs(meta:std.os.DirFd)->Vec<PackInfo> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    scan_packs_mode(meta,false)?
++}
+ priv fn find_pack_entry(pack: PackInfo,id: ID) -> Option<PackEntry> {
+     let lo:u64=0
+     let hi=pack.entries.len()
+diff -ruN base/blood-port/format/refs.blood source/blood-port/format/refs.blood
+--- base/blood-port/format/refs.blood	2026-12-30 16:36:10.267853869 -0600
++++ source/blood-port/format/refs.blood	2026-12-30 16:37:02.472217221 -0600
+@@ -120,7 +120,7 @@
+ // all previous graph budgets and tag-binding rules. No loose shortcut.
+ pub fn list_refs_cached_for_commit_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,caps:StoreCaps)->Vec<RefEntry> needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+     require(stage_empty_loose(objects)?,"nonempty-loose-store")?
+-    let packs=scan_packs(meta)?
++    let packs=scan_packs_mode(meta,true)?
+     let entries=ref_catalog_raw(refs)?
+     let roots:Vec<ID>=[]
+     for entry in entries{roots.push(entry.id)}
+@@ -131,13 +131,28 @@
+ 
+ pub fn verify_ref_entries_cached_for_commit_at(meta:std.os.DirFd,objects:std.os.DirFd,entries:Vec<RefEntry>,caps:StoreCaps) needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+     require(stage_empty_loose(objects)?,"nonempty-loose-store")?
+-    let packs=scan_packs(meta)?
++    let packs=scan_packs_mode(meta,true)?
+     let roots:Vec<ID>=[]
+     for entry in entries{roots.push(entry.id)}
+     let graph=verify_roots_chunk_mode(meta,objects,packs,roots,caps,true)?
+     for entry in entries{tag_binding(entry,graph)?}
+ }
+ 
++// Only the already-enabled ADD resident-capability proof may call this:
++ // both guards held, independent exact physical comparisons before/after.
++ // Keep the original uncached semantic budget path so this experiment
++ // isolates physical image reuse from the separate chunk-cache candidate.
++pub fn list_refs_image_for_add_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,caps:StoreCaps)->Vec<RefEntry> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    require(stage_empty_loose(objects)?,"nonempty-loose-store")?
++    let packs=scan_packs_mode(meta,true)?
++    let entries=ref_catalog_raw(refs)?
++    let roots:Vec<ID>=[]
++    for entry in entries{roots.push(entry.id)}
++    let graph=verify_roots(meta,objects,packs,roots,caps)?
++    for entry in entries{tag_binding(entry,graph)?}
++    move entries
++}
++
+ // Transaction-only raw catalogue equality: this is NOT a semantic verification
+ // result. The caller must separately establish a full graph proof covering
+ // the exact expected roots and prove the complete physical bytes unchanged.
