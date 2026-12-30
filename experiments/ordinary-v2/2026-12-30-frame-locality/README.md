@@ -1,0 +1,7 @@
+# Frame locality experiment (not adopted)
+
+An isolated Blood v2 traversal change retains stable node slots on DFS stack frames, reducing repeated parent ID lookup and duplicate child lookup. No active source change. Exactly one file changed; other 380 tracked Blood source/fixture files byte-matched. Entire workspace type-check and 22 native format tests passed; 124 graph checks including independent Go-generated graph, 65 packed-store checks, 164 codec vectors. First non-root format build correctly refused service wiring; proper format-cli root then built.
+
+Eight balanced same-host paired native `verify-graph` runs on a generated packed 16 MiB / 64 source-file six-commit history (4,371 unique typed objects). Every historical graph output, read budget and fixture physical bytes matched. Median paired process CPU ratio 0.9790 (2.10% reduction; three of eight slower), wall ratio 0.9755 (2.45% reduction). Not a whole ADD or commit benchmark, not a reliable speed win. No adoption.
+
+Host: AMD EPYC 9V74, Linux x86-64, Blood 0.0.26 (#9278c48e), Debian Clang 19.1.7. CPU exposes SHA-NI, AVX2, AVX512F, BMI2; pinned Blood SHA256 uses runtime SHA-NI dispatch; native disassembly contains SHA instructions. Self-user hardware perf counter unavailable (ENOENT), no counter claim. Both binaries freshly built against the same source revision/toolchain. Benchmark hashes and full raw pairs included. Run fixture benchmark using exact baseline and candidate release format-cli executables on an otherwise idle host, with fresh disposable output root.

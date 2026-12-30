@@ -1,0 +1,43 @@
+--- a/blood-port/add-workflow/enable.blood
++++ b/blood-port/add-workflow/enable.blood
+@@ -57,7 +57,7 @@
+ // to re-decode an identical graph, but still rereads *every* physical byte
+ // and exact canonical ref entry on each fresh checkpoint. Never cross a
+ // marker/index publication or the add/pack/stage phases with this proof.
+-priv fn cap_proof(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs_dir:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,ordinary_add:bool)->CapProof needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++priv fn cap_proof(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs_dir:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,ordinary_add:bool,fault:Fault)->CapProof needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {PublishError}{
+     let marker=old_value(meta,"format",128)?
+     require(marker.exists,"capability","missing-format",false)?
+     let caps=pv2.marker_caps(marker.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+@@ -92,7 +92,10 @@
+         worktree_pin(meta,worktree,false)?
+         require(same_old(marker,old_value(meta,"format",128)?)&&same_old(head,old_value(meta,"HEAD",4102)?)&&same_old(index,old_value(meta,"index",8192)?),"cas","capability-metadata-changed",false)?
+         check_exact_physical(meta,objects,e,caps,false)?
+-        pv2.list_refs_cached_for_add_at(meta,objects,refs_dir,caps) catch {pv2.CodecError{rule}=>fail codec(rule)}
++        hook(fault,"cache-before",false)?
++        let entries=pv2.list_refs_cached_for_add_at(meta,objects,refs_dir,caps) catch {pv2.CodecError{rule}=>fail codec(rule)}
++        hook(fault,"cache-after",false)?
++        move entries
+     }else{catalog(path)?}
+     if observed.current==pebble.staging.zero(){require(name=="heads/main"&&refs.is_empty(),"cas","unborn-head",false)?}
+     else{require(find(refs,name)==.Some(observed.current),"cas","ref-catalog-changed",false)?}
+@@ -179,7 +182,7 @@
+     cleanup? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+ }
+ priv fn enable_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,fault:Fault,ordinary_add:bool)->bool needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+-    let p=cap_proof(path,root,meta,objects,refs,worktree,writer,ordinary_add)?
++    let p=cap_proof(path,root,meta,objects,refs,worktree,writer,ordinary_add,fault)?
+     cap_pins(path,root,meta,objects,refs,worktree,writer,p,false)?
+     cap_reaffirm(meta,refs,p,fault)?
+     // Reaffirm the exact verified existing ref values before enabling.
+--- a/blood-port/add-workflow/main.blood
++++ b/blood-port/add-workflow/main.blood
+@@ -276,7 +276,7 @@
+     2
+ }
+ priv fn valid_local(s:str)->bool{
+-    s==""||s=="old-file-sync"||s=="packs-barrier"||s=="neutral-write"||s=="neutral-sync"||s=="neutral-close"||s=="neutral-before-publish"||s=="neutral-visible"||s=="neutral-durable"||s=="marker-write"||s=="marker-sync"||s=="marker-close"||s=="marker-before-publish"||s=="marker-visible"||s=="marker-durable"||s=="after-enable"||s=="after-transport"||s=="bundle-write"||s=="bundle-sync"||s=="bundle-close"||s=="bundle-before-publish"||s=="bundle-visible"||s=="bundle-durable"||s=="after-bundle"||s=="before-pack"||s=="between-packs"||s=="after-pack"||s=="before-stage"||s=="after-stage"||s=="before-retention"||s=="after-seal"||s=="after-retention"
++    s==""||s=="cache-before"||s=="cache-after"||s=="old-file-sync"||s=="packs-barrier"||s=="neutral-write"||s=="neutral-sync"||s=="neutral-close"||s=="neutral-before-publish"||s=="neutral-visible"||s=="neutral-durable"||s=="marker-write"||s=="marker-sync"||s=="marker-close"||s=="marker-before-publish"||s=="marker-visible"||s=="marker-durable"||s=="after-enable"||s=="after-transport"||s=="bundle-write"||s=="bundle-sync"||s=="bundle-close"||s=="bundle-before-publish"||s=="bundle-visible"||s=="bundle-durable"||s=="after-bundle"||s=="before-pack"||s=="between-packs"||s=="after-pack"||s=="before-stage"||s=="after-stage"||s=="before-retention"||s=="after-seal"||s=="after-retention"
+ }
+ priv fn valid_pack(s:str)->bool{s==""||s=="lock-acquired"||s=="old-file-sync"||s=="pack-write"||s=="pack-sync"||s=="pack-close"||s=="index-write"||s=="index-sync"||s=="index-close"||s=="catalog-write"||s=="catalog-sync"||s=="catalog-close"||s=="before-publish"||s=="pack-visible"||s=="pack-durable"||s=="indexes-visible"||s=="catalog-visible"||s=="metadata-durable"||s=="release"}
+ priv fn valid_stage(s:str)->bool{s==""||s=="worktree-locked"||s=="writer-locked"||s=="old-file-sync"||s=="packs-barrier"||s=="metadata-write"||s=="metadata-sync"||s=="metadata-close"||s=="before-publish"||s=="visible"||s=="durable"||s=="retry-reaffirmed"||s=="release"}

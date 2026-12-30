@@ -1,0 +1,64 @@
+--- a/blood-port/format/store.blood
++++ b/blood-port/format/store.blood
+@@ -149,7 +149,7 @@
+ }
+ 
+ @derive(Copy)
+-priv struct Frame {pub id: ID,pub next: u64}
++priv struct Frame {pub id: ID,pub next: u64,pub slot:u64}
+ 
+ @derive(Copy)
+ pub struct GraphResult {pub objects: u64,pub edges: u64,pub metadata: u64,pub read_bytes: u64}
+@@ -263,28 +263,37 @@
+     let edges: u64 = 0
+     let budget = MAX_GRAPH_READ
+     for id in roots {
+-        let stack: Vec<Frame> = [Frame{id,next:0}]
++        // A frame owns its stable node slot for its lifetime. The graph only
++        // appends nodes and never deletes or reorders them. MAX_GRAPH_OBJECTS
++        // is outside the permitted slot range, representing an unbound frame.
++        let stack: Vec<Frame> = [Frame{id,next:0,slot:MAX_GRAPH_OBJECTS}]
+         while !stack.is_empty() {
+             let top = stack.len()-1
+             let frame = stack[top]
+-            if !index.contains(frame.id) {
+-                require(nodes.len() < MAX_GRAPH_OBJECTS && stack.len() <= MAX_GRAPH_DEPTH,"graph-limit")?
+-                let n = load_node(meta,objects,packs,frame.id,mut budget,use_cache,mut chunk_cache,mut cached_bytes)?
+-                let weight = 128+n.edges.len()*48+(if n.kind == 1 {0} else {n.size})
+-                require(weight <= MAX_GRAPH_METADATA-metadata && n.edges.len() <= MAX_GRAPH_EDGES-edges,"graph-limit")?
+-                metadata += weight
+-                edges += n.edges.len()
+-                index.insert(frame.id,nodes.len())
+-                nodes.push(move n)
+-            }
+-            let idx = node_index(index,frame.id)?
++            let idx = frame.slot
++            if idx == MAX_GRAPH_OBJECTS {
++                if index.get_view(frame.id) is .Some(found) {
++                    idx=found
++                } else {
++                    require(nodes.len() < MAX_GRAPH_OBJECTS && stack.len() <= MAX_GRAPH_DEPTH,"graph-limit")?
++                    let n = load_node(meta,objects,packs,frame.id,mut budget,use_cache,mut chunk_cache,mut cached_bytes)?
++                    let weight = 128+n.edges.len()*48+(if n.kind == 1 {0} else {n.size})
++                    require(weight <= MAX_GRAPH_METADATA-metadata && n.edges.len() <= MAX_GRAPH_EDGES-edges,"graph-limit")?
++                    metadata += weight
++                    edges += n.edges.len()
++                    idx=nodes.len()
++                    index.insert(frame.id,idx)
++                    nodes.push(move n)
++                }
++                stack[top].slot=idx
++            }
+             if nodes[idx].state == 2 {pop_frame(mut stack)?;continue}
+             if frame.next < nodes[idx].edges.len() {
+                 let child = nodes[idx].edges[frame.next].id
+                 stack[top].next += 1
+-                if index.contains(child) {
+-                    require(nodes[node_index(index,child)?].state != 1,"cycle")?
+-                } else {stack.push(Frame{id:child,next:0})}
++                if index.get_view(child) is .Some(child_idx) {
++                    require(nodes[child_idx].state != 1,"cycle")?
++                } else {stack.push(Frame{id:child,next:0,slot:MAX_GRAPH_OBJECTS})}
+                 continue
+             }
+             semantic(meta,objects,packs,nodes,index,idx,caps,mut budget,chunk_cache)?

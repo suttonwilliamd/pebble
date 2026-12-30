@@ -1,0 +1,96 @@
+--- a/blood-port/format/refs.blood
++++ b/blood-port/format/refs.blood
+@@ -127,6 +127,13 @@
+     let graph=verify_roots_chunk_mode(meta,objects,packs,roots,caps,true)?
+     for entry in entries{tag_binding(entry,graph)?}
+     move entries
++}
++
++// Ordinary ADD's already-enabled raw catalogue proof may use the same
++// bounded graph-local verified-chunk cache as commit. Caller holds both
++// transaction guards and brackets this call with exact physical proofs.
++pub fn list_refs_cached_for_add_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,caps:StoreCaps)->Vec<RefEntry> needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
++    list_refs_cached_for_commit_at(meta,objects,refs,caps)?
+ }
+ 
+ pub fn verify_ref_entries_cached_for_commit_at(meta:std.os.DirFd,objects:std.os.DirFd,entries:Vec<RefEntry>,caps:StoreCaps) needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+--- a/blood-port/add-workflow/enable.blood
++++ b/blood-port/add-workflow/enable.blood
+@@ -57,7 +57,7 @@
+ // to re-decode an identical graph, but still rereads *every* physical byte
+ // and exact canonical ref entry on each fresh checkpoint. Never cross a
+ // marker/index publication or the add/pack/stage phases with this proof.
+-priv fn cap_proof(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs_dir:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd)->CapProof needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++priv fn cap_proof(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs_dir:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,ordinary_add:bool)->CapProof needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+     let marker=old_value(meta,"format",128)?
+     require(marker.exists,"capability","missing-format",false)?
+     let caps=pv2.marker_caps(marker.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+@@ -82,7 +82,18 @@
+     // catalogue (whose original distinct graph limits stay independent).
+     let observed=pebble.staging.inspect_for_add(path) catch {pv2.CodecError{rule}=>fail codec(rule)}
+     require(observed.head==name&&observed.metadata.caps.staging==caps.staging&&observed.metadata.caps.filesystem==caps.filesystem&&observed.metadata.fingerprint==std.enc.hex_32(std.crypto.sha256(index.bytes.view_of())),"cas","capability-metadata-changed",false)?
+-    let refs=catalog(path)?
++    // Only ordinary ADD, a valid committed HEAD and the already-enabled
++    // nonempty strictly decoded raw pack store reach this checkpoint.
++    // Re-establish the same held/named bindings and exact logical metadata
++    // after inspect_for_add, immediately bracketing the local cached proof.
++    let refs=if ordinary_add&&observed.current!=pebble.staging.zero(){
++        check_pins(path,root,meta,objects,writer,false)?
++        refs_pin(meta,refs_dir,false)?
++        worktree_pin(meta,worktree,false)?
++        require(same_old(marker,old_value(meta,"format",128)?)&&same_old(head,old_value(meta,"HEAD",4102)?)&&same_old(index,old_value(meta,"index",8192)?),"cas","capability-metadata-changed",false)?
++        check_exact_physical(meta,objects,e,caps,false)?
++        pv2.list_refs_cached_for_add_at(meta,objects,refs_dir,caps) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    }else{catalog(path)?}
+     if observed.current==pebble.staging.zero(){require(name=="heads/main"&&refs.is_empty(),"cas","unborn-head",false)?}
+     else{require(find(refs,name)==.Some(observed.current),"cas","ref-catalog-changed",false)?}
+     // Preserve the *separate* old semantic proof limits: do not combine the
+@@ -167,8 +178,8 @@
+     result?
+     cleanup? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+ }
+-priv fn enable_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,fault:Fault)->bool needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+-    let p=cap_proof(path,root,meta,objects,refs,worktree,writer)?
++priv fn enable_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,fault:Fault,ordinary_add:bool)->bool needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
++    let p=cap_proof(path,root,meta,objects,refs,worktree,writer,ordinary_add)?
+     cap_pins(path,root,meta,objects,refs,worktree,writer,p,false)?
+     cap_reaffirm(meta,refs,p,fault)?
+     // Reaffirm the exact verified existing ref values before enabling.
+@@ -195,7 +206,7 @@
+     result? catch {PublishError{stage,reason,uncertain,native_code}=>fail error(stage,reason,uncertain||made_neutral,native_code)}
+     true
+ }
+-pub fn enable_staging(path:str,fault:Fault)->bool needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
++priv fn enable_staging_mode(path:str,fault:Fault,ordinary_add:bool)->bool needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+     let root=open_root(path)?
+     defer std.os.DirFd.close_quiet(move root)
+     let meta=open_child(root,".pebble")?
+@@ -209,7 +220,7 @@
+     let result=try{
+         worktree_pin(meta,worktree,false)?
+         let writer=acquire(meta,"write.guard")?
+-        let result=try{enable_locked(path,root,meta,objects,refs,worktree,writer,fault)?}
++        let result=try{enable_locked(path,root,meta,objects,refs,worktree,writer,fault,ordinary_add)?}
+         let released=try release(move writer)
+         let out=result?
+         released?
+@@ -220,3 +231,8 @@
+     released?
+     out
+ }
++
++// Standalone enable deliberately retains its original strict read path.
++pub fn enable_staging(path:str,fault:Fault)->bool needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
++    enable_staging_mode(path,fault,false)?
++}
+--- a/blood-port/add-workflow/main.blood
++++ b/blood-port/add-workflow/main.blood
+@@ -261,7 +261,7 @@
+     defer std.os.DirFd.close_quiet(move dir)
+     if policy.enabled{private_retention_dir(dir)?}
+     intent_absent(dir)?
+-    let _=enable_staging(repo,fault.local)?
++    let _=enable_staging_mode(repo,fault.local,true)?
+     hook(fault.local,"after-enable",false)?
+     require_binding(repo,bound)?
+     let bundle=capture_bundle(repo,bound,files,deletes,.None)?

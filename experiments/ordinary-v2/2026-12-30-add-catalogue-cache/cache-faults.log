@@ -1,0 +1,13 @@
+PASS cache-before corrupt-pack-restored-mtime ERROR uncertain=false stage=validate reason=pack-checksum errno=0
+PASS cache-before replace-index-same-bytes ERROR uncertain=false stage=pins reason=physical-changed errno=0
+PASS cache-before replace-ref-with-old-commit ERROR uncertain=false stage=cas reason=ref-catalog-changed errno=0
+PASS cache-before replace-worktree-guard ERROR uncertain=false stage=pins reason=worktree-guard-replaced errno=0
+PASS cache-before both-guards-contended
+PASS cache-before kill-and-exact-retry
+PASS cache-after corrupt-pack-restored-mtime ERROR uncertain=false stage=pins reason=physical-changed errno=0
+PASS cache-after replace-index-same-bytes ERROR uncertain=false stage=pins reason=physical-changed errno=0
+PASS cache-after replace-ref-with-old-commit ERROR uncertain=false stage=validate reason=ref-catalog-changed errno=0
+PASS cache-after replace-worktree-guard ERROR uncertain=false stage=pins reason=worktree-guard-replaced errno=0
+PASS cache-after both-guards-contended
+PASS cache-after kill-and-exact-retry
+12 passed
