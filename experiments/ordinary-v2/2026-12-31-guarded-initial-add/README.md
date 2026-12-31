@@ -1,0 +1,9 @@
+# Guarded initial ADD — adopted to Blood development branch
+
+Source-only commit 0710c3fe2492f893a62994bd7b00165ef6b337ef on blood-rewrite, exact qualified source-equivalent tree 59d4edf92b064a7621e6a94af20bca211034c65e/native subtree 0857984c996d60ba59b4215153e0eadb189daac6. This companion commit only archives evidence.
+
+Same-binary n6 paired ADD wall/CPU savings vs prior native: default 16MiB 19.41%/19.72%, raw median 3.755→3.062s vs stock Git .606s; long 1MiB/20 44.25%/44.16%, .797→.456s vs Git .0363s. The first long-history block was only 12.34% faster, and the rebuilt block 49.42% with a slower baseline: report variability, no universal speed claim. Combined ADD+COMMIT paired wall/CPU savings 13.35%/13.23% and 23.51%/23.90%, unchanged COMMIT helper timing varies. 16MiB RSS roughly 13% higher, long-history RSS flat. Stock Git wins these ordinary ADD workloads. Existing scoped historical restore win unaffected, its helper binary is byte-identical.
+
+All predeclared gates passed; full native94/94,33 roots, original Go ingest21/init39/durability42/staging37/transport24/stage-writer54/ADD59/public44/checkout46/nested49, 112 preintent hostile,18 fallback,4 real root ABA,8 late/selection ABA. Final 12 public/helper binaries exact measured, only ADD differs from actual previous adopted. No relaxation of durability or integrity, no fault-only CLI registration in release, no release distribution claim. Hosted checks pending for new source at adoption time.
+
+Exact portable archive: 117 manifest-scoped UTF-8 evidence/harness/source members plus original manifest. Original SHA-256s and extracted bytes verified. No binaries, raw bulky traces, production fixtures or user data. Separate experimental large-chunk policy and diagnostic fault overlays are not part of adopted default. See QUALIFICATION.md, DESIGN.md and FULL_BUNDLE_GATE.md for complete scope, exact medians, preregistered controls, negative cases and limitations.

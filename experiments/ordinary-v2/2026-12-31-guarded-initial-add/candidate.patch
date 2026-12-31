@@ -1,0 +1,444 @@
+--- a/blood-port/ingest/main.blood
++++ b/blood-port/ingest/main.blood
+@@ -154,7 +154,7 @@
+     }
+     finish_file(mut objects,mut seen,mut page,mut manifest,std.crypto.sha256(data[..n]))?
+ }
+-pub fn plan(root_path:str,paths:Vec<str>) -> Plan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
++priv fn sorted_selection(paths:Vec<str>)->Vec<str> fails {pv2.CodecError}{
+     pv2.require(paths.len()<=10000,"limit")?
+     let sorted=paths.clone()
+     sorted.sort()
+@@ -173,8 +173,20 @@
+         selected.insert(path.clone())
+         previous=path.clone()
+     }
++    move sorted
++}
++pub fn plan(root_path:str,paths:Vec<str>) -> Plan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
++    let sorted=sorted_selection(paths)?
+     let root=open_root(root_path)?
+     defer std.os.DirFd.close_quiet(move root)
++    plan_sorted_at(root,sorted)?
++}
++// Read-only canonical selection capture from a caller-held root descriptor.
++// This returns prospective objects, not a repository or publication proof.
++pub fn plan_at(root:std.os.DirFd,paths:Vec<str>)->Plan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
++    plan_sorted_at(root,sorted_selection(paths)?)?
++}
++priv fn plan_sorted_at(root:std.os.DirFd,sorted:Vec<str>)->Plan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+     let tree=pv2.empty_record(4)
+     let objects:Vec<PlannedObject>=[]
+     let seen=Set.new<pv2.ID>()
+--- a/blood-port/staging/main.blood
++++ b/blood-port/staging/main.blood
+@@ -284,6 +284,10 @@
+ }
+ priv fn plan_stage_from_mode(root:str,captures:Vec<str>,deletions:Vec<str>,before:Snapshot,add_cache:bool)->StagePlan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+     pv2.require(captures.len()+deletions.len()>0&&captures.len()+deletions.len()<=10000,"selection")?
++    validate_supplied_snapshot(before)?
++    plan_stage_with(root,captures,deletions,before,add_cache)?
++}
++priv fn validate_supplied_snapshot(before:Snapshot) fails {pv2.CodecError}{
+     pv2.require(before.metadata.caps.staging,"staging-capability")?
+     let index=if before.metadata.state is .Some(s){
+         pv2.require(s.head==before.head&&s.tree==before.tree&&(s.base==before.current||(s.next!=zero()&&s.next==before.current)),"stale-index")?
+@@ -296,9 +300,8 @@
+         for e in before.entries{record.edges.push(pv2.Edge{id:e.id,path:e.path.clone(),mode:e.mode,length:e.length})}
+         pv2.require(pv2.object_id(pv2.encode(record)?.view_of())?==before.tree,"snapshot-tree")?
+     }
+-    plan_stage_with(root,captures,deletions,before,add_cache)?
+-}
+-priv fn plan_stage_with(root:str,captures:Vec<str>,deletions:Vec<str>,before:Snapshot,add_cache:bool)->StagePlan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
++}
++priv fn plan_selection(root:str,captures:Vec<str>,deletions:Vec<str>,before:Snapshot)->Set<str> needs {std.os.Libc} fails {pv2.CodecError}{
+     let seen=Set.new<str>()
+     for path in captures{pv2.require(portable_path(path) && seen.insert(path.clone()),"selection")?}
+     let tracked_names=Set.new<str>()
+@@ -309,7 +312,33 @@
+         pv2.require(tracked_names.contains(path) && missing_leaf(root,path)?,"deletion-not-missing-tracked-path")?
+         removed.insert(path.clone())
+     }
++    move removed
++}
++priv fn plan_stage_with(root:str,captures:Vec<str>,deletions:Vec<str>,before:Snapshot,add_cache:bool)->StagePlan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
++    let removed=plan_selection(root,captures,deletions,before)?
+     let captured=pebble.ingest.plan(root,captures)?
++    let plan=build_stage_plan(before,captured,removed)?
++    let after=if add_cache{inspect_for_add(root)?}else{inspect(root)?}
++    pv2.require(before.head==after.head && before.current==after.current && before.metadata.fingerprint==after.metadata.fingerprint && before.metadata.caps.staging==after.metadata.caps.staging && before.metadata.caps.filesystem==after.metadata.caps.filesystem&&before.tree==after.tree&&before.state==after.state&&same_stage_entries(before.entries,after.entries),"metadata-changed")?
++    for path in deletions{pv2.require(missing_leaf(root,path)?,"deletion-changed")?}
++    move plan
++}
++// Provisional computation only: no repository claim, metadata write, or
++// durable intent. The held-guard caller must perform exact independent
++// physical+semantic proof and recheck at both publication-free boundaries.
++// The ordinary public plan/transport entry points always reinspect.
++pub fn provisional_neutral_plan_at(root:std.os.DirFd,captures:Vec<str>,before:Snapshot)->Option<StagePlan> needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
++    pv2.require(captures.len()>0&&captures.len()<=64&&before.state=="neutral"&&before.metadata.state.is_none()&&before.current.kind==5,"selection")?
++    validate_supplied_snapshot(before)?
++    let _=plan_selection("",captures,[],before)?
++    let tracked=Set.new<str>()
++    for e in before.entries{if e.mode<2{tracked.insert(e.path.clone())}}
++    for path in captures{if !tracked.contains(path){return .None}}
++    let captured=pebble.ingest.plan_at(root,captures)?
++    for e in captured.entries{if e.mode>=2{return .None}}
++    .Some(build_stage_plan(before,captured,Set.new<str>())?)
++}
++priv fn build_stage_plan(before:Snapshot,captured:pebble.ingest.Plan,removed:Set<str>)->StagePlan fails {pv2.CodecError}{
+     let tree=pv2.empty_record(4)
+     let captured_names=Set.new<str>()
+     let ancestors=Set.new<str>()
+@@ -349,9 +378,6 @@
+     objects.push(pebble.ingest.PlannedObject{id,wire_bytes:wire.len()})
+     let state=IndexState{head:before.head.clone(),base:before.current,tree:id,next:zero()}
+     let encoded=encode_index(.Some(IndexState{head:state.head.clone(),base:state.base,tree:state.tree,next:state.next}))?
+-    let after=if add_cache{inspect_for_add(root)?}else{inspect(root)?}
+-    pv2.require(before.head==after.head && before.current==after.current && before.metadata.fingerprint==after.metadata.fingerprint && before.metadata.caps.staging==after.metadata.caps.staging && before.metadata.caps.filesystem==after.metadata.caps.filesystem&&before.tree==after.tree&&before.state==after.state&&same_stage_entries(before.entries,after.entries),"metadata-changed")?
+-    for path in deletions{pv2.require(missing_leaf(root,path)?,"deletion-changed")?}
+     StagePlan{state:move state,wire:move encoded,entries:move tree.edges,objects:move objects,prior_fingerprint:before.metadata.fingerprint.clone(),requires_staging:!before.metadata.caps.staging}
+ }
+ priv fn idtext(id:pv2.ID)->str fails {pv2.CodecError} {if id==zero(){"none"}else{pv2.id_text(id)?}}
+--- a/blood-port/stage-transport/capture.blood
++++ b/blood-port/stage-transport/capture.blood
+@@ -178,10 +178,13 @@
+ @derive(Copy)
+ priv struct ExpectedLeaf {pub id:pv2.ID,pub mode:u8}
+ priv fn recapture(root_path:str,captures:Vec<str>,plan:pebble.staging.StagePlan,spool:std.os.Fd,mut sink:Sink) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
++    let root=open_root(root_path)?
++    defer std.os.DirFd.close_quiet(move root)
++    recapture_at(root,captures,plan,spool,mut sink)?
++}
++priv fn recapture_at(root:std.os.DirFd,captures:Vec<str>,plan:pebble.staging.StagePlan,spool:std.os.Fd,mut sink:Sink) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+     let expected=Map.new<str,ExpectedLeaf>()
+     for e in plan.entries {expected.insert(e.path.clone(),ExpectedLeaf{id:e.id,mode:e.mode})}
+-    let root=open_root(root_path)?
+-    defer std.os.DirFd.close_quiet(move root)
+     let sorted=captures.clone()
+     sorted.sort()
+     for path in sorted {
+--- a/blood-port/stage-transport/main.blood
++++ b/blood-port/stage-transport/main.blood
+@@ -129,8 +129,27 @@
+     pv2.require(std.bytes.cmp(marker.view_of(),read_marker(root)?.view_of())==.Equal,"metadata-changed")?
+     for e in plan.entries{pv2.require(e.mode<2 || after.metadata.caps.filesystem,"filesystem-capability")?}
+     for path in deletions{pv2.require(missing_leaf(root,path)?,"deletion-changed")?}
++    finish_transport(spool,sink,captures,deletions,plan,marker,after.metadata.caps)?
++}
++// Prospective in-memory capture only. No authority, no live-state claim or
++// durable intent. The native held-guard ADD consumer independently checks
++// complete physical bytes, namespace and metadata before and after calling
++// this. Standalone CLI and resume cannot select this path.
++pub fn provisional_neutral_transport_at(root:std.os.DirFd,captures:Vec<str>,plan:pebble.staging.StagePlan,marker:std.bytes.Bytes) needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {pv2.CodecError,std.sys.IoError}{
++    let caps=pv2.marker_caps(marker.view_of())?
++    pv2.require(caps.staging&&!plan.requires_staging&&plan.state.next==pebble.staging.zero()&&plan.state.base.kind==5&&captures.len()>0&&captures.len()<=64,"provisional-plan")?
++    for e in plan.entries{pv2.require(e.mode<2 || caps.filesystem,"filesystem-capability")?}
++    let sink=make_sink(plan.objects)?
++    let spool=std.os.open("/tmp",TMP_FLAGS,384) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"anonymous-spool-unavailable"}}
++    defer std.os.close_quiet(move spool)
++    header(spool,sink)?
++    recapture_at(root,captures,plan,spool,mut sink)?
++    complete(spool,sink)?
++    finish_transport(spool,sink,captures,[],plan,marker,caps)?
++}
++priv fn finish_transport(spool:std.os.Fd,sink:Sink,captures:Vec<str>,deletions:Vec<str>,plan:pebble.staging.StagePlan,marker:std.bytes.Bytes,caps:pv2.StoreCaps) needs {std.os.Libc,std.sys.Stdio} fails {pv2.CodecError,std.sys.IoError}{
+     let digest=hash_spool(spool,sink.total)?
+-    let sidecar="PBSTAGE-PLAN 1\nhead\t${plan.state.head}\nbase\t${id_text(plan.state.base)?}\ntree\t${id_text(plan.state.tree)?}\nprior-index\t${plan.prior_fingerprint}\nrequires-staging\t${plan.requires_staging}\nfilesystem\t${after.metadata.caps.filesystem}\nmarker-wire\t${std.enc.hex_str(marker.view_of())}\nrecords\t${sink.slots.len()}\nbytes\t${sink.total}\nbatch-sha256\t${std.enc.hex_32(digest)}\nindex-wire\t${std.enc.hex_str(plan.wire.view_of())}\n"
++    let sidecar="PBSTAGE-PLAN 1\nhead\t${plan.state.head}\nbase\t${id_text(plan.state.base)?}\ntree\t${id_text(plan.state.tree)?}\nprior-index\t${plan.prior_fingerprint}\nrequires-staging\t${plan.requires_staging}\nfilesystem\t${caps.filesystem}\nmarker-wire\t${std.enc.hex_str(marker.view_of())}\nrecords\t${sink.slots.len()}\nbytes\t${sink.total}\nbatch-sha256\t${std.enc.hex_32(digest)}\nindex-wire\t${std.enc.hex_str(plan.wire.view_of())}\n"
+     let sorted_captures=captures.clone()
+     sorted_captures.sort()
+     let sorted_deletions=deletions.clone()
+--- /dev/null
++++ b/blood-port/format/add_neutral_session.blood
+@@ -0,0 +1,53 @@
++namespace pv2
++
++// Private-to-transaction read helpers: neither function claims a durable
++// capability. The caller holds both writer guards and must anchor exact
++// metadata, root/namespace/physical wire comparison at every checkpoint.
++// Inspect only the complete canonical ref namespace; unsupported legitimate
++// multi-ref/unborn stores return None before any prospective operation.
++pub fn add_sole_branch_at(refs:std.os.DirFd,name:str)->Option<RefEntry> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    let catalog=ref_catalog_raw(refs)?
++    if catalog.len()!=1||catalog[0].name!=name||catalog[0].id.kind!=5{return .None}
++    .Some(catalog[0].clone())
++}
++pub struct AddNeutralFacts{pub current:ID,pub tree:ID,pub entries:Vec<Edge>}
++// Keep two independent graph proofs: neutral stage inspection's cached
++// budget and its ordered commit/tree envelope reads, and the catalogue's
++// original strict budget. Scan bound pinned descriptors, never root path.
++// Full initial and closing raw pack/index/catalog authentication and guard
++// identity are caller obligations, not implied by this returned fact set.
++pub fn prove_add_neutral_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head:[u8],index:[u8],branch:RefEntry,branch_wire:[u8])->AddNeutralFacts needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    let caps=marker_caps(marker)?
++    require(caps.staging&&std.bytes.cmp(index,"pebble-index 1\nempty\n")==.Equal,"neutral-proof")?
++    let name=parse_head(head)?
++    require(name==branch.name&&branch.id.kind==5,"neutral-proof")?
++    let leaf=ref_filename(name)?
++    let parsed=parse_ref(branch_wire,leaf)?
++    require(parsed.name==branch.name&&parsed.id==branch.id,"neutral-proof")?
++    let fp=std.enc.hex_32(std.crypto.sha256(index))
++    stage_root_binding(caps,fp,.None,.None,.None,.None)?
++    stage_verify_meta(meta,caps,fp)?
++    restore_exact_metadata(meta,marker,head,index)?
++    let pins=stage_meta_pins(meta,refs,name)?
++    require(stage_empty_loose(objects)?,"nonempty-loose-store")?
++    require_ref_catalog_at(refs,[branch.clone()])?
++    require(std.bytes.cmp(branch_wire,read_at(refs,leaf,MAX_REF_BYTES,MAX_REF_BYTES,"ref-not-found")?.view_of())==.Equal,"ref-changed")?
++    let packs=scan_packs(meta)?
++    let resolved=stage_head_at(meta,objects,refs,packs,caps)?
++    require(resolved.name==name&&resolved.target==.Some(branch.id),"stale-head")?
++    let graph=verify_roots_chunk_mode(meta,objects,packs,[branch.id],caps,true)?
++    let budget=graph.budget
++    let c=load_object(meta,objects,packs,branch.id,mut budget)?.record
++    require(c.kind==5&&c.edges.len()>0,"id-type")?
++    let tree=c.edges[0].id
++    let t=load_object(meta,objects,packs,tree,mut budget)?.record
++    require(t.kind==4,"id-type")?
++    let strict=verify_roots(meta,objects,packs,[branch.id],caps)?
++    tag_binding(branch,strict)?
++    stage_verify_meta(meta,caps,fp)?
++    restore_exact_metadata(meta,marker,head,index)?
++    require_ref_catalog_at(refs,[branch.clone()])?
++    require(std.bytes.cmp(branch_wire,read_at(refs,leaf,MAX_REF_BYTES,MAX_REF_BYTES,"ref-not-found")?.view_of())==.Equal,"ref-changed")?
++    require(same_stage_meta(pins,stage_meta_pins(meta,refs,name)?),"metadata-changed")?
++    AddNeutralFacts{current:branch.id,tree,entries:move t.edges}
++}
+--- a/blood-port/add-workflow/enable.blood
++++ b/blood-port/add-workflow/enable.blood
+@@ -15,6 +15,7 @@
+ }
+ priv struct CapProof{
+     marker:Old,head:Old,index:Old,refs:Vec<pv2.RefEntry>,ns:Names,existing:Option<Existing>,caps:pv2.StoreCaps,resident:bool,
++    snapshot:Option<pebble.staging.Snapshot>,fresh_branch:Option<Old>,
+ }
+ priv fn cap_proof_strict(path:str,meta:std.os.DirFd,objects:std.os.DirFd)->CapProof needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+     let marker=old_value(meta,"format",128)?
+@@ -49,7 +50,7 @@
+         }
+         existing=.Some(move e)
+     }
+-    CapProof{marker:move marker,head:move head,index:move index,refs:move refs,ns:move ns,existing:move existing,caps,resident:false}
++    CapProof{marker:move marker,head:move head,index:move index,refs:move refs,ns:move ns,existing:move existing,caps,resident:false,snapshot:.None,fresh_branch:.None}
+ }
+ // Already-enabled, nonempty raw packed store only. Both persistent guards
+ // are held. Bind initial HEAD/index + entire reference semantic proofs to
+@@ -57,7 +58,7 @@
+ // to re-decode an identical graph, but still rereads *every* physical byte
+ // and exact canonical ref entry on each fresh checkpoint. Never cross a
+ // marker/index publication or the add/pack/stage phases with this proof.
+-priv fn cap_proof(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs_dir:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd)->CapProof needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++priv fn cap_proof(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs_dir:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,prefer_fresh:bool,fault:Fault)->CapProof needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {PublishError}{
+     let marker=old_value(meta,"format",128)?
+     require(marker.exists,"capability","missing-format",false)?
+     let caps=pv2.marker_caps(marker.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+@@ -80,9 +81,31 @@
+     // the complete index closure and original stale/prepare checks. It
+     // subsumes the separate read_head proof without union with the ref
+     // catalogue (whose original distinct graph limits stay independent).
+-    let observed=pebble.staging.inspect_for_add(path) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    // Initial capability proof's already resident, exact snapshot is the
++    // one fresh guarded transport can continue using. Ordinary external
++    // enable/transport and all other states retain the legacy path.
++    let snapshot:Option<pebble.staging.Snapshot>=.None
++    let fresh_branch:Option<Old>=.None
++    let fresh_refs:Vec<pv2.RefEntry>=[]
++    if prefer_fresh&&e.bytes<=33554432&&std.bytes.cmp(index.bytes.view_of(),NEUTRAL)==.Equal{
++        let one=pv2.add_sole_branch_at(refs_dir,name) catch {pv2.CodecError{rule}=>fail codec(rule)}
++        if one is .Some(entry){
++            let leaf=pv2.ref_filename(name) catch {pv2.CodecError{rule}=>fail codec(rule)}
++            let branch=old_value(refs_dir,leaf,pv2.MAX_REF_BYTES)?
++            require(branch.exists,"cas","missing-ref",false)?
++            hook(fault,"fresh-before-graph",false)?
++            let facts=pv2.prove_add_neutral_at(meta,objects,refs_dir,marker.bytes.view_of(),head.bytes.view_of(),index.bytes.view_of(),entry,branch.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
++            pebble.staging.validate_commit_tree_entries(facts.entries) catch {pv2.CodecError{rule}=>fail codec(rule)}
++            hook(fault,"fresh-after-graph",false)?
++            require(same_old(branch,old_value(refs_dir,leaf,pv2.MAX_REF_BYTES)?),"cas","ref-changed",false)?
++            fresh_branch=.Some(move branch)
++            fresh_refs.push(entry.clone())
++            snapshot=.Some(pebble.staging.Snapshot{head:name.clone(),current:facts.current,tree:facts.tree,state:"neutral",entries:move facts.entries,metadata:pebble.staging.RawIndex{caps,fingerprint:std.enc.hex_32(std.crypto.sha256(index.bytes.view_of())),state:.None}})
++        }
++    }
++    let observed=if snapshot is .Some(s){s.clone()}else{pebble.staging.inspect_for_add(path) catch {pv2.CodecError{rule}=>fail codec(rule)}}
+     require(observed.head==name&&observed.metadata.caps.staging==caps.staging&&observed.metadata.caps.filesystem==caps.filesystem&&observed.metadata.fingerprint==std.enc.hex_32(std.crypto.sha256(index.bytes.view_of())),"cas","capability-metadata-changed",false)?
+-    let refs=catalog(path)?
++    let refs=if snapshot.is_some(){move fresh_refs}else{catalog(path)?}
+     if observed.current==pebble.staging.zero(){require(name=="heads/main"&&refs.is_empty(),"cas","unborn-head",false)?}
+     else{require(find(refs,name)==.Some(observed.current),"cas","ref-catalog-changed",false)?}
+     // Preserve the *separate* old semantic proof limits: do not combine the
+@@ -106,13 +129,21 @@
+     refs_pin(meta,refs_dir,false)?
+     worktree_pin(meta,worktree,false)?
+     require(same_old(marker,old_value(meta,"format",128)?)&&same_old(head,old_value(meta,"HEAD",4102)?)&&same_old(index,old_value(meta,"index",8192)?),"cas","capability-metadata-changed",false)?
+-    CapProof{marker:move marker,head:move head,index:move index,refs:move refs,ns:move ns,existing:.Some(move e),caps,resident:true}
++    CapProof{marker:move marker,head:move head,index:move index,refs:move refs,ns:move ns,existing:.Some(move e),caps,resident:true,snapshot:move snapshot,fresh_branch:move fresh_branch}
++}
++priv fn fresh_branch_pin(refs:std.os.DirFd,p:CapProof,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++    if p.fresh_branch is .Some(branch){
++        require(p.refs.len()==1,"cas","fresh-branch-proof",uncertain)?
++        let leaf=pv2.ref_filename(p.refs[0].name) catch {pv2.CodecError{rule}=>fail error("cas",rule,uncertain,0)}
++        require(same_old(branch,old_value(refs,leaf,pv2.MAX_REF_BYTES)?),"cas","fresh-branch-changed",uncertain)?
++    }
+ }
+ priv fn cap_pins(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,p:CapProof,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+     let proof=try{
+         check_pins(path,root,meta,objects,writer,uncertain)?
+         refs_pin(meta,refs,uncertain)?
+         worktree_pin(meta,worktree,uncertain)?
++        fresh_branch_pin(refs,p,uncertain)?
+         require(same_old(p.marker,old_value(meta,"format",128)?)&&same_old(p.head,old_value(meta,"HEAD",4102)?)&&same_old(p.index,old_value(meta,"index",8192)?),"cas","capability-metadata-changed",uncertain)?
+         empty_loose(objects)?
+         require(names_equal(p.ns,names(meta)?),"cas","pack-namespace-changed",uncertain)?
+@@ -131,6 +162,7 @@
+             require(equal_catalog(p.refs,catalog(path)?),"cas","ref-catalog-changed",uncertain)?
+         }
+         require(same_old(p.marker,old_value(meta,"format",128)?)&&same_old(p.head,old_value(meta,"HEAD",4102)?)&&same_old(p.index,old_value(meta,"index",8192)?),"cas","capability-metadata-changed",uncertain)?
++        fresh_branch_pin(refs,p,uncertain)?
+     }
+     proof? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+ }
+@@ -167,8 +199,10 @@
+     result?
+     cleanup? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+ }
+-priv fn enable_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,fault:Fault)->bool needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+-    let p=cap_proof(path,root,meta,objects,refs,worktree,writer)?
++priv struct FreshSelection{binding:Binding,files:Vec<str>}
++priv struct EnabledCapture{enabled:bool,after_enable_hooked:bool,bundle:Option<Bundle>}
++priv fn enable_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,fault:Fault,fresh:Option<FreshSelection>)->EnabledCapture needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
++    let p=cap_proof(path,root,meta,objects,refs,worktree,writer,fresh.is_some(),fault)?
+     cap_pins(path,root,meta,objects,refs,worktree,writer,p,false)?
+     cap_reaffirm(meta,refs,p,fault)?
+     // Reaffirm the exact verified existing ref values before enabling.
+@@ -182,7 +216,15 @@
+     }
+     dir_sync(refs,false)?
+     cap_pins(path,root,meta,objects,refs,worktree,writer,p,false)?
+-    if p.caps.staging{return false}
++    if p.caps.staging{
++        if fresh is .Some(selection)&&p.snapshot is .Some(snapshot){
++            require(selection.binding==bound_descriptors(root,meta)?,"binding","repository-identity-changed",false)?
++            hook(fault,"after-enable",false)?
++            let bundle=guarded_initial_capture(path,root,meta,objects,refs,worktree,writer,p,snapshot,selection,fault)?
++            return EnabledCapture{enabled:false,after_enable_hooked:true,bundle:move bundle}
++        }
++        return EnabledCapture{enabled:false,after_enable_hooked:false,bundle:.None}
++    }
+     // Neutral index must be durably visible before staging marker. If an
+     // interrupted enable left a canonical neutral index, reaffirm it.
+     let made_neutral=false
+@@ -193,9 +235,12 @@
+     let marker=if p.caps.filesystem{"pebble-format 2\nrequires filesystem-v1\nrequires staging-v1\n"}else{"pebble-format 2\nrequires staging-v1\n"}
+     let result=try{publish_cap_file(path,root,meta,objects,refs,worktree,writer,mut p,"format",marker,"marker",fault,made_neutral)?}
+     result? catch {PublishError{stage,reason,uncertain,native_code}=>fail error(stage,reason,uncertain||made_neutral,native_code)}
+-    true
++    EnabledCapture{enabled:true,after_enable_hooked:false,bundle:.None}
+ }
+ pub fn enable_staging(path:str,fault:Fault)->bool needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
++    enable_or_capture(path,fault,.None)?.enabled
++}
++priv fn enable_or_capture(path:str,fault:Fault,fresh:Option<FreshSelection>)->EnabledCapture needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+     let root=open_root(path)?
+     defer std.os.DirFd.close_quiet(move root)
+     let meta=open_child(root,".pebble")?
+@@ -209,7 +254,7 @@
+     let result=try{
+         worktree_pin(meta,worktree,false)?
+         let writer=acquire(meta,"write.guard")?
+-        let result=try{enable_locked(path,root,meta,objects,refs,worktree,writer,fault)?}
++        let result=try{enable_locked(path,root,meta,objects,refs,worktree,writer,fault,fresh)?}
+         let released=try release(move writer)
+         let out=result?
+         released?
+--- a/blood-port/add-workflow/main.blood
++++ b/blood-port/add-workflow/main.blood
+@@ -261,10 +261,12 @@
+     defer std.os.DirFd.close_quiet(move dir)
+     if policy.enabled{private_retention_dir(dir)?}
+     intent_absent(dir)?
+-    let _=enable_staging(repo,fault.local)?
+-    hook(fault.local,"after-enable",false)?
++    let fresh:Option<FreshSelection>=.None
++    if !policy.enabled&&deletes.is_empty()&&files.len()<=64{fresh=.Some(FreshSelection{binding:bound,files:files.clone()})}
++    let enabled=enable_or_capture(repo,fault.local,fresh)?
++    if !enabled.after_enable_hooked{hook(fault.local,"after-enable",false)?}
+     require_binding(repo,bound)?
+-    let bundle=capture_bundle(repo,bound,files,deletes,.None)?
++    let bundle=if enabled.bundle is .Some(b){move b}else{capture_bundle(repo,bound,files,deletes,.None)?}
+     let _=parse_sidecar(bundle)?
+     hook(fault.local,"after-transport",false)?
+     let initial=save_bundle(dir_path,dir,bundle,fault.local,policy.enabled)?
+--- /dev/null
++++ b/blood-port/add-workflow/fresh_capture.blood
+@@ -0,0 +1,71 @@
++namespace pebble.addworkflow
++
++// Local held transaction only. No proof survives guard release and no
++// durable output is allowed before both old inspection seams close.
++priv fn bound_descriptors(root:std.os.DirFd,meta:std.os.DirFd)->Binding needs {std.os.Libc} fails {PublishError}{
++    let a=root.borrow().fstat() catch {std.os.Errno{code}=>fail error("binding","root-stat",false,code)}
++    let b=meta.borrow().fstat() catch {std.os.Errno{code}=>fail error("binding","meta-stat",false,code)}
++    Binding{root_dev:std.sys.stat_dev(a),root_ino:std.sys.stat_ino(a),meta_dev:std.sys.stat_dev(b),meta_ino:std.sys.stat_ino(b)}
++}
++priv struct SelectionStamps{parents:Vec<std.sys.CStat>,leaf:std.sys.CStat}
++priv fn one_selection_stamp(root:std.os.DirFd,path:str)->Option<SelectionStamps> needs {std.os.Libc} fails {PublishError}{
++    let parts=path.split("/")
++    let dir=open_child(root,".")?
++    let parents:Vec<std.sys.CStat>=[]
++    for j in 0..parts.len()-1{
++        let next=open_child(dir,parts[j]) catch {PublishError{stage,reason,uncertain,native_code}=>{std.os.DirFd.close_quiet(move dir);fail PublishError{stage,reason,uncertain,native_code}}}
++        let st=next.borrow().fstat() catch {std.os.Errno{code}=>{std.os.DirFd.close_quiet(move next);std.os.DirFd.close_quiet(move dir);fail error("worktree","capture-parent-stat",false,code)}}
++        parents.push(st)
++        std.os.DirFd.close_quiet(move dir);dir=move next
++    }
++    defer std.os.DirFd.close_quiet(move dir)
++    let st=dir.fstatat(parts[parts.len()-1],NOFOLLOW) catch {std.os.Errno{code}=>fail error("worktree","capture-stat",false,code)}
++    if !ordinary(st){return .None}
++    .Some(SelectionStamps{parents:move parents,leaf:st})
++}
++priv fn fresh_selection_stamps(root:std.os.DirFd,paths:Vec<str>)->Option<Vec<SelectionStamps>> needs {std.os.Libc} fails {PublishError}{
++    let out:Vec<SelectionStamps>=[]
++    for path in paths{
++        let .Some(st)=one_selection_stamp(root,path)? else{return .None}
++        out.push(move st)
++    }
++    .Some(move out)
++}
++priv fn same_selection_stamps(a:Vec<SelectionStamps>,b:Vec<SelectionStamps>)->bool{
++    if a.len()!=b.len(){return false}
++    for i in 0..a.len(){
++        if !stable(a[i].leaf,b[i].leaf)||std.sys.stat_mode(a[i].leaf)!=std.sys.stat_mode(b[i].leaf)||a[i].parents.len()!=b[i].parents.len(){return false}
++        for j in 0..a[i].parents.len(){if !same_inode(a[i].parents[j],b[i].parents[j]){return false}}
++    }
++    true
++}
++priv fn require_fresh_stamps(root:std.os.DirFd,files:Vec<str>,old:Vec<SelectionStamps>) needs {std.os.Libc} fails {PublishError}{
++    let .Some(now)=fresh_selection_stamps(root,files)? else{fail codec("working-selection-changed")}
++    require(same_selection_stamps(old,now),"cas","working-selection-changed",false)?
++}
++priv fn guarded_initial_capture(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,p:CapProof,snapshot:pebble.staging.Snapshot,selection:FreshSelection,fault:Fault)->Option<Bundle> needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {PublishError}{
++    require(p.resident&&p.snapshot.is_some()&&p.fresh_branch.is_some()&&p.caps.staging&&p.refs.len()==1,"cas","fresh-proof",false)?
++    let tracked=Set.new<str>()
++    for e in snapshot.entries{if e.mode<2{tracked.insert(e.path.clone())}}
++    for file in selection.files{if !tracked.contains(file){return .None}}
++    // Unsupported path shapes return to original route only after the
++    // coordinator releases both guards, and do not mint any provisional data.
++    let stamps=fresh_selection_stamps(root,selection.files) catch {PublishError{..}=>return .None}
++    let .Some(stamps)=stamps else{return .None}
++    hook(fault,"fresh-before-plan",false)?
++    cap_pins(path,root,meta,objects,refs,worktree,writer,p,false)?
++    let plan=pebble.staging.provisional_neutral_plan_at(root,selection.files,snapshot) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    let .Some(plan)=plan else{fail codec("working-selection-changed")}
++    hook(fault,"fresh-after-plan",false)?
++    cap_pins(path,root,meta,objects,refs,worktree,writer,p,false)?
++    require_fresh_stamps(root,selection.files,stamps)?
++    let bundle=provide {std.sys.Stdio.Capture}{
++        pebble.transport.provisional_neutral_transport_at(root,selection.files,plan,p.marker.bytes) catch {pv2.CodecError{rule}=>fail codec(rule),std.sys.IoError{..}=>fail codec("transport-output")}
++        Bundle{binding:selection.binding,batch:std.bytes.Bytes.from_vec(std.sys.Stdio.Capture.stdout_bytes()),sidecar:std.bytes.Bytes.from_vec(std.sys.Stdio.Capture.stderr_bytes())}
++    }
++    hook(fault,"fresh-after-recapture",false)?
++    cap_pins(path,root,meta,objects,refs,worktree,writer,p,false)?
++    require_fresh_stamps(root,selection.files,stamps)?
++    require(bound_descriptors(root,meta)?==selection.binding,"binding","repository-identity-changed",false)?
++    .Some(move bundle)
++}
