@@ -129,8 +129,27 @@ priv fn stream_stage_with(root:str,captures:Vec<str>,deletions:Vec<str>,before:O
     pv2.require(std.bytes.cmp(marker.view_of(),read_marker(root)?.view_of())==.Equal,"metadata-changed")?
     for e in plan.entries{pv2.require(e.mode<2 || after.metadata.caps.filesystem,"filesystem-capability")?}
     for path in deletions{pv2.require(missing_leaf(root,path)?,"deletion-changed")?}
+    finish_transport(spool,sink,captures,deletions,plan,marker,after.metadata.caps)?
+}
+// Prospective in-memory capture only. No authority, no live-state claim or
+// durable intent. The native held-guard ADD consumer independently checks
+// complete physical bytes, namespace and metadata before and after calling
+// this. Standalone CLI and resume cannot select this path.
+pub fn provisional_neutral_transport_at(root:std.os.DirFd,captures:Vec<str>,plan:pebble.staging.StagePlan,marker:std.bytes.Bytes) needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {pv2.CodecError,std.sys.IoError}{
+    let caps=pv2.marker_caps(marker.view_of())?
+    pv2.require(caps.staging&&!plan.requires_staging&&plan.state.next==pebble.staging.zero()&&plan.state.base.kind==5&&captures.len()>0&&captures.len()<=64,"provisional-plan")?
+    for e in plan.entries{pv2.require(e.mode<2 || caps.filesystem,"filesystem-capability")?}
+    let sink=make_sink(plan.objects)?
+    let spool=std.os.open("/tmp",TMP_FLAGS,384) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"anonymous-spool-unavailable"}}
+    defer std.os.close_quiet(move spool)
+    header(spool,sink)?
+    recapture_at(root,captures,plan,spool,mut sink)?
+    complete(spool,sink)?
+    finish_transport(spool,sink,captures,[],plan,marker,caps)?
+}
+priv fn finish_transport(spool:std.os.Fd,sink:Sink,captures:Vec<str>,deletions:Vec<str>,plan:pebble.staging.StagePlan,marker:std.bytes.Bytes,caps:pv2.StoreCaps) needs {std.os.Libc,std.sys.Stdio} fails {pv2.CodecError,std.sys.IoError}{
     let digest=hash_spool(spool,sink.total)?
-    let sidecar="PBSTAGE-PLAN 1\nhead\t${plan.state.head}\nbase\t${id_text(plan.state.base)?}\ntree\t${id_text(plan.state.tree)?}\nprior-index\t${plan.prior_fingerprint}\nrequires-staging\t${plan.requires_staging}\nfilesystem\t${after.metadata.caps.filesystem}\nmarker-wire\t${std.enc.hex_str(marker.view_of())}\nrecords\t${sink.slots.len()}\nbytes\t${sink.total}\nbatch-sha256\t${std.enc.hex_32(digest)}\nindex-wire\t${std.enc.hex_str(plan.wire.view_of())}\n"
+    let sidecar="PBSTAGE-PLAN 1\nhead\t${plan.state.head}\nbase\t${id_text(plan.state.base)?}\ntree\t${id_text(plan.state.tree)?}\nprior-index\t${plan.prior_fingerprint}\nrequires-staging\t${plan.requires_staging}\nfilesystem\t${caps.filesystem}\nmarker-wire\t${std.enc.hex_str(marker.view_of())}\nrecords\t${sink.slots.len()}\nbytes\t${sink.total}\nbatch-sha256\t${std.enc.hex_32(digest)}\nindex-wire\t${std.enc.hex_str(plan.wire.view_of())}\n"
     let sorted_captures=captures.clone()
     sorted_captures.sort()
     let sorted_deletions=deletions.clone()

@@ -1,0 +1,53 @@
+namespace pv2
+
+// Private-to-transaction read helpers: neither function claims a durable
+// capability. The caller holds both writer guards and must anchor exact
+// metadata, root/namespace/physical wire comparison at every checkpoint.
+// Inspect only the complete canonical ref namespace; unsupported legitimate
+// multi-ref/unborn stores return None before any prospective operation.
+pub fn add_sole_branch_at(refs:std.os.DirFd,name:str)->Option<RefEntry> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let catalog=ref_catalog_raw(refs)?
+    if catalog.len()!=1||catalog[0].name!=name||catalog[0].id.kind!=5{return .None}
+    .Some(catalog[0].clone())
+}
+pub struct AddNeutralFacts{pub current:ID,pub tree:ID,pub entries:Vec<Edge>}
+// Keep two independent graph proofs: neutral stage inspection's cached
+// budget and its ordered commit/tree envelope reads, and the catalogue's
+// original strict budget. Scan bound pinned descriptors, never root path.
+// Full initial and closing raw pack/index/catalog authentication and guard
+// identity are caller obligations, not implied by this returned fact set.
+pub fn prove_add_neutral_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head:[u8],index:[u8],branch:RefEntry,branch_wire:[u8])->AddNeutralFacts needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let caps=marker_caps(marker)?
+    require(caps.staging&&std.bytes.cmp(index,"pebble-index 1\nempty\n")==.Equal,"neutral-proof")?
+    let name=parse_head(head)?
+    require(name==branch.name&&branch.id.kind==5,"neutral-proof")?
+    let leaf=ref_filename(name)?
+    let parsed=parse_ref(branch_wire,leaf)?
+    require(parsed.name==branch.name&&parsed.id==branch.id,"neutral-proof")?
+    let fp=std.enc.hex_32(std.crypto.sha256(index))
+    stage_root_binding(caps,fp,.None,.None,.None,.None)?
+    stage_verify_meta(meta,caps,fp)?
+    restore_exact_metadata(meta,marker,head,index)?
+    let pins=stage_meta_pins(meta,refs,name)?
+    require(stage_empty_loose(objects)?,"nonempty-loose-store")?
+    require_ref_catalog_at(refs,[branch.clone()])?
+    require(std.bytes.cmp(branch_wire,read_at(refs,leaf,MAX_REF_BYTES,MAX_REF_BYTES,"ref-not-found")?.view_of())==.Equal,"ref-changed")?
+    let packs=scan_packs(meta)?
+    let resolved=stage_head_at(meta,objects,refs,packs,caps)?
+    require(resolved.name==name&&resolved.target==.Some(branch.id),"stale-head")?
+    let graph=verify_roots_chunk_mode(meta,objects,packs,[branch.id],caps,true)?
+    let budget=graph.budget
+    let c=load_object(meta,objects,packs,branch.id,mut budget)?.record
+    require(c.kind==5&&c.edges.len()>0,"id-type")?
+    let tree=c.edges[0].id
+    let t=load_object(meta,objects,packs,tree,mut budget)?.record
+    require(t.kind==4,"id-type")?
+    let strict=verify_roots(meta,objects,packs,[branch.id],caps)?
+    tag_binding(branch,strict)?
+    stage_verify_meta(meta,caps,fp)?
+    restore_exact_metadata(meta,marker,head,index)?
+    require_ref_catalog_at(refs,[branch.clone()])?
+    require(std.bytes.cmp(branch_wire,read_at(refs,leaf,MAX_REF_BYTES,MAX_REF_BYTES,"ref-not-found")?.view_of())==.Equal,"ref-changed")?
+    require(same_stage_meta(pins,stage_meta_pins(meta,refs,name)?),"metadata-changed")?
+    AddNeutralFacts{current:branch.id,tree,entries:move t.edges}
+}

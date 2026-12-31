@@ -284,6 +284,10 @@ pub fn plan_stage_from_add_inspection(root:str,captures:Vec<str>,deletions:Vec<s
 }
 priv fn plan_stage_from_mode(root:str,captures:Vec<str>,deletions:Vec<str>,before:Snapshot,add_cache:bool)->StagePlan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
     pv2.require(captures.len()+deletions.len()>0&&captures.len()+deletions.len()<=10000,"selection")?
+    validate_supplied_snapshot(before)?
+    plan_stage_with(root,captures,deletions,before,add_cache)?
+}
+priv fn validate_supplied_snapshot(before:Snapshot) fails {pv2.CodecError}{
     pv2.require(before.metadata.caps.staging,"staging-capability")?
     let index=if before.metadata.state is .Some(s){
         pv2.require(s.head==before.head&&s.tree==before.tree&&(s.base==before.current||(s.next!=zero()&&s.next==before.current)),"stale-index")?
@@ -296,9 +300,8 @@ priv fn plan_stage_from_mode(root:str,captures:Vec<str>,deletions:Vec<str>,befor
         for e in before.entries{record.edges.push(pv2.Edge{id:e.id,path:e.path.clone(),mode:e.mode,length:e.length})}
         pv2.require(pv2.object_id(pv2.encode(record)?.view_of())?==before.tree,"snapshot-tree")?
     }
-    plan_stage_with(root,captures,deletions,before,add_cache)?
 }
-priv fn plan_stage_with(root:str,captures:Vec<str>,deletions:Vec<str>,before:Snapshot,add_cache:bool)->StagePlan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+priv fn plan_selection(root:str,captures:Vec<str>,deletions:Vec<str>,before:Snapshot)->Set<str> needs {std.os.Libc} fails {pv2.CodecError}{
     let seen=Set.new<str>()
     for path in captures{pv2.require(portable_path(path) && seen.insert(path.clone()),"selection")?}
     let tracked_names=Set.new<str>()
@@ -309,7 +312,33 @@ priv fn plan_stage_with(root:str,captures:Vec<str>,deletions:Vec<str>,before:Sna
         pv2.require(tracked_names.contains(path) && missing_leaf(root,path)?,"deletion-not-missing-tracked-path")?
         removed.insert(path.clone())
     }
+    move removed
+}
+priv fn plan_stage_with(root:str,captures:Vec<str>,deletions:Vec<str>,before:Snapshot,add_cache:bool)->StagePlan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let removed=plan_selection(root,captures,deletions,before)?
     let captured=pebble.ingest.plan(root,captures)?
+    let plan=build_stage_plan(before,captured,removed)?
+    let after=if add_cache{inspect_for_add(root)?}else{inspect(root)?}
+    pv2.require(before.head==after.head && before.current==after.current && before.metadata.fingerprint==after.metadata.fingerprint && before.metadata.caps.staging==after.metadata.caps.staging && before.metadata.caps.filesystem==after.metadata.caps.filesystem&&before.tree==after.tree&&before.state==after.state&&same_stage_entries(before.entries,after.entries),"metadata-changed")?
+    for path in deletions{pv2.require(missing_leaf(root,path)?,"deletion-changed")?}
+    move plan
+}
+// Provisional computation only: no repository claim, metadata write, or
+// durable intent. The held-guard caller must perform exact independent
+// physical+semantic proof and recheck at both publication-free boundaries.
+// The ordinary public plan/transport entry points always reinspect.
+pub fn provisional_neutral_plan_at(root:std.os.DirFd,captures:Vec<str>,before:Snapshot)->Option<StagePlan> needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    pv2.require(captures.len()>0&&captures.len()<=64&&before.state=="neutral"&&before.metadata.state.is_none()&&before.current.kind==5,"selection")?
+    validate_supplied_snapshot(before)?
+    let _=plan_selection("",captures,[],before)?
+    let tracked=Set.new<str>()
+    for e in before.entries{if e.mode<2{tracked.insert(e.path.clone())}}
+    for path in captures{if !tracked.contains(path){return .None}}
+    let captured=pebble.ingest.plan_at(root,captures)?
+    for e in captured.entries{if e.mode>=2{return .None}}
+    .Some(build_stage_plan(before,captured,Set.new<str>())?)
+}
+priv fn build_stage_plan(before:Snapshot,captured:pebble.ingest.Plan,removed:Set<str>)->StagePlan fails {pv2.CodecError}{
     let tree=pv2.empty_record(4)
     let captured_names=Set.new<str>()
     let ancestors=Set.new<str>()
@@ -349,9 +378,6 @@ priv fn plan_stage_with(root:str,captures:Vec<str>,deletions:Vec<str>,before:Sna
     objects.push(pebble.ingest.PlannedObject{id,wire_bytes:wire.len()})
     let state=IndexState{head:before.head.clone(),base:before.current,tree:id,next:zero()}
     let encoded=encode_index(.Some(IndexState{head:state.head.clone(),base:state.base,tree:state.tree,next:state.next}))?
-    let after=if add_cache{inspect_for_add(root)?}else{inspect(root)?}
-    pv2.require(before.head==after.head && before.current==after.current && before.metadata.fingerprint==after.metadata.fingerprint && before.metadata.caps.staging==after.metadata.caps.staging && before.metadata.caps.filesystem==after.metadata.caps.filesystem&&before.tree==after.tree&&before.state==after.state&&same_stage_entries(before.entries,after.entries),"metadata-changed")?
-    for path in deletions{pv2.require(missing_leaf(root,path)?,"deletion-changed")?}
     StagePlan{state:move state,wire:move encoded,entries:move tree.edges,objects:move objects,prior_fingerprint:before.metadata.fingerprint.clone(),requires_staging:!before.metadata.caps.staging}
 }
 priv fn idtext(id:pv2.ID)->str fails {pv2.CodecError} {if id==zero(){"none"}else{pv2.id_text(id)?}}

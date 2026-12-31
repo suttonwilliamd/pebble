@@ -15,6 +15,7 @@ priv fn worktree_pin(meta:std.os.DirFd,lock:std.os.Fd,uncertain:bool) needs {std
 }
 priv struct CapProof{
     marker:Old,head:Old,index:Old,refs:Vec<pv2.RefEntry>,ns:Names,existing:Option<Existing>,caps:pv2.StoreCaps,resident:bool,
+    snapshot:Option<pebble.staging.Snapshot>,fresh_branch:Option<Old>,
 }
 priv fn cap_proof_strict(path:str,meta:std.os.DirFd,objects:std.os.DirFd)->CapProof needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
     let marker=old_value(meta,"format",128)?
@@ -49,7 +50,7 @@ priv fn cap_proof_strict(path:str,meta:std.os.DirFd,objects:std.os.DirFd)->CapPr
         }
         existing=.Some(move e)
     }
-    CapProof{marker:move marker,head:move head,index:move index,refs:move refs,ns:move ns,existing:move existing,caps,resident:false}
+    CapProof{marker:move marker,head:move head,index:move index,refs:move refs,ns:move ns,existing:move existing,caps,resident:false,snapshot:.None,fresh_branch:.None}
 }
 // Already-enabled, nonempty raw packed store only. Both persistent guards
 // are held. Bind initial HEAD/index + entire reference semantic proofs to
@@ -57,7 +58,7 @@ priv fn cap_proof_strict(path:str,meta:std.os.DirFd,objects:std.os.DirFd)->CapPr
 // to re-decode an identical graph, but still rereads *every* physical byte
 // and exact canonical ref entry on each fresh checkpoint. Never cross a
 // marker/index publication or the add/pack/stage phases with this proof.
-priv fn cap_proof(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs_dir:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd)->CapProof needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+priv fn cap_proof(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs_dir:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,prefer_fresh:bool,fault:Fault)->CapProof needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {PublishError}{
     let marker=old_value(meta,"format",128)?
     require(marker.exists,"capability","missing-format",false)?
     let caps=pv2.marker_caps(marker.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
@@ -80,9 +81,31 @@ priv fn cap_proof(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.Di
     // the complete index closure and original stale/prepare checks. It
     // subsumes the separate read_head proof without union with the ref
     // catalogue (whose original distinct graph limits stay independent).
-    let observed=pebble.staging.inspect_for_add(path) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    // Initial capability proof's already resident, exact snapshot is the
+    // one fresh guarded transport can continue using. Ordinary external
+    // enable/transport and all other states retain the legacy path.
+    let snapshot:Option<pebble.staging.Snapshot>=.None
+    let fresh_branch:Option<Old>=.None
+    let fresh_refs:Vec<pv2.RefEntry>=[]
+    if prefer_fresh&&e.bytes<=33554432&&std.bytes.cmp(index.bytes.view_of(),NEUTRAL)==.Equal{
+        let one=pv2.add_sole_branch_at(refs_dir,name) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        if one is .Some(entry){
+            let leaf=pv2.ref_filename(name) catch {pv2.CodecError{rule}=>fail codec(rule)}
+            let branch=old_value(refs_dir,leaf,pv2.MAX_REF_BYTES)?
+            require(branch.exists,"cas","missing-ref",false)?
+            hook(fault,"fresh-before-graph",false)?
+            let facts=pv2.prove_add_neutral_at(meta,objects,refs_dir,marker.bytes.view_of(),head.bytes.view_of(),index.bytes.view_of(),entry,branch.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+            pebble.staging.validate_commit_tree_entries(facts.entries) catch {pv2.CodecError{rule}=>fail codec(rule)}
+            hook(fault,"fresh-after-graph",false)?
+            require(same_old(branch,old_value(refs_dir,leaf,pv2.MAX_REF_BYTES)?),"cas","ref-changed",false)?
+            fresh_branch=.Some(move branch)
+            fresh_refs.push(entry.clone())
+            snapshot=.Some(pebble.staging.Snapshot{head:name.clone(),current:facts.current,tree:facts.tree,state:"neutral",entries:move facts.entries,metadata:pebble.staging.RawIndex{caps,fingerprint:std.enc.hex_32(std.crypto.sha256(index.bytes.view_of())),state:.None}})
+        }
+    }
+    let observed=if snapshot is .Some(s){s.clone()}else{pebble.staging.inspect_for_add(path) catch {pv2.CodecError{rule}=>fail codec(rule)}}
     require(observed.head==name&&observed.metadata.caps.staging==caps.staging&&observed.metadata.caps.filesystem==caps.filesystem&&observed.metadata.fingerprint==std.enc.hex_32(std.crypto.sha256(index.bytes.view_of())),"cas","capability-metadata-changed",false)?
-    let refs=catalog(path)?
+    let refs=if snapshot.is_some(){move fresh_refs}else{catalog(path)?}
     if observed.current==pebble.staging.zero(){require(name=="heads/main"&&refs.is_empty(),"cas","unborn-head",false)?}
     else{require(find(refs,name)==.Some(observed.current),"cas","ref-catalog-changed",false)?}
     // Preserve the *separate* old semantic proof limits: do not combine the
@@ -106,13 +129,21 @@ priv fn cap_proof(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.Di
     refs_pin(meta,refs_dir,false)?
     worktree_pin(meta,worktree,false)?
     require(same_old(marker,old_value(meta,"format",128)?)&&same_old(head,old_value(meta,"HEAD",4102)?)&&same_old(index,old_value(meta,"index",8192)?),"cas","capability-metadata-changed",false)?
-    CapProof{marker:move marker,head:move head,index:move index,refs:move refs,ns:move ns,existing:.Some(move e),caps,resident:true}
+    CapProof{marker:move marker,head:move head,index:move index,refs:move refs,ns:move ns,existing:.Some(move e),caps,resident:true,snapshot:move snapshot,fresh_branch:move fresh_branch}
+}
+priv fn fresh_branch_pin(refs:std.os.DirFd,p:CapProof,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    if p.fresh_branch is .Some(branch){
+        require(p.refs.len()==1,"cas","fresh-branch-proof",uncertain)?
+        let leaf=pv2.ref_filename(p.refs[0].name) catch {pv2.CodecError{rule}=>fail error("cas",rule,uncertain,0)}
+        require(same_old(branch,old_value(refs,leaf,pv2.MAX_REF_BYTES)?),"cas","fresh-branch-changed",uncertain)?
+    }
 }
 priv fn cap_pins(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,p:CapProof,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
     let proof=try{
         check_pins(path,root,meta,objects,writer,uncertain)?
         refs_pin(meta,refs,uncertain)?
         worktree_pin(meta,worktree,uncertain)?
+        fresh_branch_pin(refs,p,uncertain)?
         require(same_old(p.marker,old_value(meta,"format",128)?)&&same_old(p.head,old_value(meta,"HEAD",4102)?)&&same_old(p.index,old_value(meta,"index",8192)?),"cas","capability-metadata-changed",uncertain)?
         empty_loose(objects)?
         require(names_equal(p.ns,names(meta)?),"cas","pack-namespace-changed",uncertain)?
@@ -131,6 +162,7 @@ priv fn cap_pins(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.Dir
             require(equal_catalog(p.refs,catalog(path)?),"cas","ref-catalog-changed",uncertain)?
         }
         require(same_old(p.marker,old_value(meta,"format",128)?)&&same_old(p.head,old_value(meta,"HEAD",4102)?)&&same_old(p.index,old_value(meta,"index",8192)?),"cas","capability-metadata-changed",uncertain)?
+        fresh_branch_pin(refs,p,uncertain)?
     }
     proof? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
 }
@@ -167,8 +199,10 @@ priv fn publish_cap_file(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:st
     result?
     cleanup? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
 }
-priv fn enable_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,fault:Fault)->bool needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
-    let p=cap_proof(path,root,meta,objects,refs,worktree,writer)?
+priv struct FreshSelection{binding:Binding,files:Vec<str>}
+priv struct EnabledCapture{enabled:bool,after_enable_hooked:bool,bundle:Option<Bundle>}
+priv fn enable_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,fault:Fault,fresh:Option<FreshSelection>)->EnabledCapture needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    let p=cap_proof(path,root,meta,objects,refs,worktree,writer,fresh.is_some(),fault)?
     cap_pins(path,root,meta,objects,refs,worktree,writer,p,false)?
     cap_reaffirm(meta,refs,p,fault)?
     // Reaffirm the exact verified existing ref values before enabling.
@@ -182,7 +216,15 @@ priv fn enable_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.o
     }
     dir_sync(refs,false)?
     cap_pins(path,root,meta,objects,refs,worktree,writer,p,false)?
-    if p.caps.staging{return false}
+    if p.caps.staging{
+        if fresh is .Some(selection)&&p.snapshot is .Some(snapshot){
+            require(selection.binding==bound_descriptors(root,meta)?,"binding","repository-identity-changed",false)?
+            hook(fault,"after-enable",false)?
+            let bundle=guarded_initial_capture(path,root,meta,objects,refs,worktree,writer,p,snapshot,selection,fault)?
+            return EnabledCapture{enabled:false,after_enable_hooked:true,bundle:move bundle}
+        }
+        return EnabledCapture{enabled:false,after_enable_hooked:false,bundle:.None}
+    }
     // Neutral index must be durably visible before staging marker. If an
     // interrupted enable left a canonical neutral index, reaffirm it.
     let made_neutral=false
@@ -193,9 +235,12 @@ priv fn enable_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.o
     let marker=if p.caps.filesystem{"pebble-format 2\nrequires filesystem-v1\nrequires staging-v1\n"}else{"pebble-format 2\nrequires staging-v1\n"}
     let result=try{publish_cap_file(path,root,meta,objects,refs,worktree,writer,mut p,"format",marker,"marker",fault,made_neutral)?}
     result? catch {PublishError{stage,reason,uncertain,native_code}=>fail error(stage,reason,uncertain||made_neutral,native_code)}
-    true
+    EnabledCapture{enabled:true,after_enable_hooked:false,bundle:.None}
 }
 pub fn enable_staging(path:str,fault:Fault)->bool needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    enable_or_capture(path,fault,.None)?.enabled
+}
+priv fn enable_or_capture(path:str,fault:Fault,fresh:Option<FreshSelection>)->EnabledCapture needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
     let root=open_root(path)?
     defer std.os.DirFd.close_quiet(move root)
     let meta=open_child(root,".pebble")?
@@ -209,7 +254,7 @@ pub fn enable_staging(path:str,fault:Fault)->bool needs {std.os.Libc,std.sys.Fs,
     let result=try{
         worktree_pin(meta,worktree,false)?
         let writer=acquire(meta,"write.guard")?
-        let result=try{enable_locked(path,root,meta,objects,refs,worktree,writer,fault)?}
+        let result=try{enable_locked(path,root,meta,objects,refs,worktree,writer,fault,fresh)?}
         let released=try release(move writer)
         let out=result?
         released?

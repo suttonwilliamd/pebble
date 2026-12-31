@@ -178,10 +178,13 @@ priv fn missing_leaf(root:str,path:str)->bool needs {std.os.Libc} fails {pv2.Cod
 @derive(Copy)
 priv struct ExpectedLeaf {pub id:pv2.ID,pub mode:u8}
 priv fn recapture(root_path:str,captures:Vec<str>,plan:pebble.staging.StagePlan,spool:std.os.Fd,mut sink:Sink) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
-    let expected=Map.new<str,ExpectedLeaf>()
-    for e in plan.entries {expected.insert(e.path.clone(),ExpectedLeaf{id:e.id,mode:e.mode})}
     let root=open_root(root_path)?
     defer std.os.DirFd.close_quiet(move root)
+    recapture_at(root,captures,plan,spool,mut sink)?
+}
+priv fn recapture_at(root:std.os.DirFd,captures:Vec<str>,plan:pebble.staging.StagePlan,spool:std.os.Fd,mut sink:Sink) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+    let expected=Map.new<str,ExpectedLeaf>()
+    for e in plan.entries {expected.insert(e.path.clone(),ExpectedLeaf{id:e.id,mode:e.mode})}
     let sorted=captures.clone()
     sorted.sort()
     for path in sorted {

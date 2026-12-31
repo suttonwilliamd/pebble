@@ -261,10 +261,12 @@ priv fn add_policy(repo:str,dir_path:str,files:Vec<str>,deletes:Vec<str>,fault:W
     defer std.os.DirFd.close_quiet(move dir)
     if policy.enabled{private_retention_dir(dir)?}
     intent_absent(dir)?
-    let _=enable_staging(repo,fault.local)?
-    hook(fault.local,"after-enable",false)?
+    let fresh:Option<FreshSelection>=.None
+    if !policy.enabled&&deletes.is_empty()&&files.len()<=64{fresh=.Some(FreshSelection{binding:bound,files:files.clone()})}
+    let enabled=enable_or_capture(repo,fault.local,fresh)?
+    if !enabled.after_enable_hooked{hook(fault.local,"after-enable",false)?}
     require_binding(repo,bound)?
-    let bundle=capture_bundle(repo,bound,files,deletes,.None)?
+    let bundle=if enabled.bundle is .Some(b){move b}else{capture_bundle(repo,bound,files,deletes,.None)?}
     let _=parse_sidecar(bundle)?
     hook(fault.local,"after-transport",false)?
     let initial=save_bundle(dir_path,dir,bundle,fault.local,policy.enabled)?

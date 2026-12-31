@@ -1,0 +1,71 @@
+namespace pebble.addworkflow
+
+// Local held transaction only. No proof survives guard release and no
+// durable output is allowed before both old inspection seams close.
+priv fn bound_descriptors(root:std.os.DirFd,meta:std.os.DirFd)->Binding needs {std.os.Libc} fails {PublishError}{
+    let a=root.borrow().fstat() catch {std.os.Errno{code}=>fail error("binding","root-stat",false,code)}
+    let b=meta.borrow().fstat() catch {std.os.Errno{code}=>fail error("binding","meta-stat",false,code)}
+    Binding{root_dev:std.sys.stat_dev(a),root_ino:std.sys.stat_ino(a),meta_dev:std.sys.stat_dev(b),meta_ino:std.sys.stat_ino(b)}
+}
+priv struct SelectionStamps{parents:Vec<std.sys.CStat>,leaf:std.sys.CStat}
+priv fn one_selection_stamp(root:std.os.DirFd,path:str)->Option<SelectionStamps> needs {std.os.Libc} fails {PublishError}{
+    let parts=path.split("/")
+    let dir=open_child(root,".")?
+    let parents:Vec<std.sys.CStat>=[]
+    for j in 0..parts.len()-1{
+        let next=open_child(dir,parts[j]) catch {PublishError{stage,reason,uncertain,native_code}=>{std.os.DirFd.close_quiet(move dir);fail PublishError{stage,reason,uncertain,native_code}}}
+        let st=next.borrow().fstat() catch {std.os.Errno{code}=>{std.os.DirFd.close_quiet(move next);std.os.DirFd.close_quiet(move dir);fail error("worktree","capture-parent-stat",false,code)}}
+        parents.push(st)
+        std.os.DirFd.close_quiet(move dir);dir=move next
+    }
+    defer std.os.DirFd.close_quiet(move dir)
+    let st=dir.fstatat(parts[parts.len()-1],NOFOLLOW) catch {std.os.Errno{code}=>fail error("worktree","capture-stat",false,code)}
+    if !ordinary(st){return .None}
+    .Some(SelectionStamps{parents:move parents,leaf:st})
+}
+priv fn fresh_selection_stamps(root:std.os.DirFd,paths:Vec<str>)->Option<Vec<SelectionStamps>> needs {std.os.Libc} fails {PublishError}{
+    let out:Vec<SelectionStamps>=[]
+    for path in paths{
+        let .Some(st)=one_selection_stamp(root,path)? else{return .None}
+        out.push(move st)
+    }
+    .Some(move out)
+}
+priv fn same_selection_stamps(a:Vec<SelectionStamps>,b:Vec<SelectionStamps>)->bool{
+    if a.len()!=b.len(){return false}
+    for i in 0..a.len(){
+        if !stable(a[i].leaf,b[i].leaf)||std.sys.stat_mode(a[i].leaf)!=std.sys.stat_mode(b[i].leaf)||a[i].parents.len()!=b[i].parents.len(){return false}
+        for j in 0..a[i].parents.len(){if !same_inode(a[i].parents[j],b[i].parents[j]){return false}}
+    }
+    true
+}
+priv fn require_fresh_stamps(root:std.os.DirFd,files:Vec<str>,old:Vec<SelectionStamps>) needs {std.os.Libc} fails {PublishError}{
+    let .Some(now)=fresh_selection_stamps(root,files)? else{fail codec("working-selection-changed")}
+    require(same_selection_stamps(old,now),"cas","working-selection-changed",false)?
+}
+priv fn guarded_initial_capture(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,p:CapProof,snapshot:pebble.staging.Snapshot,selection:FreshSelection,fault:Fault)->Option<Bundle> needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {PublishError}{
+    require(p.resident&&p.snapshot.is_some()&&p.fresh_branch.is_some()&&p.caps.staging&&p.refs.len()==1,"cas","fresh-proof",false)?
+    let tracked=Set.new<str>()
+    for e in snapshot.entries{if e.mode<2{tracked.insert(e.path.clone())}}
+    for file in selection.files{if !tracked.contains(file){return .None}}
+    // Unsupported path shapes return to original route only after the
+    // coordinator releases both guards, and do not mint any provisional data.
+    let stamps=fresh_selection_stamps(root,selection.files) catch {PublishError{..}=>return .None}
+    let .Some(stamps)=stamps else{return .None}
+    hook(fault,"fresh-before-plan",false)?
+    cap_pins(path,root,meta,objects,refs,worktree,writer,p,false)?
+    let plan=pebble.staging.provisional_neutral_plan_at(root,selection.files,snapshot) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let .Some(plan)=plan else{fail codec("working-selection-changed")}
+    hook(fault,"fresh-after-plan",false)?
+    cap_pins(path,root,meta,objects,refs,worktree,writer,p,false)?
+    require_fresh_stamps(root,selection.files,stamps)?
+    let bundle=provide {std.sys.Stdio.Capture}{
+        pebble.transport.provisional_neutral_transport_at(root,selection.files,plan,p.marker.bytes) catch {pv2.CodecError{rule}=>fail codec(rule),std.sys.IoError{..}=>fail codec("transport-output")}
+        Bundle{binding:selection.binding,batch:std.bytes.Bytes.from_vec(std.sys.Stdio.Capture.stdout_bytes()),sidecar:std.bytes.Bytes.from_vec(std.sys.Stdio.Capture.stderr_bytes())}
+    }
+    hook(fault,"fresh-after-recapture",false)?
+    cap_pins(path,root,meta,objects,refs,worktree,writer,p,false)?
+    require_fresh_stamps(root,selection.files,stamps)?
+    require(bound_descriptors(root,meta)?==selection.binding,"binding","repository-identity-changed",false)?
+    .Some(move bundle)
+}

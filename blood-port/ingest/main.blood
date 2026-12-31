@@ -154,7 +154,7 @@ priv fn link_manifest(dir:std.os.DirFd,leaf:str,before:std.sys.Stat,mut objects:
     }
     finish_file(mut objects,mut seen,mut page,mut manifest,std.crypto.sha256(data[..n]))?
 }
-pub fn plan(root_path:str,paths:Vec<str>) -> Plan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+priv fn sorted_selection(paths:Vec<str>)->Vec<str> fails {pv2.CodecError}{
     pv2.require(paths.len()<=10000,"limit")?
     let sorted=paths.clone()
     sorted.sort()
@@ -173,8 +173,20 @@ pub fn plan(root_path:str,paths:Vec<str>) -> Plan needs {std.os.Libc,std.sys.Fs}
         selected.insert(path.clone())
         previous=path.clone()
     }
+    move sorted
+}
+pub fn plan(root_path:str,paths:Vec<str>) -> Plan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+    let sorted=sorted_selection(paths)?
     let root=open_root(root_path)?
     defer std.os.DirFd.close_quiet(move root)
+    plan_sorted_at(root,sorted)?
+}
+// Read-only canonical selection capture from a caller-held root descriptor.
+// This returns prospective objects, not a repository or publication proof.
+pub fn plan_at(root:std.os.DirFd,paths:Vec<str>)->Plan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    plan_sorted_at(root,sorted_selection(paths)?)?
+}
+priv fn plan_sorted_at(root:std.os.DirFd,sorted:Vec<str>)->Plan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
     let tree=pv2.empty_record(4)
     let objects:Vec<PlannedObject>=[]
     let seen=Set.new<pv2.ID>()
