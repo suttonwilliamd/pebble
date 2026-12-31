@@ -1,0 +1,315 @@
+diff --git a/blood-port/add-workflow/fresh-replay.blood b/blood-port/add-workflow/fresh-replay.blood
+new file mode 100644
+index 0000000..6146aa3
+--- /dev/null
++++ b/blood-port/add-workflow/fresh-replay.blood
+@@ -0,0 +1,231 @@
++namespace pebble.addworkflow
++
++// Experimental same-process fresh-intent replay. A persisted bundle by itself
++// never grants this route. Only add_policy's exact durable-byte/inode witness
++// can reach it. Resume and retention keep their independent strict replay.
++priv struct FreshSpan{offset:u64,length:u64}
++priv fn eligible_fresh(i:pebble.stagewriter.StageIntent,b:Bundle,p:RetentionPolicy)->bool{
++    if p.enabled||i.deletes.len()!=0||i.captures.is_empty()||i.state.base==pebble.staging.zero()||b.batch.len()>33554432{return false}
++    for c in i.captures{if c.mode>=2{return false}}
++    true
++}
++priv fn fresh_spans(batch:[u8],count:u64)->Map<pv2.ID,FreshSpan> fails {PublishError}{
++    require(batch.len()>=12&&std.bytes.cmp(batch[..7],"PBBATCH")==.Equal&&batch[7]==0,"batch","batch-magic",false)?
++    let r=std.bytes.Reader.new(batch[8..])
++    let .Some(n)=r.u32_be() else{fail codec("batch-count")}
++    require(n.to_u64()==count&&count>0&&count<=8192,"batch","batch-count",false)?
++    let spans=Map.new<pv2.ID,FreshSpan>()
++    let prior=std.bytes.Bytes.new()
++    for j in 0..count{
++        let .Some(address)=r.take(33) else{fail codec("batch-address")}
++        require(j==0||std.bytes.cmp(prior.view_of(),address)==.Less,"batch","batch-order",false)?
++        prior.clear();prior.push_bytes(address)
++        let .Some(size)=r.u64_be() else{fail codec("batch-length")}
++        let offset=8+r.pos()
++        let .Some(wire)=r.take(size) else{fail codec("batch-length")}
++        let id=pv2.object_id(wire) catch {pv2.CodecError{rule}=>fail codec(rule)}
++        require(id.kind==address[0]&&id.kind<=4&&std.bytes.cmp(id.digest,address[1..])==.Equal&&!spans.contains(id),"batch","batch-address",false)?
++        spans.insert(id,FreshSpan{offset,length:size})
++    }
++    require(r.is_empty(),"batch","batch-trailing",false)?
++    spans
++}
++priv fn fresh_record(batch:[u8],spans:Map<pv2.ID,FreshSpan>,id:pv2.ID)->pv2.Record fails {PublishError}{
++    let .Some(s)=spans.get_view(id) else{fail codec("missing-object")}
++    require(s.offset<=batch.len()&&s.length<=batch.len()-s.offset,"batch","batch-length",false)?
++    pv2.decode(batch[s.offset..s.offset+s.length]) catch {pv2.CodecError{rule}=>fail codec(rule)}
++}
++priv fn exact_or_absent(dir:std.os.DirFd,leaf:str)->bool needs {std.os.Libc} fails {pv2.CodecError} {
++    let scan=dir.open_dir_at_nofollow(".") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-worktree-path"}}
++    defer std.os.DirFd.close_quiet(move scan)
++    let cursor=std.os.DirCursor.new()
++    let buffer=std.bytes.Bytes.new()
++    let found=false
++    let n:u64=0
++    loop{
++        let next=cursor.next(scan,mut buffer,32768) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"io"}}
++        let .Some(e)=next else {break}
++        n+=1
++        pv2.require(n<=100000 && e.name_off<=buffer.len() && e.name_len<=buffer.len()-e.name_off,"directory-limit")?
++        let raw=buffer.view_of()[e.name_off..e.name_off+e.name_len]
++        if std.bytes.cmp(raw,leaf)==.Equal{found=true;continue}
++        let name=std.text.from_utf8_slice(raw) catch {std.Malformed{..}=>continue}
++        pv2.require(!std.text.eq_fold(name,leaf),"path-alias")?
++    }
++    found
++}
++priv fn fresh_parent(root:std.os.DirFd,path:str)->std.os.DirFd from {} needs {std.os.Libc} fails {PublishError}{
++    let parts=path.split("/")
++    let dir=root.open_dir_at_nofollow(".") catch {std.os.Errno{code}=>fail error("worktree","capture-parent",false,code)}
++    for j in 0..parts.len()-1{
++        let exact=exact_or_absent(dir,parts[j]) catch {pv2.CodecError{rule}=>{std.os.DirFd.close_quiet(move dir);fail codec(rule)}}
++        if !exact{std.os.DirFd.close_quiet(move dir);fail codec("capture-parent-missing")}
++        let next=dir.open_dir_at_nofollow(parts[j]) catch {std.os.Errno{code}=>{std.os.DirFd.close_quiet(move dir);fail error("worktree","capture-parent",false,code)}}
++        std.os.DirFd.close_quiet(move dir)
++        dir=move next
++    }
++    move dir
++}
++@derive(Copy)
++priv struct FreshFilePin{parent:std.sys.CStat,leaf:std.sys.CStat}
++priv fn fresh_file_pin(root:std.os.DirFd,path:str)->FreshFilePin needs {std.os.Libc} fails {PublishError}{
++    let dir=fresh_parent(root,path)?
++    defer std.os.DirFd.close_quiet(move dir)
++    let parts=path.split("/")
++    let leaf=parts[parts.len()-1]
++    require(exact_or_absent(dir,leaf) catch {pv2.CodecError{rule}=>fail codec(rule)},"worktree","capture-missing",false)?
++    let p=dir.borrow().fstat() catch {std.os.Errno{code}=>fail error("worktree","capture-parent-stat",false,code)}
++    let l=dir.fstatat(leaf,NOFOLLOW) catch {std.os.Errno{code}=>fail error("worktree","capture-stat",false,code)}
++    require(ordinary(l),"worktree","capture-mode-changed",false)?
++    FreshFilePin{parent:p,leaf:l}
++}
++priv fn same_file_pin(a:FreshFilePin,b:FreshFilePin)->bool{
++    same_inode(a.parent,b.parent)&&stable(a.leaf,b.leaf)&&std.sys.stat_mode(a.leaf)==std.sys.stat_mode(b.leaf)
++}
++priv fn fresh_compare(root:std.os.DirFd,batch:[u8],spans:Map<pv2.ID,FreshSpan>,c:pebble.stagewriter.Capture) needs {std.os.Libc,std.sys.Fs} fails {PublishError} {
++    let parts=c.path.split("/")
++    let dir=fresh_parent(root,c.path)?
++    defer std.os.DirFd.close_quiet(move dir)
++    let leaf=parts[parts.len()-1]
++    require(exact_or_absent(dir,leaf) catch {pv2.CodecError{rule}=>fail codec(rule)},"worktree","capture-missing",false)?
++    let named=dir.fstatat(leaf,NOFOLLOW) catch {std.os.Errno{code}=>fail error("worktree","capture-stat",false,code)}
++    let mode=std.sys.stat_mode(named)
++    require((mode&MODE_MASK)==MODE_FILE&&(if (mode&73)!=0{1u8}else{0u8})==c.mode,"worktree","capture-mode-changed",false)?
++    let fd=dir.open_at_bytes(leaf,READ_SAFE,0) catch {std.os.Errno{code}=>fail error("worktree","capture-open",false,code)}
++    let result=try {
++        let opened=fd.fstat() catch {std.os.Errno{code}=>fail error("worktree","capture-stat",false,code)}
++        require(stable(named,opened)&&std.sys.stat_mode(opened)==mode,"worktree","capture-changed",false)?
++        let m=fresh_record(batch,spans,c.id)?
++        require(m.kind==3&&std.sys.stat_meta(opened).len==m.total,"worktree","capture-length-changed",false)?
++        let buf=std.bytes.Bytes.with_capacity(1048576)
++        let offset:u64=0
++        let hash=std.crypto.Sha256.new()
++        for pe in m.edges{
++            let page=fresh_record(batch,spans,pe.id)?
++            require(page.kind==2,"worktree","capture-graph",false)?
++            let page_start=offset
++            for ce in page.edges{
++                let chunk=fresh_record(batch,spans,ce.id)?
++                require(chunk.kind==1&&chunk.chunk.len()==ce.length&&offset<=m.total&&chunk.chunk.len()<=m.total-offset,"worktree","capture-graph",false)?
++                let at:u64=0
++                while at<chunk.chunk.len(){
++                    let n=if chunk.chunk.len()-at>1048576{1048576u64}else{chunk.chunk.len()-at}
++                    buf.clear()
++                    let got=std.sys.Fs.read_at(fd,offset,n,mut buf) catch {std.sys.IoError{..}=>fail error("worktree","capture-read",false,0)}
++                    require(got==n&&buf.len()==n&&std.bytes.cmp(buf.view_of(),chunk.chunk.view_of()[at..at+n])==.Equal,"worktree","working-selection-changed",false)?
++                    hash.update(buf.view_of())
++                    offset+=n
++                    at+=n
++                }
++            }
++            require(page.total==pe.length&&offset-page_start==pe.length,"worktree","capture-graph",false)?
++        }
++        require(offset==m.total&&hash.finish()==m.checksum,"worktree","capture-length-or-checksum-changed",false)?
++        let post=fd.fstat() catch {std.os.Errno{code}=>fail error("worktree","capture-stat",false,code)}
++        let last=dir.fstatat(leaf,NOFOLLOW) catch {std.os.Errno{code}=>fail error("worktree","capture-stat",false,code)}
++        require(stable(opened,post)&&stable(opened,last)&&std.sys.stat_mode(last)==mode&&std.sys.stat_mode(post)==mode,"worktree","capture-changed",false)?
++        require(exact_or_absent(dir,leaf) catch {pv2.CodecError{rule}=>fail codec(rule)},"worktree","capture-missing",false)?
++    }
++    let closed=try std.os.close(move fd)
++    result?
++    closed? catch {std.os.Errno{code}=>fail error("worktree","capture-close",false,code)}
++}
++
++priv fn fresh_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,i:pebble.stagewriter.StageIntent,b:Bundle,fault:Fault)->bool needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {PublishError}{
++    let marker=old_value(meta,"format",128)?
++    let caps=pv2.marker_caps(marker.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    if !caps.staging||names(meta)?.packs.is_empty(){return false}
++    let index=old_value(meta,"index",8192)?
++    if std.bytes.cmp(index.bytes.view_of(),NEUTRAL)!=.Equal{return false}
++    let head=old_value(meta,"HEAD",4102)?
++    let name=pv2.parse_head(head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    let leaf=pv2.ref_filename(name) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    let branch=old_value(refs,leaf,pv2.MAX_REF_BYTES)?
++    if !branch.exists{return false}
++    let entry=pv2.parse_ref(branch.bytes.view_of(),leaf) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    let refs_expected:Vec<pv2.RefEntry>=[pv2.RefEntry{name:name.clone(),id:entry.id}]
++    let single=true
++    pv2.require_ref_catalog_at(refs,refs_expected) catch {pv2.CodecError{..}=>{single=false}}
++    if !single{return false}
++    require(name==i.state.head&&entry.id==i.state.base&&entry.name==name,"intent","stale-head",false)?
++    require(std.bytes.cmp(marker.bytes.view_of(),i.marker.view_of())==.Equal,"intent","marker-changed",false)?
++    require(std.enc.hex_32(std.crypto.sha256(index.bytes.view_of()))==i.prior,"intent","stale-index",false)?
++    check_pins(path,root,meta,objects,writer,false)?
++    refs_pin(meta,refs,false)?
++    worktree_pin(meta,worktree,false)?
++    let e=open_existing(meta,caps)?
++    hook(fault,"fresh-before-graph",false)?
++    check_exact_physical(meta,objects,e,caps,false)?
++    let state=pebble.staging.inspect_for_add(path) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    require(state.state=="neutral"&&state.current==i.state.base&&state.head==i.state.head&&state.metadata.fingerprint==i.prior&&state.metadata.caps.staging==caps.staging&&state.metadata.caps.filesystem==caps.filesystem,"intent","stale-index",false)?
++    let roots:Vec<pv2.ID>=[state.current]
++    pin_closure(e,roots)?
++    fresh_pins(path,root,meta,objects,refs,worktree,writer,e,caps,marker,head,index,branch,leaf,refs_expected)?
++    // Only replacing a formerly existing regular tracked leaf is admitted.
++    // This excludes new path components, collisions, deletions, symlinks,
++    // staged merges and all special paths; strict path handles those shapes.
++    let entries=Map.new<str,pv2.Edge>()
++    for a in state.entries{entries.insert(a.path.clone(),a.clone())}
++    for c in i.captures{
++        let .Some(old)=entries.get_view(c.path) else{return false}
++        if old.mode>=2{return false}
++    }
++    let spans=fresh_spans(b.batch.view_of(),i.batch_count)?
++    let tree=fresh_record(b.batch.view_of(),spans,i.state.tree)?
++    require(tree.kind==4&&tree.edges.len()==state.entries.len(),"intent","fresh-tree-shape",false)?
++    let selected=Map.new<str,pebble.stagewriter.Capture>()
++    for c in i.captures{selected.insert(c.path.clone(),c.clone())}
++    for a in tree.edges{
++        let .Some(prior)=entries.get_view(a.path) else{fail codec("fresh-tree-path")}
++        if selected.get_view(a.path) is .Some(c){require(a.id==c.id&&a.mode==c.mode,"intent","fresh-tree-selection",false)?}
++        else{require(a.id==prior.id&&a.mode==prior.mode&&a.length==prior.length,"intent","fresh-tree-unselected",false)?}
++    }
++    let file_pins:Vec<FreshFilePin>=[]
++    for c in i.captures{file_pins.push(fresh_file_pin(root,c.path)?)}
++    hook(fault,"fresh-before-compare",false)?
++    for c in i.captures{fresh_compare(root,b.batch.view_of(),spans,c)?}
++    hook(fault,"fresh-after-compare",false)?
++    fresh_pins(path,root,meta,objects,refs,worktree,writer,e,caps,marker,head,index,branch,leaf,refs_expected)?
++    for j in 0..i.captures.len(){require(same_file_pin(file_pins[j],fresh_file_pin(root,i.captures[j].path)?),"worktree","capture-changed",false)?}
++    true
++}
++priv fn fresh_pins(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,e:Existing,caps:pv2.StoreCaps,marker:Old,head:Old,index:Old,branch:Old,leaf:str,expected:Vec<pv2.RefEntry>) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++    check_pins(path,root,meta,objects,writer,false)?
++    refs_pin(meta,refs,false)?
++    worktree_pin(meta,worktree,false)?
++    check_exact_physical(meta,objects,e,caps,false)?
++    pv2.require_ref_catalog_at(refs,expected) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    require(same_old(marker,old_value(meta,"format",128)?)&&same_old(head,old_value(meta,"HEAD",4102)?)&&same_old(index,old_value(meta,"index",8192)?)&&same_old(branch,old_value(refs,leaf,pv2.MAX_REF_BYTES)?),"intent","fresh-metadata-changed",false)?
++    check_exact_physical(meta,objects,e,caps,false)?
++    pv2.require_ref_catalog_at(refs,expected) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    check_pins(path,root,meta,objects,writer,false)?
++    refs_pin(meta,refs,false)?
++    worktree_pin(meta,worktree,false)?
++    require(same_old(marker,old_value(meta,"format",128)?)&&same_old(head,old_value(meta,"HEAD",4102)?)&&same_old(index,old_value(meta,"index",8192)?)&&same_old(branch,old_value(refs,leaf,pv2.MAX_REF_BYTES)?),"intent","fresh-metadata-changed",false)?
++}
++priv fn verify_fresh(path:str,i:pebble.stagewriter.StageIntent,b:Bundle,fault:Fault)->bool needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {PublishError}{
++    let root=open_root(path)?
++    defer std.os.DirFd.close_quiet(move root)
++    let meta=open_child(root,".pebble")?
++    defer std.os.DirFd.close_quiet(move meta)
++    let objects=open_child(meta,"objects")?
++    defer std.os.DirFd.close_quiet(move objects)
++    let refs=open_child(meta,"refs")?
++    defer std.os.DirFd.close_quiet(move refs)
++    require_binding(path,b.binding)?
++    worktree_guard(meta,false)?
++    let worktree=acquire(meta,"worktree.guard")?
++    let result=try{
++        worktree_pin(meta,worktree,false)?
++        let writer=acquire(meta,"write.guard")?
++        let result=try{fresh_locked(path,root,meta,objects,refs,worktree,writer,i,b,fault)?}
++        let released=try release(move writer)
++        let out=result?
++        released?
++        out
++    }
++    let released=try release(move worktree)
++    let out=result?
++    released?
++    out
++}
+diff --git a/blood-port/add-workflow/main.blood b/blood-port/add-workflow/main.blood
+index 509a448..e8962e5 100644
+--- a/blood-port/add-workflow/main.blood
++++ b/blood-port/add-workflow/main.blood
+@@ -76,7 +76,9 @@ pub fn decode_bundle(data:[u8])->Bundle fails {PublishError}{
+ priv fn intent_absent(dir:std.os.DirFd) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+     require(!old_value(dir,BUNDLE_LEAF,MAX_BUNDLE)?.exists,"intent","intent-already-exists-use-resume",false)?
+ }
+-priv fn save_bundle(path:str,dir:std.os.DirFd,bundle:Bundle,fault:Fault,retire:bool)->Option<RetentionExpected> needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.sys.Random,Native} fails {PublishError}{
++priv struct FreshIntent{stamp:std.sys.CStat,wire_hash:[u8;32]}
++priv struct SavedIntent{retention:Option<RetentionExpected>,fresh:FreshIntent}
++priv fn save_bundle(path:str,dir:std.os.DirFd,bundle:Bundle,fault:Fault,retire:bool)->SavedIntent needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.sys.Random,Native} fails {PublishError}{
+     intent_absent(dir)?
+     let wire=encode_bundle(bundle)?
+     let stage=stage(dir,BUNDLE_LEAF,wire.view_of(),"bundle",fault)?
+@@ -93,7 +95,7 @@ priv fn save_bundle(path:str,dir:std.os.DirFd,bundle:Bundle,fault:Fault,retire:b
+         check_intent_dir(path,dir,bundle.binding,true)?
+         let expected:Option<RetentionExpected>=.None
+         if retire{expected=.Some(retention_expected(dir,bundle.binding,stamp,wire.view_of()) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)})}
+-        expected
++        SavedIntent{retention:move expected,fresh:FreshIntent{stamp,wire_hash:std.crypto.sha256(wire.view_of())}}
+     }
+     let cleanup=try cleanup_stage(dir,stage.temp,stage.stamp)
+     let out=result?
+@@ -184,9 +186,9 @@ priv fn partitions(batch:[u8], count:u64)->Vec<std.bytes.Bytes> fails {PublishEr
+ pub struct WorkflowFault{pub local:Fault,pub pack_fail:str,pub stage_fail:str}
+ priv fn defaults()->WorkflowFault{WorkflowFault{local:no_fault(),pack_fail:"",stage_fail:""}}
+ pub fn resume(repo:str,dir_path:str,fault:WorkflowFault) needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.packappend.Native,pebble.stagewriter.Native,pebble.retentionreceipt.Native,pebble.retentioncompact.Native} fails {PublishError}{
+-    resume_policy(repo,dir_path,fault,retention_default(),.None)?
++    resume_policy(repo,dir_path,fault,retention_default(),.None,.None)?
+ }
+-priv fn resume_policy(repo:str,dir_path:str,fault:WorkflowFault,policy:RetentionPolicy,initial:Option<RetentionExpected>) needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.packappend.Native,pebble.stagewriter.Native,pebble.retentionreceipt.Native,pebble.retentioncompact.Native} fails {PublishError}{
++priv fn resume_policy(repo:str,dir_path:str,fault:WorkflowFault,policy:RetentionPolicy,initial:Option<RetentionExpected>,fresh:Option<FreshIntent>) needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.packappend.Native,pebble.stagewriter.Native,pebble.retentionreceipt.Native,pebble.retentioncompact.Native} fails {PublishError}{
+     let bound=binding(repo)?
+     let dir=external_intent_dir(dir_path,bound)?
+     defer std.os.DirFd.close_quiet(move dir)
+@@ -207,7 +209,14 @@ priv fn resume_policy(repo:str,dir_path:str,fault:WorkflowFault,policy:Retention
+     let bundle=decode_bundle(old.bytes.view_of())?
+     require(bundle.binding==bound,"intent","wrong-repository",false)?
+     let i=parse_sidecar(bundle)?
+-    let new_pack=candidate_matches(repo,i,bundle)?
++    let new_pack=if fresh is .Some(proof){
++        let .Some(stamp)=old.stamp else{fail codec("bundle-stamp")}
++        require(stable(proof.stamp,stamp)&&std.crypto.sha256(old.bytes.view_of())==proof.wire_hash,"intent","fresh-bundle-changed",false)?
++        if eligible_fresh(i,bundle,policy){
++            let checked=verify_fresh(repo,i,bundle,fault.local)?
++            if checked{true}else{candidate_matches(repo,i,bundle)?}
++        }else{candidate_matches(repo,i,bundle)?}
++    }else{candidate_matches(repo,i,bundle)?}
+     require_binding(repo,bound)?
+     check_intent_dir(dir_path,dir,bound,false)?
+     require(same_old(old,old_value(dir,BUNDLE_LEAF,MAX_BUNDLE)?),"intent","bundle-changed",false)?
+@@ -269,14 +278,14 @@ priv fn add_policy(repo:str,dir_path:str,files:Vec<str>,deletes:Vec<str>,fault:W
+     hook(fault.local,"after-transport",false)?
+     let initial=save_bundle(dir_path,dir,bundle,fault.local,policy.enabled)?
+     hook(fault.local,"after-bundle",false)?
+-    resume_policy(repo,dir_path,fault,policy,initial)?
++    resume_policy(repo,dir_path,fault,policy,initial.retention,.Some(initial.fresh))?
+ }
+ priv fn usage()->u8 needs {std.sys.Stdio}{
+     std.sys.Stdio.eprintln("Experimental: pebble-native-add enable <repo> | add <repo> <external-intent-dir> [--file leaf | --delete missing-tracked-leaf]... | resume <repo> <external-intent-dir> [--retire-completed-no-gc] [fault-test flags]")
+     2
+ }
+ priv fn valid_local(s:str)->bool{
+-    s==""||s=="old-file-sync"||s=="packs-barrier"||s=="neutral-write"||s=="neutral-sync"||s=="neutral-close"||s=="neutral-before-publish"||s=="neutral-visible"||s=="neutral-durable"||s=="marker-write"||s=="marker-sync"||s=="marker-close"||s=="marker-before-publish"||s=="marker-visible"||s=="marker-durable"||s=="after-enable"||s=="after-transport"||s=="bundle-write"||s=="bundle-sync"||s=="bundle-close"||s=="bundle-before-publish"||s=="bundle-visible"||s=="bundle-durable"||s=="after-bundle"||s=="before-pack"||s=="between-packs"||s=="after-pack"||s=="before-stage"||s=="after-stage"||s=="before-retention"||s=="after-seal"||s=="after-retention"
++    s=="fresh-before-graph"||s=="fresh-before-compare"||s=="fresh-after-compare"||s==""||s=="old-file-sync"||s=="packs-barrier"||s=="neutral-write"||s=="neutral-sync"||s=="neutral-close"||s=="neutral-before-publish"||s=="neutral-visible"||s=="neutral-durable"||s=="marker-write"||s=="marker-sync"||s=="marker-close"||s=="marker-before-publish"||s=="marker-visible"||s=="marker-durable"||s=="after-enable"||s=="after-transport"||s=="bundle-write"||s=="bundle-sync"||s=="bundle-close"||s=="bundle-before-publish"||s=="bundle-visible"||s=="bundle-durable"||s=="after-bundle"||s=="before-pack"||s=="between-packs"||s=="after-pack"||s=="before-stage"||s=="after-stage"||s=="before-retention"||s=="after-seal"||s=="after-retention"
+ }
+ priv fn valid_pack(s:str)->bool{s==""||s=="lock-acquired"||s=="old-file-sync"||s=="pack-write"||s=="pack-sync"||s=="pack-close"||s=="index-write"||s=="index-sync"||s=="index-close"||s=="catalog-write"||s=="catalog-sync"||s=="catalog-close"||s=="before-publish"||s=="pack-visible"||s=="pack-durable"||s=="indexes-visible"||s=="catalog-visible"||s=="metadata-durable"||s=="release"}
+ priv fn valid_stage(s:str)->bool{s==""||s=="worktree-locked"||s=="writer-locked"||s=="old-file-sync"||s=="packs-barrier"||s=="metadata-write"||s=="metadata-sync"||s=="metadata-close"||s=="before-publish"||s=="visible"||s=="durable"||s=="retry-reaffirmed"||s=="release"}
+@@ -310,7 +319,7 @@ priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.
+         let changed=enable_staging(args[1],fault.local)?
+         std.sys.Stdio.write_out("OK staging_enabled=true changed=$changed\n") catch {std.sys.IoError{..}=>fail error("ack","stdout",true,0)}
+     }else if args[0]=="add"{add_policy(args[1],args[2],files,deletes,fault,policy)?}
+-    else if args[0]=="resume"{resume_policy(args[1],args[2],fault,policy,.None)?}
++    else if args[0]=="resume"{resume_policy(args[1],args[2],fault,policy,.None,.None)?}
+     else{return usage()}
+     0
+ }
