@@ -1,0 +1,67 @@
+--- a/blood-port/stage-writer/main.blood
++++ b/blood-port/stage-writer/main.blood
+@@ -145,7 +145,7 @@
+     worktree_guard(meta,uncertain)?
+ }
+ priv struct MetaProof{marker:Old,head:Old,branch:Old,index:Old,leaf:str,refs:Vec<pv2.RefEntry>}
+-priv fn collect_meta(path:str,meta:std.os.DirFd,refs:std.os.DirFd,i:StageIntent)->MetaProof needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++priv fn collect_meta(path:str,meta:std.os.DirFd,refs:std.os.DirFd,i:StageIntent,before:Option<pebble.staging.Snapshot>)->MetaProof needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+     let marker=old_value(meta,"format",128)?
+     require(marker.exists && std.bytes.cmp(marker.bytes.view_of(),i.marker.view_of())==.Equal,"cas","marker-changed",false)?
+     let head=old_value(meta,"HEAD",4102)?
+@@ -160,11 +160,26 @@
+         entry.id
+     }else{pebble.staging.zero()}
+     require(current==i.state.base,"cas","stale-base",false)?
+-    let catalog=catalog(path)?
++    // The completed stage inspection traversed current HEAD as the FIRST
++    // root, preserving the independent fresh graph limits and virtual byte
++    // charges. Only when the entire raw ref catalogue equals that one
++    // branch can its semantic proof also certify the catalogue.
++    let expected:Vec<pv2.RefEntry>=[pv2.RefEntry{name:parsed.clone(),id:current}]
++    let single=false
++    if before is .Some(observed){
++        require(observed.head==parsed&&observed.current==current,"cas","stale-head",false)?
++        single=current.kind==5&&parsed.starts_with("heads/")
++        if single{pv2.require_ref_catalog_at(refs,expected) catch {pv2.CodecError{..}=>{single=false}}}
++    }
++    let catalog=if single{move expected}else{catalog(path)?}
+     if current==pebble.staging.zero(){require(parsed=="heads/main"&&catalog.is_empty(),"cas","unborn-head",false)?}
+     else{require(find(catalog,parsed)==.Some(current),"cas","ref-catalog-mismatch",false)?}
+     let index=old_value(meta,"index",8192)?
+     require(index.exists,"cas","staging-index-required",false)?
++    if before is .Some(observed){
++        let actual=pv2.marker_caps(marker.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
++        require(observed.metadata.fingerprint==std.enc.hex_32(std.crypto.sha256(index.bytes.view_of()))&&observed.metadata.caps.filesystem==actual.filesystem&&observed.metadata.caps.staging==actual.staging,"cas","inspection-metadata-changed",false)?
++    }
+     MetaProof{marker:move marker,head:move head,branch:move branch,index:move index,leaf:move leaf,refs:move catalog}
+ }
+ priv fn check_meta(meta:std.os.DirFd,refs:std.os.DirFd,p:MetaProof,check_index:bool,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+@@ -344,12 +359,25 @@
+     // ref catalogue check. Bind the proof to exact physical bytes, not stamps.
+     let existing=open_existing(meta,caps)?
+     check_exact_physical(meta,objects,existing,caps,false)?
+-    let p=collect_meta(path,meta,refs,i)?
++    // The raw physical snapshot is anchored under both guards. Opt only
++    // into an ordinary new staged-index publication, with one exact existing
++    // branch and the requested prior index visible. Retry, unborn, and
++    // additional refs keep the previous order and independent proof.
++    let before:Option<pebble.staging.Snapshot>=.None
++    let single=i.state.base.kind==5&&i.state.head.starts_with("heads/")
++    if single{
++        let index=old_value(meta,"index",8192)?
++        single=index.exists&&std.bytes.cmp(index.bytes.view_of(),i.index.view_of())!=.Equal&&std.enc.hex_32(std.crypto.sha256(index.bytes.view_of()))==i.prior
++        let expected:Vec<pv2.RefEntry>=[pv2.RefEntry{name:i.state.head.clone(),id:i.state.base}]
++        if single{pv2.require_ref_catalog_at(refs,expected) catch {pv2.CodecError{..}=>{single=false}}}
++        if single{before=.Some(pebble.staging.inspect_for_add(path) catch {pv2.CodecError{rule}=>fail codec(rule)})}
++    }
++    let p=collect_meta(path,meta,refs,i,before)?
+     check_exact_physical(meta,objects,existing,caps,false)?
+     pv2.require_ref_catalog_at(refs,p.refs) catch {pv2.CodecError{rule}=>fail codec(rule)}
+     let already=std.bytes.cmp(p.index.bytes.view_of(),i.index.view_of())==.Equal
+     require(already || std.enc.hex_32(std.crypto.sha256(p.index.bytes.view_of()))==i.prior,"cas","stale-index",false)?
+-    let old=pebble.staging.inspect_for_add(path) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    let old=if before is .Some(observed){observed.clone()}else{pebble.staging.inspect_for_add(path) catch {pv2.CodecError{rule}=>fail codec(rule)}}
+     require(old.head==i.state.head && old.current==i.state.base,"cas","stale-head",false)?
+     let ids=batch_verify(i,batch,existing)?
+     expected_selection(existing,i,ids)?

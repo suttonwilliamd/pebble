@@ -42,6 +42,103 @@ priv fn collect(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,caps:pv
     if plan.mode!="new"{require(std.bytes.cmp(index.bytes.view_of(),plan.prepared.view_of())==.Equal,"cas","prepared-index-mismatch",false)?}
     Proof{marker:move marker,head:move head,index:move index,branch:move branch,leaf:move leaf,refs:move entries}
 }
+// This proof is private to one guarded transaction. It does not survive
+// unlock, pack publication, or a retry. Existing exact raw-byte verification
+// is still required on both sides of the prospective semantic graph.
+priv struct ResidentCommit{plan:pebble.commitintent.CommitPlan,proof:Proof}
+priv fn resident_depth(e:Existing,base:pv2.ID)->bool fails {PublishError}{
+    // A canonical commit has only commit parents and one tree. A tree has
+    // manifest children, each manifest pages, each page chunks. Counting all
+    // reachable unique commits is a conservative upper bound on any chain.
+    // This ensures a prospective traversal cannot mask an independently
+    // over-depth current root by revisiting a shallower staged tree.
+    let pending:Vec<pv2.ID>=[base];let seen=Set.new<pv2.ID>()
+    while !pending.is_empty(){
+        let id=pending.pop() catch {std.NotFound=>fail codec("stack")}
+        if !seen.insert(id){continue}
+        if seen.len()+6>pv2.MAX_GRAPH_DEPTH{return false}
+        let rec=read_record(e,id)?
+        require(rec.kind==5&&rec.edges.len()>0&&rec.edges[0].id.kind==4,"intent","base-commit",false)?
+        for j in 1..rec.edges.len(){
+            require(rec.edges[j].id.kind==5,"intent","base-parent",false)?
+            pending.push(rec.edges[j].id)
+        }
+    }
+    true
+}
+// Conservative upper bound for every original independent graph read
+// budget, including extra stage tree/base probes. Every typed lookup can
+// charge at most the total raw physical pack bytes (all duplicate copies).
+// Without symlink rereads, each graph node loads once and each manifest
+// hashes each listed page's chunks once. Refuse this optimization rather
+// than tightening general acceptance near the old 1 TiB read budget.
+priv fn resident_budget(e:Existing,base:pv2.ID,tree:pv2.ID)->bool fails {PublishError}{
+    require(e.bytes>0,"intent","empty-proof",false)?
+    let limit=(pv2.MAX_GRAPH_READ-1024)/e.bytes
+    let loads=e.objects.len()+8
+    if loads>limit{return false}
+    let pending:Vec<pv2.ID>=[base,tree];let seen=Set.new<pv2.ID>()
+    while !pending.is_empty(){
+        let id=pending.pop() catch {std.NotFound=>fail codec("stack")}
+        if !seen.insert(id){continue}
+        if id.kind==1{continue}
+        let rec=read_record(e,id)?
+        if rec.kind==4{
+            for edge in rec.edges{if edge.mode>=2{return false}}
+        }
+        if rec.kind==3{
+            for edge in rec.edges{
+                let page=read_record(e,edge.id)?
+                require(page.kind==2,"intent","manifest-page",false)?
+                if page.edges.len()>limit-loads{return false}
+                loads+=page.edges.len()
+            }
+        }
+        for edge in rec.edges{pending.push(edge.id)}
+    }
+    true
+}
+priv fn resident_new(meta:std.os.DirFd,refs:std.os.DirFd,e:Existing,caps:pv2.StoreCaps,b:CommitBundle)->Option<ResidentCommit> needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let marker=old_value(meta,"format",128)?
+    let head=old_value(meta,"HEAD",4102)?
+    let index=old_value(meta,"index",8192)?
+    require(marker.exists&&head.exists&&index.exists,"cas","metadata-missing",false)?
+    let actual=pv2.marker_caps(marker.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    require(actual.staging==caps.staging&&actual.filesystem==caps.filesystem,"cas","marker-changed",false)?
+    let decoded=pebble.staging.decode_index(index.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let .Some(state)=decoded else{return .None}
+    if state.next!=pebble.staging.zero()||state.base==pebble.staging.zero(){return .None}
+    let name=pv2.parse_head(head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let leaf=pv2.ref_filename(name) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let branch=old_value(refs,leaf,pv2.MAX_REF_BYTES)?
+    if !branch.exists{return .None}
+    let ref=pv2.parse_ref(branch.bytes.view_of(),leaf) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let entries:Vec<pv2.RefEntry>=[pv2.RefEntry{name:name.clone(),id:state.base}]
+    let single=true
+    pv2.require_ref_catalog_at(refs,entries) catch {pv2.CodecError{..}=>{single=false}}
+    if !single{return .None}
+    require(name==b.head&&state.head==name&&ref.name==name&&ref.id==state.base,"cas","stale-head-or-base",false)?
+    let fingerprint=std.enc.hex_32(std.crypto.sha256(index.bytes.view_of()))
+    require(fingerprint==b.fingerprint,"cas","stale-index-or-commit-intent",false)?
+    let canonical=pebble.staging.encode_index(.Some(pebble.staging.IndexState{head:state.head.clone(),base:state.base,tree:state.tree,next:state.next})) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    require(std.bytes.cmp(canonical.view_of(),index.bytes.view_of())==.Equal,"cas","index-fingerprint",false)?
+    let base=read_record(e,state.base)?
+    require(base.kind==5&&base.edges.len()>0&&base.edges[0].id!=state.tree,"intent","nothing-staged",false)?
+    let tree=read_record(e,state.tree)?
+    require(tree.kind==4,"intent","tree-kind",false)?
+    pebble.staging.validate_commit_tree_entries(tree.edges) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    if !resident_depth(e,state.base)?||!resident_budget(e,state.base,state.tree)?{return .None}
+    let .Some(stored)=e.objects.get_view(b.id) else{fail codec("commit-object-not-published")}
+    require(std.bytes.cmp(stored.view_of(),b.wire.view_of())==.Equal,"intent","commit-object-mismatch",false)?
+    let record=pv2.decode(b.wire.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let wire=pebble.commitintent.construct(state.tree,state.base,record.identity) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let id=pv2.object_id(wire.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    require(id==b.id&&std.bytes.cmp(wire.view_of(),b.wire.view_of())==.Equal,"intent","commit-intent-mismatch",false)?
+    let prepared=pebble.staging.encode_index(.Some(pebble.staging.IndexState{head:name.clone(),base:state.base,tree:state.tree,next:id})) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let plan=pebble.commitintent.CommitPlan{mode:"new",head:name.clone(),base:state.base,tree:state.tree,id,fingerprint:move fingerprint,wire:move wire,prepared:move prepared}
+    let proof=Proof{marker:move marker,head:move head,index:move index,branch:move branch,leaf:move leaf,refs:move entries}
+    .Some(ResidentCommit{plan:move plan,proof:move proof})
+}
 priv fn pin_meta(meta:std.os.DirFd,refs:std.os.DirFd,p:Proof,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
     let result=try{
         require(same_old(p.marker,old_value(meta,"format",128)?)&&same_old(p.head,old_value(meta,"HEAD",4102)?)&&same_old(p.index,old_value(meta,"index",8192)?)&&same_old(p.branch,old_value(refs,p.leaf,pv2.MAX_REF_BYTES)?),"cas","metadata-changed",false)?
@@ -109,7 +206,15 @@ priv fn locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd
     let e=open_existing(meta,caps)?
     // No independent locking wrappers: this API only constructs/reads
     // immutable plan bytes under caller's already acquired guards.
-    let plan=match i{
+    // The existing guarded raw snapshot is complete and immutable. In
+    // the exact single-branch ordinary shape, defer semantic certification
+    // until the one prospective root (new commit -> exact tree + old HEAD).
+    let resident:Option<ResidentCommit>=.None
+    if i is .Exact{bundle}{
+        require(bound_dirs(root,meta)?==bundle.binding,"intent","wrong-repository",false)?
+        resident=resident_new(meta,refs,e,caps,bundle)?
+    }
+    let plan=if resident is .Some(r){r.plan.clone()}else{match i{
         .New{identity}=>pebble.commitintent.plan_for_commit(path,identity) catch {pv2.CodecError{rule}=>fail codec(rule)},
         .Resume=>pebble.commitintent.resume_for_commit(path) catch {pv2.CodecError{rule}=>fail codec(rule)},
         .Exact{bundle}=>{
@@ -147,12 +252,12 @@ priv fn locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd
             }
             current_plan(path,bundle,snap)?
         },
-    }
+    }}
     // The full raw physical snapshot was strictly decoded with both
     // transaction guards held. Bind each independent current/prospective
     // graph cache to freshly compared complete bytes, not metadata trust.
     check_exact_physical(meta,objects,e,caps,false)?
-    let p=collect(meta,objects,refs,caps,plan)?
+    let p=if resident is .Some(r){r.proof.clone()}else{collect(meta,objects,refs,caps,plan)?}
     check_exact_physical(meta,objects,e,caps,false)?
     pv2.require_ref_catalog_at(refs,p.refs) catch {pv2.CodecError{rule}=>fail codec(rule)}
     pin_meta(meta,refs,p,false)?

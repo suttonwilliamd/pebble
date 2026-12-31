@@ -1,0 +1,16 @@
+# COMMIT-only exact full bundle release qualification
+
+Source baseline commit 344b5a8935a60900b82a7240d87e7c9b95ea8724, detached source tree 85c2355e148e09fb5bca4d8132d045946bfc139b. Qualified exact candidate tree d89aba52d3ae39f0c84f34a3499ee73cf77ddec5 has only commit-workflow/main.blood and staging/main.blood changed. Installed bundle is from the exact full build verified against the separate 33-release-binary manifest and complete CI evidence. No rejected ADD candidate or stage-writer candidate included. `BUNDLE_SHA256SUMS` identifies actual helpers; rebuilt ADD differs from baseline because shared staging added an exported wrapper. Fresh measured ADD 8d1f4df3150179094d43c13044986ded5ef4184ad98b1dcf64f75ae49fd97de5; COMMIT 04d3024bde31bd06facf7666bbf68327e17635a79a75eac784d6eff4e9d38740. Original pinned Blood controls are unchanged. Stock Git 2.56.1, default config in disposable clones, no fsync tuning. Absolute performance cannot imply equal durability.
+
+Balanced alternating three-way matched pairs on same host, three default16 and nine long1, 36 exact verified histories. Source untouched. Native and independent reviewed Go fsck, independently decoded canonical staged/physical/final state and complete history, exact original files, unselected dirty and ignored paths preserved. Git checked all staged/history bytes and `git fsck --full --no-dangling`. All trials passed, including extension. Git and Blood have different stores and durability contracts. Report ratios are median within-pair ratios (candidate/control), not ratio of unrelated medians.
+
+| workload | pairs | ADD wall / CPU | COMMIT wall / CPU | total wall / CPU | total wins |
+|---|---:|---|---|---|---:|
+| default16 | 3 | -4.27% / -4.12% | -38.59% / -38.35% | -14.41% / -14.25% | 3/3 |
+| long1 initial block | 3 | +16.06% / +17.06% | -36.40% / -36.48% | +1.44% / +0.72% | 1/3 |
+| long1 required extension | 6 | -16.96% / -16.91% | -27.55% / -27.53% | -24.90% / -25.12% | 6/6 |
+| long1 all pairs | 9 | -5.71% / -6.27% | -32.46% / -32.82% | -19.41% / -19.68% | 7/9 |
+
+In default16, the median raw lane wall for ADD+COMMIT was baseline 6.216s, candidate 5.320s, Git .553s. In long1 initial block the median raw lane was baseline .944s, candidate .957s, Git .053s; do not present first-block medians as overall long1 results. A single block initially suggested ADD regression, triggering a preannounced six-pair balanced extension. All six extension ADD pairs reverse the initial result. Across all nine there is no evidence of a persistent ADD regression, with visible substantial timing variance. Commit improves every long1 pair (9/9) and default16 pair (3/3). RSS essentially flat.
+
+Prior separate broad large-policy results, complete native CI, original Go crossing, hostile mutation, real kill and fallback budget controls are independently frozen in the associated evidence directories. This study tests actual complete public bundle after rebuild. It does not establish general Git superiority, equivalence of fsync behavior, or production readiness. Recommend commit-only for experimental branch conditional on independent source review. Do not combine rejected stage-only or prior ADD-enable work. No source/push/default change by this experiment.

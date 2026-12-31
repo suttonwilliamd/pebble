@@ -142,6 +142,11 @@ priv fn check_entries(entries:Vec<pv2.Edge>) fails {pv2.CodecError} {
         }
     }
 }
+// Same portable effective-tree policy for an independently guarded
+// canonical object snapshot. Not an authority or a graph proof by itself.
+pub fn validate_commit_tree_entries(entries:Vec<pv2.Edge>) fails {pv2.CodecError}{
+    check_entries(entries)?
+}
 pub struct Snapshot {
     pub head:str,pub current:pv2.ID,pub tree:pv2.ID,pub state:str,
     pub entries:Vec<pv2.Edge>,pub metadata:RawIndex,
