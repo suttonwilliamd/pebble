@@ -1,0 +1,256 @@
+diff --git a/blood-port/format/restore_session.blood b/blood-port/format/restore_session.blood
+index 7948fc5..a0abaca 100644
+--- a/blood-port/format/restore_session.blood
++++ b/blood-port/format/restore_session.blood
+@@ -122,7 +122,66 @@ pub fn restore_current_selection_session(root_path:str,caller_meta:std.os.DirFd,
+ // Sole canonical branch, HEAD, Base and whole catalog have identical single
+ // root vector and strict uncached graph budget. Staged Tree is a distinct
+ // root with its own original strict budget, not a fake ref or union budget.
+-pub fn verify_staged_restore_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head_wire:[u8],index:[u8],name:str,base:ID,tree:ID) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++// A fresh historical selection receives an independent strict source graph,
++// even when present in the current graph. Do not make assumptions about
++// subset traversal depth/virtual budget accounting. Exact tree envelopes
++// (GraphNode intentionally omits paths) are read with separate original
++// read-object budgets. Selected file reconstruction retains the old full
++// separate manifest materialization budget and every packed-copy check.
++pub struct StagedRestoreSelection {pub source:ID,pub prior_entries:Vec<Edge>,pub staged_entries:Vec<Edge>,pub historical_entries:Vec<Edge>,pub manifest:ID,pub target:RestoreTarget}
++priv fn staged_restore_tree_at(meta:std.os.DirFd,objects:std.os.DirFd,packs:Vec<PackInfo>,id:ID)->Vec<Edge> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    let budget=MAX_GRAPH_READ
++    let obj=load_object(meta,objects,packs,id,mut budget)?
++    if id.kind==5{
++        require(obj.record.kind==5&&obj.record.edges.len()>0,"not-commit-revision")?
++        let budget=MAX_GRAPH_READ
++        let tree=load_object(meta,objects,packs,obj.record.edges[0].id,mut budget)?
++        require(tree.record.kind==4,"tree-kind")?
++        return tree.record.edges.clone()
++    }
++    require(id.kind==4&&obj.record.kind==4,"tree-kind")?
++    obj.record.edges.clone()
++}
++priv fn staged_restore_entry(entries:Vec<Edge>,path:str)->Option<Edge>{
++    for e in entries{if e.path==path{return .Some(e.clone())}}
++    .None
++}
++priv fn staged_restore_materialize_at(meta:std.os.DirFd,objects:std.os.DirFd,packs:Vec<PackInfo>,entry:Edge)->RestoreTarget needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    require(entry.id.kind==3&&entry.mode<2,"regular-target-required")?
++    let budget=MAX_GRAPH_READ
++    let m=load_object(meta,objects,packs,entry.id,mut budget)?
++    require(m.record.kind==3&&m.record.total<=67108864,"manifest-limit")?
++    let b=std.bytes.Bytes.with_capacity(m.record.total)
++    for i in 0..m.record.edges.len(){
++        let page=m.record.edges[i]
++        let p=load_object(meta,objects,packs,page.id,mut budget)?
++        require(p.record.kind==2&&(i==m.record.edges.len()-1||p.record.edges.len()==PAGE_ENTRIES),"partition")?
++        let len:u64=0
++        for edge in p.record.edges{
++            let chunk=load_object(meta,objects,packs,edge.id,mut budget)?
++            require(chunk.record.kind==1&&chunk.record.chunk.len()==edge.length&&edge.length<=m.record.total-b.len(),"chunk-length")?
++            b.push_bytes(chunk.record.chunk.view_of());len+=edge.length
++        }
++        require(len==page.length,"page-length")?
++    }
++    require(b.len()==m.record.total&&std.crypto.sha256(b.view_of())==m.record.checksum,"manifest-digest")?
++    RestoreTarget{size:m.record.total,checksum:m.record.checksum,mode:entry.mode,data:move b}
++}
++priv fn staged_restore_selected(meta:std.os.DirFd,objects:std.os.DirFd,packs:Vec<PackInfo>,caps:StoreCaps,base:ID,tree:ID,source:ID,path:str)->Option<StagedRestoreSelection> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    // Existing resolve_revision + independent entry_list(source) had the
++    // same [source] strict graph budget. Verify it once independently here.
++    let _=verify_roots(meta,objects,packs,[source],caps)?
++    let prior=staged_restore_tree_at(meta,objects,packs,base)?
++    let staged=staged_restore_tree_at(meta,objects,packs,tree)?
++    let historical=staged_restore_tree_at(meta,objects,packs,source)?
++    let .Some(before)=staged_restore_entry(prior,path) else{return .None}
++    let .Some(indexed)=staged_restore_entry(staged,path) else{return .None}
++    let .Some(target)=staged_restore_entry(historical,path) else{return .None}
++    if before.mode>=2||indexed.id!=before.id||indexed.mode!=before.mode||indexed.length!=before.length||target.mode>=2{return .None}
++    let data=staged_restore_materialize_at(meta,objects,packs,target)?
++    .Some(StagedRestoreSelection{source,prior_entries:move prior,staged_entries:move staged,historical_entries:move historical,manifest:target.id,target:move data})
++}
++priv fn staged_restore_mode(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head_wire:[u8],index:[u8],name:str,base:ID,tree:ID,source:Option<ID>,path:Option<str>)->Option<StagedRestoreSelection> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+     let caps=marker_caps(marker)?
+     require(caps.staging&&base.kind==5&&tree.kind==4&&parse_head(head_wire)?==name,"staged-restore-root-binding")?
+     let fp=std.enc.hex_32(std.crypto.sha256(index))
+@@ -148,6 +207,13 @@ pub fn verify_staged_restore_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.
+     let graph=verify_roots(meta,objects,packs,[base],caps)?
+     tag_binding(actual,graph)?
+     let _=verify_roots(meta,objects,packs,[tree],caps)?
++    let selected:Option<StagedRestoreSelection>=.None
++    if source is .Some(id){
++        let .Some(leaf)=path else{fail CodecError{rule:"staged-restore-selection-binding"}}
++        // The typed source must be historical in current closure, but still
++        // passes its own independent strict semantic graph and load budgets.
++        if id.kind==5&&id!=base&&graph.index.contains(id){selected=staged_restore_selected(meta,objects,packs,caps,base,tree,id,leaf)?}
++    }
+     // Independently prove full physical pack framing and ref namespace again.
+     // Caller then compares every captured physical byte and metadata stamp.
+     let again=scan_packs(meta)?
+@@ -162,4 +228,11 @@ pub fn verify_staged_restore_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.
+     let final_refs=open_child(meta,"refs")?
+     defer std.os.DirFd.close_quiet(move final_refs)
+     require(same_name_binding(objects,final_objects)?&&same_name_binding(refs,final_refs)?,"store-changed")?
++    selected
++}
++pub fn verify_staged_restore_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head_wire:[u8],index:[u8],name:str,base:ID,tree:ID) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    let _=staged_restore_mode(meta,objects,refs,marker,head_wire,index,name,base,tree,.None,.None)?
++}
++pub fn verify_staged_restore_selection_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head_wire:[u8],index:[u8],name:str,base:ID,tree:ID,source:ID,path:str)->Option<StagedRestoreSelection> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    staged_restore_mode(meta,objects,refs,marker,head_wire,index,name,base,tree,.Some(source),.Some(path.clone()))?
+ }
+diff --git a/blood-port/nested-restore/main.blood b/blood-port/nested-restore/main.blood
+index 1dae7ed..8a59efa 100644
+--- a/blood-port/nested-restore/main.blood
++++ b/blood-port/nested-restore/main.blood
+@@ -438,16 +438,41 @@ priv fn pins(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,r
+ }
+ // Independent complete semantic proof of the admission roots on the held
+ // descriptor-bound store, never by reopening the repository pathname.
+-priv fn staged_snapshot(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,a:StagedAdmission,proof:Vec<PhysicalLeaf>)->Snapshot needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++priv struct HistoricalTargetSummary{path:str,current:pv2.ID,index:pv2.ID,source:pv2.ID,manifest:pv2.ID,size:u64,checksum:[u8;32],mode:u8}
++priv struct PreparedHistoricalTarget{summary:HistoricalTargetSummary,data:std.bytes.Bytes}
++priv struct StagedPreparedSnapshot{state:Snapshot,target:Option<PreparedHistoricalTarget>}
++priv fn staged_snapshot(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,a:StagedAdmission,proof:Vec<PhysicalLeaf>,revision:str,leaf_path:str)->StagedPreparedSnapshot needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+     worktree_pin(meta,wt,false)?
+     check_pins(path,root,meta,objects,writer,false)?
+     refs_pin(meta,refs,false)?
+     let leaf=pv2.ref_filename(a.name) catch {pv2.CodecError{rule}=>fail codec(rule)}
+     require(same_old(a.marker,old_value(meta,"format",128)?)&&same_old(a.head,old_value(meta,"HEAD",4102)?)&&same_old(a.index,old_value(meta,"index",8192)?)&&same_old(a.branch,old_value(refs,leaf,pv2.MAX_REF_BYTES)?),"pins","staged-metadata-changed",false)?
+     compare_physical(meta,objects,proof)?
+-    pv2.verify_staged_restore_at(meta,objects,refs,a.marker.bytes.view_of(),a.head.bytes.view_of(),a.index.bytes.view_of(),a.name,a.base,a.tree) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    let prepared:Option<PreparedHistoricalTarget>=.None
++    if revision.starts_with("pv2:commit:sha256:")&&revision.len()==82&&safe_nested(leaf_path){
++        let source=pv2.parse_id(revision) catch {pv2.CodecError{rule}=>fail codec(rule)}
++        let selected=pv2.verify_staged_restore_selection_at(meta,objects,refs,a.marker.bytes.view_of(),a.head.bytes.view_of(),a.index.bytes.view_of(),a.name,a.base,a.tree,source,leaf_path) catch {pv2.CodecError{rule}=>fail codec(rule)}
++        if selected is .Some(r){
++            require(r.source==source&&source!=a.base&&r.target.mode<2,"source","historical-proof-binding",false)?
++            check_entries(r.prior_entries) catch {pv2.CodecError{rule}=>fail codec(rule)}
++            check_entries(r.staged_entries) catch {pv2.CodecError{rule}=>fail codec(rule)}
++            check_entries(r.historical_entries) catch {pv2.CodecError{rule}=>fail codec(rule)}
++            // Match old select's aliases, directory transitions, and
++            // tracked definition in all three exact trees. Only unrelated
++            // staging (same selected leaf) and existing regular replacement.
++            let .Some(prior)=single_entry(r.prior_entries,leaf_path)? else{fail codec("historical-proof-binding")}
++            let .Some(staged)=single_entry(r.staged_entries,leaf_path)? else{fail codec("historical-proof-binding")}
++            let .Some(target)=single_entry(r.historical_entries,leaf_path)? else{fail codec("historical-proof-binding")}
++            require(prior.mode<2&&prior.id==staged.id&&prior.mode==staged.mode&&prior.length==staged.length&&target.id==r.manifest&&target.mode==r.target.mode&&target.mode<2&&r.target.data.len()==r.target.size&&std.crypto.sha256(r.target.data.view_of())==r.target.checksum,"source","historical-proof-binding",false)?
++            let summary=HistoricalTargetSummary{path:leaf_path.clone(),current:a.base,index:a.tree,source,manifest:target.id,size:r.target.size,checksum:r.target.checksum,mode:r.target.mode}
++            prepared=.Some(PreparedHistoricalTarget{summary:move summary,data:move r.target.data})
++        }
++    }else{
++        pv2.verify_staged_restore_at(meta,objects,refs,a.marker.bytes.view_of(),a.head.bytes.view_of(),a.index.bytes.view_of(),a.name,a.base,a.tree) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    }
+     let entries:Vec<pv2.RefEntry>=[pv2.RefEntry{name:a.name.clone(),id:a.base}]
+-    Snapshot{head:a.name.clone(),current:a.base,index:.Some(a.tree),head_raw:a.head.clone(),index_raw:a.index.clone(),marker:a.marker.clone(),refs:move entries,physical:.None,branch_raw:.None}
++    let state=Snapshot{head:a.name.clone(),current:a.base,index:.Some(a.tree),head_raw:a.head.clone(),index_raw:a.index.clone(),marker:a.marker.clone(),refs:move entries,physical:.None,branch_raw:.None}
++    StagedPreparedSnapshot{state:move state,target:move prepared}
+ }
+ // Called only after the held descriptor full strict snapshot has independently
+ // validated HEAD, staged tree, base and entire catalog under both guards.
+@@ -573,10 +598,18 @@ priv fn write_file(dir:std.os.DirFd,name:str,data:[u8],mode:u32,symlink:bool)->F
+     require(stable(stamp,live.stat)&&std.bytes.cmp(live.data.view_of(),data)==.Equal&&live.info.symlink==symlink,"stage","slot-content-or-identity",false)?
+     live.info.clone()
+ }
+-priv fn verify_journal(path:str,root:std.os.DirFd,meta:std.os.DirFd,s:Snapshot,j:Journal,head_proof:Option<HeadTargetSummary>) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++priv fn verify_journal(path:str,root:std.os.DirFd,meta:std.os.DirFd,s:Snapshot,j:Journal,head_proof:Option<HeadTargetSummary>,historical_proof:Option<HistoricalTargetSummary>) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+     require(safe_nested(j.path)&&j.recovery.starts_with("worktree-stage-")&&!j.recovery.contains("/")&&!j.recovery.contains("\\")&&j.root_id==identity(stat_dir(root)?),"journal","root-or-path",true)?
+     require(j.head==s.head&&j.current==s.current&&j.index==s.index,"journal","history-or-index-changed",true)?
+-    let tracked=if head_proof is .Some(t){
++    let tracked=if historical_proof is .Some(t){
++        // Fresh full exact-byte pins completed immediately before this seam.
++        // The historical source, original current/staged tree and selected
++        // regular manifest were independently proved under the held guards.
++        require(head_proof is .None&&j.source==t.source&&t.source!=s.current&&t.current==s.current&&s.index==.Some(t.index)&&t.path==j.path&&s.physical is .Some(_)&&t.manifest.kind==3,"journal","historical-proof-binding",true)?
++        let .Some(target)=j.target else{fail error("journal","missing-target",true,0)}
++        require(target.size==t.size&&target.sum==t.checksum&&!target.symlink&&target.executable==(t.mode==1)&&t.mode<2,"journal","target-content",true)?
++        true
++    }else if head_proof is .Some(t){
+         // Caller just completed a fresh full exact-byte pins checkpoint,
+         // re-establishing all physical/namespace/guard/ref/metadata binding.
+         require(j.source==s.current&&t.current==s.current&&t.path==j.path&&s.physical is .Some(_)&&s.index is .None&&t.manifest.kind==3,"journal","selected-proof-binding",true)?
+@@ -737,12 +770,12 @@ priv fn pin_intent(stage_dir:std.os.DirFd,old:Old) needs {std.os.Libc,std.sys.Fs
+ priv struct RetirementRequest{single_copy:bool,report_recovery:bool,pause_at:str,fail_at:str}
+ priv struct Completion{archive:str,retirement:Option<pebble.retirementarchive.RetirementOutcome>,recovery_report:Option<pebble.retirementarchive.RecoveryReport>}
+ priv fn keep_both()->RetirementRequest{RetirementRequest{single_copy:false,report_recovery:false,pause_at:"",fail_at:""}}
+-priv fn finish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,s:Snapshot,stage:std.os.DirFd,j:Journal,resident:Option<ResidentImages>,head_proof:Option<HeadTargetSummary>,request:RetirementRequest,fault:Fault)->Completion needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.retirementarchive.InspectNative} fails {PublishError}{
++priv fn finish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,s:Snapshot,stage:std.os.DirFd,j:Journal,resident:Option<ResidentImages>,head_proof:Option<HeadTargetSummary>,historical_proof:Option<HistoricalTargetSummary>,request:RetirementRequest,fault:Fault)->Completion needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.retirementarchive.InspectNative} fails {PublishError}{
+     // Fresh post-publication full byte-for-byte physical revalidation at the
+     // original journal-validation seam. Never substitute stale state or
+     // merely compare hashes/timestamps; recoveries use original graph proof.
+-    if head_proof is .Some(_){pins(path,root,meta,objects,refs,wt,writer,s,true)?}
+-    verify_journal(path,root,meta,s,j,head_proof)?
++    if head_proof is .Some(_)||historical_proof is .Some(_){pins(path,root,meta,objects,refs,wt,writer,s,true)?}
++    verify_journal(path,root,meta,s,j,head_proof,historical_proof)?
+     let parent=pinned_parent(root,j.path,j.dirs)?
+     defer std.os.DirFd.close_quiet(move parent)
+     let leaf=parent_leaf(j.path)
+@@ -850,14 +883,23 @@ priv fn reaffirm_head(meta:std.os.DirFd,old:Old) needs {std.os.Libc,std.sys.Fs}
+     dir_sync(meta,true)?
+     require(same_old(old,old_value(meta,"HEAD",4102)?),"head","changed",true)?
+ }
+-priv fn start(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,s:Snapshot,revision:str,leaf:str,move prepared:Option<PreparedHeadTarget>,request:RetirementRequest,fault:Fault)->Completion needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.retirementarchive.InspectNative} fails {PublishError}{
++priv fn start(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,s:Snapshot,revision:str,leaf:str,move prepared:Option<PreparedHeadTarget>,move historical:Option<PreparedHistoricalTarget>,request:RetirementRequest,fault:Fault)->Completion needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.retirementarchive.InspectNative} fails {PublishError}{
+     require(absent(meta,JOURNAL)?,"journal","recovery-required",false)?
+     let source=s.current
+     let tracked=false
+     let target:Option<Target>=.None
+     let pending:Option<pv2.Edge>=.None
+     let head_proof:Option<HeadTargetSummary>=.None
+-    if prepared is .Some(p){
++    let historical_proof:Option<HistoricalTargetSummary>=.None
++    if historical is .Some(p){
++        let t=move p.summary
++        let exact=pv2.parse_id(revision) catch {pv2.CodecError{rule}=>fail codec(rule)}
++        require(prepared is .None&&exact==t.source&&t.source!=s.current&&s.physical is .Some(_)&&s.index==.Some(t.index)&&t.path==leaf&&t.current==s.current&&t.manifest.kind==3&&t.mode<2&&p.data.len()==t.size,"source","historical-proof-binding",false)?
++        source=t.source
++        tracked=true
++        target=.Some(Target{data:move p.data,mode:t.mode})
++        historical_proof=.Some(move t)
++    }else if prepared is .Some(p){
+         let t=move p.summary
+         require(revision=="HEAD"&&s.physical is .Some(_)&&s.index is .None&&t.path==leaf&&t.current==s.current&&t.manifest.kind==3&&t.mode<2&&p.data.len()==t.size,"source","selected-proof-binding",false)?
+         tracked=true
+@@ -954,7 +996,7 @@ priv fn start(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,
+     move_noreplace(meta,id,meta,JOURNAL,true)?
+     dir_sync(meta,true)?
+     hook(fault,"journal-published",true)?
+-    finish(path,root,meta,objects,refs,wt,writer,s,dir,j,resident,head_proof,request,fault) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
++    finish(path,root,meta,objects,refs,wt,writer,s,dir,j,resident,head_proof,historical_proof,request,fault) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+ }
+ priv fn execute_with_retirement(path:str,revision:str,leaf:str,recover:bool,request:RetirementRequest,fault:Fault)->Completion needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.retirementarchive.InspectNative} fails {PublishError}{
+     let root=open_root(path)?
+@@ -979,9 +1021,14 @@ priv fn execute_with_retirement(path:str,revision:str,leaf:str,recover:bool,requ
+             // before journal creation, in the already-bounded packed shape.
+             // Every fallback keeps the original independent proof path.
+             let prepared:Option<PreparedHeadTarget>=.None
++            let historical:Option<PreparedHistoricalTarget>=.None
+             let selected:Option<PreparedHeadSnapshot>=if !recover&&revision=="HEAD"&&safe_nested(leaf)&&physical is .Some(_)&&admission is .None{prepare_head_snapshot(path,meta,leaf)?}else{.None}
+             let s=if selected is .Some(p){prepared=.Some(move p.target);move p.state}else if admission is .Some(a){
+-                if physical is .Some(proof){staged_snapshot(path,root,meta,objects,refs,wt,writer,a,proof)?}else{snapshot(path,meta)?}
++                if physical is .Some(proof){
++                    let r=staged_snapshot(path,root,meta,objects,refs,wt,writer,a,proof,revision,leaf)?
++                    historical=move r.target
++                    move r.state
++                }else{snapshot(path,meta)?}
+             }else{snapshot(path,meta)?}
+             if physical is .Some(proof){
+                 if admission is .Some(a){
+@@ -1002,7 +1049,7 @@ priv fn execute_with_retirement(path:str,revision:str,leaf:str,recover:bool,requ
+                     if prepared is .Some(_){pins(path,root,meta,objects,refs,wt,writer,s,false)?}
+                 }
+             }
+-            if prepared is .Some(_){require(s.physical is .Some(_),"pins","selected-proof-unbound",false)?}
++            if prepared is .Some(_)||historical is .Some(_){require(s.physical is .Some(_),"pins","selected-proof-unbound",false)?}
+             if recover{
+                 let stage=open_child(meta,JOURNAL)?
+                 defer std.os.DirFd.close_quiet(move stage)
+@@ -1010,9 +1057,9 @@ priv fn execute_with_retirement(path:str,revision:str,leaf:str,recover:bool,requ
+                 require(raw.exists,"journal","missing-intent",true)?
+                 let j=read_record(raw.bytes.view_of())?
+                 if request.report_recovery{require(!j.keep&&j.original is .Some(_) && j.backup is .Some(_) && j.target is .Some(_),"args","report-recovery-requires-existing-regular-replacement",true)?}
+-                finish(path,root,meta,objects,refs,wt,writer,s,stage,j,.None,.None,request,fault) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
++                finish(path,root,meta,objects,refs,wt,writer,s,stage,j,.None,.None,.None,request,fault) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+             }else{
+-                start(path,root,meta,objects,refs,wt,writer,s,revision,leaf,move prepared,request,fault)?
++                start(path,root,meta,objects,refs,wt,writer,s,revision,leaf,move prepared,move historical,request,fault)?
+             }
+         }
+         let released=try release(move writer)
