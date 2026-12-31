@@ -142,6 +142,9 @@ priv fn tracked_live(root:std.os.DirFd,path:str)->Option<Live> needs {std.os.Lib
 pub fn scan(root_path:str,old:Vec<pv2.Edge>)->Map<str,Live> needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
     let root=open_root(root_path)?
     defer std.os.DirFd.close_quiet(move root)
+    scan_at(root,old)?
+}
+priv fn scan_at(root:std.os.DirFd,old:Vec<pv2.Edge>)->Map<str,Live> needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
     let layers:Vec<Layer>=[]
     let live=Map.new<str,Live>()
     let parts:Vec<str>=[]

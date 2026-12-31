@@ -1,0 +1,406 @@
+namespace pebble.commitworkflow
+
+// Isolated new required policy, never accepted by ordinary v2 commands.
+// Exact external PBCOMMIT is wrapped with preappend catalog and separate magic.
+priv const FAST_LEAF:str="incremental-commit-intent.bin"
+priv const MAX_FAST_BUNDLE:u64=1070000
+priv const MAX_FAST_CATALOG:u64=4140
+
+priv struct FastBundle{commit:CommitBundle,catalog:std.bytes.Bytes}
+priv fn fast_encode(b:FastBundle)->std.bytes.Bytes fails {PublishError}{
+    require(b.catalog.len()<=MAX_FAST_CATALOG&&pack_header(b.catalog.view_of(),"PBCATL")&&valid_checksum(b.catalog.view_of()),"intent","incremental-catalog",false)?
+    let raw=encode_commit_bundle(b.commit)?
+    let out=std.bytes.Bytes.new()
+    out.push_str("PBICMT1");out.push_byte(0)
+    out.push_u64_be(b.catalog.len());out.push_bytes(b.catalog.view_of())
+    out.push_u64_be(raw.len());out.push_bytes(raw.view_of());checked(mut out)
+    require(out.len()<=MAX_FAST_BUNDLE,"intent","incremental-intent-limit",false)?
+    out
+}
+priv fn fast_decode(data:[u8])->FastBundle fails {PublishError}{
+    require(data.len()>=92&&data.len()<=MAX_FAST_BUNDLE&&std.bytes.cmp(data[..7],"PBICMT1")==.Equal&&data[7]==0&&valid_checksum(data),"intent","incremental-envelope",false)?
+    let r=std.bytes.Reader.new(data[8..data.len()-32])
+    let n=u64read(mut r)?
+    require(n>=44&&n<=MAX_FAST_CATALOG,"intent","incremental-catalog-length",false)?
+    let .Some(cat)=r.take(n) else{fail codec("incremental-catalog")}
+    let m=u64read(mut r)?
+    require(m<=MAX_BUNDLE&&r.remaining()==m,"intent","incremental-bundle-length",false)?
+    let .Some(raw)=r.take(m) else{fail codec("incremental-bundle")}
+    let catalog=std.bytes.Bytes.new();catalog.push_bytes(cat)
+    let b=FastBundle{commit:decode_commit_bundle(raw)?,catalog:move catalog}
+    require(std.bytes.cmp(fast_encode(b)?.view_of(),data)==.Equal,"intent","incremental-canonical",false)?
+    move b
+}
+priv fn incremental_intent_pin(path:str,dir:std.os.DirFd,old:Old,bound:Binding,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let result=try{
+        check_intent_dir(path,dir,bound,uncertain)?
+        require(old.exists&&same_old(old,old_value(dir,FAST_LEAF,MAX_FAST_BUNDLE)?),"intent","incremental-bundle-changed",uncertain)?
+        require(!old_value(dir,BUNDLE_LEAF,MAX_BUNDLE)?.exists,"intent","legacy-intent-conflict",uncertain)?
+    }
+    result? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+}
+priv fn fast_save(path:str,dir:std.os.DirFd,b:FastBundle,fault:Fault) needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    require(!old_value(dir,FAST_LEAF,MAX_FAST_BUNDLE)?.exists&&!old_value(dir,BUNDLE_LEAF,MAX_BUNDLE)?.exists,"intent","intent-already-exists-use-resume",false)?
+    let raw=fast_encode(b)?
+    let st=stage(dir,FAST_LEAF,raw.view_of(),"bundle",fault)?
+    let result=try{
+        hook(fault,"bundle-before-publish",false)?
+        check_intent_dir(path,dir,b.commit.binding,false)?
+        require(!old_value(dir,BUNDLE_LEAF,MAX_BUNDLE)?.exists,"intent","legacy-intent-conflict",false)?
+        let old=old_value(dir,FAST_LEAF,MAX_FAST_BUNDLE)?
+        require(!old.exists,"intent","intent-conflict",false)?
+        let pending=old_value(dir,st.temp,MAX_FAST_BUNDLE)?
+        require(pending.exists&&std.bytes.cmp(pending.bytes.view_of(),raw.view_of())==.Equal,"intent","staged-bundle-changed",false)?
+        let stamp=write_metadata(dir,st,old)?
+        hook(fault,"bundle-visible",true)?
+        dir_sync(dir,true)?
+        hook(fault,"bundle-durable",true)?
+        assert_visible(dir,st,stamp)?
+        let saved=old_value(dir,FAST_LEAF,MAX_FAST_BUNDLE)?
+        require(saved.exists&&std.bytes.cmp(saved.bytes.view_of(),raw.view_of())==.Equal,"intent","incremental-bundle-changed",true)?
+        incremental_intent_pin(path,dir,saved,b.commit.binding,true)?
+    }
+    let cleanup=try cleanup_stage(dir,st.temp,st.stamp)
+    result?
+    cleanup? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+}
+priv fn fast_read(path:str,dir:std.os.DirFd,bound:Binding)->Old needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {PublishError}{
+    check_intent_dir(path,dir,bound,false)?
+    let old=old_value(dir,FAST_LEAF,MAX_FAST_BUNDLE)?
+    require(old.exists,"intent","incremental-intent-missing",false)?
+    incremental_intent_pin(path,dir,old,bound,false)?
+    reaffirm(dir,FAST_LEAF,old,no_fault())?
+    dir_sync(dir,false)?
+    incremental_intent_pin(path,dir,old,bound,false)?
+    old
+}
+// Only exact new marker is recognized here. Do not invoke v2 guard().
+priv fn fast_marker(meta:std.os.DirFd) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    legacy_absent(meta)?
+    let raw=read_meta(meta,"format",128)?
+    let caps=pv2.marker_caps_incremental(raw.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    require(caps.staging&&!caps.filesystem,"guard","incremental-marker",false)?
+}
+priv fn fast_collect(meta:std.os.DirFd,refs:std.os.DirFd)->Proof needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    fast_marker(meta)?
+    let marker=old_value(meta,"format",128)?
+    let head=old_value(meta,"HEAD",4102)?
+    let index=old_value(meta,"index",8192)?
+    require(marker.exists&&head.exists&&index.exists,"cas","metadata-missing",false)?
+    let caps=pv2.marker_caps_incremental(marker.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    require(caps.staging&&!caps.filesystem,"guard","incremental-marker",false)?
+    let name=pv2.parse_head(head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let leaf=pv2.ref_filename(name) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let branch=old_value(refs,leaf,pv2.MAX_REF_BYTES)?
+    let entries:Vec<pv2.RefEntry>=[]
+    if branch.exists{
+        let entry=pv2.parse_ref(branch.bytes.view_of(),leaf) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        require(entry.name==name&&entry.id.kind==5,"cas","incremental-branch",false)?
+        entries.push(entry)
+    }else{
+        // First publication only: exact unborn main, no ref leaf, no other
+        // references. Existing metadata/descriptor pins retain that absence.
+        require(name=="heads/main","cas","incremental-unborn-main-required",false)?
+    }
+    pv2.require_ref_catalog_at(refs,entries) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    Proof{marker:move marker,head:move head,index:move index,branch:move branch,leaf:move leaf,refs:move entries}
+}
+priv fn fast_current(p:Proof,head:str)->pv2.ID fails {PublishError}{
+    if p.branch.exists{
+        require(p.refs.len()==1&&p.refs[0].name==head&&p.refs[0].id.kind==5,"cas","incremental-branch",false)?
+        return p.refs[0].id
+    }
+    require(p.refs.is_empty()&&head=="heads/main","cas","incremental-unborn-main-required",false)?
+    pebble.staging.zero()
+}
+priv fn fast_plan(b:FastBundle,p:Proof)->pebble.commitintent.CommitPlan fails {PublishError}{
+    let c=pv2.decode(b.commit.wire.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    require(c.kind==5&&(c.edges.len()==1||c.edges.len()==2)&&c.edges[0].id.kind==4,"intent","incremental-ordinary-commit",false)?
+    let tree=c.edges[0].id;let base=if c.edges.len()==1{pebble.staging.zero()}else{require(c.edges[1].id.kind==5,"intent","incremental-parent-kind",false)?;c.edges[1].id};let id=b.commit.id
+    let head=pv2.parse_head(p.head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    require(head==b.commit.head&&(base!=pebble.staging.zero()||head=="heads/main"),"cas","incremental-head-changed",false)?
+    let current=fast_current(p,head)?
+    require(current==base||current==id,"cas","incremental-stale-base",false)?
+    let wire=pebble.commitintent.construct(tree,base,c.identity) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let actual=pv2.object_id(wire.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    require(actual==id&&std.bytes.cmp(wire.view_of(),b.commit.wire.view_of())==.Equal,"intent","incremental-commit-canonical",false)?
+    let staged=pebble.staging.encode_index(.Some(pebble.staging.IndexState{head:head.clone(),base,tree,next:pebble.staging.zero()})) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let prepared=pebble.staging.encode_index(.Some(pebble.staging.IndexState{head:head.clone(),base,tree,next:id})) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let prior=std.enc.hex_32(std.crypto.sha256(staged.view_of()))
+    require(prior==b.commit.fingerprint,"intent","incremental-original-index",false)?
+    let mode=if std.bytes.cmp(p.index.bytes.view_of(),staged.view_of())==.Equal{
+        require(current==base,"cas","incremental-staged-ref-changed",false)?
+        "new"
+    }else if std.bytes.cmp(p.index.bytes.view_of(),prepared.view_of())==.Equal{
+        if current==base{"resume"}else{"consumed"}
+    }else{
+        require(std.bytes.cmp(p.index.bytes.view_of(),pebble.staging.NEUTRAL)==.Equal&&current==id,"cas","incremental-index-changed",false)?
+        "already-complete"
+    }
+    pebble.commitintent.CommitPlan{mode,head:move head,base,tree,id,fingerprint:move prior,wire:move wire,prepared:move prepared}
+}
+priv fn fast_meta_pin(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,p:Proof,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let result=try{
+        worktree_pin(meta,wt,uncertain)?
+        check_pins(path,root,meta,objects,writer,uncertain)?
+        refs_pin(meta,refs,uncertain)?
+        legacy_absent(meta)?
+        pin_meta(meta,refs,p,uncertain)?
+        pv2.require_ref_catalog_at(refs,p.refs) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    }
+    result? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+}
+priv fn fast_pin(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,p:Proof,snapshot:pv2.IncrementalSnapshot,intent_path:str,intent_dir:std.os.DirFd,intent_old:Old,bound:Binding,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    fast_meta_pin(path,root,meta,objects,refs,wt,writer,p,uncertain)?
+    incremental_intent_pin(intent_path,intent_dir,intent_old,bound,uncertain)?
+    pv2.incremental_repin_identity_at(meta,objects,snapshot) catch {pv2.CodecError{rule}=>fail error("pins",rule,uncertain,0)}
+    fast_meta_pin(path,root,meta,objects,refs,wt,writer,p,uncertain)?
+    incremental_intent_pin(intent_path,intent_dir,intent_old,bound,uncertain)?
+}
+priv fn fast_auth_pin(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,p:Proof,snapshot:pv2.IncrementalSnapshot,intent_path:str,intent_dir:std.os.DirFd,intent_old:Old,bound:Binding,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    fast_meta_pin(path,root,meta,objects,refs,wt,writer,p,uncertain)?
+    incremental_intent_pin(intent_path,intent_dir,intent_old,bound,uncertain)?
+    pv2.incremental_repin_at(meta,objects,snapshot) catch {pv2.CodecError{rule}=>fail error("pins",rule,uncertain,0)}
+    fast_meta_pin(path,root,meta,objects,refs,wt,writer,p,uncertain)?
+    incremental_intent_pin(intent_path,intent_dir,intent_old,bound,uncertain)?
+}
+priv fn fast_publish_local(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,p:Proof,snapshot:pv2.IncrementalSnapshot,intent_path:str,intent_dir:std.os.DirFd,intent_old:Old,bound:Binding,dir:std.os.DirFd,leaf:str,old:Old,wire:[u8],label:str,fault:Fault,uncertain:bool)->Old needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    let staged=stage(dir,leaf,wire,label,fault) catch {PublishError{stage,reason,uncertain:inner,native_code}=>fail error(stage,reason,uncertain||inner,native_code)}
+    let result=try{
+        hook(fault,"$label-before",uncertain)?
+        if label=="ref"{fast_auth_pin(path,root,meta,objects,refs,wt,writer,p,snapshot,intent_path,intent_dir,intent_old,bound,uncertain)?}
+        else{fast_pin(path,root,meta,objects,refs,wt,writer,p,snapshot,intent_path,intent_dir,intent_old,bound,uncertain)?}
+        let candidate=old_value(dir,staged.temp,8192)?
+        require(candidate.exists&&std.bytes.cmp(candidate.bytes.view_of(),wire)==.Equal,label,"staged-bytes-changed",uncertain)?
+        let stamp=write_metadata(dir,staged,old) catch {PublishError{stage,reason,uncertain:inner,native_code}=>fail error(stage,reason,uncertain||inner,native_code)}
+        hook(fault,"$label-visible",true)?
+        dir_sync(dir,true)?
+        hook(fault,"$label-durable",true)?
+        assert_visible(dir,staged,stamp)?
+        let published=old_value(dir,leaf,8192) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+        let .Some(actual_stamp)=published.stamp else{fail error(label,"published-stat-missing",true,0)}
+        require(published.exists&&stable(stamp,actual_stamp)&&std.bytes.cmp(published.bytes.view_of(),wire)==.Equal,label,"published-bytes-or-identity-changed",true)?
+        incremental_intent_pin(intent_path,intent_dir,intent_old,bound,true)?
+        published
+    }
+    let cleanup=try cleanup_stage(dir,staged.temp,staged.stamp)
+    let out=result? catch {PublishError{stage:where,reason,uncertain:inner,native_code}=>fail error("$label/$where",reason,uncertain||inner,native_code)}
+    cleanup? catch {PublishError{stage,reason,native_code,..}=>fail error("$label/$stage",reason,true,native_code)}
+    out
+}
+// Reaffirm the same old file and dir barriers without reading old pack payload.
+priv fn fast_reaffirm_physical(meta:std.os.DirFd,snapshot:pv2.IncrementalSnapshot,fault:Fault)->u64 needs {std.os.Libc,std.sys.Stdio} fails {PublishError}{
+    let ns=names(meta)?
+    let leaves:Vec<str>=[]
+    for n in ns.packs{leaves.push("pack-$n.pack");leaves.push("pack-$n.idx")}
+    leaves.push("pack-catalog")
+    let count:u64=0
+    for leaf in leaves{
+        let .Some(want)=pv2.incremental_stamp(snapshot,leaf) else{fail codec("incremental-reaffirm-stamp")}
+        let actual=meta.fstatat_bytes(leaf,NOFOLLOW) catch {std.os.Errno{code}=>fail error("reaffirm","incremental-stat",true,code)}
+        require(ordinary(actual)&&std.sys.stat_meta(actual)==want,"reaffirm","incremental-changed",true)?
+        // reaffirm checks only Old identity/size/timestamps and file fsync.
+        let old=Old{exists:true,bytes:std.bytes.Bytes.new(),stamp:.Some(actual)}
+        reaffirm(meta,leaf,old,fault)?
+        count+=1
+    }
+    hook(fault,"packs-barrier",true)?
+    dir_sync(meta,true)?
+    count
+}
+priv fn fast_reader(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,p:Proof,base:pv2.ID,tree:pv2.ID)->pv2.IncrementalSnapshot needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let state=pv2.incremental_read_commit_state_at(meta,objects,refs,p.marker.bytes.view_of(),p.head.bytes.view_of(),p.branch.bytes.view_of(),base,tree) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    move state.snapshot
+}
+priv fn fast_finish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,intent_path:str,intent_dir:std.os.DirFd,intent_old:Old,bound:Binding,b:FastBundle,mut p:Proof,plan:pebble.commitintent.CommitPlan,mut snapshot:pv2.IncrementalSnapshot,fault:Fault,append_files:u64,append_dirs:u64)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    let budget=pv2.MAX_GRAPH_READ
+    let stored=pv2.incremental_load_at(meta,objects,mut snapshot,plan.id,mut budget) catch {pv2.CodecError{rule}=>fail error("intent",rule,true,0)}
+    require(std.bytes.cmp(stored.wire.view_of(),b.commit.wire.view_of())==.Equal,"intent","incremental-commit-object-mismatch",true)?
+    fast_pin(path,root,meta,objects,refs,wt,writer,p,snapshot,intent_path,intent_dir,intent_old,bound,true)?
+    let syncs=append_files+fast_reaffirm_physical(meta,snapshot,fault)?
+    reaffirm(meta,"format",p.marker,fault)?;syncs+=1
+    reaffirm(meta,"HEAD",p.head,fault)?;syncs+=1
+    reaffirm(meta,"index",p.index,fault)?;syncs+=1
+    if p.branch.exists{reaffirm(refs,p.leaf,p.branch,fault)?;syncs+=1}
+    dir_sync(meta,true)?;dir_sync(refs,true)?
+    let dirs=append_dirs+3
+    fast_pin(path,root,meta,objects,refs,wt,writer,p,snapshot,intent_path,intent_dir,intent_old,bound,true)?
+    if plan.mode=="already-complete"{fast_auth_pin(path,root,meta,objects,refs,wt,writer,p,snapshot,intent_path,intent_dir,intent_old,bound,true)?;return Outcome{file_syncs:syncs,directory_syncs:dirs,mode:plan.mode.clone(),commit:plan.id}}
+    if plan.mode=="new"{
+        hook(fault,"commit-publish",true)?
+        let index=fast_publish_local(path,root,meta,objects,refs,wt,writer,p,snapshot,intent_path,intent_dir,intent_old,bound,meta,"index",p.index,plan.prepared.view_of(),"prepare",fault,true)?
+        p.index=move index;syncs+=1;dirs+=1
+    }
+    if plan.mode!="consumed"{
+        hook(fault,"commit-prepared",true)?
+        fast_pin(path,root,meta,objects,refs,wt,writer,p,snapshot,intent_path,intent_dir,intent_old,bound,true)?
+        let wire=branch_wire(plan.head,plan.id)
+        let branch=fast_publish_local(path,root,meta,objects,refs,wt,writer,p,snapshot,intent_path,intent_dir,intent_old,bound,refs,p.leaf,p.branch,wire.view_of(),"ref",fault,true)?
+        p.branch=move branch
+        p.refs=new_catalog(p.refs,plan.head,plan.id)
+        syncs+=1;dirs+=1
+    }
+    hook(fault,"commit-published",true)?
+    fast_pin(path,root,meta,objects,refs,wt,writer,p,snapshot,intent_path,intent_dir,intent_old,bound,true)?
+    let index=fast_publish_local(path,root,meta,objects,refs,wt,writer,p,snapshot,intent_path,intent_dir,intent_old,bound,meta,"index",p.index,pebble.staging.NEUTRAL,"cleanup",fault,true)?
+    p.index=move index;syncs+=1;dirs+=1
+    fast_auth_pin(path,root,meta,objects,refs,wt,writer,p,snapshot,intent_path,intent_dir,intent_old,bound,true)?
+    Outcome{file_syncs:syncs,directory_syncs:dirs,mode:plan.mode.clone(),commit:plan.id}
+}
+priv fn fast_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,intent_path:str,identity:Option<pv2.Identity>,local:Fault,pack:Fault,writer_fault:Fault)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    let bound=bound_dirs(root,meta)?
+    let intent_dir=external_intent_dir(intent_path,bound)?
+    defer std.os.DirFd.close_quiet(move intent_dir)
+    let p=fast_collect(meta,refs)?
+    fast_meta_pin(path,root,meta,objects,refs,wt,writer,p,false)?
+    let before:Option<pv2.IncrementalSnapshot>=.None
+    let expected_bundle:Option<std.bytes.Bytes>=.None
+    if identity is .Some(who){
+        require(!old_value(intent_dir,FAST_LEAF,MAX_FAST_BUNDLE)?.exists&&!old_value(intent_dir,BUNDLE_LEAF,MAX_BUNDLE)?.exists,"intent","intent-already-exists-use-resume",false)?
+        let decoded=pebble.staging.decode_index(p.index.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        let .Some(state)=decoded else{fail codec("nothing-staged")}
+        let head=pv2.parse_head(p.head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        let current=fast_current(p,head)?
+        require(state.head==head&&(state.base==pebble.staging.zero()||state.base.kind==5)&&state.base==current&&state.next==pebble.staging.zero(),"intent","incremental-staged-required",false)?
+        let snapshot=fast_reader(meta,objects,refs,p,state.base,state.tree)?
+        let wire=pebble.commitintent.construct(state.tree,state.base,who) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        let id=pv2.object_id(wire.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        require(!pv2.incremental_has(snapshot,id),"intent","incremental-existing-commit-id",false)?
+        let b=FastBundle{commit:CommitBundle{binding:bound,head:state.head.clone(),fingerprint:std.enc.hex_32(std.crypto.sha256(p.index.bytes.view_of())),id,wire:move wire},catalog:pv2.incremental_catalog(snapshot)}
+        let plan=fast_plan(b,p)?
+        require(plan.mode=="new","intent","incremental-new-required",false)?
+        // Validate catalog shape and exact candidate name before durable save.
+        let _=incremental_append_expected_catalog(b.catalog.view_of(),b.commit.wire.view_of())?
+        fast_meta_pin(path,root,meta,objects,refs,wt,writer,p,false)?
+        pv2.incremental_repin_identity_at(meta,objects,snapshot) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        fast_save(intent_path,intent_dir,b,local)?
+        expected_bundle=.Some(fast_encode(b)?)
+        before=.Some(move snapshot)
+        hook(local,"after-bundle",false)?
+    }
+    let intent_old=fast_read(intent_path,intent_dir,bound)?
+    if expected_bundle is .Some(raw){require(std.bytes.cmp(raw.view_of(),intent_old.bytes.view_of())==.Equal,"intent","incremental-initial-bundle-changed",false)?}
+    let b=fast_decode(intent_old.bytes.view_of())?
+    require(b.commit.binding==bound,"intent","wrong-repository",false)?
+    fast_meta_pin(path,root,meta,objects,refs,wt,writer,p,false)?
+    let plan=fast_plan(b,p)?
+    let expected=incremental_append_expected_catalog(b.catalog.view_of(),b.commit.wire.view_of())?
+    let live=old_value(meta,"pack-catalog",MAX_FAST_CATALOG)?
+    require(live.exists,"intent","incremental-catalog-missing",false)?
+    let was_base=std.bytes.cmp(live.bytes.view_of(),b.catalog.view_of())==.Equal
+    let was_complete=std.bytes.cmp(live.bytes.view_of(),expected.view_of())==.Equal
+    require(was_base||was_complete,"intent","incremental-unexpected-catalog",false)?
+    let partial=incremental_append_partial_at(meta,b.commit.wire.view_of(),b.catalog.view_of())?
+    let append_files:u64=0
+    let append_dirs:u64=0
+    let snapshot=if plan.mode=="new"{
+        if before is .Some(s){
+            require(was_base&&!partial,"intent","incremental-fresh-append-changed",false)?
+            fast_pin(path,root,meta,objects,refs,wt,writer,p,s,intent_path,intent_dir,intent_old,bound,false)?
+        }else if !partial{
+            let s=fast_reader(meta,objects,refs,p,plan.base,plan.tree)?
+            if was_base{require(!pv2.incremental_has(s,plan.id),"intent","incremental-existing-commit-id",false)?}
+            fast_pin(path,root,meta,objects,refs,wt,writer,p,s,intent_path,intent_dir,intent_old,bound,false)?
+            before=.Some(move s)
+        }else{
+            // Repair only the exact known already-visible immutable frame.
+            // Read/authenticate the changed graph from the exact old
+            // catalog before making any additional recovery mutation.
+            let known=incremental_append_expected_pack(b.commit.wire.view_of())?
+            let pending=pv2.incremental_read_commit_state_pending_at(meta,objects,refs,p.marker.bytes.view_of(),p.head.bytes.view_of(),p.branch.bytes.view_of(),plan.base,plan.tree,known,b.catalog.view_of()) catch {pv2.CodecError{rule}=>fail error("intent",rule,true,0)}
+            fast_meta_pin(path,root,meta,objects,refs,wt,writer,p,true)?
+            incremental_intent_pin(intent_path,intent_dir,intent_old,bound,true)?
+            pv2.incremental_repin_pending_at(meta,objects,pending.snapshot,known) catch {pv2.CodecError{rule}=>fail error("pins",rule,true,0)}
+            before=.Some(move pending.snapshot)
+        }
+        hook(local,"before-pack",partial||was_complete)?
+        // The local fault hook may pause while another process tampers with
+        // an old selected payload. Revalidate the retained proof before append.
+        if before is .Some(s){
+            if partial{
+                let known=incremental_append_expected_pack(b.commit.wire.view_of())?
+                fast_meta_pin(path,root,meta,objects,refs,wt,writer,p,true)?
+                incremental_intent_pin(intent_path,intent_dir,intent_old,bound,true)?
+                pv2.incremental_repin_pending_at(meta,objects,s,known) catch {pv2.CodecError{rule}=>fail error("pins",rule,true,0)}
+            }else{fast_pin(path,root,meta,objects,refs,wt,writer,p,s,intent_path,intent_dir,intent_old,bound,was_complete)?}
+        }
+        let appended=incremental_commit_append_at(path,root,meta,objects,refs,wt,writer,p,b.commit.wire.view_of(),b.catalog.view_of(),pack,intent_dir,intent_path,intent_old,bound)?
+        require(std.bytes.cmp(appended.catalog.view_of(),expected.view_of())==.Equal,"intent","incremental-published-catalog",true)?
+        append_files=appended.file_syncs;append_dirs=appended.directory_syncs
+        hook(local,"after-pack",true)?
+        let s=if before is .Some(old){
+            if was_base{
+                pv2.incremental_repin_after_append_at(meta,objects,old,appended.pack_name,plan.id) catch {pv2.CodecError{rule}=>fail error("pins",rule,true,0)}
+            }else{
+                pv2.incremental_repin_at(meta,objects,old) catch {pv2.CodecError{rule}=>fail error("pins",rule,true,0)}
+                move old
+            }
+        }else{
+            fast_reader(meta,objects,refs,p,plan.base,plan.tree) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+        }
+        move s
+    }else{
+        require(was_complete&&!partial,"intent","incremental-prepared-catalog",true)?
+        hook(local,"after-pack",true)?
+        fast_reader(meta,objects,refs,p,plan.base,plan.tree) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+    }
+    require(std.bytes.cmp(pv2.incremental_catalog(snapshot).view_of(),expected.view_of())==.Equal,"intent","incremental-catalog-pinned",true)?
+    hook(local,"before-commit",true)?
+    let out=fast_finish(path,root,meta,objects,refs,wt,writer,intent_path,intent_dir,intent_old,bound,b,mut p,plan,mut snapshot,writer_fault,append_files,append_dirs) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+    // Include external bundle durability calls; resumed existing bundle
+    // reaffirmation one file+directory; new save adds one file+directory.
+    let extra=if identity is .Some(_){2u64}else{1u64}
+    Outcome{commit:out.commit,mode:move out.mode,file_syncs:out.file_syncs+extra,directory_syncs:out.directory_syncs+extra}
+}
+priv fn fast_commit(path:str,intent_path:str,identity:Option<pv2.Identity>,local:Fault,pack:Fault,writer_fault:Fault)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    let root=open_root(path)?
+    defer std.os.DirFd.close_quiet(move root)
+    let meta=open_child(root,".pebble")?
+    defer std.os.DirFd.close_quiet(move meta)
+    let objects=open_child(meta,"objects")?
+    defer std.os.DirFd.close_quiet(move objects)
+    let refs=open_child(meta,"refs")?
+    defer std.os.DirFd.close_quiet(move refs)
+    fast_marker(meta)?
+    worktree_guard(meta,false)?
+    let wt=acquire(meta,"worktree.guard")?
+    let result=try{
+        hook(writer_fault,"worktree-locked",false)?
+        worktree_pin(meta,wt,false)?
+        let writer=acquire(meta,"write.guard")?
+        let result=try{
+            hook(writer_fault,"writer-locked",false)?
+            fast_locked(path,root,meta,objects,refs,wt,writer,intent_path,identity,local,pack,writer_fault)?
+        }
+        let released=try release(move writer)
+        let out=result?
+        released?
+        out
+    }
+    let released=try release(move wt)
+    let out=result?
+    released?
+    hook(writer_fault,"release",true)?
+    out
+}
+priv fn fast_run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    let n=if args[0]=="fast-commit"{11u64}else{3u64}
+    require(args.len()>=n,"args","incremental-commit-arguments",false)?
+    let local=no_fault();let pack=no_fault();let writer=no_fault()
+    for i in n..args.len(){
+        let a=args[i]
+        if a.starts_with("--fail="){local.fail_at=a[7..].clone()}
+        else if a.starts_with("--pause="){local.pause_at=a[8..].clone()}
+        else if a.starts_with("--pack-fail="){pack.fail_at=a[12..].clone()}
+        else if a.starts_with("--pack-pause="){pack.pause_at=a[13..].clone()}
+        else if a.starts_with("--commit-fail="){writer.fail_at=a[14..].clone()}
+        else if a.starts_with("--commit-pause="){writer.pause_at=a[15..].clone()}
+        else{fail codec("incremental-commit-arguments")}
+    }
+    require(valid_local(local.fail_at)&&valid_local(local.pause_at)&&valid_pack(pack.fail_at)&&valid_pack(pack.pause_at)&&valid_writer(writer.fail_at)&&valid_writer(writer.pause_at),"args","fault-stage",false)?
+    let who:Option<pv2.Identity>=if n==11{.Some(parse_identity(args)?)}else{.None}
+    let out=fast_commit(args[1],args[2],who,local,pack,writer)?
+    let id=pv2.id_text(out.commit) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    std.sys.Stdio.write_out("OK incremental mode=${out.mode} commit=$id file_syncs=${out.file_syncs} directory_syncs=${out.directory_syncs}\n") catch {std.sys.IoError{..}=>fail error("ack","stdout",true,0)}
+    0
+}

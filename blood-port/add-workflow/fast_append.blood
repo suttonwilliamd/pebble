@@ -1,0 +1,343 @@
+namespace pebble.addworkflow
+
+// Versioned incremental selected-file ADD writer only, no v2 entry point.
+// Exactly one canonical PBBATCH may be filtered to one raw frame (<=8192
+// new objects). The retained intent includes its full PBBATCH and exact
+// ascending 33-byte new-address list. Recovery NEVER re-infers new IDs
+// from a now-installed candidate pack.
+priv const FAST_ADD_MAX_ROWS:u64=8192
+priv const FAST_ADD_MAX_NEW:u64=8192
+priv struct FastAddRow {id:pv2.ID,address:u64,start:u64,size:u64}
+priv fn fast_add_rows(batch:[u8])->Vec<FastAddRow> fails {PublishError}{
+    require(batch.len()>=12&&batch.len()<=MAX_BATCH&&std.bytes.cmp(batch[..7],"PBBATCH")==.Equal&&batch[7]==0,"fast-add-pack","batch-size-or-magic",false)?
+    let r=std.bytes.Reader.new(batch[8..])
+    let .Some(count32)=r.u32_be() else{fail codec("fast-add-batch-count")}
+    let count=count32.to_u64()
+    require(count>0&&count<=FAST_ADD_MAX_ROWS,"fast-add-pack","batch-count",false)?
+    let rows:Vec<FastAddRow>=[]
+    let previous=std.bytes.Bytes.new()
+    for j in 0..count{
+        let at=r.pos()+8
+        let .Some(address)=r.take(33) else{fail codec("fast-add-batch-address")}
+        let .Some(n)=r.u64_be() else{fail codec("fast-add-batch-length")}
+        let start=r.pos()+8
+        require(n>=pv2.HEADER_SIZE&&n<=r.remaining(),"fast-add-pack","record-length",false)?
+        let .Some(wire)=r.take(n) else{fail codec("fast-add-batch-truncated")}
+        require(j==0||std.bytes.cmp(previous.view_of(),address)==.Less,"fast-add-pack","batch-order-or-duplicate",false)?
+        previous.clear();previous.push_bytes(address)
+        let rec=pv2.decode(wire) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        require(rec.kind>=1&&rec.kind<=4,"fast-add-pack","stage-object-kind",false)?
+        // Initial fast ADD admits regular-file trees only. Any linked entry
+        // requires a different, expressly qualified capability route.
+        if rec.kind==4{for e in rec.edges{require(e.mode<2,"fast-add-pack","regular-tree-required",false)?}}
+        let digest=std.crypto.sha256(wire)
+        require(address[0]==rec.kind&&std.bytes.cmp(address[1..],digest)==.Equal,"fast-add-pack","record-address",false)?
+        let canonical=pv2.encode(rec) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        require(std.bytes.cmp(canonical.view_of(),wire)==.Equal,"fast-add-pack","record-noncanonical",false)?
+        rows.push(FastAddRow{id:pv2.ID{kind:rec.kind,digest},address:at,start,size:n})
+    }
+    require(r.remaining()==0,"fast-add-pack","batch-trailing",false)?
+    rows
+}
+priv struct FastAddFrame {name:str,new_ids:Vec<pv2.ID>,pack:std.bytes.Bytes,index:std.bytes.Bytes}
+priv fn fast_add_frame(batch:[u8],rows:Vec<FastAddRow>,new_addresses:[u8])->FastAddFrame fails {PublishError}{
+    require(new_addresses.len()%33==0&&new_addresses.len()/33<=FAST_ADD_MAX_NEW,"fast-add-pack","new-address-count",false)?
+    let n=new_addresses.len()/33
+    let ids:Vec<pv2.ID>=[]
+    if n==0{return FastAddFrame{name:"",new_ids:move ids,pack:std.bytes.Bytes.new(),index:std.bytes.Bytes.new()}}
+    let pack=std.bytes.Bytes.with_capacity(44+n*50)
+    let records=std.bytes.Bytes.with_capacity(n*58)
+    magic(mut pack,"PBPACK");pack.push_u32_be(n.to_u32())
+    let pos:u64=0
+    for row in rows{
+        if pos==new_addresses.len(){break}
+        let addr=batch[row.address..row.address+33]
+        let order=std.bytes.cmp(addr,new_addresses[pos..pos+33])
+        if order==.Less{continue}
+        require(order==.Equal,"fast-add-pack","new-address-order-or-unknown",false)?
+        pos+=33
+        let offset=pack.len()+50
+        require(offset+row.size+32<=MAX_OLD_BYTES&&offset+row.size+32<=pv2.MAX_PACK_BYTES,"fast-add-pack","pack-size-limit",false)?
+        let header=std.bytes.Bytes.with_capacity(50)
+        header.push_bytes(addr);header.push_byte(0);header.push_u64_be(row.size);header.push_u64_be(row.size)
+        pack.push_bytes(header.view_of());pack.push_bytes(batch[row.start..row.start+row.size])
+        records.push_bytes(header.view_of());records.push_u64_be(offset)
+        ids.push(row.id)
+    }
+    require(pos==new_addresses.len()&&ids.len()==n,"fast-add-pack","new-address-missing-or-duplicate",false)?
+    let digest=std.crypto.sha256(pack.view_of());pack.push_bytes(digest)
+    let index=std.bytes.Bytes.with_capacity(76+records.len())
+    magic(mut index,"PBINDX");index.push_u32_be(n.to_u32());index.push_bytes(digest);index.push_bytes(records.view_of());checked(mut index)
+    FastAddFrame{name:std.enc.hex_32(digest),new_ids:move ids,pack:move pack,index:move index}
+}
+priv struct FastAddAppendImages {name:str,new_ids:Vec<pv2.ID>,pack:std.bytes.Bytes,index:std.bytes.Bytes,old_names:Vec<str>,catalog:std.bytes.Bytes}
+priv fn fast_add_append_images(batch:[u8],rows:Vec<FastAddRow>,new_addresses:[u8],base_catalog:[u8])->FastAddAppendImages fails {PublishError}{
+    let frame=fast_add_frame(batch,rows,new_addresses)?
+    let name=frame.name.clone()
+    require(base_catalog.len()>=44&&pack_header(base_catalog,"PBCATL")&&valid_checksum(base_catalog),"fast-add-pack","base-catalog-checksum-version",false)?
+    let r=std.bytes.Reader.new(base_catalog[8..base_catalog.len()-32])
+    let .Some(count32)=r.u32_be() else{fail codec("fast-add-catalog-count")}
+    let n=count32.to_u64()
+    let extra:u64=if name.is_empty(){0}else{1}
+    require(n<=MAX_EXISTING_PACKS-extra&&base_catalog.len()==44+32*n,"fast-add-pack","base-catalog-count",false)?
+    let old_names:Vec<str>=[]
+    let all_names:Vec<str>=[]
+    let previous=""
+    for j in 0..n{
+        let .Some(d)=r.take(32) else{fail codec("fast-add-catalog-entry")}
+        let stem=std.enc.hex_str(d)
+        require(stem!=name&&(j==0||std.bytes.cmp(previous,stem)==.Less),"fast-add-pack","base-catalog-order-or-candidate",false)?
+        old_names.push(stem.clone());all_names.push(stem.clone());previous=move stem
+    }
+    require(r.remaining()==0,"fast-add-pack","base-catalog-trailing",false)?
+    if !name.is_empty(){all_names.push(name.clone());all_names.sort_by{a,b=>std.bytes.cmp(a,b)}}
+    let next=std.bytes.Bytes.with_capacity(44+32*all_names.len())
+    magic(mut next,"PBCATL");next.push_u32_be(all_names.len().to_u32())
+    for stem in all_names {let _=next.push_hex_decoded(stem) catch {std.Malformed=>fail codec("fast-add-catalog-name")}}
+    checked(mut next)
+    FastAddAppendImages{name:move name,new_ids:move frame.new_ids,pack:move frame.pack,index:move frame.index,old_names:move old_names,catalog:move next}
+}
+// Private per-invocation owned immutable replay proof. The single constructor
+// takes the actual decoded durable bundle, not caller-supplied rows/images.
+// Its batch and old catalogue are owned copies: append and observation accept
+// this proof rather than independent raw inputs that could be mismatched.
+// No proof survives the held transaction or is persisted.
+priv struct FastAddPreparedImage {
+    batch:std.bytes.Bytes,
+    base_catalog:std.bytes.Bytes,
+    rows:Vec<FastAddRow>,
+    image:FastAddAppendImages,
+}
+priv fn fast_add_prepare_replay(b:FastAddBundle)->FastAddPreparedImage fails {PublishError}{
+    let batch=b.bundle.batch.clone()
+    let base_catalog=b.catalog.clone()
+    let rows=fast_add_rows(batch.view_of())?
+    let image=fast_add_append_images(batch.view_of(),rows,b.new_addresses.view_of(),base_catalog.view_of())?
+    require(image.name==b.pack_name,"intent","incremental-pack-derivation",false)?
+    FastAddPreparedImage{batch:move batch,base_catalog:move base_catalog,rows:move rows,image:move image}
+}
+priv struct FastAddFreshSelection {addresses:std.bytes.Bytes,pack_name:str,base_catalog:std.bytes.Bytes}
+// Fresh selection must be computed under the original guards, BEFORE the
+// versioned ADD intent is written. All already present records are actually
+// authenticated and compared; an index entry alone never establishes dedup.
+priv fn fast_add_select(meta:std.os.DirFd,objects:std.os.DirFd,mut snapshot:pv2.IncrementalSnapshot,batch:[u8])->FastAddFreshSelection needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let rows=fast_add_rows(batch)?
+    let selected=std.bytes.Bytes.new()
+    let budget=pv2.MAX_GRAPH_READ
+    for row in rows{
+        if pv2.incremental_has(snapshot,row.id){
+            let actual=pv2.incremental_load_at(meta,objects,mut snapshot,row.id,mut budget) catch {pv2.CodecError{rule}=>fail codec(rule)}
+            require(std.bytes.cmp(actual.wire.view_of(),batch[row.start..row.start+row.size])==.Equal,"fast-add-pack","reused-wire-conflict",false)?
+        }else{
+            require(selected.len()/33<FAST_ADD_MAX_NEW,"fast-add-pack","new-address-count",false)?
+            selected.push_bytes(batch[row.address..row.address+33])
+        }
+    }
+    let cat=pv2.incremental_catalog(snapshot)
+    let image=fast_add_append_images(batch,rows,selected.view_of(),cat.view_of())?
+    let _=fast_add_append_capture_pins(meta,image)? // pre-intent aggregate limits
+    pv2.incremental_repin_identity_at(meta,objects,snapshot) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    FastAddFreshSelection{addresses:move selected,pack_name:move image.name,base_catalog:move cat}
+}
+// Recovery does not trust the saved selection as an unverified locator. The
+// complete candidate image itself is independently bound to exact retained
+// bytes by fast_add_append_observed. New IDs may appear only when that
+// exact already-complete generation is visible; old reused IDs must exist
+// and match canonical wire bytes in every case.
+priv fn fast_add_validate_selection(meta:std.os.DirFd,objects:std.os.DirFd,mut snapshot:pv2.IncrementalSnapshot,prepared:FastAddPreparedImage,installed:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let batch=prepared.batch.view_of()
+    let selected=Set.new<pv2.ID>()
+    for id in prepared.image.new_ids{require(selected.insert(id),"fast-add-pack","new-address-duplicate",false)?}
+    let budget=pv2.MAX_GRAPH_READ
+    for row in prepared.rows{
+        if selected.contains(row.id){
+            require(pv2.incremental_has(snapshot,row.id)==installed,"fast-add-pack","new-address-conflict",false)?
+        }else{
+            require(pv2.incremental_has(snapshot,row.id),"fast-add-pack","reused-address-missing",false)?
+            let actual=pv2.incremental_load_at(meta,objects,mut snapshot,row.id,mut budget) catch {pv2.CodecError{rule}=>fail codec(rule)}
+            require(std.bytes.cmp(actual.wire.view_of(),batch[row.start..row.start+row.size])==.Equal,"fast-add-pack","reused-wire-conflict",false)?
+        }
+    }
+}
+priv struct FastAddAppendObserved {pack:Old,index:Old,catalog:Old,final_catalog:bool}
+priv fn fast_add_append_observed(meta:std.os.DirFd,image:FastAddAppendImages,base_catalog:[u8])->FastAddAppendObserved needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let ns=names(meta)?
+    let name=image.name.clone()
+    let pack=if name.is_empty(){Old{exists:false,bytes:std.bytes.Bytes.new(),stamp:.None}}else{old_value(meta,"pack-$name.pack",image.pack.len())?}
+    let index=if name.is_empty(){Old{exists:false,bytes:std.bytes.Bytes.new(),stamp:.None}}else{old_value(meta,"pack-$name.idx",image.index.len())?}
+    let cat=old_value(meta,"pack-catalog",44+32*MAX_EXISTING_PACKS)?
+    require(ns.catalog&&cat.exists,"fast-add-pack","catalog-missing",false)?
+    let extra_pack:u64=if pack.exists{1}else{0}
+    let extra_index:u64=if index.exists{1}else{0}
+    require(ns.packs.len()==image.old_names.len()+extra_pack,"fast-add-pack","unexpected-pack",false)?
+    require(ns.indexes.len()==image.old_names.len()+extra_index,"fast-add-pack","unexpected-index",false)?
+    for old in image.old_names{require(ns.packs.contains(old)&&ns.indexes.contains(old),"fast-add-pack","missing-base-pack-or-index",false)?}
+    require(ns.packs.contains(name)==pack.exists&&ns.indexes.contains(name)==index.exists,"fast-add-pack","candidate-name-race",false)?
+    require(!index.exists||pack.exists,"fast-add-pack","candidate-orphan-index",false)?
+    if pack.exists{require(std.bytes.cmp(pack.bytes.view_of(),image.pack.view_of())==.Equal,"fast-add-pack","candidate-pack-conflict",false)?}
+    if index.exists{require(std.bytes.cmp(index.bytes.view_of(),image.index.view_of())==.Equal,"fast-add-pack","candidate-index-conflict",false)?}
+    let final_catalog=std.bytes.cmp(cat.bytes.view_of(),image.catalog.view_of())==.Equal
+    require(final_catalog||std.bytes.cmp(cat.bytes.view_of(),base_catalog)==.Equal,"fast-add-pack","unexpected-catalog",false)?
+    require(!final_catalog||name.is_empty()||(pack.exists&&index.exists),"fast-add-pack","candidate-catalog-before-data",false)?
+    FastAddAppendObserved{pack:move pack,index:move index,catalog:move cat,final_catalog}
+}
+priv fn fast_add_append_partial_at(meta:std.os.DirFd,prepared:FastAddPreparedImage)->bool needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let current=fast_add_append_observed(meta,prepared.image,prepared.base_catalog.view_of())?
+    current.pack.exists&&!current.final_catalog
+}
+priv fn fast_add_append_same(a:FastAddAppendObserved,b:FastAddAppendObserved)->bool{
+    same_old(a.pack,b.pack)&&same_old(a.index,b.index)&&same_old(a.catalog,b.catalog)&&a.final_catalog==b.final_catalog
+}
+// Base pack contents are deliberately NOT read here. The independent
+// metadata-only locator validates every old frame header and exact index/
+// catalogue. Store stamps must hold through mutation boundaries. The
+// versioned coordinator separately authenticates every needed old object;
+// full v2 fsck is unchanged and separate from this experimental path.
+priv struct FastAddAppendPin {name:str,pack:Old,index:Old}
+priv fn fast_add_append_capture_pins(meta:std.os.DirFd,image:FastAddAppendImages)->Vec<FastAddAppendPin> needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let pins:Vec<FastAddAppendPin>=[]
+    require(image.pack.len()<=MAX_OLD_BYTES,"fast-add-pack","aggregate-pack-limit",false)?
+    let remaining=MAX_OLD_BYTES-image.pack.len()
+    let count:u64=image.new_ids.len()
+    for name in image.old_names {
+        let stat=meta.fstatat_bytes("pack-$name.pack",NOFOLLOW) catch {std.os.Errno{code}=>fail error("fast-add-pack","base-pack-stat",false,code)}
+        require(ordinary(stat)&&std.sys.stat_size(stat)>=44&&std.sys.stat_size(stat).to_u64()<=remaining,"fast-add-pack","aggregate-pack-limit",false)?
+        remaining-=std.sys.stat_size(stat).to_u64()
+        let idx=old_value(meta,"pack-$name.idx",76+58*pv2.MAX_PACK_OBJECTS)?
+        require(idx.exists&&idx.bytes.len()>=76&&pack_header(idx.bytes.view_of(),"PBINDX")&&valid_checksum(idx.bytes.view_of()),"fast-add-pack","base-index-invalid",false)?
+        let r=std.bytes.Reader.new(idx.bytes.view_of()[8..])
+        let .Some(n)=r.u32_be() else{fail codec("fast-index-count")}
+        require(n.to_u64()>0&&n.to_u64()<=pv2.MAX_PACK_OBJECTS-count&&idx.bytes.len()==76+58*n.to_u64(),"fast-add-pack","aggregate-count-limit",false)?
+        count+=n.to_u64()
+        pins.push(FastAddAppendPin{name:name.clone(),pack:Old{exists:true,bytes:std.bytes.Bytes.new(),stamp:.Some(stat)},index:move idx})
+    }
+    pins
+}
+priv fn fast_add_append_pins(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,p:FastAddProof,image:FastAddAppendImages,base_catalog:[u8],pins:Vec<FastAddAppendPin>,old:FastAddAppendObserved,intent_dir:std.os.DirFd,intent_path:str,intent_old:Old,bound:Binding,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let result=try{
+        fast_add_meta_pin(path,root,meta,objects,refs,wt,writer,p,false)?
+        legacy_absent(meta)?;empty_loose(objects)?
+        fast_add_intent_pin(intent_path,intent_dir,intent_old,bound,false)?
+        let actual=fast_add_append_observed(meta,image,base_catalog)?
+        require(fast_add_append_same(old,actual),"fast-add-pack","append-state-changed",false)?
+        for x in pins {
+            let name=x.name.clone()
+            check_old_at(meta,"pack-$name.pack",x.pack,false)?
+            let index=old_value(meta,"pack-$name.idx",x.index.bytes.len())?
+            require(same_old(x.index,index),"fast-add-pack","base-index-changed",false)?
+        }
+        fast_add_meta_pin(path,root,meta,objects,refs,wt,writer,p,false)?
+        fast_add_intent_pin(intent_path,intent_dir,intent_old,bound,false)?
+    }
+    result? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+}
+priv fn fast_add_append_publish(meta:std.os.DirFd,s:Stage,old:Old,wire:[u8])->Old needs {std.os.Libc,std.sys.Fs,Native} fails {PublishError}{
+    let result=try{
+        require(same_old(old,old_value(meta,s.leaf,if old.exists{old.bytes.len()}else{wire.len()})?),"fast-add-pack","publication-target-changed",true)?
+        let candidate=old_value(meta,s.temp,wire.len())?
+        let .Some(stamp)=candidate.stamp else{fail codec("fast-stage-stamp")}
+        require(stable(stamp,s.stamp)&&std.bytes.cmp(candidate.bytes.view_of(),wire)==.Equal,"fast-add-pack","stage-wire-changed",true)?
+        let published=write_metadata(meta,s,old)?
+        assert_visible(meta,s,published)?
+        let fresh=old_value(meta,s.leaf,wire.len())?
+        let .Some(visible)=fresh.stamp else{fail codec("fast-visible-stamp")}
+        require(stable(visible,published)&&std.bytes.cmp(fresh.bytes.view_of(),wire)==.Equal,"fast-add-pack","published-wire-changed",true)?
+        move fresh
+    }
+    result? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+}
+priv struct FastAddAppendResult {
+    catalog:std.bytes.Bytes,
+    pack_name:str,
+    new_ids:Vec<pv2.ID>,
+    snapshot:pv2.IncrementalSnapshot,
+    file_syncs:u64,
+    directory_syncs:u64,
+}
+priv fn fast_add_append_at(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,p:FastAddProof,prepared:FastAddPreparedImage,fault:Fault,intent_dir:std.os.DirFd,intent_path:str,intent_old:Old,bound:Binding)->FastAddAppendResult needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    let image=prepared.image
+    let base_catalog=prepared.base_catalog.view_of()
+    let current=fast_add_append_observed(meta,image,base_catalog)?
+    let was_final=current.final_catalog
+    let has_new=!image.name.is_empty()
+    let uncertain=current.pack.exists
+    let stages:Vec<Stage>=[]
+    let result=try{
+        // No catalogue or index repair other than the exact known new frame.
+        let snapshot=if current.pack.exists&&!current.final_catalog{
+            pv2.incremental_open_pending_at(meta,objects,image.name,base_catalog) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        }else{
+            pv2.incremental_open_at(meta,objects) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        }
+        let expected_catalog=if was_final{image.catalog.view_of()}else{base_catalog}
+        require(std.bytes.cmp(pv2.incremental_catalog(snapshot).view_of(),expected_catalog)==.Equal,"fast-add-pack","locator-catalog-conflict",uncertain)?
+        let pins=fast_add_append_capture_pins(meta,image)?
+        if current.pack.exists&&!current.final_catalog{
+            pv2.incremental_repin_pending_at(meta,objects,snapshot,image.name) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        }else{pv2.incremental_repin_identity_at(meta,objects,snapshot) catch {pv2.CodecError{rule}=>fail codec(rule)}}
+        fast_add_validate_selection(meta,objects,mut snapshot,prepared,was_final)?
+        fast_add_append_pins(path,root,meta,objects,refs,wt,writer,p,image,base_catalog,pins,current,intent_dir,intent_path,intent_old,bound,uncertain)?
+        hook(fault,"lock-acquired",uncertain)?
+        let file_syncs:u64=0
+        for x in pins{
+            let name=x.name.clone()
+            reaffirm(meta,"pack-$name.pack",x.pack,fault)?;file_syncs+=1
+            reaffirm(meta,"pack-$name.idx",x.index,fault)?;file_syncs+=1
+        }
+        let name=image.name.clone()
+        if current.pack.exists{reaffirm(meta,"pack-$name.pack",current.pack,fault)?;file_syncs+=1}
+        if current.index.exists{reaffirm(meta,"pack-$name.idx",current.index,fault)?;file_syncs+=1}
+        if current.final_catalog{reaffirm(meta,"pack-catalog",current.catalog,fault)?;file_syncs+=1}
+        if has_new&&!current.pack.exists{stages.push(stage(meta,"pack-$name.pack",image.pack.view_of(),"pack",fault)?)}
+        if has_new&&!current.index.exists{stages.push(stage(meta,"pack-$name.idx",image.index.view_of(),"index",fault)?)}
+        if !current.final_catalog{stages.push(stage(meta,"pack-catalog",image.catalog.view_of(),"catalog",fault)?)}
+        file_syncs+=stages.len()
+        let next:u64=0
+        hook(fault,"before-publish",uncertain)?
+        fast_add_append_pins(path,root,meta,objects,refs,wt,writer,p,image,base_catalog,pins,current,intent_dir,intent_path,intent_old,bound,uncertain)?
+        if has_new&&!current.pack.exists{
+            uncertain=true
+            current.pack=fast_add_append_publish(meta,stages[next],current.pack,image.pack.view_of())?
+            next+=1
+        }
+        hook(fault,"pack-visible",uncertain)?
+        dir_sync(meta,uncertain)? // durable complete pack before derived names
+        hook(fault,"pack-durable",uncertain)?
+        fast_add_append_pins(path,root,meta,objects,refs,wt,writer,p,image,base_catalog,pins,current,intent_dir,intent_path,intent_old,bound,uncertain)?
+        if has_new&&!current.index.exists{
+            uncertain=true
+            current.index=fast_add_append_publish(meta,stages[next],current.index,image.index.view_of())?
+            next+=1
+        }
+        hook(fault,"indexes-visible",uncertain)?
+        fast_add_append_pins(path,root,meta,objects,refs,wt,writer,p,image,base_catalog,pins,current,intent_dir,intent_path,intent_old,bound,uncertain)?
+        if !current.final_catalog{
+            uncertain=true
+            current.catalog=fast_add_append_publish(meta,stages[next],current.catalog,image.catalog.view_of())?
+            current.final_catalog=true
+            next+=1
+        }
+        require(next==stages.len(),"fast-add-pack","stage-order",uncertain)?
+        hook(fault,"catalog-visible",uncertain)?
+        dir_sync(meta,uncertain)?
+        hook(fault,"metadata-durable",uncertain)?
+        fast_add_append_pins(path,root,meta,objects,refs,wt,writer,p,image,base_catalog,pins,current,intent_dir,intent_path,intent_old,bound,uncertain)?
+        // Only re-authentication of actually selected old payloads, and
+        // strict full authentication of actual new physical frame, replace
+        // the old all-history full pack scan. Return exact complete locator
+        // to caller; it independently verifies selected stage and CAS.
+        let complete=if was_final{
+            pv2.incremental_repin_at(meta,objects,snapshot) catch {pv2.CodecError{rule}=>fail codec(rule)}
+            move snapshot
+        }else{
+            pv2.incremental_repin_after_add_append_at(meta,objects,snapshot,image.name,image.new_ids) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        }
+        fast_add_append_pins(path,root,meta,objects,refs,wt,writer,p,image,base_catalog,pins,current,intent_dir,intent_path,intent_old,bound,uncertain)?
+        FastAddAppendResult{catalog:image.catalog.clone(),pack_name:image.name.clone(),new_ids:image.new_ids.clone(),snapshot:move complete,file_syncs,directory_syncs:2}
+    }
+    let cleanup=try{for s in stages{cleanup_stage(meta,s.temp,s.stamp)?}}
+    let out=result? catch {PublishError{stage,reason,uncertain:was,native_code}=>fail error(stage,reason,was||uncertain,native_code)}
+    cleanup? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+    hook(fault,"release",true)? // outer guards still held
+    out
+}

@@ -1,0 +1,230 @@
+namespace pebble.repo
+
+// Explicit experimental new-repository initialization. Never migrates a
+// repository or changes the legacy format/init path.
+pub const FAST_FORMAT:str="pebble-format 2\nrequires incremental-integrity-v1\nrequires staging-v1\n"
+priv const FAST_INDEX:str="pebble-index 1\nempty\n"
+priv fn fast_catalog()->std.bytes.Bytes{
+    let out=std.bytes.Bytes.new()
+    out.push_str("PBCATL")
+    out.push_byte(0)
+    out.push_byte(1)
+    out.push_u32_be(0)
+    let digest=std.crypto.sha256(out.view_of())
+    out.push_bytes(digest)
+    out
+}
+priv fn fast_init_pause(where:str,pause_at:str) needs {std.sys.Stdio} fails {std.sys.IoError,RepoError}{
+    if where!=pause_at{return}
+    std.sys.Stdio.write_out("PAUSED $where\n")?
+    let b=std.bytes.Bytes.new()
+    let count=std.sys.Stdio.read_in_max(mut b,1)?
+    if count!=1{fail RepoError{message:"initialization pause ended without acknowledgement"}}
+}
+priv fn fast_raw_names(dir:std.os.DirFd,want:Vec<str>) needs {std.os.Libc} fails {std.os.Errno,std.Malformed,RepoError}{
+    let scan=dir.open_dir_at_nofollow(".")?
+    defer std.os.DirFd.close_quiet(move scan)
+    let cursor=std.os.DirCursor.new()
+    let buffer=std.bytes.Bytes.new()
+    let seen=Set.new<str>()
+    loop{
+        let next=cursor.next(scan,mut buffer,32768)?
+        let .Some(e)=next else{break}
+        if e.name_off>buffer.len()||e.name_len>buffer.len()-e.name_off{
+            fail RepoError{message:"invalid initialization directory entry"}
+        }
+        let raw=buffer.view_of()[e.name_off..e.name_off+e.name_len]
+        if std.bytes.cmp(raw,".")==.Equal||std.bytes.cmp(raw,"..")==.Equal{continue}
+        let name=std.text.from_utf8_slice(raw)?
+        if !want.contains(name)||!seen.insert(name.clone()){
+            fail RepoError{message:"unexpected initialization entry: $name"}
+        }
+    }
+    if seen.len()!=want.len(){fail RepoError{message:"incomplete initialization directory"}}
+}
+priv fn fast_check_leaf(dir:std.os.DirFd,name:str,want:[u8]) needs {std.os.Libc,std.sys.Fs} fails {std.os.Errno,std.sys.IoError,RepoError}{
+    let fd=dir.open_at_bytes(name,READ_SAFE,0)?
+    defer std.os.close_quiet(move fd)
+    let st=fd.fstat()?
+    if (std.sys.stat_mode(st)&61440)!=32768||std.sys.stat_nlink(st)!=1||std.sys.stat_size(st)<0||std.sys.stat_size(st).to_u64()!=want.len(){
+        fail RepoError{message:"unsafe initialization file: $name"}
+    }
+    let actual=std.sys.Fs.read_regular_bounded_fd(fd,want.len()+1)?
+    if std.bytes.cmp(actual.view_of(),want)!=.Equal{fail RepoError{message:"unexpected initialization bytes: $name"}}
+    std.os.Libc.fsync(fd.borrow().raw_fd())?
+    if std.sys.stat_meta(st)!=std.sys.stat_meta(fd.fstat()?)||std.sys.stat_meta(st)!=std.sys.stat_meta(dir.fstatat_bytes(name,AT_SYMLINK_NOFOLLOW)?){
+        fail RepoError{message:"initialization file changed: $name"}
+    }
+}
+priv fn fast_check_stage(stage:std.os.DirFd) needs {std.os.Libc,std.sys.Fs} fails {std.os.Errno,std.sys.IoError,std.Malformed,RepoError}{
+    let names:Vec<str>=["format","HEAD","index","pack-catalog","write.guard","worktree.guard","objects","refs"]
+    fast_raw_names(stage,names)?
+    fast_check_leaf(stage,"format",FAST_FORMAT)?
+    fast_check_leaf(stage,"HEAD",INITIAL_HEAD)?
+    fast_check_leaf(stage,"index",FAST_INDEX)?
+    let cat=fast_catalog()
+    fast_check_leaf(stage,"pack-catalog",cat.view_of())?
+    fast_check_leaf(stage,"write.guard","")?
+    fast_check_leaf(stage,"worktree.guard","")?
+    for name in ["objects","refs"]{
+        let fd=stage.open_dir_at_nofollow(name)?
+        defer std.os.DirFd.close_quiet(move fd)
+        fast_raw_names(fd,[])?
+        fd.sync()?
+        require_same(fd.borrow().fstat()?,stage.fstatat_bytes(name,AT_SYMLINK_NOFOLLOW)?)?
+    }
+    fast_raw_names(stage,names)?
+    stage.sync()?
+}
+// The explicit recovery authority is written only after all complete stage
+// leaves and subdirs have been durably synced. Root and stage inode binding
+// prevents a similarly named directory or legacy empty lock from being used.
+priv fn fast_init_seal(root:std.os.DirFd,stage:std.os.DirFd)->str needs {std.os.Libc} fails {std.os.Errno}{
+    let r=root.borrow().fstat()?
+    let s=stage.borrow().fstat()?
+    "pebble-fast-init 1\nroot:${std.sys.stat_dev(r)}:${std.sys.stat_ino(r)}\nstage:${std.sys.stat_dev(s)}:${std.sys.stat_ino(s)}\n"
+}
+priv fn fast_lock_pin(root:std.os.DirFd,lock:std.os.Fd,stage:std.os.DirFd) needs {std.os.Libc,std.sys.Fs} fails {std.os.Errno,std.sys.IoError,RepoError}{
+    let st=lock.fstat()?
+    if (std.sys.stat_mode(st)&61440)!=32768||std.sys.stat_nlink(st)!=1{fail RepoError{message:"unsafe initialization lock"}}
+    require_same(st,root.fstatat_bytes(".pebble-init.lock",AT_SYMLINK_NOFOLLOW)?)?
+    let expected=fast_init_seal(root,stage)?
+    fast_check_leaf(root,".pebble-init.lock",expected)?
+    require_same(st,root.fstatat_bytes(".pebble-init.lock",AT_SYMLINK_NOFOLLOW)?)?
+}
+// Raw bounded dirent parsing prevents a malformed UTF-8 reserved name
+// from being hidden by a text directory listing. Unsupported spellings fail
+// closed before any new metadata is published.
+priv fn fast_init_names(root:std.os.DirFd,phase:u8) needs {std.os.Libc} fails {std.os.Errno,std.Malformed,RepoError}{
+    let scan=root.open_dir_at_nofollow(".")?
+    defer std.os.DirFd.close_quiet(move scan)
+    let cursor=std.os.DirCursor.new()
+    let buffer=std.bytes.Bytes.new()
+    loop{
+        let next=cursor.next(scan,mut buffer,32768)?
+        let .Some(e)=next else{break}
+        if e.name_off>buffer.len()||e.name_len>buffer.len()-e.name_off{fail RepoError{message:"invalid root directory entry"}}
+        let raw=buffer.view_of()[e.name_off..e.name_off+e.name_len]
+        if std.bytes.cmp(raw,".")==.Equal||std.bytes.cmp(raw,"..")==.Equal{continue}
+        let name=std.text.from_utf8_slice(raw)?
+        let lower=std.text.lower(name)
+        if phase!=0&&name==".pebble-init.lock"{continue}
+        if phase==1&&name==".pebble-init-stage"{continue}
+        if phase==2&&name==".pebble"{continue}
+        if lower==".pebble"||lower.starts_with(".pebble-init"){
+            fail RepoError{message:"foreign or conflicting initialization entry: $name"}
+        }
+    }
+}
+priv fn fast_finish_init(root_path:str,root:std.os.DirFd,lock:std.os.Fd,stage:std.os.DirFd,have_stage:bool,pause_at:str)->Repository needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,Native} fails {std.os.Errno,std.sys.IoError,std.Malformed,RepoError}{
+    // Retain both actual new guard descriptors through publication and ACK.
+    let worktree=stage.open_at_bytes("worktree.guard",READ_SAFE,0)?
+    defer std.os.close_quiet(move worktree)
+    let writer=stage.open_at_bytes("write.guard",READ_SAFE,0)?
+    defer std.os.close_quiet(move writer)
+    let _=std.os.Libc.flock(worktree.borrow().raw_fd(),6)?
+    let _=std.os.Libc.flock(writer.borrow().raw_fd(),6)?
+    fast_init_names(root,if have_stage{1u8}else{2u8})?
+    fast_lock_pin(root,lock,stage)?
+    fast_check_stage(stage)?
+    let stage_leaf=if have_stage{".pebble-init-stage"}else{".pebble"}
+    require_same(stage.borrow().fstat()?,root.fstatat_bytes(stage_leaf,AT_SYMLINK_NOFOLLOW)?)?
+    if have_stage{
+        fast_init_pause("before-publish",pause_at)?
+        fast_init_names(root,1)?
+        fast_lock_pin(root,lock,stage)?
+        fast_check_stage(stage)?
+        require_same(stage.borrow().fstat()?,root.fstatat_bytes(stage_leaf,AT_SYMLINK_NOFOLLOW)?)?
+        publish_noreplace(root)?
+        root.sync()?
+    }
+    fast_init_pause("published",pause_at)?
+    // Exact published pristine skeleton, no clobber existing ignore data.
+    fast_init_names(root,2)?
+    fast_lock_pin(root,lock,stage)?
+    require_same(stage.borrow().fstat()?,root.fstatat_bytes(".pebble",AT_SYMLINK_NOFOLLOW)?)?
+    fast_check_stage(stage)?
+    create_synced(root,".pebbleignore",IGNORE,420) catch {
+        std.os.Errno{code}=>{if code!=17{fail std.os.Errno{code}}}
+    }
+    fast_init_pause("before-unlock",pause_at)?
+    fast_init_names(root,2)?
+    fast_lock_pin(root,lock,stage)?
+    require_same(stage.borrow().fstat()?,root.fstatat_bytes(".pebble",AT_SYMLINK_NOFOLLOW)?)?
+    fast_check_stage(stage)?
+    let named=std.os.DirFd.open_dir_nofollow(root_path)?
+    defer std.os.DirFd.close_quiet(move named)
+    require_same(root.borrow().fstat()?,named.borrow().fstat()?)?
+    require_same(worktree.fstat()?,stage.fstatat_bytes("worktree.guard",AT_SYMLINK_NOFOLLOW)?)?
+    require_same(writer.fstat()?,stage.fstatat_bytes("write.guard",AT_SYMLINK_NOFOLLOW)?)?
+    root.unlink_at(".pebble-init.lock",0)?
+    root.sync()?
+    Repository{root:root_path.clone(),head:"heads/main",filesystem:false,staging:true}
+}
+pub fn fast_init_repository(path:str,pause_at:str)->Repository needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,Native} fails {std.os.Errno,std.sys.IoError,std.Malformed,RepoError}{
+    let root_path=ordinary_root(path)?
+    let root=std.os.DirFd.open_dir_nofollow(root_path)?
+    defer std.os.DirFd.close_quiet(move root)
+    reject_metadata(root,false)?
+    fast_init_names(root,0)?
+    root.sync()?
+    let lock=root.open_at_bytes(".pebble-init.lock",CREATE_NEW,384)?
+    defer std.os.close_quiet(move lock)
+    let _=std.os.Libc.flock(lock.borrow().raw_fd(),6)?
+    std.os.Libc.fsync(lock.borrow().raw_fd())?
+    reject_metadata(root,true)?
+    fast_init_names(root,1)?
+    root.mkdir_at_bytes(".pebble-init-stage",448)?
+    let stage=root.open_dir_at_nofollow(".pebble-init-stage")?
+    defer std.os.DirFd.close_quiet(move stage)
+    fast_init_pause("stage-created",pause_at)?
+    synced_subdir(stage,"objects")?
+    synced_subdir(stage,"refs")?
+    create_synced(stage,"format",FAST_FORMAT,384)?
+    create_synced(stage,"HEAD",INITIAL_HEAD,384)?
+    create_synced(stage,"index",FAST_INDEX,384)?
+    let cat=fast_catalog()
+    create_synced(stage,"pack-catalog",cat.view_of(),384)?
+    create_synced(stage,"write.guard","",384)?
+    create_synced(stage,"worktree.guard","",384)?
+    stage.sync()?
+    let sealed=fast_init_seal(root,stage)?
+    std.os.write_all(lock,sealed)?
+    std.os.Libc.fsync(lock.borrow().raw_fd())?
+    root.sync()?
+    fast_finish_init(root_path,root,lock,stage,true,pause_at)?
+}
+// Recovery is explicit and can finish only exact completely sealed,
+// otherwise pristine in-progress state. Unsealed partial directories and
+// competing/stale legacy locks deliberately require manual inspection.
+pub fn recover_fast_init(path:str)->Repository needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,Native} fails {std.os.Errno,std.sys.IoError,std.Malformed,RepoError}{
+    let root_path=ordinary_root(path)?
+    let root=std.os.DirFd.open_dir_nofollow(root_path)?
+    defer std.os.DirFd.close_quiet(move root)
+    let lock=root.open_at_bytes(".pebble-init.lock",READ_SAFE,0)?
+    defer std.os.close_quiet(move lock)
+    let _=std.os.Libc.flock(lock.borrow().raw_fd(),6)?
+    let installed=anchored_meta_present(root)?
+    let leaf=if installed{".pebble"}else{".pebble-init-stage"}
+    let stage=root.open_dir_at_nofollow(leaf)?
+    defer std.os.DirFd.close_quiet(move stage)
+    fast_finish_init(root_path,root,lock,stage,!installed,"")?
+}
+priv fn run_fast_init(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,Native} fails {std.os.Errno,std.sys.IoError,std.Malformed,RepoError}{
+    if args[0]=="recover-fast-init"{
+        if args.len()!=1{return 2}
+        let r=recover_fast_init(".")?
+        std.sys.Stdio.write_out("Recovered empty fast Pebble repository in ${r.root}\n")?
+        return 0
+    }
+    if args.len()>2{return 2}
+    let pause_at=""
+    if args.len()==2{
+        if !args[1].starts_with("--pause="){return 2}
+        pause_at=args[1][8..].clone()
+        if pause_at!="stage-created" && pause_at!="before-publish" && pause_at!="published" && pause_at!="before-unlock"{return 2}
+    }
+    let r=fast_init_repository(".",pause_at)?
+    std.sys.Stdio.write_out("Initialized empty fast Pebble repository in ${r.root}\n")?
+    0
+}

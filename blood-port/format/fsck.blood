@@ -220,12 +220,23 @@ priv fn fsck_core(root_path:str,root:std.os.DirFd,meta:std.os.DirFd)->FsckResult
     let objects=open_child(meta,"objects")?;defer std.os.DirFd.close_quiet(move objects)
     let refs=open_child(meta,"refs")?;defer std.os.DirFd.close_quiet(move refs)
     let meta_start=fsck_metadata(meta)?
-    let caps=marker_caps(meta_start.marker.bytes.view_of())?
+    let caps=marker_caps_for_full_fsck(meta_start.marker.bytes.view_of())?
+    let incremental=std.bytes.cmp(meta_start.marker.bytes.view_of(),INCREMENTAL_MARKER)==.Equal
+    // New-marker audit is strict about both guards and pack-only inventory.
+    // Legacy repositories retain existing diagnostic-only derived semantics.
+    if incremental{
+        let .Some(wt)=fsck_read_meta(meta,"worktree.guard",1)? else{fail CodecError{rule:"incremental-missing-worktree-guard"}}
+        let .Some(wr)=fsck_read_meta(meta,"write.guard",1)? else{fail CodecError{rule:"incremental-missing-write-guard"}}
+        require(wt.bytes.len()==0&&wr.bytes.len()==0&&stage_empty_loose(objects)?,"incremental-audit-inventory")?
+    }
     let head=parse_head(meta_start.head.bytes.view_of())?
     let index=fsck_index(meta_start,caps)?
     let loose_names=fsck_names(objects,false)?;let ref_names=fsck_names(refs,false)?;let pack_names=fsck_names(meta,true)?
     let packs=scan_packs(meta)?
     let derived=fsck_derived(meta,packs)?
+    if incremental{
+        require(derived.catalog=="complete"&&derived.missing==0&&derived.invalid==0&&pack_names.len()==2*packs.len()+1,"incremental-audit-derived")?
+    }
     let catalog=ref_catalog_raw(refs)?
     let current=fsck_ref_root(catalog,head)?
     let ids:Vec<ID>=[];let seen=Set.new<ID>()
@@ -236,6 +247,19 @@ priv fn fsck_core(root_path:str,root:std.os.DirFd,meta:std.os.DirFd)->FsckResult
         loose.push(id);fsck_add(mut seen,mut ids,id)?
     }
     for pack in packs{for e in pack.entries{packed_count+=1;fsck_add(mut seen,mut ids,e.id)?}}
+    if incremental{
+        require(packed_count==ids.len()&&packs.len()<=INCREMENTAL_MAX_PACKS,"incremental-audit-unique-inventory")?
+        let physical:u64=0
+        for p in packs{
+            require(p.stamp.len<=INCREMENTAL_MAX_BYTES-physical,"incremental-audit-size")?
+            physical+=p.stamp.len
+            for e in p.entries{require(e.codec==0,"incremental-audit-raw-only")?}
+        }
+        if current==fsck_zero(){
+            require(head=="heads/main"&&catalog.is_empty(),"incremental-audit-unborn-ref")?
+            if index.is_none(){require(packs.is_empty(),"incremental-audit-unborn-neutral-pack")?}else{require(!packs.is_empty(),"incremental-audit-unborn-stage-pack")?}
+        }else{require(!packs.is_empty(),"incremental-audit-branch-pack")?}
+    }
     // Physical enumeration must be complete before graph verification. The
     // shared loader validates every representation for every ID including
     // duplicates and unreachable objects; graph semantic proof covers all.
@@ -279,6 +303,12 @@ priv fn fsck_core(root_path:str,root:std.os.DirFd,meta:std.os.DirFd)->FsckResult
     let again=scan_packs(meta)?
     require(again.len()==packs.len(),"fsck-pack-changed")?
     for i in 0..packs.len(){require(again[i].name==packs[i].name&&again[i].stamp==packs[i].stamp&&again[i].entries.len()==packs[i].entries.len(),"fsck-pack-changed")?}
+    if incremental{
+        // Revalidate actual canonical derived bytes, including zero-count
+        // catalog for unborn state. All pack payloads were fully scanned above.
+        let derived_again=fsck_derived(meta,again)?
+        require(derived_again.catalog=="complete"&&derived_again.missing==0&&derived_again.invalid==0&&stage_empty_loose(objects)?,"incremental-audit-derived")?
+    }
     for id in loose{let _=load_loose(objects,id,mut budget)?}
     require(fsck_metadata_equal(meta_start,fsck_metadata(meta)?)&&fsck_refs_equal(catalog,ref_catalog_raw(refs)?),"fsck-metadata-changed")?
     fsck_same_dirs(root_path,root,meta,objects,refs)?;fsck_forbid(meta)?

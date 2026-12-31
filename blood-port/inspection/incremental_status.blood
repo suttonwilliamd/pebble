@@ -1,0 +1,90 @@
+namespace pebble.inspection
+
+// Versioned read-only STATUS. Only exact incremental-integrity-v1 repositories
+// may use it. Legacy marker and strict status code remain unchanged. No stat
+// cache, no writes, no historical claim, no skip of tracked/ignored paths;
+// use the same worktree walk as the ordinary status command.
+priv fn status_dispatch(root:str,dir:std.os.DirFd,meta:std.os.DirFd,filter:str)->str needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let marker=capture_pin(meta,"format","format",128,false)?
+    if std.bytes.cmp(marker.bytes.view_of(),pv2.INCREMENTAL_MARKER)==.Equal{
+        return incremental_status_unlocked(root,dir,meta,filter)?
+    }
+    status_unlocked(root,filter)?
+}
+priv fn incremental_status_unlocked(root:str,dir:std.os.DirFd,meta:std.os.DirFd,filter:str)->str needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    pv2.require(filter==""||filter=="--staged"||filter=="--unstaged","usage")?
+    let refs=meta.open_dir_at_nofollow("refs") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-ref-directory"}}
+    defer std.os.DirFd.close_quiet(move refs)
+    let objects=meta.open_dir_at_nofollow("objects") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-object-directory"}}
+    defer std.os.DirFd.close_quiet(move objects)
+    let rs=capture_stat(dir)?;let ms=capture_stat(meta)?;let fs=capture_stat(refs)?;let os=capture_stat(objects)?
+    let pins=capture_pins(meta,refs)?
+    let _=pv2.marker_caps_incremental(pins[0].bytes.view_of())?
+    pv2.require(pins[2].stamp.is_some(),"incremental-status-requires-index-and-ref")?
+    let state=pv2.incremental_read_add_state_at(meta,objects,refs,pins[0].bytes.view_of(),pins[1].bytes.view_of(),pins[2].bytes.view_of(),pins[3].bytes.view_of())?
+    // Same effective-tree path/regular-file constraints and staged graph
+    // proof as fast ADD. The manifest's canonical authenticated wire is
+    // sufficient for live-size/checksum comparison; chunk payloads of a
+    // neutral status are not used. Full fsck still reads every record.
+    let info=Map.new<pv2.ID,FileInfo>()
+    let budget=pv2.MAX_GRAPH_READ
+    for e in state.entries{
+        if !info.contains(e.id){
+            let rec=pv2.incremental_load_at(meta,objects,mut state.snapshot,e.id,mut budget)?.record
+            pv2.require(rec.kind==3,"manifest-type")?
+            info.insert(e.id,FileInfo{size:rec.total,sum:rec.checksum})
+        }
+    }
+    let staged=entry_map(state.entries)
+    let old=entry_map(state.base_entries)
+    let codes=Map.new<str,str>()
+    for e in state.entries{
+        if old.get_cloned(e.path) is .Some(j){
+            if state.base_entries[j].id!=e.id||state.base_entries[j].mode!=e.mode{codes.insert(e.path.clone(),"M ")}
+        }else{codes.insert(e.path.clone(),"A ")}
+    }
+    for e in state.base_entries{if !staged.contains(e.path){codes.insert(e.path.clone(),"D ")}}
+    let live=scan_at(dir,state.entries)?
+    for path in live.keys_view(){
+        let .Some(f)=live.get_view(path) else{fail pv2.CodecError{rule:"worktree-scan"}}
+        if staged.get_cloned(path) is .Some(j){
+            let e=state.entries[j]
+            let .Some(prior)=info.get_cloned(e.id) else{fail pv2.CodecError{rule:"manifest-type"}}
+            let mode=if f.mode>=2&&e.mode>=2{e.mode}else{f.mode}
+            if prior.size!=f.size||prior.sum!=f.sum||e.mode!=mode{
+                let x=if codes.get_cloned(path) is .Some(c){c[..1].clone()}else{" "}
+                codes.insert(path.clone(),"${x}M")
+            }
+        }else{
+            if codes.contains(path){let key=path.clone();key.push_byte(0);codes.insert(move key,"??")}
+            else{codes.insert(path.clone(),"??")}
+        }
+    }
+    for e in state.entries{
+        if !live.contains(e.path){
+            let x=if codes.get_cloned(e.path) is .Some(c){c[..1].clone()}else{" "}
+            codes.insert(e.path.clone(),"${x}D")
+        }
+    }
+    // Pin the original descriptors, entire metadata bytes and stamps, and
+    // authenticate all touched wires again before reporting. No worktree
+    // atomic snapshot is claimed (same per-file/directory stability as
+    // ordinary status). Compatible worktree guard is held by status_text.
+    pv2.incremental_repin_at(meta,objects,state.snapshot)?
+    pv2.require(pins_equal(pins,capture_pins(meta,refs)?),"status-metadata-changed")?
+    same_repo_dirs(root,dir,meta)?
+    pv2.require(rs==capture_stat(dir)?&&ms==capture_stat(meta)?&&ms==stat_leaf(dir,".pebble")?&&fs==capture_stat(refs)?&&fs==stat_leaf(meta,"refs")?&&os==capture_stat(objects)?&&os==stat_leaf(meta,"objects")?,"status-directory-changed")?
+    let names:Vec<str>=[]
+    for n in codes.keys_view(){names.push(n.clone())}
+    names.sort()
+    let text="On branch ${state.head[6..]}\n"
+    if names.is_empty(){text.push("Working tree clean\n")}
+    for name in names{
+        let .Some(c)=codes.get_view(name) else{fail pv2.CodecError{rule:"status-code"}}
+        if filter=="--staged"&&(c.byte(0)==32||c=="??"){continue}
+        if filter=="--unstaged"&&c.byte(1)==32{continue}
+        let path=if name.ends_with("\0"){name[..name.len()-1]}else{name}
+        text.push("$c $path\n")
+    }
+    text
+}

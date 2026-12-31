@@ -1,0 +1,392 @@
+namespace pv2
+
+// Explicitly versioned experimental contract: ordinary guarded mutation
+// authenticates pack framing/index/catalog and touched object bytes, not
+// unrelated historical payloads. Full fsck remains a separate full scan.
+// Do not accept this marker in the ordinary strict v2 parser.
+pub const INCREMENTAL_MARKER:str="pebble-format 2\nrequires incremental-integrity-v1\nrequires staging-v1\n"
+pub fn marker_caps_incremental(marker:[u8])->StoreCaps fails {CodecError}{
+    require(std.bytes.cmp(marker,INCREMENTAL_MARKER)==.Equal,"incremental-required-marker")?
+    StoreCaps{filesystem:false,staging:true}
+}
+priv fn marker_caps_for_full_fsck(marker:[u8])->StoreCaps fails {CodecError}{
+    if std.bytes.cmp(marker,INCREMENTAL_MARKER)==.Equal{return marker_caps_incremental(marker)?}
+    marker_caps(marker)?
+}
+
+@derive(Copy)
+priv struct IncrementalLocator{pack:u64,entry:PackEntry}
+// A transient read snapshot, constructed only by bounded actual inventory
+// reads. Never a persistent certificate. Does not own writer guards or
+// authorize publication; caller must hold and repin its original guards.
+pub struct IncrementalSnapshot{
+    packs:Vec<PackInfo>,
+    names:Vec<FsckFile>,
+    indexes:Vec<FsckMetaFile>,
+    catalog:FsckMetaFile,
+    locator:Map<ID,IncrementalLocator>,
+    touched:Set<ID>,
+    touched_order:Vec<ID>
+}
+pub struct IncrementalCommitState{
+    pub base:ID,
+    pub tree:ID,
+    pub base_entries:Vec<Edge>,
+    pub staged_entries:Vec<Edge>,
+    pub snapshot:IncrementalSnapshot
+}
+priv const INCREMENTAL_MAX_PACKS:u64=128
+priv const INCREMENTAL_MAX_BYTES:u64=67108864
+
+priv fn incremental_read_marker_at(meta:std.os.DirFd)->FsckMetaFile needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let .Some(m)=fsck_read_meta(meta,"format",128)? else{fail CodecError{rule:"version"}}
+    let _=marker_caps_incremental(m.bytes.view_of())?
+    move m
+}
+// Verify all physical record headers and the named footer. The footer is
+// NOT rehashed over skipped payloads under this explicit incremental policy.
+priv fn incremental_scan_pack(meta:std.os.DirFd,name:str)->PackInfo needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let fd=open_pack(meta,name)?
+    defer std.os.close_quiet(move fd)
+    let stamp=regular_pack_stamp(fd)?
+    require(stamp.len>=44&&stamp.len<=MAX_PACK_BYTES,"pack-size")?
+    let end=stamp.len-32
+    let h=pread_bytes(fd,0,12)?
+    require(pack_magic(h.view_of(),"PBPACK"),"pack-version")?
+    let r=std.bytes.Reader.new(h.view_of()[8..])
+    let count=read_u32(mut r)?.to_u64()
+    require(count>0&&count<=MAX_PACK_OBJECTS&&count<=(end-12)/(RECORD_HEADER+1),"pack-count")?
+    let entries=Vec.with_capacity<PackEntry>(count)
+    let off:u64=12
+    for i in 0..count{
+        require(off<=end&&RECORD_HEADER<=end-off,"pack-truncated")?
+        let rh=pread_bytes(fd,off,RECORD_HEADER)?
+        let e=parse_pack_header(rh.view_of(),off+RECORD_HEADER)?
+        require(e.codec==0&&e.offset<=end&&e.stored_size<=end-e.offset,"incremental-raw-pack-only")?
+        if i>0{require(id_less(entries[i-1].id,e.id),"pack-order")?}
+        off=e.offset+e.stored_size
+        entries.push(e)
+    }
+    require(off==end,"pack-trailing")?
+    let footer=pread_bytes(fd,end,32)?
+    require(std.enc.hex_str(footer.view_of())==name&&regular_pack_stamp(fd)?==stamp,"pack-changed")?
+    PackInfo{name:name.clone(),entries:move entries,stamp}
+}
+priv fn incremental_pack_equal(a:PackInfo,b:PackInfo)->bool{
+    if a.name!=b.name||a.stamp!=b.stamp||a.entries.len()!=b.entries.len(){return false}
+    for j in 0..a.entries.len(){
+        let x=a.entries[j];let y=b.entries[j]
+        if x.id!=y.id||x.codec!=y.codec||x.raw_size!=y.raw_size||x.stored_size!=y.stored_size||x.offset!=y.offset{return false}
+    }
+    true
+}
+priv fn incremental_filter_pending(all:Vec<FsckFile>,pending:str)->Vec<FsckFile> fails {CodecError}{
+    let names:Vec<FsckFile>=[]
+    let pack_found=false
+    if !pending.is_empty(){require(valid_pack_name(pending),"incremental-pending-name")?}
+    for f in all{
+        if !pending.is_empty()&&f.name=="pack-${pending}.pack"{pack_found=true;continue}
+        if !pending.is_empty()&&f.name=="pack-${pending}.idx"{continue}
+        names.push(FsckFile{name:f.name.clone(),stamp:f.stamp})
+    }
+    require(pending.is_empty()||pack_found,"incremental-pending-pack-absent")?
+    move names
+}
+// The pending form excludes one caller-known pack and its optional derived
+// index, but only when the still-visible catalog equals exact old bytes.
+// Caller must independently authenticate the entire deterministic pending
+// pack and index and enforce the intended publication/recovery phase.
+priv fn incremental_open_mode(meta:std.os.DirFd,objects:std.os.DirFd,pending:str,expected_catalog:[u8])->IncrementalSnapshot needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    fsck_forbid(meta)?
+    require(stage_empty_loose(objects)?,"incremental-pack-only")?
+    let marker=incremental_read_marker_at(meta)?
+    let all=fsck_names(meta,true)?
+    let names=incremental_filter_pending(all,pending)?
+    let packs:Vec<PackInfo>=[]
+    let indexes:Vec<FsckMetaFile>=[]
+    let count:u64=0;let bytes:u64=0
+    let locator=Map.new<ID,IncrementalLocator>()
+    for f in names{
+        if f.name=="pack-catalog"{continue}
+        require(f.name.len()==73||f.name.len()==74,"pack-filename")?
+        let name=f.name[5..69].clone()
+        require(valid_pack_name(name),"pack-filename")?
+        if f.name[69..]==".idx"{continue}
+        require(f.name[69..]==".pack","pack-filename")?
+        let p=incremental_scan_pack(meta,name)?
+        require(p.stamp==f.stamp&&p.stamp.len<=INCREMENTAL_MAX_BYTES-bytes&&p.entries.len()<=MAX_PACK_OBJECTS-count,"incremental-limit-or-changed")?
+        for e in p.entries{
+            require(!locator.contains(e.id),"incremental-duplicate-id")?
+            locator.insert(e.id,IncrementalLocator{pack:packs.len(),entry:e})
+        }
+        let .Some(ix)=fsck_read_meta(meta,"pack-${name}.idx",44+INDEX_ENTRY*MAX_PACK_OBJECTS+32)? else{fail CodecError{rule:"incremental-missing-index"}}
+        require(matches_index(p,ix.bytes.view_of())?,"incremental-index-mismatch")?
+        bytes+=p.stamp.len;count+=p.entries.len()
+        packs.push(move p);indexes.push(move ix)
+    }
+    require(packs.len()<=INCREMENTAL_MAX_PACKS&&names.len()==2*packs.len()+1,"incremental-complete-inventory")?
+    let .Some(catalog)=fsck_read_meta(meta,"pack-catalog",12+32*MAX_PACKS+32)? else{fail CodecError{rule:"incremental-missing-catalog"}}
+    let raw=catalog.bytes.view_of()
+    require(raw.len()==44+32*packs.len()&&pack_magic(raw,"PBCATL")&&valid_checksum(raw),"incremental-catalog")?
+    if !pending.is_empty(){require(std.bytes.cmp(raw,expected_catalog)==.Equal,"incremental-old-catalog-changed")?}
+    let d=std.bytes.Reader.new(raw[8..])
+    require(read_u32(mut d)?.to_u64()==packs.len(),"incremental-catalog-count")?
+    for p in packs{require(std.enc.hex_32(read_digest(mut d)?)==p.name,"incremental-catalog-membership")?}
+    require(d.remaining()==32,"incremental-catalog")?
+    // The before/after observed namespace includes the excluded pending
+    // artifact as well; all old derived files have exact descriptor bytes.
+    require(fsck_names_equal(all,fsck_names(meta,true)?)&&stage_empty_loose(objects)?&&fsck_meta_equal(marker,incremental_read_marker_at(meta)?),"incremental-inventory-changed")?
+    for i in 0..packs.len(){
+        require(fsck_stat_at(meta,"pack-${packs[i].name}.idx")?==.Some(indexes[i].stamp),"incremental-index-changed")?
+    }
+    require(fsck_stat_at(meta,"pack-catalog")?==.Some(catalog.stamp),"incremental-catalog-changed")?
+    IncrementalSnapshot{packs:move packs,names:move names,indexes:move indexes,catalog:move catalog,locator:move locator,touched:Set.new<ID>(),touched_order:[]}
+}
+pub fn incremental_open_at(meta:std.os.DirFd,objects:std.os.DirFd)->IncrementalSnapshot needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    incremental_open_mode(meta,objects,"","")?
+}
+pub fn incremental_open_pending_at(meta:std.os.DirFd,objects:std.os.DirFd,known_name:str,base_catalog:[u8])->IncrementalSnapshot needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    require(valid_pack_name(known_name),"incremental-pending-name")?
+    incremental_open_mode(meta,objects,known_name,base_catalog)?
+}
+pub fn incremental_has(snapshot:IncrementalSnapshot,id:ID)->bool{snapshot.locator.contains(id)}
+pub fn incremental_catalog(snapshot:IncrementalSnapshot)->std.bytes.Bytes{
+    let b=std.bytes.Bytes.with_capacity(snapshot.catalog.bytes.len())
+    b.push_bytes(snapshot.catalog.bytes.view_of());b
+}
+pub fn incremental_pack_names(snapshot:IncrementalSnapshot)->Vec<str>{
+    let out:Vec<str>=[]
+    for p in snapshot.packs{out.push(p.name.clone())}
+    move out
+}
+pub fn incremental_stamp(snapshot:IncrementalSnapshot,name:str)->Option<std.sys.Stat>{
+    for f in snapshot.names{if f.name==name{return .Some(f.stamp)}}
+    .None
+}
+priv fn incremental_note_touch(mut snapshot:IncrementalSnapshot,id:ID) fails {CodecError}{
+    require(snapshot.locator.contains(id),"incremental-missing-object")?
+    if snapshot.touched.insert(id){snapshot.touched_order.push(id)}
+}
+pub fn incremental_load_at(meta:std.os.DirFd,objects:std.os.DirFd,mut snapshot:IncrementalSnapshot,id:ID,mut budget:u64)->LooseObject needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let .Some(loc)=snapshot.locator.get_cloned(id) else{fail CodecError{rule:"incremental-missing-object"}}
+    require(fsck_stat_at(objects,object_filename(id)?)?.is_none(),"incremental-loose-copy")?
+    let obj=read_packed_record(meta,snapshot.packs[loc.pack],loc.entry,mut budget)?
+    require(fsck_stat_at(objects,object_filename(id)?)?.is_none(),"incremental-loose-copy")?
+    incremental_note_touch(mut snapshot,id)?
+    move obj
+}
+// Verify changed/new regular manifests against current actual pack payloads;
+// all old/new tree edges must name an existing manifest locator. Canonical
+// tree bytes must already have been authenticated separately by the caller.
+// No authorization can be obtained by simply supplying invented edges here.
+pub fn incremental_verify_changed(meta:std.os.DirFd,objects:std.os.DirFd,mut snapshot:IncrementalSnapshot,base_entries:Vec<Edge>,staged_entries:Vec<Edge>) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    fsck_effective_paths(base_entries)?;fsck_effective_paths(staged_entries)?
+    for e in base_entries{require(e.mode<2&&e.id.kind==3&&incremental_has(snapshot,e.id),"incremental-regular-existing-manifest")?}
+    let roots:Vec<ID>=[];let oldpos:u64=0
+    for e in staged_entries{
+        require(e.mode<2&&e.id.kind==3&&incremental_has(snapshot,e.id),"incremental-regular-existing-manifest")?
+        while oldpos<base_entries.len()&&std.bytes.cmp(base_entries[oldpos].path,e.path)==.Less{oldpos+=1}
+        if oldpos>=base_entries.len()||base_entries[oldpos].path!=e.path||base_entries[oldpos].mode!=e.mode||base_entries[oldpos].id!=e.id{roots.push(e.id)}
+    }
+    let graph=verify_roots(meta,objects,snapshot.packs,roots,StoreCaps{filesystem:false,staging:true})?
+    // Every reachable typed ID actually authenticated by the independent
+    // changed graph proof is retained in the snapshot's private touch set.
+    let pending:Vec<ID>=[]
+    for id in roots{pending.push(id)}
+    let noted=Set.new<ID>()
+    while !pending.is_empty(){
+        let id=pending.pop() catch {std.NotFound=>fail CodecError{rule:"internal-graph-stack"}}
+        if !noted.insert(id){continue}
+        incremental_note_touch(mut snapshot,id)?
+        let node=graph.nodes[node_index(graph.index,id)?]
+        for e in node.edges{pending.push(e.id)}
+    }
+    require(noted.len()==graph.nodes.len(),"incremental-changed-graph-closure")?
+}
+priv fn incremental_inventory_equal(a:IncrementalSnapshot,b:IncrementalSnapshot)->bool{
+    if !fsck_names_equal(a.names,b.names)||!fsck_meta_equal(a.catalog,b.catalog)||a.packs.len()!=b.packs.len(){return false}
+    for i in 0..a.packs.len(){
+        if !incremental_pack_equal(a.packs[i],b.packs[i])||!fsck_meta_equal(a.indexes[i],b.indexes[i]){return false}
+    }
+    true
+}
+priv fn incremental_rehash_touched(meta:std.os.DirFd,objects:std.os.DirFd,old:IncrementalSnapshot,mut current:IncrementalSnapshot) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let budget=MAX_GRAPH_READ
+    for id in old.touched_order{let _=incremental_load_at(meta,objects,mut current,id,mut budget)?}
+}
+priv fn incremental_repin_boundary(meta:std.os.DirFd,objects:std.os.DirFd,snapshot:IncrementalSnapshot,pending:str) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let _=incremental_read_marker_at(meta)?
+    fsck_forbid(meta)?
+    require(stage_empty_loose(objects)?&&fsck_names_equal(snapshot.names,incremental_filter_pending(fsck_names(meta,true)?,pending)?),"incremental-inventory-changed")?
+}
+// Fast guarded transaction boundary: exact previously authenticated file identities,
+// catalog and index bytes. This is not a replacement for initial graph proof,
+// ref-publication authentication, final authentication or independent fsck.
+pub fn incremental_repin_identity_at(meta:std.os.DirFd,objects:std.os.DirFd,snapshot:IncrementalSnapshot) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    incremental_repin_boundary(meta,objects,snapshot,"")?
+    let .Some(cat)=fsck_read_meta(meta,"pack-catalog",12+32*MAX_PACKS+32)? else{fail CodecError{rule:"incremental-missing-catalog"}}
+    require(fsck_meta_equal(snapshot.catalog,cat),"incremental-catalog-changed")?
+    for i in 0..snapshot.packs.len(){
+        let name=snapshot.packs[i].name
+        let .Some(ix)=fsck_read_meta(meta,"pack-${name}.idx",44+INDEX_ENTRY*MAX_PACK_OBJECTS+32)? else{fail CodecError{rule:"incremental-missing-index"}}
+        require(fsck_meta_equal(snapshot.indexes[i],ix),"incremental-index-changed")?
+    }
+    incremental_repin_boundary(meta,objects,snapshot,"")?
+}
+// Reauthenticate only the exact previously verified touched records on a
+// stable descriptor. Adjacent selected records can share one pread; no
+// unrelated payload is read. Reconstructing/decoding the same SHA-verified
+// wire a second time is redundant. Initial graph verification, appended
+// frame proof, pending recovery and full strict fsck remain unchanged.
+priv fn incremental_rehash_selected_runs(meta:std.os.DirFd,snapshot:IncrementalSnapshot) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let budget=MAX_GRAPH_READ
+    let count:u64=0
+    for p in snapshot.packs{
+        let selected=false
+        for e in p.entries{if snapshot.touched.contains(e.id){selected=true;break}}
+        if !selected{continue}
+        let fd=open_pack(meta,p.name)?
+        defer std.os.close_quiet(move fd)
+        require(regular_pack_stamp(fd)?==p.stamp,"incremental-pack-changed")?
+        let i:u64=0
+        while i<p.entries.len(){
+            let e=p.entries[i]
+            if !snapshot.touched.contains(e.id){i+=1;continue}
+            require(e.codec==0&&e.offset>=RECORD_HEADER&&e.raw_size<=budget,"incremental-record-bounds")?
+            let start=e.offset-RECORD_HEADER
+            let end=e.offset+e.stored_size
+            let j=i+1
+            while j<p.entries.len(){
+                let next=p.entries[j]
+                if !snapshot.touched.contains(next.id)||next.offset<RECORD_HEADER||next.offset-RECORD_HEADER!=end||next.offset+next.stored_size-start>1048576{break}
+                end=next.offset+next.stored_size
+                j+=1
+            }
+            let raw=pread_bytes(fd,start,end-start)?
+            for k in i..j{
+                let entry=p.entries[k]
+                require(entry.codec==0&&entry.raw_size==entry.stored_size&&entry.raw_size<=budget&&entry.offset>=RECORD_HEADER&&entry.offset-RECORD_HEADER>=start,"incremental-record-bounds")?
+                let h=entry.offset-RECORD_HEADER-start
+                let pos=entry.offset-start
+                require(pos<=raw.len()&&entry.stored_size<=raw.len()-pos&&h+RECORD_HEADER==pos,"incremental-record-bounds")?
+                let actual=parse_pack_header(raw.view_of()[h..pos],entry.offset)?
+                require(actual.id==entry.id&&actual.codec==entry.codec&&actual.raw_size==entry.raw_size&&actual.stored_size==entry.stored_size,"incremental-pack-changed")?
+                require(std.crypto.sha256(raw.view_of()[pos..pos+entry.stored_size])==entry.id.digest,"address")?
+                budget-=entry.raw_size;count+=1
+            }
+            i=j
+        }
+        require(regular_pack_stamp(fd)?==p.stamp,"incremental-pack-changed")?
+    }
+    require(count==snapshot.touched_order.len(),"incremental-touched-closure")?
+}
+pub fn incremental_repin_at(meta:std.os.DirFd,objects:std.os.DirFd,snapshot:IncrementalSnapshot) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    incremental_repin_identity_at(meta,objects,snapshot)?
+    incremental_rehash_selected_runs(meta,snapshot)?
+    incremental_repin_identity_at(meta,objects,snapshot)?
+}
+pub fn incremental_repin_pending_at(meta:std.os.DirFd,objects:std.os.DirFd,old:IncrementalSnapshot,known_name:str) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let current=incremental_open_pending_at(meta,objects,known_name,old.catalog.bytes.view_of())?
+    require(incremental_inventory_equal(old,current),"incremental-inventory-changed")?
+    incremental_rehash_touched(meta,objects,old,mut current)?
+    incremental_repin_boundary(meta,objects,current,known_name)?
+}
+// Permit exactly one canonical newly appended commit-only pack, no changed
+// old locators, files or indexes. The new catalog is canonically rebuilt by
+// the publisher; open_at independently checks its full exact membership.
+// New commit pack is small and fully hash-verified, never treated as old
+// skipped history. Return a new snapshot carrying the old touched evidence.
+pub fn incremental_repin_after_append_at(meta:std.os.DirFd,objects:std.os.DirFd,old:IncrementalSnapshot,new_pack_name:str,new_id:ID)->IncrementalSnapshot needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    require(valid_pack_name(new_pack_name)&&new_id.kind==5&&!incremental_has(old,new_id),"incremental-new-commit")?
+    let current=incremental_open_at(meta,objects)?
+    require(current.packs.len()==old.packs.len()+1&&current.names.len()==old.names.len()+2,"incremental-append-membership")?
+    let pos:u64=0;let found=false
+    for i in 0..current.packs.len(){
+        let p=current.packs[i]
+        if p.name==new_pack_name{
+            require(!found&&p.entries.len()==1&&p.entries[0].id==new_id,"incremental-new-commit-pack")?
+            let strict=scan_pack(meta,new_pack_name)?
+            require(incremental_pack_equal(p,strict),"incremental-new-commit-pack")?
+            found=true;continue
+        }
+        require(pos<old.packs.len()&&incremental_pack_equal(old.packs[pos],p)&&fsck_meta_equal(old.indexes[pos],current.indexes[i]),"incremental-old-pack-changed")?
+        pos+=1
+    }
+    require(found&&pos==old.packs.len(),"incremental-append-membership")?
+    for f in old.names{
+        if f.name!="pack-catalog"{require(incremental_stamp(current,f.name)==.Some(f.stamp),"incremental-old-namespace-changed")?}
+    }
+    incremental_rehash_touched(meta,objects,old,mut current)?
+    let budget=MAX_GRAPH_READ
+    let _=incremental_load_at(meta,objects,mut current,new_id,mut budget)?
+    incremental_repin_boundary(meta,objects,current,"")?
+    move current
+}
+// Guarded caller supplies exact durable base/tree from its staged or saved
+// intent. It owns exact index state, Next, branch CAS, and metadata/guard
+// pins. This only proves canonical base/current/staged records and changed
+// regular-file payloads. Recovery may have current==base or the intended new
+// commit (whose exact full wire/ID is checked separately by caller).
+pub fn incremental_read_commit_state_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head:[u8],branch_wire:[u8],base:ID,tree:ID)->IncrementalCommitState needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    incremental_read_commit_state_mode(meta,objects,refs,marker,head,branch_wire,base,tree,"","")?
+}
+// Candidate pending frame/index are independently validated by publisher;
+// this proves the same changed data from the complete old inventory before
+// repair, without depending on any object in the not-yet-catalogued frame.
+pub fn incremental_read_commit_state_pending_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head:[u8],branch_wire:[u8],base:ID,tree:ID,known_pack_name:str,base_catalog:[u8])->IncrementalCommitState needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    require(valid_pack_name(known_pack_name),"incremental-pending-name")?
+    incremental_read_commit_state_mode(meta,objects,refs,marker,head,branch_wire,base,tree,known_pack_name,base_catalog)?
+}
+// Exact unborn reference state requires the canonical HEAD name and no
+// raw ref entries (even invisible temporary names). A missing branch is
+// represented by zero ID, never by interpreting an arbitrary ref wire.
+priv fn incremental_branch_at(refs:std.os.DirFd,name:str,wire:[u8],catalog:Vec<RefEntry>,names:Vec<FsckFile>)->ID needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let leaf=ref_filename(name)?
+    if wire.is_empty(){
+        require(name=="heads/main"&&catalog.is_empty()&&names.is_empty()&&fsck_stat_at(refs,leaf)?.is_none(),"incremental-unborn-ref")?
+        return fsck_zero()
+    }
+    let branch=parse_ref(wire,leaf)?
+    require(catalog.len()==1&&branch.name==name&&catalog[0].name==name&&catalog[0].id==branch.id&&branch.id.kind==5,"incremental-single-branch")?
+    require(std.bytes.cmp(read_at(refs,leaf,MAX_REF_BYTES,MAX_REF_BYTES,"ref-not-found")?.view_of(),wire)==.Equal,"incremental-ref-changed")?
+    branch.id
+}
+priv fn incremental_empty_catalog(wire:[u8])->bool {
+    wire.len()==44&&pack_magic(wire,"PBCATL")&&wire[8]==0&&wire[9]==0&&wire[10]==0&&wire[11]==0&&valid_checksum(wire)
+}
+priv fn incremental_read_commit_state_mode(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head:[u8],branch_wire:[u8],base:ID,tree:ID,pending:str,base_catalog:[u8])->IncrementalCommitState needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let _=marker_caps_incremental(marker)?
+    require((base.kind==5||base==fsck_zero())&&tree.kind==4,"incremental-base-tree")?
+    let initial=fsck_metadata(meta)?
+    require(std.bytes.cmp(initial.marker.bytes.view_of(),marker)==.Equal&&std.bytes.cmp(initial.head.bytes.view_of(),head)==.Equal,"incremental-metadata-changed")?
+    let name=parse_head(head)?
+    let refs_start=ref_catalog_raw(refs)?;let rn=fsck_names(refs,false)?
+    let current=incremental_branch_at(refs,name,branch_wire,refs_start,rn)?
+    require((base!=fsck_zero()&&current.kind==5)||(base==fsck_zero()&&name=="heads/main"),"incremental-commit-unborn")?
+    require(pending.is_empty()||current==base,"incremental-pending-branch")?
+    let snapshot=if pending.is_empty(){incremental_open_at(meta,objects)?}else{incremental_open_pending_at(meta,objects,pending,base_catalog)?}
+    let budget=MAX_GRAPH_READ
+    let old_entries:Vec<Edge>=if base==fsck_zero(){[]}else{
+        let c=incremental_load_at(meta,objects,mut snapshot,base,mut budget)?.record
+        require(c.kind==5&&c.edges.len()>0&&c.edges[0].id.kind==4&&c.edges[0].id!=tree,"incremental-base-commit")?
+        for i in 1..c.edges.len(){require(incremental_has(snapshot,c.edges[i].id),"incremental-missing-parent")?}
+        let old=incremental_load_at(meta,objects,mut snapshot,c.edges[0].id,mut budget)?.record
+        require(old.kind==4,"incremental-tree")?
+        move old.edges
+    }
+    let staged=incremental_load_at(meta,objects,mut snapshot,tree,mut budget)?.record
+    require(staged.kind==4&&(base!=fsck_zero()||!staged.edges.is_empty()),"incremental-tree")?
+    if current!=base{
+        let next=incremental_load_at(meta,objects,mut snapshot,current,mut budget)?.record
+        require(next.kind==5&&next.edges.len()==(if base==fsck_zero(){1}else{2})&&next.edges[0].id==tree,"incremental-consumed-commit")?
+        if base!=fsck_zero(){require(next.edges[1].id==base,"incremental-consumed-commit")?}
+    }
+    // On unborn base the empty old entry set makes every staged manifest a
+    // changed root; the same typed checksum/length graph verifier must read
+    // every selected payload before first commit can be acknowledged.
+    incremental_verify_changed(meta,objects,mut snapshot,old_entries,staged.edges)?
+    if pending.is_empty(){incremental_repin_at(meta,objects,snapshot)?}else{incremental_repin_pending_at(meta,objects,snapshot,pending)?}
+    let refs_end=ref_catalog_raw(refs)?;let rn_end=fsck_names(refs,false)?
+    require(fsck_metadata_equal(initial,fsck_metadata(meta)?)&&fsck_refs_equal(refs_start,refs_end)&&fsck_names_equal(rn,rn_end)&&incremental_branch_at(refs,name,branch_wire,refs_end,rn_end)?==current,"incremental-metadata-changed")?
+    IncrementalCommitState{base,tree,base_entries:move old_entries,staged_entries:move staged.edges,snapshot:move snapshot}
+}

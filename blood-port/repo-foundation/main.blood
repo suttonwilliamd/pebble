@@ -93,7 +93,7 @@ pub fn read_at(root_path: str) -> Repository needs { std.os.Libc, std.sys.Fs } f
     let meta = root.open_dir_at_nofollow(".pebble")?
     defer std.os.DirFd.close_quiet(move meta)
     let marker = read_metadata(meta, "format", 128)?
-    if !valid_marker(marker) {
+    if !valid_marker(marker)&&marker!=FAST_FORMAT {
         fail RepoError { message: "unsupported, malformed, or legacy repository format; no implicit migration" }
     }
     let objects = meta.open_dir_at_nofollow("objects")?
@@ -106,7 +106,7 @@ pub fn read_at(root_path: str) -> Repository needs { std.os.Libc, std.sys.Fs } f
         root: root_path.clone(),
         head,
         filesystem: marker == FILESYSTEM_FORMAT || marker == STAGING_FILESYSTEM_FORMAT,
-        staging: marker == STAGING_FORMAT || marker == STAGING_FILESYSTEM_FORMAT,
+        staging: marker == STAGING_FORMAT || marker == STAGING_FILESYSTEM_FORMAT || marker==FAST_FORMAT,
     }
 }
 
@@ -219,8 +219,9 @@ priv fn publish_noreplace(root: std.os.DirFd) needs { Native } fails { std.os.Er
 }
 
 priv fn run(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Fs, std.sys.Stdio, Native } fails { std.os.Errno, std.sys.IoError, std.Malformed, RepoError } {
+    if !args.is_empty()&&(args[0]=="fast-init"||args[0]=="recover-fast-init"){return run_fast_init(args)?}
     if args.len() != 1 {
-        std.sys.Stdio.eprintln("usage: pebble-repo init | discover")
+        std.sys.Stdio.eprintln("usage: pebble-repo init | fast-init | recover-fast-init | discover")
         return 2
     }
     if args[0] == "init" {

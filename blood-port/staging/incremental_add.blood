@@ -1,0 +1,232 @@
+namespace pebble.staging
+
+// Experimental adapter only. A public Snapshot value has no publication
+// authority. Guarded ADD coordinator must supply the freshly authenticated
+// exact special-marker incremental proof and exact prior index bytes.
+pub fn incremental_snapshot_from_read(state:pv2.IncrementalAddState,marker:[u8],index:[u8])->Snapshot fails {pv2.CodecError}{
+    let caps=pv2.marker_caps_incremental(marker)?
+    let decoded=decode_index(index)?
+    require_incremental_state_shape(state,decoded)?
+    Snapshot{head:state.head.clone(),current:state.current,tree:state.tree,state:if state.staged{"staged"}else{"neutral"},entries:state.entries.clone(),metadata:RawIndex{caps,fingerprint:std.enc.hex_32(std.crypto.sha256(index)),state:move decoded}}
+}
+priv fn require_incremental_state_shape(state:pv2.IncrementalAddState,index:Option<IndexState>) fails {pv2.CodecError}{
+    pv2.require((state.current.kind==5||state.current==zero())&&state.staged==index.is_some(),"incremental-add-prior-state")?
+    if state.current==zero(){
+        pv2.require(state.head=="heads/main"&&state.base_tree==zero()&&state.base_entries.is_empty(),"incremental-add-unborn-base")?
+        if state.staged{pv2.require(state.tree.kind==4&&!state.entries.is_empty(),"incremental-add-unborn-tree")?}
+        else{pv2.require(state.tree==zero()&&state.entries.is_empty(),"incremental-add-unborn-tree")?}
+    }else{pv2.require(state.tree.kind==4&&state.base_tree.kind==4,"incremental-add-prior-state")?}
+    if index is .Some(s){
+        pv2.require(s.head==state.head&&s.base==state.current&&s.tree==state.tree&&s.next==zero(),"incremental-add-prior-state")?
+    }else{pv2.require(state.base_tree==state.tree,"incremental-add-neutral-tree")?}
+}
+priv fn incremental_validate_before(before:Snapshot) fails {pv2.CodecError}{
+    pv2.require((before.current.kind==5||before.current==zero())&&before.metadata.caps.staging&&!before.metadata.caps.filesystem,"incremental-add-before")?
+    if before.current==zero(){
+        pv2.require(before.head=="heads/main","incremental-add-unborn-base")?
+        if before.state=="neutral"{pv2.require(before.tree==zero()&&before.entries.is_empty(),"incremental-add-unborn-tree")?}
+        else{pv2.require(before.tree.kind==4&&!before.entries.is_empty(),"incremental-add-unborn-tree")?}
+    }else{pv2.require(before.tree.kind==4,"incremental-add-before")?}
+    if before.state=="neutral"{pv2.require(before.metadata.state.is_none(),"incremental-add-before")?}
+    else{
+        let .Some(s)=before.metadata.state else{fail pv2.CodecError{rule:"incremental-add-before"}}
+        pv2.require(before.state=="staged"&&s.next==zero()&&s.base==before.current&&s.tree==before.tree,"incremental-add-before")?
+    }
+    validate_supplied_snapshot(before)?
+    check_entries(before.entries)?
+    for e in before.entries{pv2.require(e.mode<2&&e.id.kind==3,"incremental-add-regular-existing-manifest")?}
+}
+priv fn incremental_find_tracked(entries:Vec<pv2.Edge>,path:str)->Option<u64>{
+    let lo:u64=0;let hi=entries.len()
+    while lo<hi{
+        let mid=lo+(hi-lo)/2
+        let cmp=std.bytes.cmp(entries[mid].path,path)
+        if cmp==.Less{lo=mid+1}else if cmp==.Greater{hi=mid}else{return .Some(mid)}
+    }
+    .None
+}
+// Admit explicit new regular leaf paths, but not implicit file/directory
+// replacement, deletion, or case-folded rename. Original strict ADD can
+// express some replacement operations; the experimental slice deliberately
+// refuses them until a separately reviewed policy supports them.
+pub fn incremental_check_deleted_at(root:std.os.DirFd,deletes:Vec<str>) needs {std.os.Libc} fails {pv2.CodecError}{
+    for path in deletes{
+        pv2.require(portable_path(path),"incremental-delete-path")?
+        let dir=root.open_dir_at_nofollow(".") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"incremental-delete-root"}}
+        let parts=path.split("/")
+        let absence=false
+        for j in 0..parts.len(){
+            let leaf=parts[j]
+            let exact=exact_or_absent(dir,leaf) catch {pv2.CodecError{rule}=>{std.os.DirFd.close_quiet(move dir);fail pv2.CodecError{rule:move rule}}}
+            let st=dir.fstatat(leaf,256) catch {std.os.Errno{code}=>{
+                if code==2&&!exact{absence=true;break}
+                std.os.DirFd.close_quiet(move dir);fail pv2.CodecError{rule:"incremental-delete-unsafe"}
+            }}
+            if !exact||j+1==parts.len()||(std.sys.stat_mode(st)&61440)!=16384{std.os.DirFd.close_quiet(move dir);fail pv2.CodecError{rule:"incremental-delete-not-absent"}}
+            let next=dir.open_dir_at_nofollow(leaf) catch {std.os.Errno{..}=>{std.os.DirFd.close_quiet(move dir);fail pv2.CodecError{rule:"incremental-delete-unsafe"}}}
+            std.os.DirFd.close_quiet(move dir);dir=move next
+        }
+        std.os.DirFd.close_quiet(move dir)
+        pv2.require(absence,"incremental-delete-not-absent")?
+    }
+}
+priv fn incremental_validate_deletes(before:Snapshot,files:Vec<str>,deletes:Vec<str>)->Set<str> fails {pv2.CodecError}{
+    let chosen=Set.new<str>()
+    for f in files{chosen.insert(f.clone())}
+    let removed=Set.new<str>()
+    for d in deletes{
+        pv2.require(portable_path(d)&&!chosen.contains(d)&&removed.insert(d.clone()),"incremental-delete-selection")?
+        let .Some(pos)=incremental_find_tracked(before.entries,d) else{fail pv2.CodecError{rule:"incremental-delete-untracked"}}
+        pv2.require(before.entries[pos].mode<2,"incremental-delete-kind")?
+    }
+    move removed
+}
+priv fn incremental_validate_selection(before:Snapshot,files:Vec<str>,deletes:Vec<str>)->u64 fails {pv2.CodecError}{
+    pv2.require(files.len()+deletes.len()>0&&files.len()+deletes.len()<=10000,"incremental-add-selection-limit")?
+    let seen=Set.new<str>()
+    let added:u64=0
+    for path in files{
+        pv2.require(portable_path(path)&&seen.insert(path.clone()),"incremental-add-selection")?
+        if incremental_find_tracked(before.entries,path) is .Some(pos){
+            pv2.require(before.entries[pos].mode<2,"incremental-add-selection-kind")?
+        }else{
+            let lower=std.text.lower(path)
+            let prefix="${lower}/"
+            for e in before.entries{
+                let old=std.text.lower(e.path)
+                pv2.require(old!=lower&&!old.starts_with(prefix)&&!lower.starts_with("${old}/"),"incremental-add-path-replacement")?
+            }
+            added+=1
+        }
+    }
+    added
+}
+// Independent postcondition on the actual merged tree, including replay:
+// every prior unselected leaf survives exactly. No unexpected new leaves,
+// implicit ancestor/descendant erasure or hidden removals. build_stage_plan
+// also performs the full canonical merged-tree spelling/alias check.
+priv fn incremental_preserve_selection(before:Snapshot,files:Vec<str>,removed:Set<str>,plan:StagePlan,added:u64) fails {pv2.CodecError}{
+    pv2.require(plan.entries.len()==before.entries.len()+added-removed.len(),"incremental-add-unrelated-entry-count")?
+    let chosen=Set.new<str>()
+    for path in files{
+        chosen.insert(path.clone())
+        let .Some(pos)=incremental_find_tracked(plan.entries,path) else{fail pv2.CodecError{rule:"incremental-add-missing-selected"}}
+        pv2.require(plan.entries[pos].mode<2&&plan.entries[pos].id.kind==3,"incremental-add-selection-kind")?
+    }
+    for e in before.entries{
+        if removed.contains(e.path){pv2.require(incremental_find_tracked(plan.entries,e.path).is_none(),"incremental-delete-still-tracked")?;continue}
+        if chosen.contains(e.path){continue}
+        let .Some(pos)=incremental_find_tracked(plan.entries,e.path) else{fail pv2.CodecError{rule:"incremental-add-unrelated-entry-missing"}}
+        let actual=plan.entries[pos]
+        pv2.require(actual.id==e.id&&actual.mode==e.mode&&actual.length==e.length,"incremental-add-unrelated-entry-changed")?
+    }
+}
+// Root-held canonical selected-file capture, with original descriptor/noalias
+// validation and unchanged file stamps. A second independent
+// recapture binds exact typed wires. Explicit new regular paths permitted;
+// no deletion, implicit path replacement, link, or prepared state.
+pub fn incremental_plan_at(root:std.os.DirFd,files:Vec<str>,deletes:Vec<str>,before:Snapshot)->StagePlan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    incremental_validate_before(before)?;let added=incremental_validate_selection(before,files,deletes)?
+    let removed=incremental_validate_deletes(before,files,deletes)?
+    incremental_check_deleted_at(root,deletes)?
+    let captured=pebble.ingest.plan_at(root,files)?
+    pv2.require(captured.entries.len()==files.len(),"incremental-add-selection")?
+    for e in captured.entries{pv2.require(e.mode<2,"incremental-add-selection-kind")?}
+    let plan=build_stage_plan(before,captured,removed)?
+    if added>0||!deletes.is_empty(){incremental_preserve_selection(before,files,removed,plan,added)?}
+    pv2.require(before.current!=zero()||!plan.entries.is_empty(),"incremental-delete-empty-unborn")?
+    move plan
+}
+// Exact installed retry: reconstruct the deterministic merged tree from
+// authenticated old entries and actual durable batch's selected leaf IDs/modes.
+// Does NOT recapture worktree, read an arbitrary prior from live paths, or
+// validate packed batch payloads itself. Caller authenticates sidecar, batch,
+// prospective index and all published actual selected wires.
+pub fn incremental_plan_from_entries(before:Snapshot,captured_entries:Vec<pv2.Edge>,deletes:Vec<str>,objects:Vec<pebble.ingest.PlannedObject>)->StagePlan fails {pv2.CodecError}{
+    incremental_validate_before(before)?
+    let files:Vec<str>=[];let prev=""
+    for e in captured_entries{
+        pv2.require(e.id.kind==3&&e.mode<2&&e.length==0&&std.bytes.cmp(prev,e.path)==.Less,"incremental-add-captured-entries")?
+        files.push(e.path.clone());prev=e.path.clone()
+    }
+    let added=incremental_validate_selection(before,files,deletes)?
+    let removed=incremental_validate_deletes(before,files,deletes)?
+    check_entries(captured_entries)?
+    pv2.require(objects.len()>0&&objects.len()<=8192,"incremental-add-single-batch")?
+    let ids=Set.new<pv2.ID>();let trees:u64=0;let tree=zero()
+    for o in objects{
+        pv2.require(o.id.kind>=1&&o.id.kind<=4&&ids.insert(o.id),"incremental-add-batch-address")?
+        if o.id.kind==4{trees+=1;tree=o.id}
+    }
+    pv2.require(trees==1,"incremental-add-batch-tree")?
+    let capture=pebble.ingest.Plan{tree,entries:captured_entries.clone(),objects:objects.clone()}
+    let plan=build_stage_plan(before,capture,removed)?
+    pv2.require(plan.state.tree==tree,"incremental-add-reconstructed-tree")?
+    if added>0||!deletes.is_empty(){incremental_preserve_selection(before,files,removed,plan,added)?}
+    pv2.require(before.current!=zero()||!plan.entries.is_empty(),"incremental-delete-empty-unborn")?
+    move plan
+}
+
+// Validate exact immutable PBBATCH and its deterministic intended index before
+// publication and on installed retry. No current worktree assumptions here.
+// Captures are selected path/manifest/mode rows from authenticated sidecar.
+// This independently proves raw selected manifest reconstruction and exact
+// closure, then rebuilds the ONLY permitted merged tree from the old snapshot.
+pub fn incremental_verify_intent_plan(before:Snapshot,captures:Vec<pv2.Edge>,deletes:Vec<str>,batch:[u8],index:[u8]) fails {pv2.CodecError}{
+    pv2.require(batch.len()>=12&&batch.len()<=67108864&&std.bytes.cmp(batch[..8],"PBBATCH\0")==.Equal,"incremental-add-batch")?
+    let r=std.bytes.Reader.new(batch[8..])
+    let .Some(n)=r.u32_be() else{fail pv2.CodecError{rule:"incremental-add-batch-count"}}
+    pv2.require(n>0&&n<=8192,"incremental-add-single-batch")?
+    let records=Map.new<pv2.ID,pv2.Record>()
+    let objects:Vec<pebble.ingest.PlannedObject>=[]
+    let previous=std.bytes.Bytes.new()
+    let tree_wire=std.bytes.Bytes.new();let tree_id=zero()
+    for j in 0..n.to_u64(){
+        let .Some(address)=r.take(33) else{fail pv2.CodecError{rule:"incremental-add-batch-address"}}
+        pv2.require(j==0||std.bytes.cmp(previous.view_of(),address)==.Less,"incremental-add-batch-order")?
+        previous.clear();previous.push_bytes(address)
+        let .Some(len)=r.u64_be() else{fail pv2.CodecError{rule:"incremental-add-batch-length"}}
+        let .Some(wire)=r.take(len) else{fail pv2.CodecError{rule:"incremental-add-batch-length"}}
+        let id=pv2.object_id(wire)?
+        pv2.require(id.kind>=1&&id.kind<=4&&id.kind==address[0]&&std.bytes.cmp(id.digest,address[1..])==.Equal&&!records.contains(id),"incremental-add-batch-address")?
+        if id.kind==4{
+            pv2.require(tree_id==zero(),"incremental-add-batch-tree")?
+            tree_id=id;tree_wire.push_bytes(wire)
+        }
+        let record=pv2.decode(wire)?
+        records.insert(id,move record)
+        objects.push(pebble.ingest.PlannedObject{id,wire_bytes:wire.len()})
+    }
+    pv2.require(r.remaining()==0&&tree_id.kind==4,"incremental-add-batch-trailing")?
+    let expected=Set.new<pv2.ID>();expected.insert(tree_id)
+    let verified_manifests=Set.new<pv2.ID>()
+    for c in captures{
+        pv2.require(c.id.kind==3&&c.mode<2,"incremental-add-capture-kind")?
+        if !verified_manifests.insert(c.id){continue}
+        let .Some(manifest)=records.get_view(c.id) else{fail pv2.CodecError{rule:"incremental-add-missing-manifest"}}
+        expected.insert(c.id)
+        let digest=std.crypto.Sha256.new();let total:u64=0
+        for j in 0..manifest.edges.len(){
+            let e=manifest.edges[j]
+            let .Some(page)=records.get_view(e.id) else{fail pv2.CodecError{rule:"incremental-add-missing-page"}}
+            pv2.require(page.kind==2&&page.total==e.length&&(j+1==manifest.edges.len()||page.edges.len()==pv2.PAGE_ENTRIES),"incremental-add-manifest-page")?
+            expected.insert(e.id)
+            let page_total:u64=0
+            for ce in page.edges{
+                let .Some(chunk)=records.get_view(ce.id) else{fail pv2.CodecError{rule:"incremental-add-missing-chunk"}}
+                pv2.require(chunk.kind==1&&chunk.chunk.len()==ce.length&&ce.length<=page.total-page_total,"incremental-add-chunk-length")?
+                expected.insert(ce.id);page_total+=ce.length
+                digest.update(chunk.chunk.view_of())
+            }
+            pv2.require(page_total==page.total&&page_total<=manifest.total-total,"incremental-add-page-length")?
+            total+=page_total
+        }
+        pv2.require(total==manifest.total&&digest.finish()==manifest.checksum,"incremental-add-manifest-digest")?
+    }
+    pv2.require(expected.len()==records.len(),"incremental-add-batch-extra-record")?
+    let plan=incremental_plan_from_entries(before,captures,deletes,objects)?
+    pv2.require(std.bytes.cmp(plan.wire.view_of(),index)==.Equal&&plan.state.tree==tree_id,"incremental-add-reconstructed-index")?
+    let tree=pv2.empty_record(4)
+    for e in plan.entries{tree.edges.push(pv2.Edge{id:e.id,length:e.length,mode:e.mode,path:e.path.clone()})}
+    pv2.require(std.bytes.cmp(pv2.encode(tree)?.view_of(),tree_wire.view_of())==.Equal,"incremental-add-reconstructed-tree-wire")?
+}

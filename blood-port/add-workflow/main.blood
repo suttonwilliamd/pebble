@@ -282,7 +282,25 @@ priv fn valid_local(s:str)->bool{
 }
 priv fn valid_pack(s:str)->bool{s==""||s=="lock-acquired"||s=="old-file-sync"||s=="pack-write"||s=="pack-sync"||s=="pack-close"||s=="index-write"||s=="index-sync"||s=="index-close"||s=="catalog-write"||s=="catalog-sync"||s=="catalog-close"||s=="before-publish"||s=="pack-visible"||s=="pack-durable"||s=="indexes-visible"||s=="catalog-visible"||s=="metadata-durable"||s=="release"}
 priv fn valid_stage(s:str)->bool{s==""||s=="worktree-locked"||s=="writer-locked"||s=="old-file-sync"||s=="packs-barrier"||s=="metadata-write"||s=="metadata-sync"||s=="metadata-close"||s=="before-publish"||s=="visible"||s=="durable"||s=="retry-reaffirmed"||s=="release"}
+// A read-only exact-marker hint selects the command implementation. Each
+// selected writer reopens and authenticates its own marker under the existing
+// guards. No route performs a migration or trusts this hint as authority.
+priv fn use_incremental_route(repo:str)->bool needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let root=open_root(repo)?
+    defer std.os.DirFd.close_quiet(move root)
+    let meta=open_child(root,".pebble")?
+    defer std.os.DirFd.close_quiet(move meta)
+    let m=old_value(meta,"format",128)?
+    require(m.exists,"route","missing-format",false)?
+    std.bytes.cmp(m.bytes.view_of(),"pebble-format 2\nrequires incremental-integrity-v1\nrequires staging-v1\n")==.Equal
+}
 priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.packappend.Native,pebble.stagewriter.Native,pebble.retentionreceipt.Native,pebble.retentioncompact.Native} fails {PublishError}{
+    if args.len()>0&&(args[0]=="fast-add"||args[0]=="fast-add-resume"){return fast_add_run(args)?}
+    if args.len()>=3&&(args[0]=="add"||args[0]=="resume")&&use_incremental_route(args[1])?{
+        let forwarded:Vec<str>=[if args[0]=="add"{"fast-add"}else{"fast-add-resume"}]
+        for j in 1..args.len(){forwarded.push(args[j].clone())}
+        return fast_add_run(forwarded)?
+    }
     if args.len()<2{return usage()}
     let fault=defaults()
     let policy=retention_default()

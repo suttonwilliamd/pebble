@@ -1,0 +1,225 @@
+namespace pv2
+
+// Incremental ADD reader for existing single-branch regular-file repositories.
+// The object graph proof is scoped to authenticated current/base/staged tree
+// records and changed manifests. The coordinator owns guards, root/metadata
+// pins, persisted exact ADD intent, selected worktree proof, and publication.
+pub struct IncrementalAddState{
+    pub head:str,
+    pub current:ID,
+    pub base_tree:ID,
+    pub tree:ID,
+    pub base_entries:Vec<Edge>,
+    pub entries:Vec<Edge>,
+    pub staged:bool,
+    pub snapshot:IncrementalSnapshot
+}
+priv fn incremental_add_index(data:[u8])->Option<FsckIndex> fails {CodecError}{
+    if std.bytes.cmp(data,"pebble-index 1\nempty\n")==.Equal{return .None}
+    let magic="pebble-index 1\n"
+    require(data.len()<=8192&&data.len()>=magic.len()+4+99+32&&std.bytes.cmp(data[..magic.len()],magic)==.Equal,"incremental-add-index-envelope")?
+    let body=data[..data.len()-32]
+    require(std.bytes.cmp(std.crypto.sha256(body),data[data.len()-32..])==.Equal,"index-checksum")?
+    let d=std.bytes.Reader.new(body[magic.len()..])
+    let n=read_u32(mut d)?.to_u64()
+    require(n<=4096&&d.remaining()==n+99,"index-fields")?
+    let head=read_utf8(mut d,n)?
+    require(head.starts_with("heads/")&&valid_ref(head),"index-fields")?
+    let base=fsck_parse_optional(mut d)?;let tree=read_link(mut d,4)?;let next=fsck_parse_optional(mut d)?
+    require(d.remaining()==0&&(base.kind==5||base==fsck_zero())&&next==fsck_zero(),"incremental-add-no-prepared")?
+    .Some(FsckIndex{head:move head,base,tree,next})
+}
+priv fn incremental_add_prove_paths(snapshot:IncrementalSnapshot,entries:Vec<Edge>) fails {CodecError}{
+    fsck_effective_paths(entries)?
+    for e in entries{require(e.mode<2&&e.id.kind==3&&incremental_has(snapshot,e.id),"incremental-add-regular-existing-manifest")?}
+}
+pub fn incremental_read_add_state_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head:[u8],index:[u8],branch_wire:[u8])->IncrementalAddState needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    incremental_read_add_mode(meta,objects,refs,marker,head,index,index,branch_wire,"","",false,"")?
+}
+pub fn incremental_read_add_state_pending_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head:[u8],index:[u8],branch_wire:[u8],known_name:str,base_catalog:[u8])->IncrementalAddState needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    require(valid_pack_name(known_name),"incremental-pending-name")?
+    incremental_read_add_mode(meta,objects,refs,marker,head,index,index,branch_wire,known_name,base_catalog,false,"")?
+}
+// Installed retry only. Caller independently requires the live index to be
+// exactly the saved intent's prospective index and the prior index to be the
+// exact separately saved preimage. It can reconstruct the same planned tree
+// from the authenticated prior tree + immutable batch without rereading later
+// worktree changes. This helper does NOT authorize an arbitrary index rewind.
+pub fn incremental_read_add_installed_prior_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head:[u8],live_index:[u8],prior_index:[u8],branch_wire:[u8])->IncrementalAddState needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    incremental_read_add_mode(meta,objects,refs,marker,head,live_index,prior_index,branch_wire,"","",true,"")?
+}
+// First ADD recovery only: the known deterministic new pack+index+catalog
+// became visible while the live index remained exact neutral. The caller
+// separately authenticates candidate frame bytes, retained baseline
+// catalogue, exact expected final catalogue and publication phase.
+pub fn incremental_read_add_completed_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head:[u8],index:[u8],branch_wire:[u8],known_name:str,base_catalog:[u8])->IncrementalAddState needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    require(valid_pack_name(known_name)&&incremental_empty_catalog(base_catalog)&&branch_wire.is_empty()&&std.bytes.cmp(index,"pebble-index 1\nempty\n")==.Equal,"incremental-first-completed")?
+    incremental_read_add_mode(meta,objects,refs,marker,head,index,index,branch_wire,"",base_catalog,false,known_name)?
+}
+priv fn incremental_read_add_mode(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head:[u8],live_index:[u8],prior_index:[u8],branch_wire:[u8],pending:str,base_catalog:[u8],installed:bool,completed:str)->IncrementalAddState needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let _=marker_caps_incremental(marker)?
+    let initial=fsck_metadata(meta)?
+    let .Some(ix)=initial.index else{fail CodecError{rule:"missing-index"}}
+    require(std.bytes.cmp(initial.marker.bytes.view_of(),marker)==.Equal&&std.bytes.cmp(initial.head.bytes.view_of(),head)==.Equal&&std.bytes.cmp(ix.bytes.view_of(),live_index)==.Equal,"incremental-add-metadata-changed")?
+    let name=parse_head(head)?
+    let refs_start=ref_catalog_raw(refs)?;let rn=fsck_names(refs,false)?
+    let current=incremental_branch_at(refs,name,branch_wire,refs_start,rn)?
+    let live=incremental_add_index(live_index)?
+    let prior=incremental_add_index(prior_index)?
+    if live is .Some(s){require(s.head==name&&s.base==current,"incremental-add-stale-index")?}
+    if prior is .Some(s){require(s.head==name&&s.base==current,"incremental-add-stale-prior")?}
+    require(installed||std.bytes.cmp(live_index,prior_index)==.Equal,"incremental-add-prior-mismatch")?
+    if installed{require(live.is_some()&&pending.is_empty()&&completed.is_empty(),"incremental-add-installed-index")?}
+    let snapshot=if pending.is_empty(){incremental_open_at(meta,objects)?}else{incremental_open_pending_at(meta,objects,pending,base_catalog)?}
+    if current==fsck_zero()&&prior.is_none(){
+        // With no committed or staged roots, ordinary fresh ADD and pending
+        // first-frame repair may use only the exact genuinely empty baseline.
+        // A completely catalogued first candidate or installed-index retry
+        // is admitted only via the explicit coordinator-proved entry point.
+        if installed{require(snapshot.packs.len()==1,"incremental-first-installed")?}
+        else if !completed.is_empty(){
+            require(pending.is_empty()&&live.is_none()&&snapshot.packs.len()==1&&snapshot.packs[0].name==completed&&incremental_empty_catalog(base_catalog),"incremental-first-completed")?
+        }else{require(snapshot.packs.is_empty()&&incremental_empty_catalog(snapshot.catalog.bytes.view_of()),"incremental-unborn-unknown-inventory")?}
+    }else{require(completed.is_empty(),"incremental-first-completed")?}
+    let budget=MAX_GRAPH_READ
+    let base_tree=if current==fsck_zero(){fsck_zero()}else{
+        let c=incremental_load_at(meta,objects,mut snapshot,current,mut budget)?.record
+        require(c.kind==5&&c.edges.len()>0&&c.edges[0].id.kind==4,"incremental-add-base-commit")?
+        for j in 1..c.edges.len(){require(incremental_has(snapshot,c.edges[j].id),"incremental-missing-parent")?}
+        c.edges[0].id
+    }
+    let old_entries:Vec<Edge>=if base_tree==fsck_zero(){[]}else{
+        let old=incremental_load_at(meta,objects,mut snapshot,base_tree,mut budget)?.record
+        require(old.kind==4,"incremental-add-base-tree")?
+        move old.edges
+    }
+    let tree=if prior is .Some(s){s.tree}else{base_tree}
+    let entries:Vec<Edge>=if tree==base_tree{old_entries.clone()}else{
+        let p=incremental_load_at(meta,objects,mut snapshot,tree,mut budget)?.record
+        require(p.kind==4&&(current!=fsck_zero()||!p.edges.is_empty()),"incremental-add-prior-tree")?
+        move p.edges
+    }
+    // No old tree on the unborn branch: every staged manifest is a changed
+    // root and receives the full semantic proof, never only a locator check.
+    incremental_verify_changed(meta,objects,mut snapshot,old_entries,entries)?
+    if installed&&live is .Some(s)&&s.tree!=tree{
+        let p=incremental_load_at(meta,objects,mut snapshot,s.tree,mut budget)?.record
+        require(p.kind==4&&(current!=fsck_zero()||!p.edges.is_empty()),"incremental-add-installed-tree")?
+        incremental_verify_changed(meta,objects,mut snapshot,old_entries,p.edges)?
+    }
+    if pending.is_empty(){incremental_repin_at(meta,objects,snapshot)?}else{incremental_repin_pending_at(meta,objects,snapshot,pending)?}
+    let refs_end=ref_catalog_raw(refs)?;let rn_end=fsck_names(refs,false)?
+    require(fsck_metadata_equal(initial,fsck_metadata(meta)?)&&fsck_refs_equal(refs_start,refs_end)&&fsck_names_equal(rn,rn_end)&&incremental_branch_at(refs,name,branch_wire,refs_end,rn_end)?==current,"incremental-add-metadata-changed")?
+    IncrementalAddState{head:move name,current,base_tree,tree,base_entries:move old_entries,entries:move entries,staged:prior.is_some(),snapshot:move snapshot}
+}
+priv fn incremental_add_note_graph(mut snapshot:IncrementalSnapshot,graph:VerifiedGraph,roots:Vec<ID>)->Set<ID> fails {CodecError}{
+    let pending:Vec<ID>=[]
+    for id in roots{pending.push(id)}
+    let seen=Set.new<ID>()
+    while !pending.is_empty(){
+        let id=pending.pop() catch {std.NotFound=>fail CodecError{rule:"internal-graph-stack"}}
+        if !seen.insert(id){continue}
+        incremental_note_touch(mut snapshot,id)?
+        let node=graph.nodes[node_index(graph.index,id)?]
+        for e in node.edges{pending.push(e.id)}
+    }
+    require(seen.len()==graph.nodes.len(),"incremental-add-graph-closure")?
+    move seen
+}
+// Optional prior selected-manifest definition of "touched". The new selected
+// capture MUST still be rebuilt from live worktree bytes, and every reused
+// object must compare its full canonical envelope to that capture. This proof
+// detects preexisting corruption even in an old selected manifest which will
+// be replaced. Never traverse unrelated effective-tree manifest bodies.
+pub fn incremental_verify_add_selection_at(meta:std.os.DirFd,objects:std.os.DirFd,mut snapshot:IncrementalSnapshot,entries:Vec<Edge>,files:Vec<str>) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    require(files.len()>0&&files.len()<=10000,"incremental-add-selection-limit")?
+    let wanted=Set.new<str>()
+    for f in files{require(fsck_portable(f)&&wanted.insert(f.clone()),"incremental-add-selection")?}
+    let roots:Vec<ID>=[];let found:u64=0
+    for e in entries{
+        if wanted.contains(e.path){
+            require(e.mode<2&&e.id.kind==3&&incremental_has(snapshot,e.id),"incremental-add-selection-kind")?
+            found+=1
+            if !snapshot.touched.contains(e.id){roots.push(e.id)}
+        }
+    }
+    require(found==files.len(),"incremental-add-untracked-selection")?
+    let graph=verify_roots(meta,objects,snapshot.packs,roots,StoreCaps{filesystem:false,staging:true})?
+    let _=incremental_add_note_graph(mut snapshot,graph,roots)?
+}
+// After pack publication or exact installed retry, authenticate the actual
+// canonical merged tree and every exact captured wire in the durable batch.
+// Batch must contain exactly that tree + full selected manifest closure, no
+// hidden/unrelated typed records. Caller separately reconstructs the merged
+// tree from exact original prior tree + chosen leaves and checks its ID,
+// prospective index, prior fingerprint, sidecar/batch digest, and bindings.
+// No worktree reads here: installed retry must preserve later dirty edits.
+pub fn incremental_verify_add_published_at(meta:std.os.DirFd,objects:std.os.DirFd,mut snapshot:IncrementalSnapshot,tree:ID,captures:Vec<Edge>,deletes:Vec<str>,batch:[u8]) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    require(tree.kind==4&&captures.len()+deletes.len()>0&&captures.len()+deletes.len()<=10000&&batch.len()>=12&&batch.len()<=67108864&&std.bytes.cmp(batch[..8],"PBBATCH\0")==.Equal,"incremental-add-batch")?
+    let budget=MAX_GRAPH_READ
+    let actual_tree=incremental_load_at(meta,objects,mut snapshot,tree,mut budget)?.record
+    require(actual_tree.kind==4,"incremental-add-published-tree")?
+    incremental_add_prove_paths(snapshot,actual_tree.edges)?
+    let expected=Map.new<str,u64>()
+    for j in 0..actual_tree.edges.len(){expected.insert(actual_tree.edges[j].path.clone(),j)}
+    let seen_paths=Set.new<str>();let roots:Vec<ID>=[]
+    for c in captures{
+        require(c.id.kind==3&&c.mode<2&&c.length==0&&fsck_portable(c.path)&&seen_paths.insert(c.path.clone()),"incremental-add-capture")?
+        let .Some(pos)=expected.get_cloned(c.path) else{fail CodecError{rule:"incremental-add-capture-missing"}}
+        require(actual_tree.edges[pos].id==c.id&&actual_tree.edges[pos].mode==c.mode,"incremental-add-capture-mismatch")?
+        roots.push(c.id)
+    }
+    for d in deletes{require(fsck_portable(d)&&seen_paths.insert(d.clone())&&!expected.contains(d),"incremental-delete-published-tree")?}
+    let graph=verify_roots(meta,objects,snapshot.packs,roots,StoreCaps{filesystem:false,staging:true})?
+    let closure=incremental_add_note_graph(mut snapshot,graph,roots)?
+    require(closure.insert(tree),"incremental-add-batch-set")?
+    let r=std.bytes.Reader.new(batch[8..])
+    let count=read_u32(mut r)?.to_u64()
+    require(count>0&&count<=8192&&count==closure.len(),"incremental-add-batch-count")?
+    let prev:Option<ID>=.None;let ids=Set.new<ID>()
+    for j in 0..count{
+        let id=read_link(mut r,0)?
+        if prev is .Some(p){require(id_less(p,id),"incremental-add-batch-order")?}
+        require(id.kind<=4&&closure.contains(id)&&ids.insert(id),"incremental-add-batch-set")?
+        let n=read_u64(mut r)?
+        let .Some(wire)=r.take(n) else{fail CodecError{rule:"incremental-add-batch-length"}}
+        require(object_id(wire)?==id,"incremental-add-batch-address")?
+        let actual=incremental_load_at(meta,objects,mut snapshot,id,mut budget)?
+        require(std.bytes.cmp(actual.wire.view_of(),wire)==.Equal,"incremental-add-batch-object-mismatch")?
+        prev=.Some(id)
+    }
+    require(r.remaining()==0&&ids.len()==closure.len(),"incremental-add-batch-trailing")?
+}
+// ADD-specific append transition. All supplied new typed IDs must be unique,
+// disjoint from the authenticated old locator, kinds 1–4. Full checksum of
+// actual new pack and exact derived index/catalog; old physical identities,
+// headers and derived bytes unchanged. Carry old touched proof forward and
+// authenticate all new actual object envelopes. Caller proves deterministic
+// planned frame and worktree/stage intent binding separately.
+pub fn incremental_repin_after_add_append_at(meta:std.os.DirFd,objects:std.os.DirFd,old:IncrementalSnapshot,new_pack_name:str,new_ids:Vec<ID>)->IncrementalSnapshot needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    require(valid_pack_name(new_pack_name)&&new_ids.len()>0&&new_ids.len()<=8192,"incremental-add-new-pack")?
+    let wanted=Set.new<ID>()
+    for id in new_ids{require(id.kind>=1&&id.kind<=4&&!incremental_has(old,id)&&wanted.insert(id),"incremental-add-new-id")?}
+    let current=incremental_open_at(meta,objects)?
+    require(current.packs.len()==old.packs.len()+1&&current.names.len()==old.names.len()+2,"incremental-append-membership")?
+    let pos:u64=0;let found=false
+    for i in 0..current.packs.len(){
+        let p=current.packs[i]
+        if p.name==new_pack_name{
+            require(!found&&p.entries.len()==wanted.len(),"incremental-add-new-pack")?
+            for e in p.entries{require(wanted.contains(e.id),"incremental-add-new-pack-set")?}
+            let strict=scan_pack(meta,new_pack_name)?
+            require(incremental_pack_equal(p,strict),"incremental-add-new-pack")?
+            found=true;continue
+        }
+        require(pos<old.packs.len()&&incremental_pack_equal(old.packs[pos],p)&&fsck_meta_equal(old.indexes[pos],current.indexes[i]),"incremental-old-pack-changed")?
+        pos+=1
+    }
+    require(found&&pos==old.packs.len(),"incremental-append-membership")?
+    for f in old.names{if f.name!="pack-catalog"{require(incremental_stamp(current,f.name)==.Some(f.stamp),"incremental-old-namespace-changed")?}}
+    incremental_rehash_touched(meta,objects,old,mut current)?
+    let budget=MAX_GRAPH_READ
+    for id in new_ids{let _=incremental_load_at(meta,objects,mut current,id,mut budget)?}
+    incremental_repin_boundary(meta,objects,current,"")?
+    move current
+}

@@ -1,0 +1,10 @@
+('fast-init',) 0 'Initialized empty fast Pebble repository in /tmp/fast-bootstrap-public-8xj67qlz/repo\n' ''
+('status', PosixPath('/tmp/fast-bootstrap-public-8xj67qlz/repo')) 0 'On branch main\n?? .pebbleignore\n' ''
+('status', PosixPath('/tmp/fast-bootstrap-public-8xj67qlz/repo')) 0 'On branch main\n?? .pebbleignore\n?? src/a\n' ''
+('fast-add', PosixPath('/tmp/fast-bootstrap-public-8xj67qlz/repo'), PosixPath('/tmp/fast-bootstrap-public-8xj67qlz/add'), '--file', 'src/a', '--file', '.pebbleignore') 0 'OK incremental staged reaffirmed=false file_syncs=10 directory_syncs=6\n' ''
+('status', PosixPath('/tmp/fast-bootstrap-public-8xj67qlz/repo')) 0 'On branch main\nA  .pebbleignore\nA  src/a\n' ''
+('fast-commit', PosixPath('/tmp/fast-bootstrap-public-8xj67qlz/repo'), PosixPath('/tmp/fast-bootstrap-public-8xj67qlz/commit'), 'William', 'william@example.invalid', 'William', 'william@example.invalid', '1700000000', '0', '+0000', 'first commit') 0 'OK incremental mode=new commit=pv2:commit:sha256:b3eca4d305314e58ee5181aea52234ae9545ea6617c22f7bd79ba72a2d1ede78 file_syncs=18 directory_syncs=10\n' ''
+('status', PosixPath('/tmp/fast-bootstrap-public-8xj67qlz/repo')) 0 'On branch main\nWorking tree clean\n' ''
+('fsck', PosixPath('/tmp/fast-bootstrap-public-8xj67qlz/repo')) 0 'Verified 8 stored objects and all references\n' ''
+('fast-resume', PosixPath('/tmp/fast-bootstrap-public-8xj67qlz/repo'), PosixPath('/tmp/fast-bootstrap-public-8xj67qlz/commit')) 0 'OK incremental mode=already-complete commit=pv2:commit:sha256:b3eca4d305314e58ee5181aea52234ae9545ea6617c22f7bd79ba72a2d1ede78 file_syncs=10 directory_syncs=4\n' ''
+PASS public fresh init -> untracked -> staged -> parentless commit -> clean status -> fsck -> resume

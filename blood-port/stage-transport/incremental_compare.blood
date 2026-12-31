@@ -1,0 +1,140 @@
+namespace pebble.transport
+
+// Experimental fast ADD comparison only. Fresh initial capture still uses
+// the original private spool. Here the caller has already authenticated
+// the exact retained immutable PBBATCH and sidecar, and re-plans from the
+// held root. Recreate every canonical record but compare it directly with
+// the retained wire in memory. No private spool, second full batch hash,
+// stdout/stderr serialization or changes to strict transport.
+priv struct CompareSink {slots:Map<pv2.ID,Slot>,seen:Set<pv2.ID>}
+priv fn compare_sink(plan:pebble.staging.StagePlan,batch:[u8])->CompareSink fails {pv2.CodecError}{
+    pv2.require(batch.len()>=12&&batch.len()<=MAX_BATCH&&std.bytes.cmp(batch[..8],"PBBATCH\0")==.Equal,"incremental-compare-batch")?
+    let sorted=plan.objects.clone()
+    sorted.sort_by{a,b=>if a.id.kind<b.id.kind{.Less}else if a.id.kind>b.id.kind{.Greater}else{std.bytes.cmp(a.id.digest,b.id.digest)}}
+    let r=std.bytes.Reader.new(batch[8..])
+    let .Some(n)=r.u32_be() else{fail pv2.CodecError{rule:"incremental-compare-count"}}
+    pv2.require(n>0&&n<=8192&&n.to_u64()==sorted.len(),"incremental-compare-count")?
+    let slots=Map.new<pv2.ID,Slot>()
+    for o in sorted{
+        let .Some(addr)=r.take(33) else{fail pv2.CodecError{rule:"incremental-compare-address"}}
+        let .Some(size)=r.u64_be() else{fail pv2.CodecError{rule:"incremental-compare-length"}}
+        pv2.require(o.id.kind>=1&&o.id.kind<=4&&addr[0]==o.id.kind&&std.bytes.cmp(addr[1..],o.id.digest)==.Equal&&size==o.wire_bytes&&!slots.contains(o.id),"incremental-compare-object")?
+        let limit=if o.id.kind==1{pv2.MAX_CHUNK}else{pv2.MAX_META}
+        pv2.require(size>=pv2.HEADER_SIZE&&size<=limit+pv2.HEADER_SIZE,"incremental-compare-envelope")?
+        let start=r.pos()+8
+        let .Some(_wire)=r.take(size) else{fail pv2.CodecError{rule:"incremental-compare-length"}}
+        slots.insert(o.id,Slot{start,size})
+    }
+    pv2.require(r.is_empty(),"incremental-compare-trailing")?
+    CompareSink{slots:move slots,seen:Set.new<pv2.ID>()}
+}
+priv fn compare_emit(batch:[u8],mut sink:CompareSink,rec:pv2.Record)->pv2.ID fails {pv2.CodecError}{
+    let wire=pv2.encode(rec)?
+    let id=pv2.object_id(wire.view_of())?
+    let .Some(slot)=sink.slots.get_cloned(id) else{fail pv2.CodecError{rule:"selection-changed"}}
+    pv2.require(slot.size==wire.len()&&slot.start<=batch.len()&&slot.size<=batch.len()-slot.start&&std.bytes.cmp(batch[slot.start..slot.start+slot.size],wire.view_of())==.Equal,"selection-changed")?
+    sink.seen.insert(id)
+    id
+}
+priv fn compare_flush_page(batch:[u8],mut sink:CompareSink,mut page:pv2.Record,mut manifest:pv2.Record) needs {std.os.Libc} fails {pv2.CodecError} {
+    if page.edges.is_empty() {return}
+    pv2.require(manifest.edges.len()<pv2.MAX_PAGES,"limit")?
+    let id=compare_emit(batch,mut sink,page)?
+    manifest.edges.push(pv2.Edge{id,length:page.total,mode:0,path:""})
+    page=pv2.empty_record(2)
+}
+priv fn compare_add_chunk(batch:[u8],mut sink:CompareSink,mut page:pv2.Record,mut manifest:pv2.Record,data:[u8]) needs {std.os.Libc} fails {pv2.CodecError} {
+    let chunk=pv2.empty_record(1)
+    chunk.chunk.push_bytes(data)
+    let id=compare_emit(batch,mut sink,chunk)?
+    pv2.require(data.len()<=pv2.MAX_LENGTH-manifest.total,"length")?
+    page.edges.push(pv2.Edge{id,length:data.len(),mode:0,path:""})
+    page.total+=data.len()
+    manifest.total+=data.len()
+    if page.edges.len()==pv2.PAGE_ENTRIES {compare_flush_page(batch,mut sink,mut page,mut manifest)?}
+}
+priv fn compare_finish_file(batch:[u8],mut sink:CompareSink,mut page:pv2.Record,mut manifest:pv2.Record,sum:[u8;32]) -> pv2.ID needs {std.os.Libc} fails {pv2.CodecError} {
+    compare_flush_page(batch,mut sink,mut page,mut manifest)?
+    manifest.checksum=sum
+    compare_emit(batch,mut sink,manifest)?
+}
+priv fn compare_regular_manifest(dir:std.os.DirFd,leaf:str,before:std.sys.Stat,batch:[u8],mut sink:CompareSink) -> pv2.ID needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
+    let fd=dir.open_at_bytes(leaf,READ_SAFE,0) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-worktree-leaf"}}
+    defer std.os.close_quiet(move fd)
+    let opened=std.sys.stat_meta(fd.fstat() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"io"}})
+    pv2.require(unchanged(before,opened),"changed-file")?
+    let manifest=pv2.empty_record(3)
+    let page=pv2.empty_record(2)
+    let hash=std.crypto.Sha256.new()
+    let p=pebble.ingest.defaults()
+    let power=pebble.ingest.prime_power(p.window)
+    let cap=p.max_size+1
+    let buffer=std.bytes.Bytes.with_capacity(cap)
+    let eof=false
+    loop {
+        while !eof && buffer.len()<cap {
+            let count=std.sys.Fs.read_some_max(fd,mut buffer,cap-buffer.len()) catch {std.sys.IoError{..}=>fail pv2.CodecError{rule:"io"}}
+            if count==0 {eof=true}
+        }
+        if buffer.is_empty(){break}
+        let end=pebble.ingest.boundary(buffer.view_of(),p,power)
+        hash.update(buffer.view_of()[..end])
+        compare_add_chunk(batch,mut sink,mut page,mut manifest,buffer.view_of()[..end])?
+        buffer.consume(end)
+    }
+    let after=stat_leaf(dir,leaf)?
+    pv2.require(unchanged(opened,after) && manifest.total==opened.len,"changed-file")?
+    compare_finish_file(batch,mut sink,mut page,mut manifest,hash.finish())?
+}
+
+// Actual second capture, with the same descriptor-relative path scans,
+// nofollow opens, exact mode, complete canonical byte reads and stamps.
+// Unlike the original spool, compare every repeated record too.
+priv fn compare_recapture_at(root:std.os.DirFd,captures:Vec<str>,plan:pebble.staging.StagePlan,batch:[u8],mut sink:CompareSink) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let expected=Map.new<str,ExpectedLeaf>()
+    for e in plan.entries{expected.insert(e.path.clone(),ExpectedLeaf{id:e.id,mode:e.mode})}
+    let sorted=captures.clone();sorted.sort()
+    let previous=""
+    for path in sorted{
+        pv2.require(portable_path(path)&&std.bytes.cmp(previous,path)==.Less,"path")?
+        previous=path.clone()
+        let .Some(want)=expected.get_cloned(path) else{fail pv2.CodecError{rule:"selection-changed"}}
+        let dir=leaf_parent(root,path)?
+        defer std.os.DirFd.close_quiet(move dir)
+        let parts=path.split("/")
+        let leaf=parts[parts.len()-1]
+        exact_name(dir,leaf)?
+        let before=stat_leaf(dir,leaf)?
+        pv2.require((before.mode&61440)==32768,"unsupported-leaf")?
+        let mode:u8=if (before.mode&73)!=0{1}else{0}
+        let id=compare_regular_manifest(dir,leaf,before,batch,mut sink)?
+        pv2.require(id==want.id&&mode==want.mode,"selection-changed")?
+    }
+    let tree=pv2.empty_record(4)
+    for e in plan.entries{tree.edges.push(pv2.Edge{id:e.id,length:e.length,mode:e.mode,path:e.path.clone()})}
+    let id=compare_emit(batch,mut sink,tree)?
+    pv2.require(id==plan.state.tree&&sink.seen.len()==sink.slots.len(),"incomplete-batch")?
+}
+// Retained batch_sha is from the already checked exact intent. Every batch
+// byte is compared through canonical header/address/length/order and freshly
+// regenerated record wire, so no need to hash a newly serialized batch.
+pub fn incremental_compare_transport_at(root:std.os.DirFd,captures:Vec<str>,deletes:Vec<str>,plan:pebble.staging.StagePlan,marker:[u8],batch:[u8],sidecar:[u8],batch_sha:str) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let caps=pv2.marker_caps_incremental(marker)?
+    pv2.require(caps.staging&&!caps.filesystem&&!plan.requires_staging&&plan.state.next==pebble.staging.zero()&&(plan.state.base.kind==5||(plan.state.base==pebble.staging.zero()&&plan.state.head=="heads/main"))&&captures.len()+deletes.len()>0&&captures.len()+deletes.len()<=10000&&plan.objects.len()<=8192,"incremental-add-transport-admission")?
+    pv2.require(batch_sha.len()==64&&std.enc.is_lower_hex(batch_sha),"incremental-compare-hash")?
+    for e in plan.entries{pv2.require(e.mode<2,"incremental-add-regular-only")?}
+    let sink=compare_sink(plan,batch)?
+    let side="PBSTAGE-PLAN 1\nhead\t${plan.state.head}\nbase\t${id_text(plan.state.base)?}\ntree\t${id_text(plan.state.tree)?}\nprior-index\t${plan.prior_fingerprint}\nrequires-staging\t${plan.requires_staging}\nfilesystem\t${caps.filesystem}\nmarker-wire\t${std.enc.hex_str(marker)}\nrecords\t${sink.slots.len()}\nbytes\t${batch.len()}\nbatch-sha256\t${batch_sha}\nindex-wire\t${std.enc.hex_str(plan.wire.view_of())}\n"
+    let selected=Set.new<str>()
+    for path in captures{pv2.require(selected.insert(path.clone()),"incremental-compare-selection")?}
+    side.push("captures\t${captures.len()}\ndeletions\t${deletes.len()}\n")
+    let n:u64=0
+    for e in plan.entries{
+        if selected.contains(e.path){side.push("capture\t${e.path}\t${e.mode}\t${id_text(e.id)?}\n");n+=1}
+    }
+    let sorted_deletes=deletes.clone();sorted_deletes.sort()
+    for d in sorted_deletes{side.push("delete\t${d}\n")}
+    pv2.require(n==captures.len()&&std.bytes.cmp(side,sidecar)==.Equal,"incremental-compare-sidecar")?
+    compare_recapture_at(root,captures,plan,batch,mut sink)?
+    pebble.staging.incremental_check_deleted_at(root,deletes)?
+}

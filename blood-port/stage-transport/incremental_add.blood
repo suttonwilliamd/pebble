@@ -1,0 +1,19 @@
+namespace pebble.transport
+
+// Exact experimental marker only. Same bounded original private anonymous
+// spool, independent selected worktree recapture, canonical PBBATCH hash,
+// ordered sidecar, and explicit captured IDs/modes. No changed authority or
+// durable output here; caller owns metadata/guard and worktree pin checks.
+pub fn incremental_transport_at(root:std.os.DirFd,captures:Vec<str>,deletes:Vec<str>,plan:pebble.staging.StagePlan,marker:std.bytes.Bytes) needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {pv2.CodecError,std.sys.IoError}{
+    let caps=pv2.marker_caps_incremental(marker.view_of())?
+    pv2.require(caps.staging&&!caps.filesystem&&!plan.requires_staging&&plan.state.next==pebble.staging.zero()&&(plan.state.base.kind==5||(plan.state.base==pebble.staging.zero()&&plan.state.head=="heads/main"))&&captures.len()+deletes.len()>0&&captures.len()+deletes.len()<=10000&&plan.objects.len()<=8192,"incremental-add-transport-admission")?
+    for e in plan.entries{pv2.require(e.mode<2,"incremental-add-regular-only")?}
+    let sink=make_sink(plan.objects)?
+    let spool=std.os.open("/tmp",TMP_FLAGS,384) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"anonymous-spool-unavailable"}}
+    defer std.os.close_quiet(move spool)
+    header(spool,sink)?
+    recapture_at(root,captures,plan,spool,mut sink)?
+    complete(spool,sink)?
+    pebble.staging.incremental_check_deleted_at(root,deletes)?
+    finish_transport(spool,sink,captures,deletes,plan,marker,caps)?
+}
