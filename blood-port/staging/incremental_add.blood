@@ -172,7 +172,11 @@ pub fn incremental_plan_from_entries(before:Snapshot,captured_entries:Vec<pv2.Ed
 // Captures are selected path/manifest/mode rows from authenticated sidecar.
 // This independently proves raw selected manifest reconstruction and exact
 // closure, then rebuilds the ONLY permitted merged tree from the old snapshot.
-pub fn incremental_verify_intent_plan(before:Snapshot,captures:Vec<pv2.Edge>,deletes:Vec<str>,batch:[u8],index:[u8]) fails {pv2.CodecError}{
+// Returns only the plan reconstructed from an authenticated prior snapshot and
+// exact immutable intent batch. It has no authority to publish. The held ADD
+// coordinator independently compares every live selected canonical wire with
+// the returned plan and saved batch before pack and index publication.
+pub fn incremental_verify_intent_plan(before:Snapshot,captures:Vec<pv2.Edge>,deletes:Vec<str>,batch:[u8],index:[u8])->StagePlan fails {pv2.CodecError}{
     pv2.require(batch.len()>=12&&batch.len()<=67108864&&std.bytes.cmp(batch[..8],"PBBATCH\0")==.Equal,"incremental-add-batch")?
     let r=std.bytes.Reader.new(batch[8..])
     let .Some(n)=r.u32_be() else{fail pv2.CodecError{rule:"incremental-add-batch-count"}}
@@ -229,4 +233,5 @@ pub fn incremental_verify_intent_plan(before:Snapshot,captures:Vec<pv2.Edge>,del
     let tree=pv2.empty_record(4)
     for e in plan.entries{tree.edges.push(pv2.Edge{id:e.id,length:e.length,mode:e.mode,path:e.path.clone()})}
     pv2.require(std.bytes.cmp(pv2.encode(tree)?.view_of(),tree_wire.view_of())==.Equal,"incremental-add-reconstructed-tree-wire")?
+    move plan
 }

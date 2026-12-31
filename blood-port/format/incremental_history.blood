@@ -1,0 +1,118 @@
+namespace pv2
+
+// Read-only history and revision selection for the explicitly versioned
+// single-branch format. One held inventory, exact touched commit envelopes,
+// full rehash of touched records, original ref/metadata and directory pins.
+// Unrelated trees and manifests are deferred to full fsck.
+priv struct IncrementalHistoryQuery{start:ID,entries:Vec<HistoryEntry>}
+priv fn incremental_history_stamp(dir:std.os.DirFd)->std.sys.CStat needs {std.os.Libc} fails {CodecError}{
+    dir.borrow().fstat() catch {std.os.Errno{..}=>fail CodecError{rule:"incremental-history-directory"}}
+}
+priv fn incremental_history_same_dir(a:std.sys.CStat,b:std.sys.CStat)->bool{
+    (std.sys.stat_mode(a)&61440)==16384&&(std.sys.stat_mode(b)&61440)==16384&&std.sys.stat_dev(a)==std.sys.stat_dev(b)&&std.sys.stat_ino(a)==std.sys.stat_ino(b)
+}
+priv fn incremental_history_named_dir(parent:std.os.DirFd,name:str,held:std.sys.CStat) needs {std.os.Libc} fails {CodecError}{
+    let named=parent.fstatat_bytes(name,256) catch {std.os.Errno{..}=>fail CodecError{rule:"incremental-history-directory"}}
+    require(incremental_history_same_dir(held,named),"incremental-history-directory-changed")?
+}
+priv fn incremental_history_commit(meta:std.os.DirFd,objects:std.os.DirFd,mut snapshot:IncrementalSnapshot,id:ID,mut budget:u64)->Record needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    require(id.kind==5,"not-commit-revision")?
+    let o=incremental_load_at(meta,objects,mut snapshot,id,mut budget)?
+    let rec=move o.record
+    require(rec.kind==5&&rec.edges.len()>0&&rec.edges[0].id.kind==4&&incremental_has(snapshot,rec.edges[0].id),"incremental-history-commit-tree")?
+    for i in 1..rec.edges.len(){require(rec.edges[i].id.kind==5&&incremental_has(snapshot,rec.edges[i].id),"incremental-history-parent")?}
+    move rec
+}
+priv fn incremental_history_resolve(meta:std.os.DirFd,objects:std.os.DirFd,mut snapshot:IncrementalSnapshot,current:ID,name:str,revision:str,mut budget:u64)->ID needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    require(!revision.is_empty()&&revision.len()<=4096,"revision-syntax")?
+    let split:u64=0
+    while split<revision.len()&&revision.byte(split)!=94&&revision.byte(split)!=126{split+=1}
+    let base=revision[..split]
+    let id=if base=="HEAD"||base==name||base==name[6..]{current}else{
+        let exact=parse_id(base)?
+        require(exact.kind==5&&id_text(exact)?==base,"incremental-history-revision")?
+        exact
+    }
+    require(id.kind==5&&incremental_has(snapshot,id),"missing-or-ambiguous-revision")?
+    let at=split
+    let steps:u64=0
+    while at<revision.len(){
+        let op=revision.byte(at);require(op==94||op==126,"revision-syntax")?;at+=1
+        let count:u64=0;let digits:u64=0
+        while at<revision.len()&&revision.byte(at)>=48&&revision.byte(at)<=57{
+            count=count*10+revision.byte(at).to_u64()-48
+            require(count<=MAX_GRAPH_OBJECTS,"graph-limit")?
+            at+=1;digits+=1
+        }
+        if digits==0{count=1}
+        let iterations=if op==94&&count>0{1}else{count}
+        for _ in 0..iterations{
+            steps+=1;require(steps<=MAX_GRAPH_OBJECTS,"graph-limit")?
+            let rec=incremental_history_commit(meta,objects,mut snapshot,id,mut budget)?
+            let parent=if op==94{count}else{1}
+            require(parent<rec.edges.len(),"missing-parent")?
+            id=rec.edges[parent].id
+        }
+    }
+    // Authenticate even the final selected commit when no parent step was
+    // needed. Never report existence on a locator hit alone.
+    let _=incremental_history_commit(meta,objects,mut snapshot,id,mut budget)?
+    id
+}
+priv fn incremental_history_query(root_path:str,root:std.os.DirFd,meta:std.os.DirFd,revision:Option<str>,history:bool)->IncrementalHistoryQuery needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let objects=open_child(meta,"objects")?
+    defer std.os.DirFd.close_quiet(move objects)
+    let refs=open_child(meta,"refs")?
+    defer std.os.DirFd.close_quiet(move refs)
+    let rg=incremental_history_stamp(root)?;let mg=incremental_history_stamp(meta)?
+    let og=incremental_history_stamp(objects)?;let fg=incremental_history_stamp(refs)?
+    let guard=meta.open_at_bytes("write.guard",READ_SAFE,0) catch {std.os.Errno{..}=>fail CodecError{rule:"incremental-history-guard"}}
+    defer std.os.close_quiet(move guard)
+    let held=std.sys.stat_meta(guard.fstat() catch {std.os.Errno{..}=>fail CodecError{rule:"incremental-history-guard"}})
+    require((held.mode&61440)==32768,"incremental-history-guard")?
+    let _=std.os.Libc.flock(guard.borrow().raw_fd(),5) catch {std.os.Errno{..}=>fail CodecError{rule:"write-locked"}}
+    require(fsck_stat_at(meta,"write.guard")?==.Some(held),"incremental-history-guard-changed")?
+    let initial=fsck_metadata(meta)?
+    let _=marker_caps_incremental(initial.marker.bytes.view_of())?
+    require(initial.index.is_some(),"incremental-history-index")?
+    let name=parse_head(initial.head.bytes.view_of())?
+    let refs_start=ref_catalog_raw(refs)?;let names_start=fsck_names(refs,false)?
+    let ref_file=fsck_read_meta(refs,ref_filename(name)?,MAX_REF_BYTES)?
+    let wire=std.bytes.Bytes.new()
+    if ref_file is .Some(f){wire.push_bytes(f.bytes.view_of())}
+    let current=incremental_branch_at(refs,name,wire.view_of(),refs_start,names_start)?
+    let snapshot=incremental_open_at(meta,objects)?
+    let budget=MAX_GRAPH_READ
+    let start=if history&&revision.is_none()&&current==fsck_zero(){fsck_zero()}else{
+        let rev=if revision is .Some(s){s.clone()}else{"HEAD"}
+        incremental_history_resolve(meta,objects,mut snapshot,current,name,rev,mut budget)?
+    }
+    let out:Vec<HistoryEntry>=[]
+    if history&&start.kind==5{
+        let pending:Vec<ID>=[start]
+        let seen=Set.new<ID>()
+        while !pending.is_empty(){
+            let id=pending.pop() catch {std.NotFound=>fail CodecError{rule:"internal-history-stack"}}
+            if seen.contains(id){continue}
+            require(seen.len()<MAX_GRAPH_OBJECTS,"graph-limit")?
+            seen.insert(id)
+            let rec=incremental_history_commit(meta,objects,mut snapshot,id,mut budget)?
+            let parents:Vec<ID>=[]
+            for i in 1..rec.edges.len(){parents.push(rec.edges[i].id)}
+            let i=parents.len()
+            while i>0{i-=1;pending.push(parents[i])}
+            out.push(HistoryEntry{id,parents:move parents,identity:move rec.identity})
+        }
+    }
+    incremental_repin_at(meta,objects,snapshot)?
+    let end_refs=ref_catalog_raw(refs)?;let end_names=fsck_names(refs,false)?
+    require(fsck_refs_equal(refs_start,end_refs)&&fsck_names_equal(names_start,end_names)&&incremental_branch_at(refs,name,wire.view_of(),end_refs,end_names)?==current&&fsck_metadata_equal(initial,fsck_metadata(meta)?),"incremental-history-metadata-changed")?
+    require(fsck_stat_at(meta,"write.guard")?==.Some(held),"incremental-history-guard-changed")?
+    incremental_history_named_dir(root,".pebble",mg)?
+    incremental_history_named_dir(meta,"objects",og)?
+    incremental_history_named_dir(meta,"refs",fg)?
+    let named=open_root(root_path)?
+    defer std.os.DirFd.close_quiet(move named)
+    require(incremental_history_same_dir(rg,incremental_history_stamp(named)?),"incremental-history-directory-changed")?
+    IncrementalHistoryQuery{start,entries:move out}
+}

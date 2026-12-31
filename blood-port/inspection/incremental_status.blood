@@ -12,6 +12,9 @@ priv fn status_dispatch(root:str,dir:std.os.DirFd,meta:std.os.DirFd,filter:str)-
     status_unlocked(root,filter)?
 }
 priv fn incremental_status_unlocked(root:str,dir:std.os.DirFd,meta:std.os.DirFd,filter:str)->str needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    incremental_status_mode(root,dir,meta,filter,"",0,false)?.text
+}
+priv fn incremental_status_mode(root:str,dir:std.os.DirFd,meta:std.os.DirFd,filter:str,cache_wire:[u8],now:u64,exporting:bool)->CachedStatusResult needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
     pv2.require(filter==""||filter=="--staged"||filter=="--unstaged","usage")?
     let refs=meta.open_dir_at_nofollow("refs") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-ref-directory"}}
     defer std.os.DirFd.close_quiet(move refs)
@@ -44,7 +47,10 @@ priv fn incremental_status_unlocked(root:str,dir:std.os.DirFd,meta:std.os.DirFd,
         }else{codes.insert(e.path.clone(),"A ")}
     }
     for e in state.base_entries{if !staged.contains(e.path){codes.insert(e.path.clone(),"D ")}}
-    let live=scan_at(dir,state.entries)?
+    let binding:[u8;32]=if exporting||!cache_wire.is_empty(){cache_binding(root,rs,pins,state)?}else{[0;32]}
+    let hits=if exporting||cache_wire.is_empty(){Map.new<str,CacheHit>()}else{cache_hits(cache_wire,binding,now,state.entries,info)}
+    let live=scan_at_cached(dir,state.entries,hits)?
+    let out_wire=if exporting{cache_encode(binding,now,state.entries,info,live)?}else{std.bytes.Bytes.new()}
     for path in live.keys_view(){
         let .Some(f)=live.get_view(path) else{fail pv2.CodecError{rule:"worktree-scan"}}
         if staged.get_cloned(path) is .Some(j){
@@ -86,5 +92,5 @@ priv fn incremental_status_unlocked(root:str,dir:std.os.DirFd,meta:std.os.DirFd,
         let path=if name.ends_with("\0"){name[..name.len()-1]}else{name}
         text.push("$c $path\n")
     }
-    text
+    CachedStatusResult{text:move text,wire:move out_wire}
 }

@@ -96,8 +96,8 @@ priv fn incremental_filter_pending(all:Vec<FsckFile>,pending:str)->Vec<FsckFile>
 // index, but only when the still-visible catalog equals exact old bytes.
 // Caller must independently authenticate the entire deterministic pending
 // pack and index and enforce the intended publication/recovery phase.
-priv fn incremental_open_mode(meta:std.os.DirFd,objects:std.os.DirFd,pending:str,expected_catalog:[u8])->IncrementalSnapshot needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
-    fsck_forbid(meta)?
+priv fn incremental_open_mode_allow_restore(meta:std.os.DirFd,objects:std.os.DirFd,pending:str,expected_catalog:[u8],journal:Option<std.sys.CStat>)->IncrementalSnapshot needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    incremental_restore_journal_guard(meta,journal)?
     require(stage_empty_loose(objects)?,"incremental-pack-only")?
     let marker=incremental_read_marker_at(meta)?
     let all=fsck_names(meta,true)?
@@ -141,6 +141,9 @@ priv fn incremental_open_mode(meta:std.os.DirFd,objects:std.os.DirFd,pending:str
     }
     require(fsck_stat_at(meta,"pack-catalog")?==.Some(catalog.stamp),"incremental-catalog-changed")?
     IncrementalSnapshot{packs:move packs,names:move names,indexes:move indexes,catalog:move catalog,locator:move locator,touched:Set.new<ID>(),touched_order:[]}
+}
+priv fn incremental_open_mode(meta:std.os.DirFd,objects:std.os.DirFd,pending:str,expected_catalog:[u8])->IncrementalSnapshot needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    incremental_open_mode_allow_restore(meta,objects,pending,expected_catalog,.None)?
 }
 pub fn incremental_open_at(meta:std.os.DirFd,objects:std.os.DirFd)->IncrementalSnapshot needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
     incremental_open_mode(meta,objects,"","")?

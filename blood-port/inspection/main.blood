@@ -347,8 +347,22 @@ pub fn show_commit(root:str,revision:str)->std.bytes.Bytes needs {std.os.Libc,st
 priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.sys.Clock} fails {pv2.CodecError,std.sys.IoError}{
     if args.len()<2{std.sys.Stdio.eprintln("usage: pebble-inspect status <repo> [--staged|--unstaged] | show <repo> [revision] [-- file] | capture-status <repo>");return 2}
     let root=args[1]
+    if args[0]=="status"&&args.len()==3&&args[2]=="--export-cache-v1"{
+        let now=std.sys.Clock.wall().ns.to_u64()
+        let result=cache_status(root,"","",now,true)?
+        std.sys.Stdio.write_out(result.wire.view_of())?
+        return 0
+    }
+    if args[0]=="status"&&(args.len()==4||args.len()==5)&&args[2]=="--cache-v1"{
+        let wire=std.sys.Fs.read_regular_bounded_nofollow(args[3],CACHE_LIMIT) catch {std.sys.IoError{..}=>std.bytes.Bytes.new()}
+        let filter=if args.len()==5{args[4]}else{""}
+        let now=std.sys.Clock.wall().ns.to_u64()
+        let result=cache_status(root,filter,wire.view_of(),now,false)?
+        std.sys.Stdio.write_out(result.text)?
+        return 0
+    }
     if args[0]=="status"&&args.len()<=3{
-        let filter=if args.len()==3{args[2]}else{""}
+        let filter=if args.len()==3&&args[2]!="--no-cache"{args[2]}else{""}
         let text=status_text(root,filter)?
         std.sys.Stdio.write_out(text)?
         return 0

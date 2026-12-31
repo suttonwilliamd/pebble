@@ -212,8 +212,11 @@ priv fn fast_add_capture(root:std.os.DirFd,p:FastAddProof,files:Vec<str>,deletes
         Bundle{binding:p.bound,batch:std.bytes.Bytes.from_vec(std.sys.Stdio.Capture.stdout_bytes()),sidecar:std.bytes.Bytes.from_vec(std.sys.Stdio.Capture.stderr_bytes())}
     }
 }
-priv fn fast_add_compare_capture(root:std.os.DirFd,p:FastAddProof,b:FastAddBundle,i:pebble.stagewriter.StageIntent,files:Vec<str>,before:pebble.staging.Snapshot,stamps:Vec<SelectionStamps>) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
-    let plan=pebble.staging.incremental_plan_at(root,files,i.deletes,before) catch {pv2.CodecError{rule}=>fail codec(rule)}
+priv fn fast_add_compare_capture(root:std.os.DirFd,p:FastAddProof,b:FastAddBundle,i:pebble.stagewriter.StageIntent,files:Vec<str>,plan:pebble.staging.StagePlan,stamps:Vec<SelectionStamps>) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    // This plan has already been reconstructed independently from the exact
+    // authenticated prior and retained batch. The direct comparison below still
+    // reads and hashes every selected live file and compares every canonical
+    // record. Do not perform a second live planning read immediately before it.
     require(plan.state.head==i.state.head&&plan.state.base==i.state.base&&plan.state.tree==i.state.tree&&plan.state.next==i.state.next&&plan.prior_fingerprint==i.prior&&std.bytes.cmp(plan.wire.view_of(),i.index.view_of())==.Equal,"cas","working-selection-or-planned-state-changed",false)?
     require(i.batch_bytes==b.bundle.batch.len()&&i.batch_count==plan.objects.len()&&i.captures.len()==files.len(),"cas","working-selection-or-planned-state-changed",false)?
     // Exact plan-sidecar, typed object rows and each independently recaptured
@@ -258,7 +261,7 @@ priv fn fast_add_reaffirm(meta:std.os.DirFd,refs:std.os.DirFd,p:FastAddProof,sna
     dir_sync(refs,false)?;dir_sync(meta,false)?
     syncs
 }
-priv fn fast_add_publish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,mut p:FastAddProof,b:FastAddBundle,i:pebble.stagewriter.StageIntent,mut state:pv2.IncrementalAddState,before:pebble.staging.Snapshot,intent_path:str,intent_dir:std.os.DirFd,intent_old:Old,fault:Fault,installed:bool,stamps:Vec<SelectionStamps>)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+priv fn fast_add_publish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,mut p:FastAddProof,b:FastAddBundle,i:pebble.stagewriter.StageIntent,mut state:pv2.IncrementalAddState,plan:pebble.staging.StagePlan,intent_path:str,intent_dir:std.os.DirFd,intent_old:Old,fault:Fault,installed:bool,stamps:Vec<SelectionStamps>)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
     let edges=fast_add_edges(i)
     pv2.incremental_verify_add_published_at(meta,objects,mut state.snapshot,i.state.tree,edges,i.deletes,b.bundle.batch.view_of()) catch {pv2.CodecError{rule}=>fail error("proof",rule,true,0)}
     fast_add_boundary(path,root,meta,objects,refs,wt,writer,p,state.snapshot,intent_path,intent_dir,intent_old,"",true)?
@@ -274,7 +277,7 @@ priv fn fast_add_publish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:st
     let result=try{
         hook(fault,"before-publish",true)?
         fast_add_boundary(path,root,meta,objects,refs,wt,writer,p,state.snapshot,intent_path,intent_dir,intent_old,"",true)?
-        fast_add_compare_capture(root,p,b,i,fast_add_paths(i),before,stamps)?
+        fast_add_compare_capture(root,p,b,i,fast_add_paths(i),plan,stamps)?
         pv2.incremental_repin_at(meta,objects,state.snapshot) catch {pv2.CodecError{rule}=>fail error("proof",rule,true,0)}
         fast_add_boundary(path,root,meta,objects,refs,wt,writer,p,state.snapshot,intent_path,intent_dir,intent_old,"",true)?
         let candidate=old_value(meta,staged.temp,8192)?
@@ -319,13 +322,13 @@ priv fn fast_add_replay(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std
     require(std.bytes.cmp(current_cat.view_of(),b.catalog.view_of())==.Equal||(!pending&&std.bytes.cmp(current_cat.view_of(),expected.view_of())==.Equal),"cas","incremental-foreign-catalog",false)?
     if installed{require(std.bytes.cmp(current_cat.view_of(),expected.view_of())==.Equal,"cas","installed-index-without-exact-pack",true)?}
     let before=fast_add_snapshot(state,p,b.prior.view_of())?
-    pebble.staging.incremental_verify_intent_plan(before,fast_add_edges(i),i.deletes,b.bundle.batch.view_of(),i.index.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let plan=pebble.staging.incremental_verify_intent_plan(before,fast_add_edges(i),i.deletes,b.bundle.batch.view_of(),i.index.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
     let files=fast_add_paths(i)
     let stamps:Vec<SelectionStamps>=[]
     if !installed{
         let .Some(now)=fresh_selection_stamps(root,files)? else{fail codec("working-selection-changed")}
         stamps=move now
-        fast_add_compare_capture(root,p,b,i,files,before,stamps)?
+        fast_add_compare_capture(root,p,b,i,files,plan,stamps)?
     }
     let pending_name=if pending{b.pack_name.clone()}else{""}
     hook(fault.local,"before-pack",false)?
@@ -341,9 +344,9 @@ priv fn fast_add_replay(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std
         let after=fast_add_prior(meta,objects,refs,p,b,false,installed)?
         require(std.bytes.cmp(pv2.incremental_catalog(after.snapshot).view_of(),expected.view_of())==.Equal,"append","incremental-catalog-after",true)?
         let before_after=fast_add_snapshot(after,p,b.prior.view_of())?
-        pebble.staging.incremental_verify_intent_plan(before_after,fast_add_edges(i),i.deletes,b.bundle.batch.view_of(),i.index.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        let publish_plan=pebble.staging.incremental_verify_intent_plan(before_after,fast_add_edges(i),i.deletes,b.bundle.batch.view_of(),i.index.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
         hook(fault.local,"before-stage",true)?
-        let out=fast_add_publish(path,root,meta,objects,refs,wt,writer,mut p,b,i,mut after,before_after,intent_path,intent_dir,intent_old,fault.stage,installed,stamps)?
+        let out=fast_add_publish(path,root,meta,objects,refs,wt,writer,mut p,b,i,mut after,publish_plan,intent_path,intent_dir,intent_old,fault.stage,installed,stamps)?
         hook(fault.local,"after-stage",true)?
         require_binding(path,p.bound)?
         fast_add_auth_intent_pin(intent_path,intent_dir,intent_old,p.bound,true)?
@@ -376,7 +379,7 @@ priv fn fast_add_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std
         let prior=std.bytes.Bytes.new();prior.push_bytes(p.index.bytes.view_of())
         let b=FastAddBundle{bundle:move captured,catalog:move selected.base_catalog,prior:move prior,pack_name:move selected.pack_name,new_addresses:move selected.addresses}
         let i=fast_add_parse(b,p)?
-        pebble.staging.incremental_verify_intent_plan(before,fast_add_edges(i),i.deletes,b.bundle.batch.view_of(),i.index.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        let _=pebble.staging.incremental_verify_intent_plan(before,fast_add_edges(i),i.deletes,b.bundle.batch.view_of(),i.index.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
         pv2.incremental_repin_identity_at(meta,objects,state.snapshot) catch {pv2.CodecError{rule}=>fail codec(rule)}
         require_fresh_stamps(root,files,stamps)?
         fast_add_check_deletes(root,deletes)?

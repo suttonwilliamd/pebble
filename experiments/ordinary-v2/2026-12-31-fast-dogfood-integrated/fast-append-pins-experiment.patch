@@ -1,0 +1,109 @@
+--- a/blood-port/add-workflow/fast_append.blood
++++ b/blood-port/add-workflow/fast_append.blood
+@@ -181,6 +181,34 @@
+     require(!final_catalog||name.is_empty()||(pack.exists&&index.exists),"fast-add-pack","candidate-catalog-before-data",false)?
+     FastAddAppendObserved{pack:move pack,index:move index,catalog:move cat,final_catalog}
+ }
++// Candidate bytes were authenticated in initial observation or exact
++// publication. At intermediate boundaries reuse that observed identity,
++// including size/mtime/ctime, rather than reading the full candidate frame.
++// Derived index/catalog bytes and namespace still compare exactly. Recheck
++// the pack pin after scanning them, and retain a full candidate comparison
++// at the semantic catalogue boundary and the independent full final proof.
++priv fn fast_add_append_observed_pinned(meta:std.os.DirFd,image:FastAddAppendImages,base_catalog:[u8],old:FastAddAppendObserved) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++    let ns=names(meta)?
++    let name=image.name.clone()
++    if name.is_empty(){require(!old.pack.exists&&!old.index.exists,"fast-add-pack","candidate-pin-absent",false)?}
++    else{check_old_at(meta,"pack-$name.pack",old.pack,false)?}
++    let index=if name.is_empty(){Old{exists:false,bytes:std.bytes.Bytes.new(),stamp:.None}}else{old_value(meta,"pack-$name.idx",image.index.len())?}
++    let cat=old_value(meta,"pack-catalog",44+32*MAX_EXISTING_PACKS)?
++    require(ns.catalog&&cat.exists,"fast-add-pack","catalog-missing",false)?
++    let extra_pack:u64=if old.pack.exists{1}else{0}
++    let extra_index:u64=if index.exists{1}else{0}
++    require(ns.packs.len()==image.old_names.len()+extra_pack,"fast-add-pack","unexpected-pack",false)?
++    require(ns.indexes.len()==image.old_names.len()+extra_index,"fast-add-pack","unexpected-index",false)?
++    for base in image.old_names{require(ns.packs.contains(base)&&ns.indexes.contains(base),"fast-add-pack","missing-base-pack-or-index",false)?}
++    require(ns.packs.contains(name)==old.pack.exists&&ns.indexes.contains(name)==index.exists,"fast-add-pack","candidate-name-race",false)?
++    require(!index.exists||old.pack.exists,"fast-add-pack","candidate-orphan-index",false)?
++    if index.exists{require(std.bytes.cmp(index.bytes.view_of(),image.index.view_of())==.Equal,"fast-add-pack","candidate-index-conflict",false)?}
++    let final_catalog=std.bytes.cmp(cat.bytes.view_of(),image.catalog.view_of())==.Equal
++    require(final_catalog||std.bytes.cmp(cat.bytes.view_of(),base_catalog)==.Equal,"fast-add-pack","unexpected-catalog",false)?
++    require(!final_catalog||name.is_empty()||(old.pack.exists&&index.exists),"fast-add-pack","candidate-catalog-before-data",false)?
++    require(same_old(old.index,index)&&same_old(old.catalog,cat)&&old.final_catalog==final_catalog,"fast-add-pack","append-state-changed",false)?
++    if !name.is_empty(){check_old_at(meta,"pack-$name.pack",old.pack,false)?}
++}
+ priv fn fast_add_append_partial_at(meta:std.os.DirFd,prepared:FastAddPreparedImage)->bool needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+     let current=fast_add_append_observed(meta,prepared.image,prepared.base_catalog.view_of())?
+     current.pack.exists&&!current.final_catalog
+@@ -213,13 +241,15 @@
+     }
+     pins
+ }
+-priv fn fast_add_append_pins(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,p:FastAddProof,image:FastAddAppendImages,base_catalog:[u8],pins:Vec<FastAddAppendPin>,old:FastAddAppendObserved,intent_dir:std.os.DirFd,intent_path:str,intent_old:Old,bound:Binding,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++priv fn fast_add_append_pins(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,p:FastAddProof,image:FastAddAppendImages,base_catalog:[u8],pins:Vec<FastAddAppendPin>,old:FastAddAppendObserved,intent_dir:std.os.DirFd,intent_path:str,intent_old:Old,bound:Binding,uncertain:bool,full_pack:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+     let result=try{
+         fast_add_meta_pin(path,root,meta,objects,refs,wt,writer,p,false)?
+         legacy_absent(meta)?;empty_loose(objects)?
+         fast_add_intent_pin(intent_path,intent_dir,intent_old,bound,false)?
+-        let actual=fast_add_append_observed(meta,image,base_catalog)?
+-        require(fast_add_append_same(old,actual),"fast-add-pack","append-state-changed",false)?
++        if full_pack{
++            let actual=fast_add_append_observed(meta,image,base_catalog)?
++            require(fast_add_append_same(old,actual),"fast-add-pack","append-state-changed",false)?
++        }else{fast_add_append_observed_pinned(meta,image,base_catalog,old)?}
+         for x in pins {
+             let name=x.name.clone()
+             check_old_at(meta,"pack-$name.pack",x.pack,false)?
+@@ -276,7 +306,7 @@
+             pv2.incremental_repin_pending_at(meta,objects,snapshot,image.name) catch {pv2.CodecError{rule}=>fail codec(rule)}
+         }else{pv2.incremental_repin_identity_at(meta,objects,snapshot) catch {pv2.CodecError{rule}=>fail codec(rule)}}
+         fast_add_validate_selection(meta,objects,mut snapshot,prepared,was_final)?
+-        fast_add_append_pins(path,root,meta,objects,refs,wt,writer,p,image,base_catalog,pins,current,intent_dir,intent_path,intent_old,bound,uncertain)?
++        fast_add_append_pins(path,root,meta,objects,refs,wt,writer,p,image,base_catalog,pins,current,intent_dir,intent_path,intent_old,bound,uncertain,false)?
+         hook(fault,"lock-acquired",uncertain)?
+         let file_syncs:u64=0
+         for x in pins{
+@@ -294,7 +324,7 @@
+         file_syncs+=stages.len()
+         let next:u64=0
+         hook(fault,"before-publish",uncertain)?
+-        fast_add_append_pins(path,root,meta,objects,refs,wt,writer,p,image,base_catalog,pins,current,intent_dir,intent_path,intent_old,bound,uncertain)?
++        fast_add_append_pins(path,root,meta,objects,refs,wt,writer,p,image,base_catalog,pins,current,intent_dir,intent_path,intent_old,bound,uncertain,false)?
+         if has_new&&!current.pack.exists{
+             uncertain=true
+             current.pack=fast_add_append_publish(meta,stages[next],current.pack,image.pack.view_of())?
+@@ -303,14 +333,14 @@
+         hook(fault,"pack-visible",uncertain)?
+         dir_sync(meta,uncertain)? // durable complete pack before derived names
+         hook(fault,"pack-durable",uncertain)?
+-        fast_add_append_pins(path,root,meta,objects,refs,wt,writer,p,image,base_catalog,pins,current,intent_dir,intent_path,intent_old,bound,uncertain)?
++        fast_add_append_pins(path,root,meta,objects,refs,wt,writer,p,image,base_catalog,pins,current,intent_dir,intent_path,intent_old,bound,uncertain,false)?
+         if has_new&&!current.index.exists{
+             uncertain=true
+             current.index=fast_add_append_publish(meta,stages[next],current.index,image.index.view_of())?
+             next+=1
+         }
+         hook(fault,"indexes-visible",uncertain)?
+-        fast_add_append_pins(path,root,meta,objects,refs,wt,writer,p,image,base_catalog,pins,current,intent_dir,intent_path,intent_old,bound,uncertain)?
++        fast_add_append_pins(path,root,meta,objects,refs,wt,writer,p,image,base_catalog,pins,current,intent_dir,intent_path,intent_old,bound,uncertain,true)?
+         if !current.final_catalog{
+             uncertain=true
+             current.catalog=fast_add_append_publish(meta,stages[next],current.catalog,image.catalog.view_of())?
+@@ -321,7 +351,7 @@
+         hook(fault,"catalog-visible",uncertain)?
+         dir_sync(meta,uncertain)?
+         hook(fault,"metadata-durable",uncertain)?
+-        fast_add_append_pins(path,root,meta,objects,refs,wt,writer,p,image,base_catalog,pins,current,intent_dir,intent_path,intent_old,bound,uncertain)?
++        fast_add_append_pins(path,root,meta,objects,refs,wt,writer,p,image,base_catalog,pins,current,intent_dir,intent_path,intent_old,bound,uncertain,false)?
+         // Only re-authentication of actually selected old payloads, and
+         // strict full authentication of actual new physical frame, replace
+         // the old all-history full pack scan. Return exact complete locator
+@@ -332,7 +362,7 @@
+         }else{
+             pv2.incremental_repin_after_add_append_at(meta,objects,snapshot,image.name,image.new_ids) catch {pv2.CodecError{rule}=>fail codec(rule)}
+         }
+-        fast_add_append_pins(path,root,meta,objects,refs,wt,writer,p,image,base_catalog,pins,current,intent_dir,intent_path,intent_old,bound,uncertain)?
++        fast_add_append_pins(path,root,meta,objects,refs,wt,writer,p,image,base_catalog,pins,current,intent_dir,intent_path,intent_old,bound,uncertain,false)?
+         FastAddAppendResult{catalog:image.catalog.clone(),pack_name:image.name.clone(),new_ids:image.new_ids.clone(),snapshot:move complete,file_syncs,directory_syncs:2}
+     }
+     let cleanup=try{for s in stages{cleanup_stage(meta,s.temp,s.stamp)?}}

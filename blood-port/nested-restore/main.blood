@@ -371,7 +371,7 @@ priv fn compare_physical(meta:std.os.DirFd,objects:std.os.DirFd,p:Vec<PhysicalLe
     for i in 0..names.len(){require(after[i]==names[i],"pins","pack-namespace-changed",false)?}
 }
 
-priv struct Snapshot {head:str,current:pv2.ID,index:Option<pv2.ID>,head_raw:Old,index_raw:Old,marker:Old,refs:Vec<pv2.RefEntry>,physical:Option<Vec<PhysicalLeaf>>,branch_raw:Option<Old>}
+priv struct Snapshot {head:str,current:pv2.ID,index:Option<pv2.ID>,head_raw:Old,index_raw:Old,marker:Old,refs:Vec<pv2.RefEntry>,physical:Option<Vec<PhysicalLeaf>>,branch_raw:Option<Old>,fast:Option<FastRestoreProof>,fast_journal:Option<std.sys.CStat>}
 priv fn snapshot(path:str,meta:std.os.DirFd)->Snapshot needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
     let caps=guard(meta)?
     require(caps.staging,"guard","staging-enabled-required",false)?
@@ -386,7 +386,7 @@ priv fn snapshot(path:str,meta:std.os.DirFd)->Snapshot needs {std.os.Libc,std.sy
         let shared=pv2.restore_single_root_session(path,meta,marker.bytes.view_of(),h.bytes.view_of(),idx.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
         if shared is .Some(s){
             require(same_old(marker,old_value(meta,"format",128)?)&&same_old(h,old_value(meta,"HEAD",4102)?)&&same_old(idx,old_value(meta,"index",8192)?),"guard","metadata-changed",false)?
-            return Snapshot{head:move s.name,current:s.current,index:.None,head_raw:move h,index_raw:move idx,marker:move marker,refs:move s.refs,physical:.None,branch_raw:.None}
+            return Snapshot{head:move s.name,current:s.current,index:.None,head_raw:move h,index_raw:move idx,marker:move marker,refs:move s.refs,physical:.None,branch_raw:.None,fast:.None,fast_journal:.None}
         }
     }
     let head=pv2.read_head(path) catch {pv2.CodecError{rule}=>fail codec(rule)}
@@ -408,12 +408,13 @@ priv fn snapshot(path:str,meta:std.os.DirFd)->Snapshot needs {std.os.Libc,std.sy
     }else{.None}
     let entries=catalog(path)?
     require(find(entries,name)==.Some(current),"guard","head-ref-changed",false)?
-    Snapshot{head:move name,current,index,head_raw:move h,index_raw:move idx,marker:move marker,refs:move entries,physical:.None,branch_raw:.None}
+    Snapshot{head:move name,current,index,head_raw:move h,index_raw:move idx,marker:move marker,refs:move entries,physical:.None,branch_raw:.None,fast:.None,fast_journal:.None}
 }
 priv fn pins(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,s:Snapshot,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
     worktree_pin(meta,wt,uncertain)?
     check_pins(path,root,meta,objects,writer,uncertain)?
     refs_pin(meta,refs,uncertain)?
+    if s.fast is .Some(_){fast_restore_pins(path,root,meta,objects,refs,wt,writer,s,uncertain,true)?;return}
     if s.physical is .Some(proof){
         let checked=try{
             let caps=guard(meta)?
@@ -435,6 +436,16 @@ priv fn pins(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,r
     }
     let current=snapshot(path,meta) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
     require(current.head==s.head&&current.current==s.current&&current.index==s.index&&same_old(current.head_raw,s.head_raw)&&same_old(current.index_raw,s.index_raw)&&same_old(current.marker,s.marker)&&equal_catalog(current.refs,s.refs),"pins","repository-state-changed",uncertain)?
+}
+// Intermediate pin for the fast transaction only, preserving all original
+// strict-mode verification. Only call at non-destructive seams, between full
+// selected-byte proofs; both original guards and exact metadata stay checked.
+priv fn restore_intermediate_pins(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,s:Snapshot,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    if s.fast is .Some(_){
+        fast_restore_pins(path,root,meta,objects,refs,wt,writer,s,uncertain,false)?
+        return
+    }
+    pins(path,root,meta,objects,refs,wt,writer,s,uncertain)?
 }
 // Independent complete semantic proof of the admission roots on the held
 // descriptor-bound store, never by reopening the repository pathname.
@@ -471,7 +482,7 @@ priv fn staged_snapshot(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std
         pv2.verify_staged_restore_at(meta,objects,refs,a.marker.bytes.view_of(),a.head.bytes.view_of(),a.index.bytes.view_of(),a.name,a.base,a.tree) catch {pv2.CodecError{rule}=>fail codec(rule)}
     }
     let entries:Vec<pv2.RefEntry>=[pv2.RefEntry{name:a.name.clone(),id:a.base}]
-    let state=Snapshot{head:a.name.clone(),current:a.base,index:.Some(a.tree),head_raw:a.head.clone(),index_raw:a.index.clone(),marker:a.marker.clone(),refs:move entries,physical:.None,branch_raw:.None}
+    let state=Snapshot{head:a.name.clone(),current:a.base,index:.Some(a.tree),head_raw:a.head.clone(),index_raw:a.index.clone(),marker:a.marker.clone(),refs:move entries,physical:.None,branch_raw:.None,fast:.None,fast_journal:.None}
     StagedPreparedSnapshot{state:move state,target:move prepared}
 }
 // Called only after the held descriptor full strict snapshot has independently
@@ -511,7 +522,7 @@ priv fn prepare_head_snapshot(path:str,meta:std.os.DirFd,leaf:str)->Option<Prepa
     let .Some(t)=r.target else{fail error("source","path-absent",false,0)}
     require(t.mode<2&&e.mode==t.mode&&e.id.kind==3,"source","regular-target-required",false)?
     let summary=HeadTargetSummary{path:leaf.clone(),current:r.state.current,manifest:e.id,size:t.size,checksum:t.checksum,mode:t.mode}
-    let state=Snapshot{head:move r.state.name,current:r.state.current,index:.None,head_raw:move h,index_raw:move idx,marker:move marker,refs:move r.state.refs,physical:.None,branch_raw:.None}
+    let state=Snapshot{head:move r.state.name,current:r.state.current,index:.None,head_raw:move h,index_raw:move idx,marker:move marker,refs:move r.state.refs,physical:.None,branch_raw:.None,fast:.None,fast_journal:.None}
     .Some(PreparedHeadSnapshot{state:move state,target:PreparedHeadTarget{summary:move summary,data:move t.data}})
 }
 priv fn entry_list(path:str,id:pv2.ID)->Vec<pv2.Edge> needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
@@ -601,7 +612,12 @@ priv fn write_file(dir:std.os.DirFd,name:str,data:[u8],mode:u32,symlink:bool)->F
 priv fn verify_journal(path:str,root:std.os.DirFd,meta:std.os.DirFd,s:Snapshot,j:Journal,head_proof:Option<HeadTargetSummary>,historical_proof:Option<HistoricalTargetSummary>) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
     require(safe_nested(j.path)&&j.recovery.starts_with("worktree-stage-")&&!j.recovery.contains("/")&&!j.recovery.contains("\\")&&j.root_id==identity(stat_dir(root)?),"journal","root-or-path",true)?
     require(j.head==s.head&&j.current==s.current&&j.index==s.index,"journal","history-or-index-changed",true)?
-    let tracked=if historical_proof is .Some(t){
+    let tracked=if s.fast is .Some(t){
+        require(head_proof is .None&&historical_proof is .None&&j.source==t.source&&j.current==t.current&&j.index==t.index&&t.path==j.path&&t.manifest.kind==3&&!j.keep,"journal","incremental-restore-proof-binding",true)?
+        let .Some(target)=j.target else{fail error("journal","missing-target",true,0)}
+        require(target.size==t.size&&target.sum==t.checksum&&!target.symlink&&target.executable==(t.mode==1)&&t.mode<2,"journal","target-content",true)?
+        true
+    }else if historical_proof is .Some(t){
         // Fresh full exact-byte pins completed immediately before this seam.
         // The historical source, original current/staged tree and selected
         // regular manifest were independently proved under the held guards.
@@ -771,10 +787,10 @@ priv struct RetirementRequest{single_copy:bool,report_recovery:bool,pause_at:str
 priv struct Completion{archive:str,retirement:Option<pebble.retirementarchive.RetirementOutcome>,recovery_report:Option<pebble.retirementarchive.RecoveryReport>}
 priv fn keep_both()->RetirementRequest{RetirementRequest{single_copy:false,report_recovery:false,pause_at:"",fail_at:""}}
 priv fn finish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,s:Snapshot,stage:std.os.DirFd,j:Journal,resident:Option<ResidentImages>,head_proof:Option<HeadTargetSummary>,historical_proof:Option<HistoricalTargetSummary>,request:RetirementRequest,fault:Fault)->Completion needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.retirementarchive.InspectNative} fails {PublishError}{
-    // Fresh post-publication full byte-for-byte physical revalidation at the
-    // original journal-validation seam. Never substitute stale state or
-    // merely compare hashes/timestamps; recoveries use original graph proof.
-    if head_proof is .Some(_)||historical_proof is .Some(_){pins(path,root,meta,objects,refs,wt,writer,s,true)?}
+    // Strict mode still uses the original full physical proof. Fast mode
+    // has just authenticated admission (including resume), or passed a full
+    // pre-journal proof. Re-pin here; retain/install/complete still authenticate.
+    if head_proof is .Some(_)||historical_proof is .Some(_)||s.fast is .Some(_){restore_intermediate_pins(path,root,meta,objects,refs,wt,writer,s,true)?}
     verify_journal(path,root,meta,s,j,head_proof,historical_proof)?
     let parent=pinned_parent(root,j.path,j.dirs)?
     defer std.os.DirFd.close_quiet(move parent)
@@ -804,6 +820,9 @@ priv fn finish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd
         require(inspect_slots(parent,stage,j,resident)?==1,"journal","install-state-changed",true)?
         ticket(stage,j,fault)?
         hook(fault,"install-ticket",true)?
+        // Re-pin the fast inventory after durable ticket I/O, before rename.
+        // Full selected authentication already ran immediately before ticket.
+        if s.fast is .Some(_){restore_intermediate_pins(path,root,meta,objects,refs,wt,writer,s,true)?}
         // Check ticket and staged/live identities after recording move intent.
         pin_intent(stage,intent)?
         verify_parent(root,parent,j.path,j.dirs)?
@@ -826,7 +845,10 @@ priv fn finish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd
     // Restore leaves symbolic HEAD unchanged. Reaffirm its exact bytes
     // and namespace (rather than rewrite unchanged content).
     hook(fault,"head",true)?
-    pins(path,root,meta,objects,refs,wt,writer,s,true)?
+    // No ref/head bytes change here. Exact post-install metadata identity
+    // is checked now; complete authenticates all touched bytes again after
+    // head-published and before the active journal can be retired.
+    restore_intermediate_pins(path,root,meta,objects,refs,wt,writer,s,true)?
     reaffirm_head(meta,s.head_raw)?
     hook(fault,"head-published",true)?
     require(same_old(intent,old_value(stage,"intent.json",LIMIT)?),"journal","intent-changed",true)?
@@ -883,7 +905,7 @@ priv fn reaffirm_head(meta:std.os.DirFd,old:Old) needs {std.os.Libc,std.sys.Fs} 
     dir_sync(meta,true)?
     require(same_old(old,old_value(meta,"HEAD",4102)?),"head","changed",true)?
 }
-priv fn start(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,s:Snapshot,revision:str,leaf:str,move prepared:Option<PreparedHeadTarget>,move historical:Option<PreparedHistoricalTarget>,request:RetirementRequest,fault:Fault)->Completion needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.retirementarchive.InspectNative} fails {PublishError}{
+priv fn start(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,move s:Snapshot,revision:str,leaf:str,move prepared:Option<PreparedHeadTarget>,move historical:Option<PreparedHistoricalTarget>,move fast_data:Option<std.bytes.Bytes>,request:RetirementRequest,fault:Fault)->Completion needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.retirementarchive.InspectNative} fails {PublishError}{
     require(absent(meta,JOURNAL)?,"journal","recovery-required",false)?
     let source=s.current
     let tracked=false
@@ -891,7 +913,13 @@ priv fn start(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,
     let pending:Option<pv2.Edge>=.None
     let head_proof:Option<HeadTargetSummary>=.None
     let historical_proof:Option<HistoricalTargetSummary>=.None
-    if historical is .Some(p){
+    if s.fast is .Some(t){
+        let .Some(data)=fast_data else{fail codec("incremental-restore-target")}
+        require(prepared is .None&&historical is .None&&t.current==s.current&&t.index==s.index&&t.path==leaf&&t.mode<2&&t.manifest.kind==3&&data.len()==t.size&&std.crypto.sha256(data.view_of())==t.checksum,"source","incremental-restore-proof-binding",false)?
+        source=t.source
+        tracked=true
+        target=.Some(Target{data:move data,mode:t.mode})
+    }else if historical is .Some(p){
         let t=move p.summary
         let exact=pv2.parse_id(revision) catch {pv2.CodecError{rule}=>fail codec(rule)}
         require(prepared is .None&&exact==t.source&&t.source!=s.current&&s.physical is .Some(_)&&s.index==.Some(t.index)&&t.path==leaf&&t.current==s.current&&t.manifest.kind==3&&t.mode<2&&p.data.len()==t.size,"source","historical-proof-binding",false)?
@@ -996,6 +1024,7 @@ priv fn start(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,
     move_noreplace(meta,id,meta,JOURNAL,true)?
     dir_sync(meta,true)?
     hook(fault,"journal-published",true)?
+    if s.fast is .Some(_){s.fast_journal=.Some(stat_dir(dir) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)})}
     finish(path,root,meta,objects,refs,wt,writer,s,dir,j,resident,head_proof,historical_proof,request,fault) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
 }
 priv fn execute_with_retirement(path:str,revision:str,leaf:str,recover:bool,request:RetirementRequest,fault:Fault)->Completion needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.retirementarchive.InspectNative} fails {PublishError}{
@@ -1015,6 +1044,10 @@ priv fn execute_with_retirement(path:str,revision:str,leaf:str,recover:bool,requ
         let result=try{
             check_pins(path,root,meta,objects,writer,false)?
             refs_pin(meta,refs,false)?
+            let marker=old_value(meta,"format",128)?
+            if marker.exists&&std.bytes.cmp(marker.bytes.view_of(),pv2.INCREMENTAL_MARKER)==.Equal{
+                fast_restore_held(path,root,meta,objects,refs,wt,writer,revision,leaf,recover,request,fault)?
+            }else{
             let admission=staged_admission(meta,refs,recover)?
             let physical=capture_physical(meta,objects,admission)?
             // Merge initial HEAD/catalog and selected-target proofs only
@@ -1059,7 +1092,8 @@ priv fn execute_with_retirement(path:str,revision:str,leaf:str,recover:bool,requ
                 if request.report_recovery{require(!j.keep&&j.original is .Some(_) && j.backup is .Some(_) && j.target is .Some(_),"args","report-recovery-requires-existing-regular-replacement",true)?}
                 finish(path,root,meta,objects,refs,wt,writer,s,stage,j,.None,.None,.None,request,fault) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
             }else{
-                start(path,root,meta,objects,refs,wt,writer,s,revision,leaf,move prepared,move historical,request,fault)?
+                start(path,root,meta,objects,refs,wt,writer,move s,revision,leaf,move prepared,move historical,.None,request,fault)?
+            }
             }
         }
         let released=try release(move writer)

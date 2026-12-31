@@ -1,0 +1,114 @@
+namespace pebble.nestedrestore
+
+// Experimental versioned fast restore. This proof exists only in the
+// original held transaction. Recovery reconstructs it independently from
+// exact durable v4 journal intent and actual named metadata/selected objects.
+priv struct FastRestoreProof{
+    snapshot:pv2.IncrementalSnapshot,
+    path:str,
+    current:pv2.ID,
+    index:Option<pv2.ID>,
+    source:pv2.ID,
+    manifest:pv2.ID,
+    size:u64,
+    checksum:[u8;32],
+    mode:u8,
+}
+priv struct FastRestorePrepared{state:Snapshot,data:std.bytes.Bytes}
+priv fn fast_restore_pins(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,s:Snapshot,uncertain:bool,authenticate:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let result=try{
+        let .Some(proof)=s.fast else{fail codec("incremental-restore-proof")}
+        let .Some(branch)=s.branch_raw else{fail codec("incremental-restore-branch-proof")}
+        let _=pv2.marker_caps_incremental(s.marker.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        require(s.physical is .None&&s.current==proof.current&&s.index==proof.index&&s.refs.len()==1&&s.refs[0].name==s.head&&s.refs[0].id==s.current,"incremental-restore","proof-binding",false)?
+        let leaf=pv2.ref_filename(s.head) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        worktree_pin(meta,wt,false)?;check_pins(path,root,meta,objects,writer,false)?;refs_pin(meta,refs,false)?;legacy_absent(meta)?
+        require(same_old(s.marker,old_value(meta,"format",128)?)&&same_old(s.head_raw,old_value(meta,"HEAD",4102)?)&&same_old(s.index_raw,old_value(meta,"index",8192)?)&&same_old(branch,old_value(refs,leaf,pv2.MAX_REF_BYTES)?),"incremental-restore","metadata-changed",false)?
+        pv2.require_ref_catalog_at(refs,s.refs) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        // Exact namespace, catalogue/index bytes and pack stamps at every
+        // checkpoint. Full selected-byte authentication remains mandatory
+        // immediately before each destructive publication and completion.
+        // The held v4 journal identity must match; before publication it is absent.
+        if authenticate{
+            pv2.incremental_restore_repin_at(meta,objects,proof.snapshot,s.fast_journal) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        }else{
+            pv2.incremental_restore_repin_identity_at(meta,objects,proof.snapshot,s.fast_journal) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        }
+        worktree_pin(meta,wt,false)?;check_pins(path,root,meta,objects,writer,false)?;refs_pin(meta,refs,false)?;legacy_absent(meta)?
+        pv2.require_ref_catalog_at(refs,s.refs) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        require(same_old(s.marker,old_value(meta,"format",128)?)&&same_old(s.head_raw,old_value(meta,"HEAD",4102)?)&&same_old(s.index_raw,old_value(meta,"index",8192)?)&&same_old(branch,old_value(refs,leaf,pv2.MAX_REF_BYTES)?),"incremental-restore","metadata-changed",false)?
+    }
+    result? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+}
+priv fn fast_restore_prepare(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,revision:str,leaf:str,journal:Option<std.sys.CStat>)->FastRestorePrepared needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    require(safe_nested(leaf),"incremental-restore","nested-regular-path-only",false)?
+    worktree_pin(meta,wt,false)?;check_pins(path,root,meta,objects,writer,false)?;refs_pin(meta,refs,false)?;legacy_absent(meta)?
+    let marker=old_value(meta,"format",128)?
+    let head=old_value(meta,"HEAD",4102)?
+    let idx=old_value(meta,"index",8192)?
+    require(marker.exists&&head.exists&&idx.exists,"incremental-restore","metadata-missing",false)?
+    let _=pv2.marker_caps_incremental(marker.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let name=pv2.parse_head(head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let ref_leaf=pv2.ref_filename(name) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let branch=old_value(refs,ref_leaf,pv2.MAX_REF_BYTES)?
+    require(branch.exists,"incremental-restore","unborn-unsupported",false)?
+    let ref=pv2.parse_ref(branch.bytes.view_of(),ref_leaf) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    require(ref.name==name&&ref.id.kind==5,"incremental-restore","branch-binding",false)?
+    let current=ref.id
+    let entries:Vec<pv2.RefEntry>=[pv2.RefEntry{name:name.clone(),id:current}]
+    pv2.require_ref_catalog_at(refs,entries) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let state=pebble.staging.decode_index(idx.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let index:Option<pv2.ID>=if state is .Some(s){
+        require(s.head==name&&s.base==current&&s.next==pebble.staging.zero()&&s.tree.kind==4,"incremental-restore","staged-or-prepared-index-unsupported",false)?
+        let canonical=pebble.staging.encode_index(.Some(s.clone())) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        require(std.bytes.cmp(canonical.view_of(),idx.bytes.view_of())==.Equal,"incremental-restore","index-canonical",false)?
+        .Some(s.tree)
+    }else{
+        require(std.bytes.cmp(idx.bytes.view_of(),pebble.staging.NEUTRAL)==.Equal,"incremental-restore","index-canonical",false)?
+        .None
+    }
+    let checked=pv2.incremental_restore_select_at(meta,objects,refs,marker.bytes.view_of(),head.bytes.view_of(),idx.bytes.view_of(),branch.bytes.view_of(),current,index,revision,leaf,journal) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    // Match existing narrow restore path and complete tree spelling checks.
+    check_entries(checked.prior_entries) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    check_entries(checked.staged_entries) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    check_entries(checked.source_entries) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let .Some(prior)=single_entry(checked.prior_entries,leaf)? else{fail codec("incremental-restore-tracked")}
+    let .Some(staged)=single_entry(checked.staged_entries,leaf)? else{fail codec("incremental-restore-tracked")}
+    let .Some(target)=single_entry(checked.source_entries,leaf)? else{fail codec("incremental-restore-target")}
+    require(prior.mode<2&&prior.id==staged.id&&prior.mode==staged.mode&&prior.length==staged.length&&target.mode<2&&target.id==checked.manifest&&target.mode==checked.target.mode&&checked.target.size==checked.target.data.len()&&std.crypto.sha256(checked.target.data.view_of())==checked.target.checksum,"incremental-restore","selected-proof-binding",false)?
+    let proof=FastRestoreProof{snapshot:move checked.snapshot,path:leaf.clone(),current,index,source:checked.source,manifest:checked.manifest,size:checked.target.size,checksum:checked.target.checksum,mode:checked.target.mode}
+    let s=Snapshot{head:move name,current,index,head_raw:move head,index_raw:move idx,marker:move marker,refs:move entries,physical:.None,branch_raw:.Some(move branch),fast:.Some(move proof),fast_journal:journal}
+    // The initial materialization just authenticated every touched object
+    // and the complete target digest. A fresh identity pin completes admission.
+    fast_restore_pins(path,root,meta,objects,refs,wt,writer,s,false,false)?
+    FastRestorePrepared{state:move s,data:move checked.target.data}
+}
+// Called only from execute_with_retirement with original locks already
+// acquired. Reuse exact existing v4 journal state machine, not a new move
+// sequence. Legacy marker path remains unchanged. Foreign/unsupported
+// incremental state is refused, never routed into the old reader.
+priv fn fast_restore_held(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,revision:str,leaf:str,recover:bool,request:RetirementRequest,fault:Fault)->Completion needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.retirementarchive.InspectNative} fails {PublishError}{
+    require(!request.single_copy&&!request.report_recovery,"incremental-restore","retirement-or-report-unsupported",false)?
+    if recover{
+        let stage=open_child(meta,JOURNAL)?
+        defer std.os.DirFd.close_quiet(move stage)
+        let result=try{
+            journal_pin(meta,stage)?
+            let raw=old_value(stage,"intent.json",LIMIT)?
+            require(raw.exists,"journal","missing-intent",true)?
+            let j=read_record(raw.bytes.view_of())?
+            require(!j.keep&&j.target is .Some(_),"incremental-restore","unsupported-journal-shape",true)?
+            let selected=pv2.id_text(j.source) catch {pv2.CodecError{rule}=>fail codec(rule)}
+            let prepared=fast_restore_prepare(path,root,meta,objects,refs,wt,writer,selected,j.path,.Some(stat_dir(stage)?))?
+            journal_pin(meta,stage)?;pin_intent(stage,raw)?
+            // The selected actual target bytes are reconstructed and hashed
+            // afresh. Recovery uses exact journal FileImages and existing
+            // slot checks; it never trusts the raw buffer from a prior run.
+            finish(path,root,meta,objects,refs,wt,writer,prepared.state,stage,j,.None,.None,.None,request,fault)?
+        }
+        return result? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+    }
+    require(absent(meta,JOURNAL)?,"journal","recovery-required",false)?
+    let prepared=fast_restore_prepare(path,root,meta,objects,refs,wt,writer,revision,leaf,.None)?
+    start(path,root,meta,objects,refs,wt,writer,move prepared.state,revision,leaf,.None,.None,.Some(move prepared.data),request,fault)?
+}

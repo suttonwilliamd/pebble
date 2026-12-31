@@ -1,0 +1,18 @@
+--- a/blood-port/add-workflow/incremental.blood
++++ b/blood-port/add-workflow/incremental.blood
+@@ -43,7 +43,14 @@
+     let c=std.bytes.Bytes.new();c.push_bytes(cat)
+     let p=std.bytes.Bytes.new();p.push_bytes(prior)
+     let b=FastAddBundle{bundle:decode_bundle(raw)?,catalog:move c,prior:move p,pack_name:move pack_name,new_addresses:move selected}
+-    require(std.bytes.cmp(fast_add_encode(b)?.view_of(),data)==.Equal,"intent","incremental-canonical",false)?
++    // Fixed-width BE fields, exact cursor length, both independent checksums,
++    // reserved bytes and both frame magics determine one canonical encoding.
++    // Check the remaining encoder preconditions directly rather than allocate,
++    // serialize, and hash the full nested batch a second time. The original
++    // payload slices were copied without normalization by decode_bundle.
++    require(pack_header(b.catalog.view_of(),"PBCATL")&&valid_checksum(b.catalog.view_of()),"intent","incremental-catalog",false)?
++    require(b.pack_name==""||(b.pack_name.len()==64&&std.enc.is_lower_hex(b.pack_name)),"intent","incremental-prior-or-pack",false)?
++    require(r.remaining()==0,"intent","incremental-canonical",false)?
+     move b
+ }
+ priv fn fast_add_intent_pin(path:str,dir:std.os.DirFd,old:Old,bound:Binding,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{

@@ -1,0 +1,124 @@
+namespace pebble.inspection
+
+// Optional, disposable external status cache. No repository mutation, no
+// authority for ADD/COMMIT/RESTORE, no cache for dirty/untracked files.
+// SHA-256 detects malformed/torn/accidentally changed cache, not coherent
+// same-user tampering. Trust ordinary Linux stat semantics; offline/device
+// corruption and exact stamp forgery remain outside this optional contract.
+priv const CACHE_MAGIC:str="PBSTATC1"
+priv const CACHE_LIMIT:u64=16777216
+priv const CACHE_RACY_NS:u64=2000000000
+priv struct CacheHit{stamp:std.bytes.Bytes,info:FileInfo,cutoff:u64}
+priv struct CacheRows{rows:Map<str,std.bytes.Bytes>,cutoff:u64}
+priv struct CachedStatusResult{text:str,wire:std.bytes.Bytes}
+priv fn cache_stamp(st:std.sys.Stat)->std.bytes.Bytes fails {pv2.CodecError}{
+    let b=std.bytes.Bytes.new()
+    put_stat(mut b,st)?
+    b
+}
+priv fn cache_old_enough(st:std.sys.Stat,cutoff:u64)->bool{
+    // Future/negative clock values are not cacheable. Conversion of
+    // negative ns wraps to a large unsigned value, thus cannot be <= cutoff.
+    st.modified.ns.to_u64()<=cutoff&&st.changed.ns.to_u64()<=cutoff
+}
+priv fn cache_hash_leaf(dir:std.os.DirFd,leaf:str,path:str,before:std.sys.Stat,cache:Map<str,CacheHit>)->Live needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    if cache.get_view(path) is .Some(hit){
+        if (before.mode&61440)==32768&&before.len==hit.info.size&&cache_old_enough(before,hit.cutoff)&&std.bytes.cmp(cache_stamp(before)?.view_of(),hit.stamp.view_of())==.Equal{
+            // Reuse only the authenticated stage manifest's expected hash,
+            // never a cache-supplied checksum or size. The path was found by
+            // the ordinary nofollow walk, and exact spelling/alias checks
+            // still precede this function.
+            pv2.require(before==stat_leaf(dir,leaf)?,"worktree-changed")?
+            return Live{path:path.clone(),mode:if (before.mode&73)!=0{1}else{0},size:before.len,sum:hit.info.sum,stamp:before}
+        }
+    }
+    hash_leaf(dir,leaf,path,before)?
+}
+priv fn cache_binding(root:str,rs:std.sys.Stat,pins:Vec<RawPin>,state:pv2.IncrementalAddState)->[u8;32] fails {pv2.CodecError}{
+    let b=std.bytes.Bytes.new()
+    b.push_str(CACHE_MAGIC)
+    put_blob(mut b,root)?
+    b.push_u64_be(rs.dev);b.push_u64_be(rs.inode);b.push_u64_be(rs.inode_hi)
+    put_id(mut b,state.current);put_id(mut b,state.base_tree);put_id(mut b,state.tree)
+    for p in pins{
+        put_blob(mut b,p.name)?;put_optional_stat(mut b,p.stamp)?;put_blob(mut b,p.bytes.view_of())?
+    }
+    std.crypto.sha256(b.view_of())
+}
+priv fn cache_encode(binding:[u8;32],now:u64,entries:Vec<pv2.Edge>,info:Map<pv2.ID,FileInfo>,live:Map<str,Live>)->std.bytes.Bytes fails {pv2.CodecError}{
+    let body=std.bytes.Bytes.new();let count:u32=0
+    // Canonical tree order is already bytewise exact, duplicate-free.
+    if now>=CACHE_RACY_NS{
+        let cutoff=now-CACHE_RACY_NS
+        for e in entries{
+            let .Some(f)=live.get_view(e.path) else{continue}
+            let .Some(prior)=info.get_cloned(e.id) else{fail pv2.CodecError{rule:"manifest-type"}}
+            if f.mode!=e.mode||e.mode>=2||f.size!=prior.size||f.sum!=prior.sum||!cache_old_enough(f.stamp,cutoff){continue}
+            put_blob(mut body,e.path)?
+            put_stat(mut body,f.stamp)?
+            count+=1
+        }
+    }
+    let b=std.bytes.Bytes.new()
+    b.push_str(CACHE_MAGIC);b.push_bytes(binding);b.push_u64_be(now);b.push_u32_be(count);b.push_bytes(body.view_of())
+    pv2.require(b.len()<=CACHE_LIMIT-32,"status-cache-size")?
+    let sum=std.crypto.sha256(b.view_of());b.push_bytes(sum)
+    b
+}
+priv fn cache_decode(wire:[u8],binding:[u8;32],now:u64)->CacheRows fails {pv2.CodecError}{
+    pv2.require(wire.len()>=84&&wire.len()<=CACHE_LIMIT&&std.bytes.cmp(wire[..8],CACHE_MAGIC)==.Equal&&std.bytes.cmp(wire[8..40],binding)==.Equal,"status-cache-envelope")?
+    let body=wire[..wire.len()-32]
+    pv2.require(std.bytes.cmp(std.crypto.sha256(body),wire[wire.len()-32..])==.Equal,"status-cache-checksum")?
+    let r=std.bytes.Reader.new(body[40..])
+    let .Some(when)=r.u64_be() else{fail pv2.CodecError{rule:"status-cache-clock"}}
+    pv2.require(when>=CACHE_RACY_NS&&when<=now,"status-cache-clock")?
+    let .Some(n)=r.u32_be() else{fail pv2.CodecError{rule:"status-cache-count"}}
+    pv2.require(n<=10000,"status-cache-count")?
+    let rows=Map.new<str,std.bytes.Bytes>()
+    let previous=""
+    for j in 0..n.to_u64(){
+        let .Some(len)=r.u32_be() else{fail pv2.CodecError{rule:"status-cache-path"}}
+        pv2.require(len>0&&len<=1048576,"status-cache-path")?
+        let .Some(raw)=r.take(len.to_u64()) else{fail pv2.CodecError{rule:"status-cache-path"}}
+        let path=std.text.from_utf8_slice(raw) catch {std.Malformed{..}=>fail pv2.CodecError{rule:"status-cache-path"}}
+        pv2.require(portable_path(path)&&(j==0||std.bytes.cmp(previous,path)==.Less),"status-cache-path")?
+        let .Some(stamp)=r.take(64) else{fail pv2.CodecError{rule:"status-cache-stamp"}}
+        let b=std.bytes.Bytes.new();b.push_bytes(stamp)
+        previous=path.clone();rows.insert(move path,move b)
+    }
+    pv2.require(r.remaining()==0,"status-cache-trailing")?
+    CacheRows{rows:move rows,cutoff:when-CACHE_RACY_NS}
+}
+priv fn cache_hits(wire:[u8],binding:[u8;32],now:u64,entries:Vec<pv2.Edge>,info:Map<pv2.ID,FileInfo>)->Map<str,CacheHit>{
+    let hits=Map.new<str,CacheHit>()
+    let decoded=cache_decode(wire,binding,now) catch {pv2.CodecError{..}=>return hits}
+    // Reject any row which is not an actual current staged regular path.
+    for e in entries{
+        if e.mode>=2{continue}
+        if decoded.rows.get_view(e.path) is .Some(stamp){
+            let .Some(prior)=info.get_cloned(e.id) else{continue}
+            let b=std.bytes.Bytes.new();b.push_bytes(stamp.view_of())
+            hits.insert(e.path.clone(),CacheHit{stamp:move b,info:prior,cutoff:decoded.cutoff})
+        }
+    }
+    if hits.len()!=decoded.rows.len(){return Map.new<str,CacheHit>()}
+    hits
+}
+// Explicit external export/cached report requires an already existing
+// repository worktree guard; no lock creation or cache write inside repo.
+priv fn cache_status(root:str,filter:str,wire:[u8],now:u64,exporting:bool)->CachedStatusResult needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    let dir=open_root(root)?
+    defer std.os.DirFd.close_quiet(move dir)
+    let meta=dir.open_dir_at_nofollow(".pebble") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-repository-path"}}
+    defer std.os.DirFd.close_quiet(move meta)
+    let fd=meta.open_at_bytes("worktree.guard",READ_SAFE,0) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"status-cache-guard-required"}}
+    defer std.os.close_quiet(move fd)
+    let held=std.sys.stat_meta(fd.fstat() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"worktree-guard-stat"}})
+    pv2.require((held.mode&61440)==32768,"unsafe-worktree-guard")?
+    let _=std.os.Libc.flock(fd.borrow().raw_fd(),6) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"worktree-locked"}}
+    pv2.require(held==stat_leaf(meta,"worktree.guard")?,"worktree-guard-changed")?
+    let result=incremental_status_mode(root,dir,meta,filter,wire,now,exporting)?
+    same_repo_dirs(root,dir,meta)?
+    pv2.require(held==stat_leaf(meta,"worktree.guard")?,"worktree-guard-changed")?
+    result
+}

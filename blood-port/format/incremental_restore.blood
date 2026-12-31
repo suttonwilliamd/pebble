@@ -1,0 +1,151 @@
+namespace pv2
+
+// Restore-only admission under caller-held v4 worktree and writer guards.
+// The ordinary incremental reader and full fsck still forbid active journals.
+// A live journal must be the exact named directory held by the coordinator;
+// its content, slot identities and intent checksum are checked by that caller.
+priv fn incremental_restore_journal_guard(meta:std.os.DirFd,journal:Option<std.sys.CStat>) needs {std.os.Libc} fails {CodecError}{
+    if journal is .None{fsck_forbid(meta)?;return}
+    let .Some(expected)=journal else{fail CodecError{rule:"incremental-restore-journal-binding"}}
+    let named=meta.fstatat_bytes("worktree-journal",256) catch {std.os.Errno{..}=>fail CodecError{rule:"incremental-restore-journal-binding"}}
+    require((std.sys.stat_mode(named)&61440)==16384&&(std.sys.stat_mode(expected)&61440)==16384&&std.sys.stat_dev(named)==std.sys.stat_dev(expected)&&std.sys.stat_ino(named)==std.sys.stat_ino(expected),"incremental-restore-journal-binding")?
+    for name in ["worktree.lock","write.lock","reflog","reflogs","logs"]{
+        let _=meta.fstatat_bytes(name,256) catch {std.os.Errno{code}=>{if code==2{continue};fail CodecError{rule:"fsck-metadata-stat"}}}
+        fail CodecError{rule:"incremental-restore-forbidden-metadata"}
+    }
+}
+priv fn incremental_restore_boundary(meta:std.os.DirFd,objects:std.os.DirFd,snapshot:IncrementalSnapshot,journal:Option<std.sys.CStat>) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let _=incremental_read_marker_at(meta)?
+    incremental_restore_journal_guard(meta,journal)?
+    require(stage_empty_loose(objects)?&&fsck_names_equal(snapshot.names,fsck_names(meta,true)?),"incremental-restore-inventory-changed")?
+    let .Some(cat)=fsck_read_meta(meta,"pack-catalog",12+32*MAX_PACKS+32)? else{fail CodecError{rule:"incremental-missing-catalog"}}
+    require(fsck_meta_equal(snapshot.catalog,cat),"incremental-catalog-changed")?
+    for i in 0..snapshot.packs.len(){
+        let name=snapshot.packs[i].name
+        let .Some(ix)=fsck_read_meta(meta,"pack-$name.idx",44+INDEX_ENTRY*MAX_PACK_OBJECTS+32)? else{fail CodecError{rule:"incremental-missing-index"}}
+        require(fsck_meta_equal(snapshot.indexes[i],ix),"incremental-index-changed")?
+    }
+    require(stage_empty_loose(objects)?&&fsck_names_equal(snapshot.names,fsck_names(meta,true)?),"incremental-restore-inventory-changed")?
+    incremental_restore_journal_guard(meta,journal)?
+}
+// Intermediate transaction-only identity pin. This is not a replacement
+// for selected-byte authentication at mutation or completion boundaries.
+pub fn incremental_restore_repin_identity_at(meta:std.os.DirFd,objects:std.os.DirFd,snapshot:IncrementalSnapshot,journal:Option<std.sys.CStat>) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    incremental_restore_boundary(meta,objects,snapshot,journal)?
+}
+pub fn incremental_restore_repin_at(meta:std.os.DirFd,objects:std.os.DirFd,snapshot:IncrementalSnapshot,journal:Option<std.sys.CStat>) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    incremental_restore_boundary(meta,objects,snapshot,journal)?
+    // Authenticated selected runs use original checked descriptor locators;
+    // no unrelated old payload is loaded merely to renew this proof.
+    incremental_rehash_selected_runs(meta,snapshot)?
+    incremental_restore_boundary(meta,objects,snapshot,journal)?
+}
+pub struct IncrementalRestoreSelection {
+    pub snapshot:IncrementalSnapshot,
+    pub source:ID,
+    pub prior_entries:Vec<Edge>,
+    pub staged_entries:Vec<Edge>,
+    pub source_entries:Vec<Edge>,
+    pub manifest:ID,
+    pub target:RestoreTarget,
+}
+priv fn incremental_restore_tree(meta:std.os.DirFd,objects:std.os.DirFd,mut snapshot:IncrementalSnapshot,id:ID,mut budget:u64)->Vec<Edge> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let o=incremental_load_at(meta,objects,mut snapshot,id,mut budget)?
+    let tree=if id.kind==5{
+        require(o.record.kind==5&&o.record.edges.len()>0&&o.record.edges[0].id.kind==4,"incremental-restore-commit")?
+        incremental_load_at(meta,objects,mut snapshot,o.record.edges[0].id,mut budget)?
+    }else{o.clone()}
+    require(tree.record.kind==4,"incremental-restore-tree")?
+    fsck_effective_paths(tree.record.edges)?
+    for e in tree.record.edges{require(e.mode<2&&e.id.kind==3&&incremental_has(snapshot,e.id),"incremental-restore-regular-existing-manifest")?}
+    move tree.record.edges
+}
+priv fn incremental_restore_source(meta:std.os.DirFd,objects:std.os.DirFd,mut snapshot:IncrementalSnapshot,current:ID,revision:str,mut budget:u64)->ID needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    if revision=="HEAD"{return current}
+    if revision.starts_with("pv2:commit:sha256:")&&revision.len()==82{
+        let id=parse_id(revision)?
+        require(id.kind==5&&id_text(id)?==revision,"incremental-restore-revision")?
+        return id
+    }
+    // Bounded first-parent shorthand. Authenticates only the specific
+    // commit chain used to resolve this spelling, never parent trees.
+    require(revision.starts_with("HEAD~")&&revision.len()>5,"incremental-restore-revision")?
+    let count:u64=0
+    for i in 5..revision.len(){
+        let b=revision.byte(i)
+        require(b>=48&&b<=57&&count<=1024,"incremental-restore-revision")?
+        count=count*10+b.to_u64()-48
+        require(count<=1024,"incremental-restore-revision-limit")?
+    }
+    let id=current
+    let seen=Set.new<ID>()
+    for i in 0..count{
+        require(seen.insert(id),"incremental-restore-history-cycle")?
+        let obj=incremental_load_at(meta,objects,mut snapshot,id,mut budget)?
+        require(obj.record.kind==5&&obj.record.edges.len()>1&&obj.record.edges[1].id.kind==5,"incremental-restore-missing-parent")?
+        id=obj.record.edges[1].id
+    }
+    id
+}
+priv fn incremental_restore_entry(entries:Vec<Edge>,path:str)->Edge fails {CodecError}{
+    for e in entries{if e.path==path{return e.clone()}}
+    fail CodecError{rule:"incremental-restore-tracked-regular-required"}
+}
+priv fn incremental_restore_materialize(meta:std.os.DirFd,objects:std.os.DirFd,mut snapshot:IncrementalSnapshot,entry:Edge,mut budget:u64)->RestoreTarget needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    require(entry.id.kind==3&&entry.mode<2,"incremental-restore-regular-target")?
+    let m=incremental_load_at(meta,objects,mut snapshot,entry.id,mut budget)?
+    require(m.record.kind==3&&m.record.total<=67108864,"manifest-limit")?
+    let b=std.bytes.Bytes.with_capacity(m.record.total)
+    for i in 0..m.record.edges.len(){
+        let page=m.record.edges[i]
+        let p=incremental_load_at(meta,objects,mut snapshot,page.id,mut budget)?
+        require(p.record.kind==2&&(i==m.record.edges.len()-1||p.record.edges.len()==PAGE_ENTRIES),"partition")?
+        let length:u64=0
+        for edge in p.record.edges{
+            let chunk=incremental_load_at(meta,objects,mut snapshot,edge.id,mut budget)?
+            require(chunk.record.kind==1&&chunk.record.chunk.len()==edge.length&&edge.length<=m.record.total-b.len(),"chunk-length")?
+            b.push_bytes(chunk.record.chunk.view_of());length+=edge.length
+        }
+        require(length==page.length,"page-length")?
+    }
+    require(b.len()==m.record.total&&std.crypto.sha256(b.view_of())==m.record.checksum,"manifest-digest")?
+    RestoreTarget{size:m.record.total,checksum:m.record.checksum,mode:entry.mode,data:move b}
+}
+// Guarded caller owns exact current staged index semantics. Reader binds
+// current/optional staged tree, one exact ref, historical source, target
+// content and all locator identities to the actual held dirs. Only selected
+// manifest/pages/chunks are reconstructed; unrelated payload deferred to fsck.
+pub fn incremental_restore_select_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head:[u8],index_wire:[u8],branch_wire:[u8],current:ID,index:Option<ID>,revision:str,leaf:str,journal:Option<std.sys.CStat>)->IncrementalRestoreSelection needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let _=marker_caps_incremental(marker)?
+    require(current.kind==5,"incremental-restore-current")?
+    let initial=fsck_metadata(meta)?
+    let .Some(idx)=initial.index else{fail CodecError{rule:"incremental-restore-index"}}
+    require(std.bytes.cmp(initial.marker.bytes.view_of(),marker)==.Equal&&std.bytes.cmp(initial.head.bytes.view_of(),head)==.Equal&&std.bytes.cmp(idx.bytes.view_of(),index_wire)==.Equal,"incremental-restore-metadata-changed")?
+    let name=parse_head(head)?
+    let branch=ref_filename(name)?
+    let .Some(ref_file)=fsck_read_meta(refs,branch,MAX_REF_BYTES)? else{fail CodecError{rule:"incremental-restore-branch"}}
+    require(std.bytes.cmp(ref_file.bytes.view_of(),branch_wire)==.Equal,"incremental-restore-branch-changed")?
+    let ref=parse_ref(branch_wire,branch)?
+    require(ref.name==name&&ref.id==current,"incremental-restore-current")?
+    let expected:Vec<RefEntry>=[RefEntry{name:name.clone(),id:current}]
+    require_ref_catalog_at(refs,expected)?
+    let snapshot=incremental_open_mode_allow_restore(meta,objects,"","",journal)?
+    let budget=MAX_GRAPH_READ
+    let prior=incremental_restore_tree(meta,objects,mut snapshot,current,mut budget)?
+    let staged=if index is .Some(tree){
+        require(tree.kind==4,"incremental-restore-index-tree")?
+        incremental_restore_tree(meta,objects,mut snapshot,tree,mut budget)?
+    }else{prior.clone()}
+    let before=incremental_restore_entry(prior,leaf)?
+    let staged_entry=incremental_restore_entry(staged,leaf)?
+    require(before.id==staged_entry.id&&before.mode==staged_entry.mode&&before.length==staged_entry.length,"incremental-restore-selected-staging-unsupported")?
+    let source=incremental_restore_source(meta,objects,mut snapshot,current,revision,mut budget)?
+    let source_entries=if source==current{prior.clone()}else{incremental_restore_tree(meta,objects,mut snapshot,source,mut budget)?}
+    let selected=incremental_restore_entry(source_entries,leaf)?
+    let target=incremental_restore_materialize(meta,objects,mut snapshot,selected,mut budget)?
+    incremental_restore_boundary(meta,objects,snapshot,journal)?
+    require_ref_catalog_at(refs,expected)?
+    let .Some(ref_again)=fsck_read_meta(refs,branch,MAX_REF_BYTES)? else{fail CodecError{rule:"incremental-restore-branch"}}
+    require(fsck_meta_equal(ref_file,ref_again)&&fsck_metadata_equal(initial,fsck_metadata(meta)?),"incremental-restore-metadata-changed")?
+    IncrementalRestoreSelection{snapshot:move snapshot,source,prior_entries:move prior,staged_entries:move staged,source_entries:move source_entries,manifest:selected.id,target:move target}
+}

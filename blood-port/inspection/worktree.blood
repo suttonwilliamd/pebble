@@ -75,7 +75,7 @@ priv fn hash_leaf(dir:std.os.DirFd,leaf:str,path:str,before:std.sys.Stat)->Live 
     pv2.require(size==before.len&&unchanged(opened,stat_leaf(dir,leaf)?),"worktree-changed")?
     Live{path:path.clone(),mode,size,sum:h.finish(),stamp:before}
 }
-priv fn walk(dir:std.os.DirFd,parts:Vec<str>,mut layers:Vec<Layer>,mut live:Map<str,Live>) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+priv fn walk(dir:std.os.DirFd,parts:Vec<str>,mut layers:Vec<Layer>,mut live:Map<str,Live>,cache:Map<str,CacheHit>) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
     pv2.require(parts.len()<=MAX_DEPTH,"worktree-depth")?
     let before=std.sys.stat_meta(dir.borrow().fstat() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"worktree-stat"}})
     let children=names(dir)?
@@ -95,11 +95,11 @@ priv fn walk(dir:std.os.DirFd,parts:Vec<str>,mut layers:Vec<Layer>,mut live:Map<
             defer std.os.DirFd.close_quiet(move sub)
             let opened=std.sys.stat_meta(sub.borrow().fstat() catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"worktree-stat"}})
             pv2.require(unchanged(st,opened),"worktree-changed")?
-            walk(sub,next,mut layers,mut live)?
+            walk(sub,next,mut layers,mut live,cache)?
             pv2.require(unchanged(opened,stat_leaf(dir,child.name)?),"worktree-changed")?
         }else{
             pv2.require(live.len()<MAX_FILES,"worktree-limit")?
-            live.insert(path.clone(),hash_leaf(dir,child.name,path,st)?)
+            live.insert(path.clone(),cache_hash_leaf(dir,child.name,path,st,cache)?)
         }
     }
     let _=layers.pop() catch {std.NotFound=>fail pv2.CodecError{rule:"ignore-stack"}}
@@ -109,7 +109,7 @@ priv fn walk(dir:std.os.DirFd,parts:Vec<str>,mut layers:Vec<Layer>,mut live:Map<
 // Tracked paths remain tracked even below an ignored directory; do not
 // follow a symlink/file ancestor. Exact spelling is required even on a
 // filesystem which accepts aliases.
-priv fn tracked_live(root:std.os.DirFd,path:str)->Option<Live> needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+priv fn tracked_live(root:std.os.DirFd,path:str,cache:Map<str,CacheHit>)->Option<Live> needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
     pv2.require(portable_path(path),"worktree-path")?
     let current=root.open_dir_at_nofollow(".") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-worktree-path"}}
     let parts=path.split("/")
@@ -127,7 +127,7 @@ priv fn tracked_live(root:std.os.DirFd,path:str)->Option<Live> needs {std.os.Lib
         let dir=(st.mode&61440)==16384
         if j+1==parts.len(){
             if dir{std.os.DirFd.close_quiet(move current);return .None}
-            let live=try hash_leaf(current,leaf,path,st)
+            let live=try cache_hash_leaf(current,leaf,path,st,cache)
             std.os.DirFd.close_quiet(move current)
             return .Some(live?)
         }
@@ -145,13 +145,16 @@ pub fn scan(root_path:str,old:Vec<pv2.Edge>)->Map<str,Live> needs {std.os.Libc,s
     scan_at(root,old)?
 }
 priv fn scan_at(root:std.os.DirFd,old:Vec<pv2.Edge>)->Map<str,Live> needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    scan_at_cached(root,old,Map.new<str,CacheHit>())?
+}
+priv fn scan_at_cached(root:std.os.DirFd,old:Vec<pv2.Edge>,cache:Map<str,CacheHit>)->Map<str,Live> needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
     let layers:Vec<Layer>=[]
     let live=Map.new<str,Live>()
     let parts:Vec<str>=[]
-    walk(root,parts,mut layers,mut live)?
+    walk(root,parts,mut layers,mut live,cache)?
     for e in old{
         if !live.contains(e.path){
-            if tracked_live(root,e.path)? is .Some(f){pv2.require(live.len()<MAX_FILES,"worktree-limit")?;live.insert(e.path.clone(),move f)}
+            if tracked_live(root,e.path,cache)? is .Some(f){pv2.require(live.len()<MAX_FILES,"worktree-limit")?;live.insert(e.path.clone(),move f)}
         }
     }
     // Go retains directory-link hint on POSIX for tracked links.
