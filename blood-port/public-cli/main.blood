@@ -23,9 +23,17 @@ priv fn route(args:Vec<str>)->Option<Route>{
     let v=if cmd=="resume-add"||cmd=="resume-commit"{"resume"}else if cmd=="recover-root"||cmd=="recover-nested"||cmd=="recover-checkout"{"recover"}else if cmd=="enable-staging"{"enable"}else{cmd.clone()}
     .Some(Route{binary:b,verb:v})
 }
-priv fn dispatch(args:Vec<str>)->u8 needs {std.sys.Stdio,std.sys.Env,std.sys.Process,std.sys.ProcSys} fails {std.sys.IoError,std.os.Errno,std.NotFound,std.Malformed}{
+priv fn dispatch(args:Vec<str>)->u8 needs {std.sys.Stdio,std.sys.Env,std.sys.Process,std.sys.ProcSys,std.sys.Fs} fails {std.sys.IoError,std.os.Errno,std.NotFound,std.Malformed}{
     if args.is_empty()||args[0]=="--help"||args[0]=="help"{return help()}
     let .Some(r)=route(args) else{std.sys.Stdio.eprintln("Unsupported command in this experimental bundle: ${args[0]}");return 2}
+    // Routing only: selected helper reopens root/metadata without following
+    // links and requires the exact marker under both held transaction guards.
+    if r.binary=="pebble-singlerestore"&&args.len()>=2{
+        let marker=std.sys.Fs.read_regular_bounded_nofollow("${args[1]}/.pebble/format",128) catch {std.sys.IoError{..}=>std.bytes.Bytes.new()}
+        if std.bytes.cmp(marker.view_of(),"pebble-format 2\nrequires incremental-integrity-v1\nrequires staging-v1\n")==.Equal{
+            r.binary="pebble-nestedrestore";r.verb=if args[0]=="restore"{"fast-restore-root"}else{"fast-recover-root"}
+        }
+    }
     let dir=std.path.parent(std.sys.Process.self_path()?)?
     let path="$dir/${r.binary}"
     let argv:Vec<str>=[path.clone(),r.verb.clone()]
@@ -35,7 +43,7 @@ priv fn dispatch(args:Vec<str>)->u8 needs {std.sys.Stdio,std.sys.Env,std.sys.Pro
     // exec replacement never returns on success
     127
 }
-pub fn main()->u8 needs {std.sys.Stdio,std.sys.Env,std.sys.Process,std.sys.ProcSys}{
+pub fn main()->u8 needs {std.sys.Stdio,std.sys.Env,std.sys.Process,std.sys.ProcSys,std.sys.Fs}{
     for arg in std.os.args_bytes(){
         if !std.bytes.is_valid_utf8(arg.view_of()){std.sys.Stdio.eprintln("Native bundle requires UTF-8 arguments");return 2}
     }

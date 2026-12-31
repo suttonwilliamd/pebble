@@ -189,6 +189,7 @@ pub fn materialize(root:str,id:pv2.ID)->std.bytes.Bytes needs {std.os.Libc,std.s
 }
 pub fn show_file(root:str,revision:str,path:str)->std.bytes.Bytes needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
     pv2.require(portable_path(path),"path")?
+    if pv2.incremental_show_file(root,revision,path)? is .Some(bytes){return bytes}
     let id=pv2.resolve_revision(root,revision)?
     let tree=tree_at(root,id)?
     for e in tree{
@@ -311,20 +312,35 @@ priv fn diff_entry(root:str,path:str,a:Option<pv2.Edge>,b:Option<pv2.Edge>,mut o
     let aok=a is .Some(_);let bok=b is .Some(_)
     let ad=if a is .Some(x){materialize(root,x.id)?}else{std.bytes.Bytes.new()}
     let bd=if b is .Some(y){materialize(root,y.id)?}else{std.bytes.Bytes.new()}
+    show_emit_patch(mut out,path,am,bm,ad.view_of(),bd.view_of(),aok,bok)?
+}
+priv fn show_emit_patch(mut out:std.bytes.Bytes,path:str,am:str,bm:str,ad:[u8],bd:[u8],aok:bool,bok:bool) fails {pv2.CodecError}{
     append(mut out,"diff --pebble ${quote_path(path)}\nold mode $am\nnew mode $bm\n")?
-    if (aok&&!is_text(ad.view_of()))||(bok&&!is_text(bd.view_of())){
-        binary_patch(mut out,ad.view_of(),bd.view_of(),aok,bok)?;return
+    if (aok&&!is_text(ad))||(bok&&!is_text(bd)){
+        binary_patch(mut out,ad,bd,aok,bok)?;return
     }
     let al=if aok{"a/$path"}else{"/dev/null"}
     let bl=if bok{"b/$path"}else{"/dev/null"}
-    let ac=line_count(ad.view_of());let bc=line_count(bd.view_of())
+    let ac=line_count(ad);let bc=line_count(bd)
     let ast=if ac==0{0u64}else{1u64}
     let bst=if bc==0{0u64}else{1u64}
     append(mut out,"--- ${quote_path(al)}\n+++ ${quote_path(bl)}\n@@ -$ast,$ac +$bst,$bc @@\n")?
-    text_side(mut out,ad.view_of(),45)?
-    text_side(mut out,bd.view_of(),43)?
+    text_side(mut out,ad,45)?
+    text_side(mut out,bd,43)?
 }
 pub fn show_commit(root:str,revision:str)->std.bytes.Bytes needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    if pv2.incremental_patch(root,.Some(revision.clone()),pv2.IncrementalPatchRequest{kind:0,base:.None,paths:[]})? is .Some(proof){
+        let .Some(identity)=proof.identity else{fail pv2.CodecError{rule:"show-commit-identity"}}
+        let out=std.bytes.Bytes.new()
+        append(mut out,"commit ${pv2.id_text(proof.id)?}\nAuthor: ${identity.author} <${identity.email}>\nDate:   ${commit_date(identity)?}\n\n    ${identity.message}\n\n")?
+        if !identity.committer.is_empty(){append(mut out,"Committer: ${identity.committer} <${identity.committer_email}>\n\n")?}
+        for e in proof.changes{
+            let am=if e.old_mode is .Some(v){if v==0{"regular"}else{"executable"}}else{"absent"}
+            let bm=if e.new_mode is .Some(v){if v==0{"regular"}else{"executable"}}else{"absent"}
+            show_emit_patch(mut out,e.path,am,bm,e.old_data.view_of(),e.new_data.view_of(),e.old_mode.is_some(),e.new_mode.is_some())?
+        }
+        return out
+    }
     let id=pv2.resolve_revision(root,revision)?
     let c=pv2.read_loose(root,id)?.record
     let out=std.bytes.Bytes.new()

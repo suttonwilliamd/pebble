@@ -1,0 +1,498 @@
+{
+  "case": "long1",
+  "scope": "Five-lane actual ADD and COMMIT; Go verified operation-local reader uses own loose default layout and clock identities, stock Git; strict and fast native packed identical typed history, comparable logical bytes but storage/durability/check timing differ. Independent audits outside timing; synthetic fixtures only.",
+  "host": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "source_unchanged": true,
+  "rows": [
+    {
+      "pair": 0,
+      "lane": "strict",
+      "add": {
+        "wall_s": 0.639536686,
+        "cpu_s": 0.594702,
+        "maxrss_kib": 16596
+      },
+      "commit": {
+        "wall_s": 0.223660273,
+        "cpu_s": 0.22197499999999998,
+        "maxrss_kib": 20852
+      },
+      "combined_wall_s": 0.863196959,
+      "add_stdout": "OK staged reaffirmed=false file_syncs=88 directory_syncs=4\n",
+      "commit_stdout": "OK mode=new commit=pv2:commit:sha256:5918166ac980e66ae42267fb7119fa270143f51ded7ae42e4869eec6e63db133 file_syncs=92 directory_syncs=6\n",
+      "history_assertion_output_sha256": "600541315919c35d553b0ac9a386a295240f157461aba06c396f3ccc87d41646",
+      "history_assertion_output_count": 21
+    },
+    {
+      "pair": 0,
+      "lane": "prior-fast",
+      "add": {
+        "wall_s": 0.095753798,
+        "cpu_s": 0.094632,
+        "maxrss_kib": 20968
+      },
+      "commit": {
+        "wall_s": 0.028947142,
+        "cpu_s": 0.028482,
+        "maxrss_kib": 21156
+      },
+      "combined_wall_s": 0.12470094,
+      "add_stdout": "OK incremental staged reaffirmed=false file_syncs=171 directory_syncs=6\n",
+      "commit_stdout": "OK incremental mode=new commit=pv2:commit:sha256:5918166ac980e66ae42267fb7119fa270143f51ded7ae42e4869eec6e63db133 file_syncs=179 directory_syncs=10\n",
+      "history_assertion_output_sha256": "600541315919c35d553b0ac9a386a295240f157461aba06c396f3ccc87d41646",
+      "history_assertion_output_count": 21
+    },
+    {
+      "pair": 0,
+      "lane": "fast",
+      "add": {
+        "wall_s": 0.109669317,
+        "cpu_s": 0.10858899999999999,
+        "maxrss_kib": 21304
+      },
+      "commit": {
+        "wall_s": 0.031008925,
+        "cpu_s": 0.028359,
+        "maxrss_kib": 21492
+      },
+      "combined_wall_s": 0.140678242,
+      "add_stdout": "OK incremental staged reaffirmed=false file_syncs=171 directory_syncs=6\n",
+      "commit_stdout": "OK incremental mode=new commit=pv2:commit:sha256:5918166ac980e66ae42267fb7119fa270143f51ded7ae42e4869eec6e63db133 file_syncs=179 directory_syncs=10\n",
+      "history_assertion_output_sha256": "600541315919c35d553b0ac9a386a295240f157461aba06c396f3ccc87d41646",
+      "history_assertion_output_count": 21
+    },
+    {
+      "pair": 0,
+      "lane": "go",
+      "add": {
+        "wall_s": 0.157169895,
+        "cpu_s": 0.16059299999999999,
+        "maxrss_kib": 21492
+      },
+      "commit": {
+        "wall_s": 0.256138673,
+        "cpu_s": 0.259314,
+        "maxrss_kib": 25020
+      },
+      "combined_wall_s": 0.413308568,
+      "add_stdout": "",
+      "commit_stdout": "[bd7326d8] edit 20\n",
+      "history_assertion_output_sha256": "3b9198f59ed227926c51e240ecdc0c908a94bdbbba7a1e8db50c00c04a0af056",
+      "history_assertion_output_count": 21
+    },
+    {
+      "pair": 0,
+      "lane": "git",
+      "add": {
+        "wall_s": 0.036759223,
+        "cpu_s": 0.036319,
+        "maxrss_kib": 25020
+      },
+      "commit": {
+        "wall_s": 0.009067152,
+        "cpu_s": 0.008855,
+        "maxrss_kib": 25020
+      },
+      "combined_wall_s": 0.045826375,
+      "add_stdout": "",
+      "commit_stdout": "",
+      "history_assertion_output_sha256": "acf422a5f2dd52b685914f3d326e7d81bb1102572b71f1d872115dafc710fa8f",
+      "history_assertion_output_count": 21
+    },
+    {
+      "pair": 1,
+      "lane": "prior-fast",
+      "add": {
+        "wall_s": 0.083073119,
+        "cpu_s": 0.08202,
+        "maxrss_kib": 25020
+      },
+      "commit": {
+        "wall_s": 0.028938971,
+        "cpu_s": 0.02839,
+        "maxrss_kib": 25020
+      },
+      "combined_wall_s": 0.11201209000000001,
+      "add_stdout": "OK incremental staged reaffirmed=false file_syncs=171 directory_syncs=6\n",
+      "commit_stdout": "OK incremental mode=new commit=pv2:commit:sha256:5918166ac980e66ae42267fb7119fa270143f51ded7ae42e4869eec6e63db133 file_syncs=179 directory_syncs=10\n",
+      "history_assertion_output_sha256": "600541315919c35d553b0ac9a386a295240f157461aba06c396f3ccc87d41646",
+      "history_assertion_output_count": 21
+    },
+    {
+      "pair": 1,
+      "lane": "fast",
+      "add": {
+        "wall_s": 0.138623523,
+        "cpu_s": 0.137357,
+        "maxrss_kib": 25020
+      },
+      "commit": {
+        "wall_s": 0.028435241,
+        "cpu_s": 0.027979999999999998,
+        "maxrss_kib": 25020
+      },
+      "combined_wall_s": 0.167058764,
+      "add_stdout": "OK incremental staged reaffirmed=false file_syncs=171 directory_syncs=6\n",
+      "commit_stdout": "OK incremental mode=new commit=pv2:commit:sha256:5918166ac980e66ae42267fb7119fa270143f51ded7ae42e4869eec6e63db133 file_syncs=179 directory_syncs=10\n",
+      "history_assertion_output_sha256": "600541315919c35d553b0ac9a386a295240f157461aba06c396f3ccc87d41646",
+      "history_assertion_output_count": 21
+    },
+    {
+      "pair": 1,
+      "lane": "go",
+      "add": {
+        "wall_s": 0.323430208,
+        "cpu_s": 0.34856099999999995,
+        "maxrss_kib": 25020
+      },
+      "commit": {
+        "wall_s": 0.430171769,
+        "cpu_s": 0.450289,
+        "maxrss_kib": 25120
+      },
+      "combined_wall_s": 0.753601977,
+      "add_stdout": "",
+      "commit_stdout": "[c61d09f5] edit 20\n",
+      "history_assertion_output_sha256": "da8845970b6348414be5cc732a8e12b03425789aa424651f106e33368d13103c",
+      "history_assertion_output_count": 21
+    },
+    {
+      "pair": 1,
+      "lane": "git",
+      "add": {
+        "wall_s": 0.052350875,
+        "cpu_s": 0.050928,
+        "maxrss_kib": 25120
+      },
+      "commit": {
+        "wall_s": 0.010984219,
+        "cpu_s": 0.009845999999999999,
+        "maxrss_kib": 25120
+      },
+      "combined_wall_s": 0.063335094,
+      "add_stdout": "",
+      "commit_stdout": "",
+      "history_assertion_output_sha256": "acf422a5f2dd52b685914f3d326e7d81bb1102572b71f1d872115dafc710fa8f",
+      "history_assertion_output_count": 21
+    },
+    {
+      "pair": 1,
+      "lane": "strict",
+      "add": {
+        "wall_s": 0.425861179,
+        "cpu_s": 0.419519,
+        "maxrss_kib": 25120
+      },
+      "commit": {
+        "wall_s": 0.267115737,
+        "cpu_s": 0.263435,
+        "maxrss_kib": 25120
+      },
+      "combined_wall_s": 0.692976916,
+      "add_stdout": "OK staged reaffirmed=false file_syncs=88 directory_syncs=4\n",
+      "commit_stdout": "OK mode=new commit=pv2:commit:sha256:5918166ac980e66ae42267fb7119fa270143f51ded7ae42e4869eec6e63db133 file_syncs=92 directory_syncs=6\n",
+      "history_assertion_output_sha256": "600541315919c35d553b0ac9a386a295240f157461aba06c396f3ccc87d41646",
+      "history_assertion_output_count": 21
+    },
+    {
+      "pair": 2,
+      "lane": "fast",
+      "add": {
+        "wall_s": 0.082610291,
+        "cpu_s": 0.082032,
+        "maxrss_kib": 25120
+      },
+      "commit": {
+        "wall_s": 0.02721996,
+        "cpu_s": 0.026553,
+        "maxrss_kib": 25120
+      },
+      "combined_wall_s": 0.109830251,
+      "add_stdout": "OK incremental staged reaffirmed=false file_syncs=171 directory_syncs=6\n",
+      "commit_stdout": "OK incremental mode=new commit=pv2:commit:sha256:5918166ac980e66ae42267fb7119fa270143f51ded7ae42e4869eec6e63db133 file_syncs=179 directory_syncs=10\n",
+      "history_assertion_output_sha256": "600541315919c35d553b0ac9a386a295240f157461aba06c396f3ccc87d41646",
+      "history_assertion_output_count": 21
+    },
+    {
+      "pair": 2,
+      "lane": "go",
+      "add": {
+        "wall_s": 0.170516875,
+        "cpu_s": 0.17515199999999997,
+        "maxrss_kib": 25120
+      },
+      "commit": {
+        "wall_s": 0.356231232,
+        "cpu_s": 0.35913799999999996,
+        "maxrss_kib": 25160
+      },
+      "combined_wall_s": 0.526748107,
+      "add_stdout": "",
+      "commit_stdout": "[e70e4fcc] edit 20\n",
+      "history_assertion_output_sha256": "3f5db879dcf3c8e024faeccddb01e572b632756cf6d41bdc198229ba52d353ee",
+      "history_assertion_output_count": 21
+    },
+    {
+      "pair": 2,
+      "lane": "git",
+      "add": {
+        "wall_s": 0.061199779,
+        "cpu_s": 0.060874,
+        "maxrss_kib": 25160
+      },
+      "commit": {
+        "wall_s": 0.012927732,
+        "cpu_s": 0.012523999999999999,
+        "maxrss_kib": 25160
+      },
+      "combined_wall_s": 0.07412751100000001,
+      "add_stdout": "",
+      "commit_stdout": "",
+      "history_assertion_output_sha256": "acf422a5f2dd52b685914f3d326e7d81bb1102572b71f1d872115dafc710fa8f",
+      "history_assertion_output_count": 21
+    },
+    {
+      "pair": 2,
+      "lane": "strict",
+      "add": {
+        "wall_s": 0.376336934,
+        "cpu_s": 0.372525,
+        "maxrss_kib": 25160
+      },
+      "commit": {
+        "wall_s": 0.209672891,
+        "cpu_s": 0.207847,
+        "maxrss_kib": 25160
+      },
+      "combined_wall_s": 0.586009825,
+      "add_stdout": "OK staged reaffirmed=false file_syncs=88 directory_syncs=4\n",
+      "commit_stdout": "OK mode=new commit=pv2:commit:sha256:5918166ac980e66ae42267fb7119fa270143f51ded7ae42e4869eec6e63db133 file_syncs=92 directory_syncs=6\n",
+      "history_assertion_output_sha256": "600541315919c35d553b0ac9a386a295240f157461aba06c396f3ccc87d41646",
+      "history_assertion_output_count": 21
+    },
+    {
+      "pair": 2,
+      "lane": "prior-fast",
+      "add": {
+        "wall_s": 0.086611359,
+        "cpu_s": 0.085533,
+        "maxrss_kib": 25160
+      },
+      "commit": {
+        "wall_s": 0.026297775,
+        "cpu_s": 0.025821999999999998,
+        "maxrss_kib": 25160
+      },
+      "combined_wall_s": 0.112909134,
+      "add_stdout": "OK incremental staged reaffirmed=false file_syncs=171 directory_syncs=6\n",
+      "commit_stdout": "OK incremental mode=new commit=pv2:commit:sha256:5918166ac980e66ae42267fb7119fa270143f51ded7ae42e4869eec6e63db133 file_syncs=179 directory_syncs=10\n",
+      "history_assertion_output_sha256": "600541315919c35d553b0ac9a386a295240f157461aba06c396f3ccc87d41646",
+      "history_assertion_output_count": 21
+    },
+    {
+      "pair": 3,
+      "lane": "go",
+      "add": {
+        "wall_s": 0.171189888,
+        "cpu_s": 0.17874199999999998,
+        "maxrss_kib": 25160
+      },
+      "commit": {
+        "wall_s": 0.255094779,
+        "cpu_s": 0.259768,
+        "maxrss_kib": 25168
+      },
+      "combined_wall_s": 0.426284667,
+      "add_stdout": "",
+      "commit_stdout": "[404e2562] edit 20\n",
+      "history_assertion_output_sha256": "27c03ba548b114aa3b4e0e30a762a0ed0efdb721708eec0a8f0cd15fdeccfbfa",
+      "history_assertion_output_count": 21
+    },
+    {
+      "pair": 3,
+      "lane": "git",
+      "add": {
+        "wall_s": 0.056003855,
+        "cpu_s": 0.055117,
+        "maxrss_kib": 25168
+      },
+      "commit": {
+        "wall_s": 0.012677822,
+        "cpu_s": 0.012258,
+        "maxrss_kib": 25168
+      },
+      "combined_wall_s": 0.068681677,
+      "add_stdout": "",
+      "commit_stdout": "",
+      "history_assertion_output_sha256": "acf422a5f2dd52b685914f3d326e7d81bb1102572b71f1d872115dafc710fa8f",
+      "history_assertion_output_count": 21
+    },
+    {
+      "pair": 3,
+      "lane": "strict",
+      "add": {
+        "wall_s": 0.47564432,
+        "cpu_s": 0.46866699999999994,
+        "maxrss_kib": 25168
+      },
+      "commit": {
+        "wall_s": 0.220568325,
+        "cpu_s": 0.218908,
+        "maxrss_kib": 25168
+      },
+      "combined_wall_s": 0.696212645,
+      "add_stdout": "OK staged reaffirmed=false file_syncs=88 directory_syncs=4\n",
+      "commit_stdout": "OK mode=new commit=pv2:commit:sha256:5918166ac980e66ae42267fb7119fa270143f51ded7ae42e4869eec6e63db133 file_syncs=92 directory_syncs=6\n",
+      "history_assertion_output_sha256": "600541315919c35d553b0ac9a386a295240f157461aba06c396f3ccc87d41646",
+      "history_assertion_output_count": 21
+    },
+    {
+      "pair": 3,
+      "lane": "prior-fast",
+      "add": {
+        "wall_s": 0.111808814,
+        "cpu_s": 0.11027799999999999,
+        "maxrss_kib": 25168
+      },
+      "commit": {
+        "wall_s": 0.032527,
+        "cpu_s": 0.031800999999999996,
+        "maxrss_kib": 25168
+      },
+      "combined_wall_s": 0.144335814,
+      "add_stdout": "OK incremental staged reaffirmed=false file_syncs=171 directory_syncs=6\n",
+      "commit_stdout": "OK incremental mode=new commit=pv2:commit:sha256:5918166ac980e66ae42267fb7119fa270143f51ded7ae42e4869eec6e63db133 file_syncs=179 directory_syncs=10\n",
+      "history_assertion_output_sha256": "600541315919c35d553b0ac9a386a295240f157461aba06c396f3ccc87d41646",
+      "history_assertion_output_count": 21
+    },
+    {
+      "pair": 3,
+      "lane": "fast",
+      "add": {
+        "wall_s": 0.091434468,
+        "cpu_s": 0.09006099999999999,
+        "maxrss_kib": 25168
+      },
+      "commit": {
+        "wall_s": 0.043447062,
+        "cpu_s": 0.041804999999999995,
+        "maxrss_kib": 25168
+      },
+      "combined_wall_s": 0.13488153,
+      "add_stdout": "OK incremental staged reaffirmed=false file_syncs=171 directory_syncs=6\n",
+      "commit_stdout": "OK incremental mode=new commit=pv2:commit:sha256:5918166ac980e66ae42267fb7119fa270143f51ded7ae42e4869eec6e63db133 file_syncs=179 directory_syncs=10\n",
+      "history_assertion_output_sha256": "600541315919c35d553b0ac9a386a295240f157461aba06c396f3ccc87d41646",
+      "history_assertion_output_count": 21
+    },
+    {
+      "pair": 4,
+      "lane": "git",
+      "add": {
+        "wall_s": 0.054646726,
+        "cpu_s": 0.054278,
+        "maxrss_kib": 25168
+      },
+      "commit": {
+        "wall_s": 0.006368521,
+        "cpu_s": 0.006059999999999999,
+        "maxrss_kib": 25168
+      },
+      "combined_wall_s": 0.061015247,
+      "add_stdout": "",
+      "commit_stdout": "",
+      "history_assertion_output_sha256": "acf422a5f2dd52b685914f3d326e7d81bb1102572b71f1d872115dafc710fa8f",
+      "history_assertion_output_count": 21
+    },
+    {
+      "pair": 4,
+      "lane": "strict",
+      "add": {
+        "wall_s": 0.694823836,
+        "cpu_s": 0.686597,
+        "maxrss_kib": 25168
+      },
+      "commit": {
+        "wall_s": 0.29469482,
+        "cpu_s": 0.292485,
+        "maxrss_kib": 25168
+      },
+      "combined_wall_s": 0.989518656,
+      "add_stdout": "OK staged reaffirmed=false file_syncs=88 directory_syncs=4\n",
+      "commit_stdout": "OK mode=new commit=pv2:commit:sha256:5918166ac980e66ae42267fb7119fa270143f51ded7ae42e4869eec6e63db133 file_syncs=92 directory_syncs=6\n",
+      "history_assertion_output_sha256": "600541315919c35d553b0ac9a386a295240f157461aba06c396f3ccc87d41646",
+      "history_assertion_output_count": 21
+    },
+    {
+      "pair": 4,
+      "lane": "prior-fast",
+      "add": {
+        "wall_s": 0.1133443,
+        "cpu_s": 0.11180999999999999,
+        "maxrss_kib": 25168
+      },
+      "commit": {
+        "wall_s": 0.046619307,
+        "cpu_s": 0.044834,
+        "maxrss_kib": 25168
+      },
+      "combined_wall_s": 0.159963607,
+      "add_stdout": "OK incremental staged reaffirmed=false file_syncs=171 directory_syncs=6\n",
+      "commit_stdout": "OK incremental mode=new commit=pv2:commit:sha256:5918166ac980e66ae42267fb7119fa270143f51ded7ae42e4869eec6e63db133 file_syncs=179 directory_syncs=10\n",
+      "history_assertion_output_sha256": "600541315919c35d553b0ac9a386a295240f157461aba06c396f3ccc87d41646",
+      "history_assertion_output_count": 21
+    },
+    {
+      "pair": 4,
+      "lane": "fast",
+      "add": {
+        "wall_s": 0.089667651,
+        "cpu_s": 0.088865,
+        "maxrss_kib": 25168
+      },
+      "commit": {
+        "wall_s": 0.034890456,
+        "cpu_s": 0.034475,
+        "maxrss_kib": 25168
+      },
+      "combined_wall_s": 0.124558107,
+      "add_stdout": "OK incremental staged reaffirmed=false file_syncs=171 directory_syncs=6\n",
+      "commit_stdout": "OK incremental mode=new commit=pv2:commit:sha256:5918166ac980e66ae42267fb7119fa270143f51ded7ae42e4869eec6e63db133 file_syncs=179 directory_syncs=10\n",
+      "history_assertion_output_sha256": "600541315919c35d553b0ac9a386a295240f157461aba06c396f3ccc87d41646",
+      "history_assertion_output_count": 21
+    },
+    {
+      "pair": 4,
+      "lane": "go",
+      "add": {
+        "wall_s": 0.290186497,
+        "cpu_s": 0.301813,
+        "maxrss_kib": 25168
+      },
+      "commit": {
+        "wall_s": 0.40929498,
+        "cpu_s": 0.422501,
+        "maxrss_kib": 25168
+      },
+      "combined_wall_s": 0.699481477,
+      "add_stdout": "",
+      "commit_stdout": "[f99857dd] edit 20\n",
+      "history_assertion_output_sha256": "a0d340fa7f9dc8e2c6a3f818764da0be2dfe0f556c643406905de573f5ff4f12",
+      "history_assertion_output_count": 21
+    }
+  ],
+  "raw_report_sha256": "2891d1dc15bcb0845ae117800c761fef5b354f1657bc60b94305eec3ee51953f",
+  "typed_wire_parity_digest": {
+    "stage": {
+      "count": 664,
+      "sha256": "a6b3de6d83ecff478ea07731864870d189b84989aa5583ec5873f0ab5bea2e9c"
+    },
+    "final": {
+      "count": 665,
+      "sha256": "b671c80427dc160c4c4462898491dc18add2a7375dc49a92ec637e5766d1a84c"
+    },
+    "history": {
+      "count": 21,
+      "sha256": "600541315919c35d553b0ac9a386a295240f157461aba06c396f3ccc87d41646"
+    }
+  }
+}

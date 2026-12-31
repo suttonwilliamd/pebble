@@ -150,6 +150,18 @@ pub fn diff(root:str,revisions:Vec<str>,staged:bool,paths:Vec<str>)->std.bytes.B
     pv2.require(revisions.len()<=2&&(!staged||revisions.len()<=1)&&paths.len()<=10000,"usage")?
     for p in paths{pv2.require(p=="."||portable_path(p),"path")?}
     let out=std.bytes.Bytes.new()
+    {
+        let req=pv2.IncrementalPatchRequest{kind:if staged{2}else if revisions.len()==2{1}else{3},base:if revisions.len()==2{.Some(revisions[0].clone())}else{.None},paths:paths.clone()}
+        let rev:Option<str>=if revisions.len()==2{.Some(revisions[1].clone())}else if revisions.len()==1{.Some(revisions[0].clone())}else{.None}
+        if pv2.incremental_patch(root,rev,req)? is .Some(proof){
+            for e in proof.changes{
+                let am=if e.old_mode is .Some(v){mode_code(v)}else{"absent"}
+                let bm=if e.new_mode is .Some(v){mode_code(v)}else{"absent"}
+                emit_patch(mut out,e.path,am,bm,e.old_data.view_of(),e.new_data.view_of(),e.old_mode.is_some(),e.new_mode.is_some())?
+            }
+            return out
+        }
+    }
     if revisions.len()==2{
         // Explicit pair comparison never opens the working index.
         let a=tree_at(root,pv2.resolve_revision(root,revisions[0])?)?

@@ -1,0 +1,88 @@
+namespace pv2
+
+// One immutable query under the history reader's original lock and pins.
+// No cross-process cache or unverified bytes. Only selected changed regular
+// manifests are materialized; same-ID entries need no payload reconstruction.
+pub struct IncrementalPatchRequest{pub kind:u8,pub base:Option<str>,pub paths:Vec<str>}
+pub struct IncrementalPatchEntry{pub path:str,pub old_mode:Option<u8>,pub new_mode:Option<u8>,pub old_data:std.bytes.Bytes,pub new_data:std.bytes.Bytes}
+pub struct IncrementalPatchResult{pub id:ID,pub identity:Option<Identity>,pub changes:Vec<IncrementalPatchEntry>}
+priv fn incremental_patch_tree(meta:std.os.DirFd,objects:std.os.DirFd,mut s:IncrementalSnapshot,id:ID,mut budget:u64)->Vec<Edge> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    if id==fsck_zero(){return []}
+    incremental_restore_tree(meta,objects,mut s,id,mut budget)?
+}
+priv fn incremental_patch_matches(name:str,paths:Vec<str>)->bool{
+    if paths.is_empty(){return true}
+    for path in paths{if path=="."||name==path||name.starts_with("$path/"){return true}}
+    false
+}
+priv fn incremental_patch_load(root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,mut s:IncrementalSnapshot,start:ID,current:ID,head:str,index:[u8],request:IncrementalPatchRequest,explicit_revision:bool,mut budget:u64)->IncrementalPatchResult needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    require(request.kind<=3&&request.paths.len()<=10000,"incremental-patch-query")?
+    let identity:Option<Identity>=.None
+    let before:Vec<Edge>=[]
+    let after:Vec<Edge>=[]
+    if request.kind==0{
+        require(start.kind==5&&request.base.is_none()&&request.paths.is_empty(),"incremental-show-commit")?
+        let commit=incremental_history_commit(meta,objects,mut s,start,mut budget)?
+        before=if commit.edges.len()>1{incremental_patch_tree(meta,objects,mut s,commit.edges[1].id,mut budget)?}else{[]}
+        after=incremental_patch_tree(meta,objects,mut s,commit.edges[0].id,mut budget)?
+        identity=.Some(move commit.identity)
+    }else if request.kind==1{
+        let .Some(base)=request.base else{fail CodecError{rule:"incremental-pair-base"}}
+        let id=incremental_history_resolve(meta,objects,mut s,current,head,base,mut budget)?
+        before=incremental_patch_tree(meta,objects,mut s,id,mut budget)?
+        after=incremental_patch_tree(meta,objects,mut s,start,mut budget)?
+    }else{
+        require(request.base.is_none(),"incremental-staged-patch")?
+        before=incremental_patch_tree(meta,objects,mut s,start,mut budget)?
+        let ix=incremental_add_index(index)?
+        if ix is .Some(i){
+            require(i.head==head&&i.base==current,"incremental-patch-stale-index")?
+            after=incremental_patch_tree(meta,objects,mut s,i.tree,mut budget)?
+        }else{after=incremental_patch_tree(meta,objects,mut s,current,mut budget)?}
+        if request.kind==3{
+            if !explicit_revision{before=after.clone()}
+            return IncrementalPatchResult{id:start,identity:.None,changes:incremental_worktree_changes(root,meta,objects,mut s,before,after,request.paths,mut budget)?}
+        }
+    }
+    let old=Map.new<str,u64>();let next=Map.new<str,u64>();let names=Set.new<str>()
+    for i in 0..before.len(){old.insert(before[i].path.clone(),i);names.insert(before[i].path.clone())}
+    for i in 0..after.len(){next.insert(after[i].path.clone(),i);names.insert(after[i].path.clone())}
+    for path in request.paths{
+        let found=for name in names.items_view(){if path=="."||name==path||name.starts_with("$path/"){break true}}else{false}
+        require(found,"path-not-present-in-diff")?
+    }
+    let ordered:Vec<str>=[]
+    for name in names.items_view(){if incremental_patch_matches(name,request.paths){ordered.push(name.clone())}}
+    ordered.sort()
+    let changes:Vec<IncrementalPatchEntry>=[];let used:u64=0
+    for path in ordered{
+        let a:Option<Edge>=if old.get_cloned(path) is .Some(i){.Some(before[i].clone())}else{.None}
+        let b:Option<Edge>=if next.get_cloned(path) is .Some(i){.Some(after[i].clone())}else{.None}
+        if a is .Some(x)&&b is .Some(y)&&x.mode==y.mode{
+            if x.id==y.id{continue}
+            let ar=incremental_load_at(meta,objects,mut s,x.id,mut budget)?.record
+            let br=incremental_load_at(meta,objects,mut s,y.id,mut budget)?.record
+            require(ar.kind==3&&br.kind==3,"manifest-type")?
+            if ar.total==br.total&&ar.checksum==br.checksum{continue}
+        }
+        let am:Option<u8>=if a is .Some(x){.Some(x.mode)}else{.None}
+        let bm:Option<u8>=if b is .Some(y){.Some(y.mode)}else{.None}
+        let ad=if a is .Some(x){let target=incremental_restore_materialize(meta,objects,mut s,x,mut budget)?;move target.data}else{std.bytes.Bytes.new()}
+        let bd=if b is .Some(y){let target=incremental_restore_materialize(meta,objects,mut s,y,mut budget)?;move target.data}else{std.bytes.Bytes.new()}
+        require(ad.len()<=134217728-used&&bd.len()<=134217728-used-ad.len(),"incremental-patch-bytes-limit")?
+        used+=ad.len()+bd.len()
+        changes.push(IncrementalPatchEntry{path:path.clone(),old_mode:am,new_mode:bm,old_data:move ad,new_data:move bd})
+    }
+    IncrementalPatchResult{id:start,identity:move identity,changes:move changes}
+}
+pub fn incremental_patch(root_path:str,revision:Option<str>,request:IncrementalPatchRequest)->Option<IncrementalPatchResult> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let root=open_root(root_path)?
+    defer std.os.DirFd.close_quiet(move root)
+    let meta=open_child(root,".pebble")?
+    defer std.os.DirFd.close_quiet(move meta)
+    let marker=fsck_read_meta(meta,"format",128)?
+    if marker is .Some(m)&&std.bytes.cmp(m.bytes.view_of(),INCREMENTAL_MARKER)==.Equal{
+        return incremental_history_query(root_path,root,meta,revision,false,.None,.Some(request.clone()),false)?.patch
+    }
+    .None
+}

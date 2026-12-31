@@ -1,0 +1,20 @@
+--- a/format/incremental_add.blood
++++ b/format/incremental_add.blood
+@@ -200,7 +200,7 @@
+     require(valid_pack_name(new_pack_name)&&new_ids.len()>0&&new_ids.len()<=8192,"incremental-add-new-pack")?
+     let wanted=Set.new<ID>()
+     for id in new_ids{require(id.kind>=1&&id.kind<=4&&!incremental_has(old,id)&&wanted.insert(id),"incremental-add-new-id")?}
+-    let current=incremental_open_at(meta,objects)?
++    let current=incremental_extend_inventory_at(meta,objects,old,new_pack_name)?
+     require(current.packs.len()==old.packs.len()+1&&current.names.len()==old.names.len()+2,"incremental-append-membership")?
+     let pos:u64=0;let found=false
+     for i in 0..current.packs.len(){
+@@ -208,8 +208,6 @@
+         if p.name==new_pack_name{
+             require(!found&&p.entries.len()==wanted.len(),"incremental-add-new-pack")?
+             for e in p.entries{require(wanted.contains(e.id),"incremental-add-new-pack-set")?}
+-            let strict=scan_pack(meta,new_pack_name)?
+-            require(incremental_pack_equal(p,strict),"incremental-add-new-pack")?
+             found=true;continue
+         }
+         require(pos<old.packs.len()&&incremental_pack_equal(old.packs[pos],p)&&fsck_meta_equal(old.indexes[pos],current.indexes[i]),"incremental-old-pack-changed")?

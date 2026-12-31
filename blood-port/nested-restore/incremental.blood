@@ -41,7 +41,7 @@ priv fn fast_restore_pins(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:s
     result? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
 }
 priv fn fast_restore_prepare(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,revision:str,leaf:str,journal:Option<std.sys.CStat>)->FastRestorePrepared needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
-    require(safe_nested(leaf),"incremental-restore","nested-regular-path-only",false)?
+    require(safe_leaf(leaf),"incremental-restore","regular-path-only",false)?
     worktree_pin(meta,wt,false)?;check_pins(path,root,meta,objects,writer,false)?;refs_pin(meta,refs,false)?;legacy_absent(meta)?
     let marker=old_value(meta,"format",128)?
     let head=old_value(meta,"HEAD",4102)?
@@ -87,7 +87,7 @@ priv fn fast_restore_prepare(path:str,root:std.os.DirFd,meta:std.os.DirFd,object
 // acquired. Reuse exact existing v4 journal state machine, not a new move
 // sequence. Legacy marker path remains unchanged. Foreign/unsupported
 // incremental state is refused, never routed into the old reader.
-priv fn fast_restore_held(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,revision:str,leaf:str,recover:bool,request:RetirementRequest,fault:Fault)->Completion needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.retirementarchive.InspectNative} fails {PublishError}{
+priv fn fast_restore_held(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,revision:str,leaf:str,recover:bool,root_only:bool,request:RetirementRequest,fault:Fault)->Completion needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.retirementarchive.InspectNative} fails {PublishError}{
     require(!request.single_copy&&!request.report_recovery,"incremental-restore","retirement-or-report-unsupported",false)?
     if recover{
         let stage=open_child(meta,JOURNAL)?
@@ -97,6 +97,7 @@ priv fn fast_restore_held(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:s
             let raw=old_value(stage,"intent.json",LIMIT)?
             require(raw.exists,"journal","missing-intent",true)?
             let j=read_record(raw.bytes.view_of())?
+            require(root_only!=j.path.contains("/"),"incremental-restore","wrong-recovery-route",true)?
             require(!j.keep&&j.target is .Some(_),"incremental-restore","unsupported-journal-shape",true)?
             let selected=pv2.id_text(j.source) catch {pv2.CodecError{rule}=>fail codec(rule)}
             let prepared=fast_restore_prepare(path,root,meta,objects,refs,wt,writer,selected,j.path,.Some(stat_dir(stage)?))?
@@ -108,6 +109,7 @@ priv fn fast_restore_held(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:s
         }
         return result? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
     }
+    require(root_only!=leaf.contains("/"),"incremental-restore","wrong-restore-route",false)?
     require(absent(meta,JOURNAL)?,"journal","recovery-required",false)?
     let prepared=fast_restore_prepare(path,root,meta,objects,refs,wt,writer,revision,leaf,.None)?
     start(path,root,meta,objects,refs,wt,writer,move prepared.state,revision,leaf,.None,.None,.Some(move prepared.data),request,fault)?

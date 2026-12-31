@@ -4,7 +4,7 @@ namespace pv2
 // single-branch format. One held inventory, exact touched commit envelopes,
 // full rehash of touched records, original ref/metadata and directory pins.
 // Unrelated trees and manifests are deferred to full fsck.
-priv struct IncrementalHistoryQuery{start:ID,entries:Vec<HistoryEntry>}
+priv struct IncrementalHistoryQuery{start:ID,entries:Vec<HistoryEntry>,file:Option<std.bytes.Bytes>,patch:Option<IncrementalPatchResult>,head:HeadState,refs:Vec<RefEntry>}
 priv fn incremental_history_stamp(dir:std.os.DirFd)->std.sys.CStat needs {std.os.Libc} fails {CodecError}{
     dir.borrow().fstat() catch {std.os.Errno{..}=>fail CodecError{rule:"incremental-history-directory"}}
 }
@@ -59,7 +59,7 @@ priv fn incremental_history_resolve(meta:std.os.DirFd,objects:std.os.DirFd,mut s
     let _=incremental_history_commit(meta,objects,mut snapshot,id,mut budget)?
     id
 }
-priv fn incremental_history_query(root_path:str,root:std.os.DirFd,meta:std.os.DirFd,revision:Option<str>,history:bool)->IncrementalHistoryQuery needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+priv fn incremental_history_query(root_path:str,root:std.os.DirFd,meta:std.os.DirFd,revision:Option<str>,history:bool,file:Option<str>,patch:Option<IncrementalPatchRequest>,metadata_only:bool)->IncrementalHistoryQuery needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
     let objects=open_child(meta,"objects")?
     defer std.os.DirFd.close_quiet(move objects)
     let refs=open_child(meta,"refs")?
@@ -83,7 +83,8 @@ priv fn incremental_history_query(root_path:str,root:std.os.DirFd,meta:std.os.Di
     let current=incremental_branch_at(refs,name,wire.view_of(),refs_start,names_start)?
     let snapshot=incremental_open_at(meta,objects)?
     let budget=MAX_GRAPH_READ
-    let start=if history&&revision.is_none()&&current==fsck_zero(){fsck_zero()}else{
+    let staged_patch=patch is .Some(q)&&(q.kind==2||q.kind==3)
+    let start=if (history||staged_patch||metadata_only)&&revision.is_none()&&current==fsck_zero(){fsck_zero()}else{
         let rev=if revision is .Some(s){s.clone()}else{"HEAD"}
         incremental_history_resolve(meta,objects,mut snapshot,current,name,rev,mut budget)?
     }
@@ -104,6 +105,18 @@ priv fn incremental_history_query(root_path:str,root:std.os.DirFd,meta:std.os.Di
             out.push(HistoryEntry{id,parents:move parents,identity:move rec.identity})
         }
     }
+    let content:Option<std.bytes.Bytes>=if file is .Some(path){
+        require(!history&&start.kind==5,"incremental-show-file")?
+        let tree=incremental_restore_tree(meta,objects,mut snapshot,start,mut budget)?
+        let entry=incremental_restore_entry(tree,path)?
+        let result=incremental_restore_materialize(meta,objects,mut snapshot,entry,mut budget)?
+        .Some(move result.data)
+    }else{.None}
+    let patch_result:Option<IncrementalPatchResult>=if patch is .Some(q){
+        require(!history&&file.is_none(),"incremental-patch-query")?
+        let .Some(idx)=initial.index else{fail CodecError{rule:"incremental-patch-index"}}
+        .Some(incremental_patch_load(root,meta,objects,mut snapshot,start,current,name,idx.bytes.view_of(),q,revision.is_some(),mut budget)?)
+    }else{.None}
     incremental_repin_at(meta,objects,snapshot)?
     let end_refs=ref_catalog_raw(refs)?;let end_names=fsck_names(refs,false)?
     require(fsck_refs_equal(refs_start,end_refs)&&fsck_names_equal(names_start,end_names)&&incremental_branch_at(refs,name,wire.view_of(),end_refs,end_names)?==current&&fsck_metadata_equal(initial,fsck_metadata(meta)?),"incremental-history-metadata-changed")?
@@ -114,5 +127,20 @@ priv fn incremental_history_query(root_path:str,root:std.os.DirFd,meta:std.os.Di
     let named=open_root(root_path)?
     defer std.os.DirFd.close_quiet(move named)
     require(incremental_history_same_dir(rg,incremental_history_stamp(named)?),"incremental-history-directory-changed")?
-    IncrementalHistoryQuery{start,entries:move out}
+    IncrementalHistoryQuery{start,entries:move out,file:move content,patch:move patch_result,head:HeadState{name:name.clone(),target:if current==fsck_zero(){.None}else{.Some(current)}},refs:move refs_start}
+}
+
+// Strict and incremental callers share public show syntax. Check the exact
+// marker from the same no-follow directory held for the selected read;
+// malformed markers cannot opt into the new integrity policy.
+pub fn incremental_show_file(root_path:str,revision:str,path:str)->Option<std.bytes.Bytes> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let root=open_root(root_path)?
+    defer std.os.DirFd.close_quiet(move root)
+    let meta=open_child(root,".pebble")?
+    defer std.os.DirFd.close_quiet(move meta)
+    let marker=fsck_read_meta(meta,"format",128)?
+    if marker is .Some(m)&&std.bytes.cmp(m.bytes.view_of(),INCREMENTAL_MARKER)==.Equal{
+        return incremental_history_query(root_path,root,meta,.Some(revision.clone()),false,.Some(path.clone()),.None,false)?.file
+    }
+    .None
 }

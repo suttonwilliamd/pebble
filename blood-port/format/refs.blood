@@ -162,6 +162,10 @@ pub fn list_refs(root_path:str) -> Vec<RefEntry> needs {std.os.Libc,std.sys.Fs} 
     defer std.os.DirFd.close_quiet(move root)
     let meta=open_child(root,".pebble")?
     defer std.os.DirFd.close_quiet(move meta)
+    let marker=fsck_read_meta(meta,"format",128)?
+    if marker is .Some(m)&&std.bytes.cmp(m.bytes.view_of(),INCREMENTAL_MARKER)==.Equal{
+        return incremental_history_query(root_path,root,meta,.None,false,.None,.None,true)?.refs
+    }
     let caps=guard_meta(meta)?
     let objects=open_child(meta,"objects")?
     defer std.os.DirFd.close_quiet(move objects)
@@ -177,6 +181,12 @@ pub fn get_ref(root_path:str,name:str) -> ID needs {std.os.Libc,std.sys.Fs} fail
     defer std.os.DirFd.close_quiet(move root)
     let meta=open_child(root,".pebble")?
     defer std.os.DirFd.close_quiet(move meta)
+    let marker=fsck_read_meta(meta,"format",128)?
+    if marker is .Some(m)&&std.bytes.cmp(m.bytes.view_of(),INCREMENTAL_MARKER)==.Equal{
+        let proof=incremental_history_query(root_path,root,meta,.None,false,.None,.None,true)?
+        for entry in proof.refs{if entry.name==name{return entry.id}}
+        fail CodecError{rule:"ref-not-found"}
+    }
     let caps=guard_meta(meta)?
     let objects=open_child(meta,"objects")?
     defer std.os.DirFd.close_quiet(move objects)
@@ -210,6 +220,10 @@ pub fn read_head(root_path:str) -> HeadState needs {std.os.Libc,std.sys.Fs} fail
     defer std.os.DirFd.close_quiet(move root)
     let meta=open_child(root,".pebble")?
     defer std.os.DirFd.close_quiet(move meta)
+    let marker=fsck_read_meta(meta,"format",128)?
+    if marker is .Some(m)&&std.bytes.cmp(m.bytes.view_of(),INCREMENTAL_MARKER)==.Equal{
+        return incremental_history_query(root_path,root,meta,.None,false,.None,.None,true)?.head
+    }
     let caps=guard_meta(meta)?
     let objects=open_child(meta,"objects")?
     defer std.os.DirFd.close_quiet(move objects)
@@ -291,7 +305,7 @@ pub fn resolve_revision(root_path:str,revision:str) -> ID needs {std.os.Libc,std
     defer std.os.DirFd.close_quiet(move meta)
     let marker=fsck_read_meta(meta,"format",128)?
     if marker is .Some(m)&&std.bytes.cmp(m.bytes.view_of(),INCREMENTAL_MARKER)==.Equal{
-        return incremental_history_query(root_path,root,meta,.Some(revision.clone()),false)?.start
+        return incremental_history_query(root_path,root,meta,.Some(revision.clone()),false,.None,.None,false)?.start
     }
     let caps=guard_meta(meta)?
     let objects=open_child(meta,"objects")?
@@ -312,7 +326,7 @@ pub fn revision_history(root_path:str,revision:Option<str>) -> Vec<HistoryEntry>
     defer std.os.DirFd.close_quiet(move meta)
     let marker=fsck_read_meta(meta,"format",128)?
     if marker is .Some(m)&&std.bytes.cmp(m.bytes.view_of(),INCREMENTAL_MARKER)==.Equal{
-        return incremental_history_query(root_path,root,meta,revision,true)?.entries
+        return incremental_history_query(root_path,root,meta,revision,true,.None,.None,false)?.entries
     }
     let caps=guard_meta(meta)?
     let objects=open_child(meta,"objects")?

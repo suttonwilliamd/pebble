@@ -1,0 +1,10 @@
+# Reader transition qualification, Dec 31
+The integrated fast-format baseline was commit 559989786b77826a8b6c26c3b349ae21c603a683. Two independent held-transaction pack reader variants each passed 160 concrete gates, and their combination also passed all 160. Stock Git, Go, strict Blood, integrated fast Blood, and each candidate used five balanced fresh-copy paired workflows on each of two histories. The paired median ratios candidate/control, ADD/COMMIT/combined:
+- Held inventory: 16 MiB .8935/1.0511/.8728; 1 MiB long history .9049/.9234/.9294.
+- Grouped rehash: 16 MiB .9548/.8667/.9716; 1 MiB long history .8085/.8680/.8175.
+- Combined: 16 MiB 1.2046/.8691/1.1241; 1 MiB long history .9538/1.0351/.9727.
+
+The combination is rejected because every paired large-file ADD and combined workflow regressed despite a faster COMMIT. Held inventory is selected for additional integrated qualification based on the more reliable large-file performance and both total workflows improving. Grouped touched rehash is retained as evidence, not promoted; its absolute large-file median worsened though paired ratios were favorable. No claim of universal win or default format migration. Compact reports retain exact row timings, results and digest/count of redundant large typed-wire arrays, original raw SHA256 and full raw files preserved locally. All writes and fsync counts remained unchanged in actual diagnostic traces, and independent selected wire proofs remain. The branch is still explicit experimental format.
+
+## Final same-feature selection
+Subsequent exact same-feature causal ablation (six pairs each across two existing and two fresh fixtures, 48 trials) supersedes the tentative initial reader selection. Held inventory improved fresh totals but existing ADD regressed in both cases; long-history combined regressed 8.7%. The feature-only implementation without held inventory extension is selected for ordinary dogfooding. Earlier comparison remains valid for its actual measured candidate and not the feature-only implementation. See inventory ablation evidence.

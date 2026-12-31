@@ -1,0 +1,209 @@
+{
+  "scope": "actual incremental SHOW source and refusal gates, read-only exact bytes",
+  "rows": [
+    {
+      "case": "unborn",
+      "refused": true
+    },
+    {
+      "case": "revision-parity",
+      "rev": "HEAD",
+      "files": 4,
+      "exact": true
+    },
+    {
+      "case": "revision-parity",
+      "rev": "main",
+      "files": 4,
+      "exact": true
+    },
+    {
+      "case": "revision-parity",
+      "rev": "heads/main",
+      "files": 4,
+      "exact": true
+    },
+    {
+      "case": "revision-parity",
+      "rev": "HEAD^0",
+      "files": 4,
+      "exact": true
+    },
+    {
+      "case": "revision-parity",
+      "rev": "HEAD~1",
+      "files": 4,
+      "exact": true
+    },
+    {
+      "case": "revision-parity",
+      "rev": "HEAD^",
+      "files": 4,
+      "exact": true
+    },
+    {
+      "case": "revision-parity",
+      "rev": "pv2:commit:sha256:60894cf68e618233c1b010457ef3582e785f967f57b73869cbf193c0313f3549",
+      "files": 4,
+      "exact": true
+    },
+    {
+      "case": "revision-parity",
+      "rev": "pv2:commit:sha256:e09794c69a064468ccd3ceb7a94825fc91d887eb51b1a1659453e3482a5c8f30",
+      "files": 4,
+      "exact": true
+    },
+    {
+      "case": "full-show",
+      "rev": "HEAD",
+      "exact": true
+    },
+    {
+      "case": "full-show",
+      "rev": "HEAD~1",
+      "exact": true
+    },
+    {
+      "case": "full-show",
+      "rev": "pv2:commit:sha256:60894cf68e618233c1b010457ef3582e785f967f57b73869cbf193c0313f3549",
+      "exact": true
+    },
+    {
+      "case": "full-show",
+      "rev": "pv2:commit:sha256:e09794c69a064468ccd3ceb7a94825fc91d887eb51b1a1659453e3482a5c8f30",
+      "exact": true
+    },
+    {
+      "case": "immutable-diff",
+      "left": "HEAD~1",
+      "right": "HEAD",
+      "paths": [],
+      "exact": true
+    },
+    {
+      "case": "immutable-diff",
+      "left": "HEAD",
+      "right": "HEAD~1",
+      "paths": [],
+      "exact": true
+    },
+    {
+      "case": "immutable-diff",
+      "left": "HEAD",
+      "right": "HEAD",
+      "paths": [],
+      "exact": true
+    },
+    {
+      "case": "immutable-diff",
+      "left": "HEAD~1",
+      "right": "HEAD",
+      "paths": [
+        "src"
+      ],
+      "exact": true
+    },
+    {
+      "case": "immutable-diff",
+      "left": "HEAD~1",
+      "right": "HEAD",
+      "paths": [
+        "src/a"
+      ],
+      "exact": true
+    },
+    {
+      "case": "immutable-diff",
+      "left": "HEAD~1",
+      "right": "HEAD",
+      "paths": [
+        "root-bin.dat"
+      ],
+      "exact": true
+    },
+    {
+      "case": "staged-not-read",
+      "exact": true
+    },
+    {
+      "case": "staged-diff",
+      "args": [
+        "--staged"
+      ],
+      "exact": true
+    },
+    {
+      "case": "staged-diff",
+      "args": [
+        "--staged",
+        "HEAD~1"
+      ],
+      "exact": true
+    },
+    {
+      "case": "staged-diff",
+      "args": [
+        "--staged",
+        "--",
+        "src/a"
+      ],
+      "exact": true
+    },
+    {
+      "case": "staged-diff",
+      "args": [
+        "--staged",
+        "--",
+        "root-bin.dat"
+      ],
+      "exact": true
+    },
+    {
+      "case": "invalid",
+      "rev": "HEAD",
+      "path": "../secret"
+    },
+    {
+      "case": "invalid",
+      "rev": "HEAD",
+      "path": "src/missing"
+    },
+    {
+      "case": "invalid",
+      "rev": "HEAD~2",
+      "path": "src/a"
+    },
+    {
+      "case": "invalid",
+      "rev": "HEAD^2",
+      "path": "src/a"
+    },
+    {
+      "case": "held-guard",
+      "refused": true
+    },
+    {
+      "case": "changed-selected",
+      "head_read": false,
+      "full_audit_refused": true
+    },
+    {
+      "case": "old-selected",
+      "head_read": true,
+      "full_audit_refused": true
+    },
+    {
+      "case": "unrelated",
+      "head_read": true,
+      "full_audit_refused": true
+    },
+    {
+      "case": "ref-corrupt",
+      "refused": true
+    },
+    {
+      "case": "marker-corrupt",
+      "refused": true
+    }
+  ]
+}

@@ -26,14 +26,15 @@ priv fn hexnum(x:u64)->str{
 priv fn identity(st:std.sys.CStat)->str{
     "${hexnum(std.sys.stat_dev(st))}:${hexnum(std.sys.stat_ino(st))}"
 }
-priv fn safe_nested(path:str)->bool{
-    if !portable_path(path)||!path.contains("/"){return false}
+priv fn safe_leaf(path:str)->bool{
+    if !portable_path(path){return false}
     for part in path.split("/"){
         if part.starts_with(".pebble-"){return false}
         for c in part.chars(){if !((c>=65&&c<=90)||(c>=97&&c<=122)||(c>=48&&c<=57)||c==45||c==46||c==95){return false}}
     }
     path.split("/").len()<=64
 }
+priv fn safe_nested(path:str)->bool{safe_leaf(path)&&path.contains("/")}
 priv struct DirectoryPin{path:str,identity:str}
 priv fn parent_leaf(path:str)->str{
     let parts=path.split("/")
@@ -42,7 +43,7 @@ priv fn parent_leaf(path:str)->str{
 // Only existing ordinary parent directories; no creation/deletion or
 // traversal through links. Pin every prefix by Go's exact dev:ino identity.
 priv fn open_parent(root:std.os.DirFd,path:str,expected:Option<Vec<DirectoryPin>>,mut actual:Vec<DirectoryPin>)->std.os.DirFd from {} needs {std.os.Libc} fails {PublishError}{
-    require(safe_nested(path),"source","nested-regular-path-only",false)?
+    require(safe_leaf(path),"source","regular-path-only",false)?
     let parts=path.split("/")
     if expected is .Some(p){require(p.len()==parts.len()-1,"journal","directories-mismatch",true)?}
     let at=open_child(root,".")?
@@ -203,6 +204,7 @@ priv fn journal_json(j:Journal)->str{
         dirs.push("{\"Path\":\"${d.path}\",\"Identity\":\"${d.identity}\",\"Staged\":false,\"Remove\":false}")
     }
     dirs.push("]")
+    if j.dirs.is_empty(){dirs="null"}
     let s="{\"RecoveryID\":\"${j.recovery}\",\"RootIdentity\":\"${j.root_id}\",\"Kind\":\"restore\",\"RestorePath\":\"${j.path}\",\"BeforeHead\":\"${j.head}\",\"AfterHead\":\"${j.head}\",\"BeforeID\":${id_json(j.current)},\"AfterID\":${id_json(j.current)},\"Files\":[$f],\"Directories\":$dirs,\"RestoreSource\":${id_json(j.source)}"
     if j.index is .Some(id){s.push(",\"RestoreIndex\":");s.push(id_json(id))}
     s.push("}");s
@@ -231,9 +233,11 @@ priv fn read_record(raw:[u8])->Journal fails {PublishError}{
         let index:Option<pv2.ID>=if c.get_field("RestoreIndex")? is .Some(i){.Some(parse_id(i)?)}else{Option<pv2.ID>.None}
         let dirs:Vec<DirectoryPin>=[]
         let cursor=c.field("Directories")?
-        loop {
-            let .Some(d)=cursor.next_elem() ? else{break}
-            dirs.push(DirectoryPin{path:d.field("Path")?.as_str()?,identity:d.field("Identity")?.as_str()?})
+        if !(cursor.kind()? is .Null){
+            loop {
+                let .Some(d)=cursor.next_elem() ? else{break}
+                dirs.push(DirectoryPin{path:d.field("Path")?.as_str()?,identity:d.field("Identity")?.as_str()?})
+            }
         }
         Journal{recovery:c.field("RecoveryID")?.as_str()?,root_id:c.field("RootIdentity")?.as_str()?,head:c.field("BeforeHead")?.as_str()?,current:parse_id(c.field("BeforeID")?)?,source:parse_id(c.field("RestoreSource")?)?,index,path:c.field("RestorePath")?.as_str()?,original:parse_image(file.field("Original")?)?,target:parse_image(file.field("Target")?)?,backup:b,keep:file.field("Keep")?.as_bool()?,dirs:move dirs}
     }
@@ -610,7 +614,7 @@ priv fn write_file(dir:std.os.DirFd,name:str,data:[u8],mode:u32,symlink:bool)->F
     live.info.clone()
 }
 priv fn verify_journal(path:str,root:std.os.DirFd,meta:std.os.DirFd,s:Snapshot,j:Journal,head_proof:Option<HeadTargetSummary>,historical_proof:Option<HistoricalTargetSummary>) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
-    require(safe_nested(j.path)&&j.recovery.starts_with("worktree-stage-")&&!j.recovery.contains("/")&&!j.recovery.contains("\\")&&j.root_id==identity(stat_dir(root)?),"journal","root-or-path",true)?
+    require((safe_nested(j.path)||(s.fast.is_some()&&safe_leaf(j.path)))&&j.recovery.starts_with("worktree-stage-")&&!j.recovery.contains("/")&&!j.recovery.contains("\\")&&j.root_id==identity(stat_dir(root)?),"journal","root-or-path",true)?
     require(j.head==s.head&&j.current==s.current&&j.index==s.index,"journal","history-or-index-changed",true)?
     let tracked=if s.fast is .Some(t){
         require(head_proof is .None&&historical_proof is .None&&j.source==t.source&&j.current==t.current&&j.index==t.index&&t.path==j.path&&t.manifest.kind==3&&!j.keep,"journal","incremental-restore-proof-binding",true)?
@@ -1027,7 +1031,7 @@ priv fn start(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,
     if s.fast is .Some(_){s.fast_journal=.Some(stat_dir(dir) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)})}
     finish(path,root,meta,objects,refs,wt,writer,s,dir,j,resident,head_proof,historical_proof,request,fault) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
 }
-priv fn execute_with_retirement(path:str,revision:str,leaf:str,recover:bool,request:RetirementRequest,fault:Fault)->Completion needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.retirementarchive.InspectNative} fails {PublishError}{
+priv fn execute_with_retirement(path:str,revision:str,leaf:str,recover:bool,root_only:bool,request:RetirementRequest,fault:Fault)->Completion needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.retirementarchive.InspectNative} fails {PublishError}{
     let root=open_root(path)?
     defer std.os.DirFd.close_quiet(move root)
     let meta=open_child(root,".pebble")?
@@ -1045,8 +1049,9 @@ priv fn execute_with_retirement(path:str,revision:str,leaf:str,recover:bool,requ
             check_pins(path,root,meta,objects,writer,false)?
             refs_pin(meta,refs,false)?
             let marker=old_value(meta,"format",128)?
+            if root_only{require(marker.exists&&std.bytes.cmp(marker.bytes.view_of(),pv2.INCREMENTAL_MARKER)==.Equal,"args","fast-root-marker-required",false)?}
             if marker.exists&&std.bytes.cmp(marker.bytes.view_of(),pv2.INCREMENTAL_MARKER)==.Equal{
-                fast_restore_held(path,root,meta,objects,refs,wt,writer,revision,leaf,recover,request,fault)?
+                fast_restore_held(path,root,meta,objects,refs,wt,writer,revision,leaf,recover,root_only,request,fault)?
             }else{
             let admission=staged_admission(meta,refs,recover)?
             let physical=capture_physical(meta,objects,admission)?
@@ -1107,16 +1112,17 @@ priv fn execute_with_retirement(path:str,revision:str,leaf:str,recover:bool,requ
     move out
 }
 pub fn execute(path:str,revision:str,leaf:str,recover:bool,fault:Fault) needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.retirementarchive.InspectNative} fails {PublishError}{
-    let _=execute_with_retirement(path,revision,leaf,recover,keep_both(),fault)?
+    let _=execute_with_retirement(path,revision,leaf,recover,false,keep_both(),fault)?
 }
 priv fn allowed(s:str)->bool{
     s==""||s=="prepare-file"||s=="stage-sync"||s=="journal-publish"||s=="journal-published"||s=="retain"||s=="retain-renamed"||s=="retain-published"||s=="install"||s=="ticket-write"||s=="ticket-sync"||s=="ticket-close"||s=="install-ticket"||s=="install-renamed"||s=="install-published"||s=="namespace-sync"||s=="head"||s=="head-published"||s=="complete"||s=="complete-published"
 }
 priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.retirementarchive.InspectNative} fails {PublishError}{
     if args.len()<2{std.sys.Stdio.eprintln("Experimental nested existing-parent regular restore: restore <repo> <revision> <leaf> [--retire=single-copy-v1 | --report-recovery] [hook]; recover <repo> [--retire=single-copy-v1 | --report-recovery] [hook]");return 2}
-    let recover=args[0]=="recover"
+    let root_only=args[0]=="fast-restore-root"||args[0]=="fast-recover-root"
+    let recover=args[0]=="recover"||args[0]=="fast-recover-root"
     let n=if recover{2u64}else{4u64}
-    require((recover||args[0]=="restore")&&args.len()>=n,"args","operation",false)?
+    require((recover||args[0]=="restore"||args[0]=="fast-restore-root")&&args.len()>=n,"args","operation",false)?
     let f=no_fault()
     let request=keep_both()
     for i in n..args.len(){
@@ -1133,7 +1139,7 @@ priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.
     require((request.single_copy||request.pause_at==""&&request.fail_at=="")&&pebble.retirementarchive.valid_retirement_fault(request.pause_at)&&pebble.retirementarchive.valid_retirement_fault(request.fail_at),"args","retirement-fault",false)?
     require(!request.single_copy||!request.report_recovery,"args","incompatible-recovery-options",false)?
     if request.single_copy||request.report_recovery{require(pebble.retirementarchive.valid_optin_root(args[1]),"args","retirement-absolute-nonalias-required",false)?}
-    let result=if recover{execute_with_retirement(args[1],"","",true,request,f)?}else{execute_with_retirement(args[1],args[2],args[3],false,request,f)?}
+    let result=if recover{execute_with_retirement(args[1],"","",true,root_only,request,f)?}else{execute_with_retirement(args[1],args[2],args[3],false,root_only,request,f)?}
     if request.report_recovery{
         let .Some(r)=result.recovery_report else{fail error("ack","report-missing",true,0)}
         let archive=result.archive

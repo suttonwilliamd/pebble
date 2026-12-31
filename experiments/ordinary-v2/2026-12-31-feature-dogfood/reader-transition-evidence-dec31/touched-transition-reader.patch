@@ -1,0 +1,21 @@
+--- a/format/incremental_reader.blood
++++ b/format/incremental_reader.blood
+@@ -214,8 +214,16 @@
+     true
+ }
+ priv fn incremental_rehash_touched(meta:std.os.DirFd,objects:std.os.DirFd,old:IncrementalSnapshot,mut current:IncrementalSnapshot) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+-    let budget=MAX_GRAPH_READ
+-    for id in old.touched_order{let _=incremental_load_at(meta,objects,mut current,id,mut budget)?}
++    // Each ID in old.touched_order had its complete canonical wire and
++    // object address authenticated in the same held transaction. Copy the
++    // exact set to the independently authenticated current locator, then
++    // rehash actual selected headers/wires with bounded contiguous reads.
++    // No persistent authority; old and new inventories remain pinned by
++    // the caller, with the loose namespace checked before and after.
++    require(stage_empty_loose(objects)?,"incremental-pack-only")?
++    for id in old.touched_order{incremental_note_touch(mut current,id)?}
++    incremental_rehash_selected_runs(meta,current)?
++    require(stage_empty_loose(objects)?,"incremental-pack-only")?
+ }
+ priv fn incremental_repin_boundary(meta:std.os.DirFd,objects:std.os.DirFd,snapshot:IncrementalSnapshot,pending:str) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+     let _=incremental_read_marker_at(meta)?
