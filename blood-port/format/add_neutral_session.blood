@@ -11,9 +11,11 @@ pub fn add_sole_branch_at(refs:std.os.DirFd,name:str)->Option<RefEntry> needs {s
     .Some(catalog[0].clone())
 }
 pub struct AddNeutralFacts{pub current:ID,pub tree:ID,pub entries:Vec<Edge>}
-// Keep two independent graph proofs: neutral stage inspection's cached
-// budget and its ordered commit/tree envelope reads, and the catalogue's
-// original strict budget. Scan bound pinned descriptors, never root path.
+// Keep two independent semantic graph proofs: neutral stage inspection's
+// budget with ordered commit/tree envelope reads, and the catalogue's
+// original strict virtual budget. Both may use separate bounded, operation-
+// local chunk caches under the caller's exact physical proof brackets.
+// Scan bound pinned descriptors, never root path.
 // Full initial and closing raw pack/index/catalog authentication and guard
 // identity are caller obligations, not implied by this returned fact set.
 pub fn prove_add_neutral_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head:[u8],index:[u8],branch:RefEntry,branch_wire:[u8])->AddNeutralFacts needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
@@ -42,7 +44,11 @@ pub fn prove_add_neutral_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.D
     let tree=c.edges[0].id
     let t=load_object(meta,objects,packs,tree,mut budget)?.record
     require(t.kind==4,"id-type")?
-    let strict=verify_roots(meta,objects,packs,[branch.id],caps)?
+    // The first graph/cache is never reused. Independently walk and verify
+    // every catalogue node and manifest, retaining full strict virtual read
+    // charges and duplicate-address validation. Like the held COMMIT path,
+    // cached chunk payloads eliminate repeat reads only within this graph.
+    let strict=verify_roots_chunk_mode(meta,objects,packs,[branch.id],caps,true)?
     tag_binding(branch,strict)?
     stage_verify_meta(meta,caps,fp)?
     restore_exact_metadata(meta,marker,head,index)?
