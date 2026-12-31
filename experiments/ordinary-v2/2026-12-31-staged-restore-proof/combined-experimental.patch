@@ -1,0 +1,330 @@
+diff --git a/blood-port/format/restore_session.blood b/blood-port/format/restore_session.blood
+index c39f1b0..7948fc5 100644
+--- a/blood-port/format/restore_session.blood
++++ b/blood-port/format/restore_session.blood
+@@ -114,3 +114,52 @@ pub fn restore_single_root_session(root_path:str,caller_meta:std.os.DirFd,marker
+ pub fn restore_current_selection_session(root_path:str,caller_meta:std.os.DirFd,marker:[u8],head_wire:[u8],index:[u8],leaf:str,want_data:bool)->Option<RestoreSelectionSession> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+     restore_one_root(root_path,caller_meta,marker,head_wire,index,.Some(leaf.clone()),want_data)?
+ }
++
++// Restore-specific ordinary staged root admission under existing caller
++// guards. The caller owns the exact physical pre/post byte comparison and
++// guard/metadata descriptor identities. This semantic proof never reopens
++// the repository pathname: all object reads are from the pinned directories.
++// Sole canonical branch, HEAD, Base and whole catalog have identical single
++// root vector and strict uncached graph budget. Staged Tree is a distinct
++// root with its own original strict budget, not a fake ref or union budget.
++pub fn verify_staged_restore_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head_wire:[u8],index:[u8],name:str,base:ID,tree:ID) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    let caps=marker_caps(marker)?
++    require(caps.staging&&base.kind==5&&tree.kind==4&&parse_head(head_wire)?==name,"staged-restore-root-binding")?
++    let fp=std.enc.hex_32(std.crypto.sha256(index))
++    stage_root_binding(caps,fp,.Some(name.clone()),.Some(tree),.Some(base),.None)?
++    let named_objects=open_child(meta,"objects")?
++    defer std.os.DirFd.close_quiet(move named_objects)
++    let named_refs=open_child(meta,"refs")?
++    defer std.os.DirFd.close_quiet(move named_refs)
++    require(same_name_binding(objects,named_objects)?&&same_name_binding(refs,named_refs)?,"store-changed")?
++    let observed=guard_meta(meta)?
++    require(observed.staging==caps.staging&&observed.filesystem==caps.filesystem,"metadata-changed")?
++    restore_exact_metadata(meta,marker,head_wire,index)?
++    let pins=stage_meta_pins(meta,refs,name)?
++    let expected:Vec<RefEntry>=[RefEntry{name:name.clone(),id:base}]
++    require_ref_catalog_at(refs,expected)?
++    let leaf=ref_filename(name)?
++    let branch=read_at(refs,leaf,MAX_REF_BYTES,MAX_REF_BYTES,"ref-not-found")?
++    let actual=parse_ref(branch.view_of(),leaf)?
++    require(actual.name==name&&actual.id==base,"staged-restore-root-binding")?
++    require(stage_empty_loose(objects)?,"nonempty-loose-store")?
++    let ns=stage_pack_namespace(meta)?
++    let packs=scan_packs(meta)?
++    let graph=verify_roots(meta,objects,packs,[base],caps)?
++    tag_binding(actual,graph)?
++    let _=verify_roots(meta,objects,packs,[tree],caps)?
++    // Independently prove full physical pack framing and ref namespace again.
++    // Caller then compares every captured physical byte and metadata stamp.
++    let again=scan_packs(meta)?
++    require(again.len()==packs.len(),"pack-changed")?
++    for i in 0..packs.len(){require(again[i].name==packs[i].name&&again[i].stamp==packs[i].stamp&&again[i].entries.len()==packs[i].entries.len(),"pack-changed")?}
++    require(stage_empty_loose(objects)?&&same_stage_namespace(ns,stage_pack_namespace(meta)?),"store-changed")?
++    require_ref_catalog_at(refs,expected)?
++    require(std.bytes.cmp(branch.view_of(),read_at(refs,leaf,MAX_REF_BYTES,MAX_REF_BYTES,"ref-not-found")?.view_of())==.Equal&&same_stage_meta(pins,stage_meta_pins(meta,refs,name)?),"metadata-changed")?
++    restore_exact_metadata(meta,marker,head_wire,index)?
++    let final_objects=open_child(meta,"objects")?
++    defer std.os.DirFd.close_quiet(move final_objects)
++    let final_refs=open_child(meta,"refs")?
++    defer std.os.DirFd.close_quiet(move final_refs)
++    require(same_name_binding(objects,final_objects)?&&same_name_binding(refs,final_refs)?,"store-changed")?
++}
+diff --git a/blood-port/nested-restore/main.blood b/blood-port/nested-restore/main.blood
+index 5f4fe7b..1dae7ed 100644
+--- a/blood-port/nested-restore/main.blood
++++ b/blood-port/nested-restore/main.blood
+@@ -284,9 +284,43 @@ priv fn physical_names(meta:std.os.DirFd)->Vec<str> needs {std.os.Libc} fails {P
+     out.sort_by{a,b=>std.bytes.cmp(a,b)}
+     out
+ }
+-priv fn capture_physical(meta:std.os.DirFd,objects:std.os.DirFd)->Option<Vec<PhysicalLeaf>> needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++// Source-only proposal: fresh ordinary staged index whose exact raw inputs
++// are held before physical capture and subsequent full strict snapshot.
++// This contains no semantic authority until attach_staged_physical succeeds.
++priv struct StagedAdmission {marker:Old,head:Old,index:Old,branch:Old,name:str,base:pv2.ID,tree:pv2.ID}
++priv fn staged_admission(meta:std.os.DirFd,refs:std.os.DirFd,recover:bool)->Option<StagedAdmission> needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++    if recover{return .None} // recovery semantics and admission unchanged
++    let marker=old_value(meta,"format",128)?
++    let caps=pv2.marker_caps(marker.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    if !caps.staging{return .None}
++    let idx=old_value(meta,"index",8192)?
++    if !idx.exists||std.bytes.cmp(idx.bytes.view_of(),pebble.staging.NEUTRAL)==.Equal{return .None}
++    let decoded=pebble.staging.decode_index(idx.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    let .Some(state)=decoded else{return .None}
++    if state.base==pebble.staging.zero()||state.next!=pebble.staging.zero(){return .None}
++    let encoded=pebble.staging.encode_index(.Some(state.clone())) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    require(std.bytes.cmp(encoded.view_of(),idx.bytes.view_of())==.Equal,"pins","index-fingerprint",false)?
++    let head=old_value(meta,"HEAD",4102)?
++    let name=pv2.parse_head(head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    if name!=state.head{return .None}
++    let leaf=pv2.ref_filename(name) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    let branch=old_value(refs,leaf,pv2.MAX_REF_BYTES)?
++    if !branch.exists{return .None}
++    let ref=pv2.parse_ref(branch.bytes.view_of(),leaf) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    if ref.name!=name||ref.id!=state.base{return .None}
++    let expected:Vec<pv2.RefEntry>=[pv2.RefEntry{name:name.clone(),id:state.base}]
++    let single=true
++    pv2.require_ref_catalog_at(refs,expected) catch {pv2.CodecError{..}=>{single=false}}
++    if !single{return .None} // old full snapshot still runs, including all roots
++    .Some(StagedAdmission{marker:move marker,head:move head,index:move idx,branch:move branch,name:move name,base:state.base,tree:state.tree})
++}
++priv fn capture_physical(meta:std.os.DirFd,objects:std.os.DirFd,admission:Option<StagedAdmission>)->Option<Vec<PhysicalLeaf>> needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+     let idx=old_value(meta,"index",8192)?
+-    if !idx.exists||std.bytes.cmp(idx.bytes.view_of(),pebble.staging.NEUTRAL)!=.Equal||!no_loose_entries(objects)?{return .None}
++    if !idx.exists||!no_loose_entries(objects)?{return .None}
++    if std.bytes.cmp(idx.bytes.view_of(),pebble.staging.NEUTRAL)!=.Equal{
++        let .Some(a)=admission else{return .None}
++        require(same_old(a.index,idx),"pins","staged-index-changed-before-capture",false)?
++    }
+     let names=physical_names(meta)?
+     if names.len()<2||names.len()>512||!names.contains("pack-catalog"){return .None}
+     let remaining:u64=33554432
+@@ -402,6 +436,33 @@ priv fn pins(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,r
+     let current=snapshot(path,meta) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+     require(current.head==s.head&&current.current==s.current&&current.index==s.index&&same_old(current.head_raw,s.head_raw)&&same_old(current.index_raw,s.index_raw)&&same_old(current.marker,s.marker)&&equal_catalog(current.refs,s.refs),"pins","repository-state-changed",uncertain)?
+ }
++// Independent complete semantic proof of the admission roots on the held
++// descriptor-bound store, never by reopening the repository pathname.
++priv fn staged_snapshot(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,a:StagedAdmission,proof:Vec<PhysicalLeaf>)->Snapshot needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++    worktree_pin(meta,wt,false)?
++    check_pins(path,root,meta,objects,writer,false)?
++    refs_pin(meta,refs,false)?
++    let leaf=pv2.ref_filename(a.name) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    require(same_old(a.marker,old_value(meta,"format",128)?)&&same_old(a.head,old_value(meta,"HEAD",4102)?)&&same_old(a.index,old_value(meta,"index",8192)?)&&same_old(a.branch,old_value(refs,leaf,pv2.MAX_REF_BYTES)?),"pins","staged-metadata-changed",false)?
++    compare_physical(meta,objects,proof)?
++    pv2.verify_staged_restore_at(meta,objects,refs,a.marker.bytes.view_of(),a.head.bytes.view_of(),a.index.bytes.view_of(),a.name,a.base,a.tree) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    let entries:Vec<pv2.RefEntry>=[pv2.RefEntry{name:a.name.clone(),id:a.base}]
++    Snapshot{head:a.name.clone(),current:a.base,index:.Some(a.tree),head_raw:a.head.clone(),index_raw:a.index.clone(),marker:a.marker.clone(),refs:move entries,physical:.None,branch_raw:.None}
++}
++// Called only after the held descriptor full strict snapshot has independently
++// validated HEAD, staged tree, base and entire catalog under both guards.
++// No shortcut for a staged selection, historical root, or recovery.
++priv fn attach_staged_physical(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,mut s:Snapshot,a:StagedAdmission,move proof:Vec<PhysicalLeaf>) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++    require(s.index==.Some(a.tree)&&s.head==a.name&&s.current==a.base&&s.refs.len()==1&&s.refs[0].name==a.name&&s.refs[0].id==a.base,"pins","staged-root-binding",false)?
++    require(same_old(s.marker,a.marker)&&same_old(s.head_raw,a.head)&&same_old(s.index_raw,a.index),"pins","staged-metadata-changed",false)?
++    // The old decoded staged root and canonical branch are independently
++    // bound to all exact physical bytes, including duplicate pack records.
++    // Existing pins checks every byte twice, the branch and namespace, all
++    // directory and guard identities, and exact raw metadata before/after.
++    s.branch_raw=.Some(a.branch.clone())
++    s.physical=.Some(move proof)
++    pins(path,root,meta,objects,refs,wt,writer,s,false)?
++}
+ // Fresh guarded literal-HEAD preparation only. The complete initial root
+ // proof is bound to the exact captured raw packs and canonical ref by execute.
+ // No value survives the operation; fresh recovery never receives a summary.
+@@ -673,9 +734,9 @@ priv fn pin_intent(stage_dir:std.os.DirFd,old:Old) needs {std.os.Libc,std.sys.Fs
+ }
+ // Completion is a value, not an active restore error. Optional archive
+ // retirement failure is reported *after* the original durable restore.
+-priv struct RetirementRequest{single_copy:bool,pause_at:str,fail_at:str}
+-priv struct Completion{archive:str,retirement:Option<pebble.retirementarchive.RetirementOutcome>}
+-priv fn keep_both()->RetirementRequest{RetirementRequest{single_copy:false,pause_at:"",fail_at:""}}
++priv struct RetirementRequest{single_copy:bool,report_recovery:bool,pause_at:str,fail_at:str}
++priv struct Completion{archive:str,retirement:Option<pebble.retirementarchive.RetirementOutcome>,recovery_report:Option<pebble.retirementarchive.RecoveryReport>}
++priv fn keep_both()->RetirementRequest{RetirementRequest{single_copy:false,report_recovery:false,pause_at:"",fail_at:""}}
+ priv fn finish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,s:Snapshot,stage:std.os.DirFd,j:Journal,resident:Option<ResidentImages>,head_proof:Option<HeadTargetSummary>,request:RetirementRequest,fault:Fault)->Completion needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.retirementarchive.InspectNative} fails {PublishError}{
+     // Fresh post-publication full byte-for-byte physical revalidation at the
+     // original journal-validation seam. Never substitute stale state or
+@@ -770,7 +831,10 @@ priv fn finish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd
+     let retirement:Option<pebble.retirementarchive.RetirementOutcome>=if auth is .Some(a){
+         .Some(pebble.retirementarchive.compact_fresh_completion_held(path,root,meta,stage,wt,writer,a,request.pause_at,request.fail_at))
+     }else{.None}
+-    Completion{archive:move retired,retirement:move retirement}
++    let recovery_report:Option<pebble.retirementarchive.RecoveryReport>=if request.report_recovery{
++        .Some(pebble.retirementarchive.report_fresh_completion_held(path,root,meta,retired,stage,wt,writer))
++    }else{.None}
++    Completion{archive:move retired,retirement:move retirement,recovery_report:move recovery_report}
+ }
+ priv fn reaffirm_head(meta:std.os.DirFd,old:Old) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+     let fd=meta.open_at_bytes("HEAD",READ_SAFE,0) catch {std.os.Errno{code}=>fail error("head","open",true,code)}
+@@ -825,7 +889,12 @@ priv fn start(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,
+             keep=true
+         }
+     }
+-    if live is .None&&target is .None{return Completion{archive:"",retirement:.None}} // already-absent selected deletion
++    if request.report_recovery{
++        require(tracked&&!keep&&live is .Some(_) && target is .Some(_),"args","report-recovery-requires-existing-regular-replacement",false)?
++        let .Some(l)=live else{fail error("args","report-recovery-original",false,0)}
++        pebble.retirementarchive.require_report_candidate(meta,parent,name,l.stat) catch {pebble.retirementarchive.PublishError{reason,..}=>fail error("args",reason,false,0)}
++    }
++    if live is .None&&target is .None{return Completion{archive:"",retirement:.None,recovery_report:.None}} // already-absent selected deletion
+     let rnd=std.sys.Random.bytes(16) catch {std.os.Errno{code}=>fail error("journal","random",false,code)}
+     let id="worktree-stage-${std.enc.hex_str(rnd)}"
+     meta.mkdir_at_bytes(id,448) catch {std.os.Errno{code}=>fail error("journal","stage-create",false,code)}
+@@ -904,15 +973,20 @@ priv fn execute_with_retirement(path:str,revision:str,leaf:str,recover:bool,requ
+         let result=try{
+             check_pins(path,root,meta,objects,writer,false)?
+             refs_pin(meta,refs,false)?
+-            let physical=capture_physical(meta,objects)?
++            let admission=staged_admission(meta,refs,recover)?
++            let physical=capture_physical(meta,objects,admission)?
+             // Merge initial HEAD/catalog and selected-target proofs only
+             // before journal creation, in the already-bounded packed shape.
+             // Every fallback keeps the original independent proof path.
+             let prepared:Option<PreparedHeadTarget>=.None
+-            let selected:Option<PreparedHeadSnapshot>=if !recover&&revision=="HEAD"&&safe_nested(leaf)&&physical is .Some(_){prepare_head_snapshot(path,meta,leaf)?}else{.None}
+-            let s=if selected is .Some(p){prepared=.Some(move p.target);move p.state}else{snapshot(path,meta)?}
++            let selected:Option<PreparedHeadSnapshot>=if !recover&&revision=="HEAD"&&safe_nested(leaf)&&physical is .Some(_)&&admission is .None{prepare_head_snapshot(path,meta,leaf)?}else{.None}
++            let s=if selected is .Some(p){prepared=.Some(move p.target);move p.state}else if admission is .Some(a){
++                if physical is .Some(proof){staged_snapshot(path,root,meta,objects,refs,wt,writer,a,proof)?}else{snapshot(path,meta)?}
++            }else{snapshot(path,meta)?}
+             if physical is .Some(proof){
+-                if s.index is .None&&s.refs.len()==1&&s.refs[0].name==s.head&&std.bytes.cmp(s.index_raw.bytes.view_of(),pebble.staging.NEUTRAL)==.Equal{
++                if admission is .Some(a){
++                    attach_staged_physical(path,root,meta,objects,refs,wt,writer,mut s,a,move proof)?
++                }else if s.index is .None&&s.refs.len()==1&&s.refs[0].name==s.head&&std.bytes.cmp(s.index_raw.bytes.view_of(),pebble.staging.NEUTRAL)==.Equal{
+                     compare_physical(meta,objects,proof)?
+                     pv2.require_ref_catalog_at(refs,s.refs) catch {pv2.CodecError{rule}=>fail codec(rule)}
+                     let leaf=pv2.ref_filename(s.head) catch {pv2.CodecError{rule}=>fail codec(rule)}
+@@ -935,6 +1009,7 @@ priv fn execute_with_retirement(path:str,revision:str,leaf:str,recover:bool,requ
+                 let raw=old_value(stage,"intent.json",LIMIT)?
+                 require(raw.exists,"journal","missing-intent",true)?
+                 let j=read_record(raw.bytes.view_of())?
++                if request.report_recovery{require(!j.keep&&j.original is .Some(_) && j.backup is .Some(_) && j.target is .Some(_),"args","report-recovery-requires-existing-regular-replacement",true)?}
+                 finish(path,root,meta,objects,refs,wt,writer,s,stage,j,.None,.None,request,fault) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+             }else{
+                 start(path,root,meta,objects,refs,wt,writer,s,revision,leaf,move prepared,request,fault)?
+@@ -957,7 +1032,7 @@ priv fn allowed(s:str)->bool{
+     s==""||s=="prepare-file"||s=="stage-sync"||s=="journal-publish"||s=="journal-published"||s=="retain"||s=="retain-renamed"||s=="retain-published"||s=="install"||s=="ticket-write"||s=="ticket-sync"||s=="ticket-close"||s=="install-ticket"||s=="install-renamed"||s=="install-published"||s=="namespace-sync"||s=="head"||s=="head-published"||s=="complete"||s=="complete-published"
+ }
+ priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.retirementarchive.InspectNative} fails {PublishError}{
+-    if args.len()<2{std.sys.Stdio.eprintln("Experimental nested existing-parent regular restore: restore <repo> <revision> <leaf> [--retire=single-copy-v1] [hook]; recover <repo> [--retire=single-copy-v1] [hook]");return 2}
++    if args.len()<2{std.sys.Stdio.eprintln("Experimental nested existing-parent regular restore: restore <repo> <revision> <leaf> [--retire=single-copy-v1 | --report-recovery] [hook]; recover <repo> [--retire=single-copy-v1 | --report-recovery] [hook]");return 2}
+     let recover=args[0]=="recover"
+     let n=if recover{2u64}else{4u64}
+     require((recover||args[0]=="restore")&&args.len()>=n,"args","operation",false)?
+@@ -966,6 +1041,7 @@ priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.
+     for i in n..args.len(){
+         let a=args[i]
+         if a=="--retire=single-copy-v1"{require(!request.single_copy,"args","duplicate-retire",false)?;request.single_copy=true}
++        else if a=="--report-recovery"{require(!request.report_recovery,"args","duplicate-report-recovery",false)?;request.report_recovery=true}
+         else if a.starts_with("--fail="){require(f.fail_at==""&&f.pause_at=="","args","duplicate-fault",false)?;f.fail_at=a[7..].clone()}
+         else if a.starts_with("--pause="){require(f.fail_at==""&&f.pause_at=="","args","duplicate-fault",false)?;f.pause_at=a[8..].clone()}
+         else if a.starts_with("--retirement-fail="){require(request.fail_at==""&&request.pause_at=="","args","duplicate-retirement-fault",false)?;request.fail_at=a[18..].clone()}
+@@ -974,8 +1050,21 @@ priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.
+     }
+     require(allowed(f.fail_at)&&allowed(f.pause_at),"args","fault",false)?
+     require((request.single_copy||request.pause_at==""&&request.fail_at=="")&&pebble.retirementarchive.valid_retirement_fault(request.pause_at)&&pebble.retirementarchive.valid_retirement_fault(request.fail_at),"args","retirement-fault",false)?
+-    if request.single_copy{require(pebble.retirementarchive.valid_optin_root(args[1]),"args","retirement-absolute-nonalias-required",false)?}
++    require(!request.single_copy||!request.report_recovery,"args","incompatible-recovery-options",false)?
++    if request.single_copy||request.report_recovery{require(pebble.retirementarchive.valid_optin_root(args[1]),"args","retirement-absolute-nonalias-required",false)?}
+     let result=if recover{execute_with_retirement(args[1],"","",true,request,f)?}else{execute_with_retirement(args[1],args[2],args[3],false,request,f)?}
++    if request.report_recovery{
++        let .Some(r)=result.recovery_report else{fail error("ack","report-missing",true,0)}
++        let archive=result.archive
++        if r.verified{
++            let detail=r.report_json.trim_end()
++            std.sys.Stdio.write_out("{\"schema\":1,\"restore\":\"complete\",\"archive\":\"$archive\",\"recovery\":\"verified\",\"archive_report\":$detail}\n") catch {std.sys.IoError{..}=>fail error("ack","io",true,0)}
++            return 0
++        }
++        std.sys.Stdio.eprintln("RECOVERY restore-complete archive=$archive reason=${r.reason}; inspect named completed archive, do not replay restore")
++        std.sys.Stdio.write_out("{\"schema\":1,\"restore\":\"complete\",\"archive\":\"$archive\",\"recovery\":\"unverified\"}\n") catch {std.sys.IoError{..}=>fail error("ack","io",true,0)}
++        return 4
++    }
+     if !request.single_copy{
+         std.sys.Stdio.write_out("OK\n") catch {std.sys.IoError{..}=>fail error("ack","io",true,0)}
+         return 0
+diff --git a/blood-port/public-cli/README.md b/blood-port/public-cli/README.md
+index ef203b7..34ed78e 100644
+--- a/blood-port/public-cli/README.md
++++ b/blood-port/public-cli/README.md
+@@ -175,3 +175,32 @@ review the named archive and retry the documented standalone expected-token
+ operation, not the completed restore. No automatic sweep, GC, root-level or
+ checkout option, or production qualification. Old Go does not interpret
+ the native compact receipt; preserve independent backups before migration.
++
++
++## Explicit experimental named recovery report (keep both images)
++
++Use `pebble-blood restore <absolute-nonalias-repo> <revision> <nested/path> --report-recovery`
++or `pebble-blood recover-nested <absolute-nonalias-repo> --report-recovery`.
++This opt-in supports an existing tracked regular replacement with a single-link
++ordinary original, not arbitrary tree checkout or creation/deletion. Incompatible
++with `--retire=single-copy-v1`. The existing plain command still emits exactly
++`OK`; reporting does not initiate compaction, publish a receipt, or delete data.
++
++After the existing durable journal completion, the helper validates the exact
++completed archive under the already-held guards and emits schema-1 JSON
++with `restore:complete`, `recovery:verified`, a named archive and its independent
++preimage report. Both original and backup remain. Exit 4 in this mode means
++restore is already complete but the recovery report is unverified. Inspect the
++exact named archive; do not replay restore. A process interruption before the
++acknowledgement may leave an active journal or a completed archive whose name
++was not delivered. Use explicit recovery only for an active matching journal;
++if completion happened without ACK, first establish the exact archive name by
++explicit inventory/inspection. Never select the newest archive blindly.
++No automatic archive inventory or preimage export CLI is implemented.
++
++For a known exact archive, the separately built matching native helper
++`pebble-retirement-inspect inspect <absolute-nonalias-repo> <archive-name>`
++validates the completed archive read-only. The default public 11-helper
++installation does not include this standalone executable; build/install it
++explicitly from the same qualified source. The output is a verification report,
++not an exported preimage. This remains an experimental Linux scoped feature.
+diff --git a/blood-port/public-cli/main.blood b/blood-port/public-cli/main.blood
+index cc47503..d2e4475 100644
+--- a/blood-port/public-cli/main.blood
++++ b/blood-port/public-cli/main.blood
+@@ -1,7 +1,7 @@
+ namespace pebble.publiccli
+ 
+ priv fn help()->u8 needs {std.sys.Stdio}{
+-    std.sys.Stdio.eprintln("Pebble Blood experimental native bundle (Linux)\ninit | discover  (current directory)\nadd <repo> <external-intent-dir> [--file leaf | --delete missing-leaf]...\nresume-add <repo> <external-intent-dir>\ncommit <repo> <external-intent-dir> <author> <email> <committer> <committer-email> <seconds> <nanos> <offset> <message>\nresume-commit <repo> <external-intent-dir> | resume-prepared <repo>\nstatus <repo> [--staged|--unstaged] | show <repo> [rev] [-- file]\ndiff <repo> [--staged] [rev [rev]] [-- path...] | log <repo> [rev]\nhead | list-refs | history | resolve | get-ref | verify-graph <repo> [argument]\ncommit-meta <repo> <exact-commit-id> | tree-page <repo> <exact-commit-id> <start> <limit>\nreview-page <repo> <exact-base-id> <exact-target-id> <start> <limit>\nfsck <repo> | fsck-inventory <repo>\nref <repo> <name> <expected-id|-> <target-id>\nrestore <repo> <rev> <regular-leaf> | recover-root <repo> | recover-nested <repo>\nNested restore/recover may explicitly add --retire=single-copy-v1 (absolute nonalias repo only); keep one verified dirty original after durable completion, not a second backup. Exit 4 means restore complete, retirement not acknowledged.\ncheckout <repo> <existing-short-branch> | recover-checkout <repo>\nGuarded checkout supports same tree or up to 32 clean root regular replacements (128 MiB combined).\nNo implicit add-all, general checkout, merges, remotes, or production qualification.")
++    std.sys.Stdio.eprintln("Pebble Blood experimental native bundle (Linux)\ninit | discover  (current directory)\nadd <repo> <external-intent-dir> [--file leaf | --delete missing-leaf]...\nresume-add <repo> <external-intent-dir>\ncommit <repo> <external-intent-dir> <author> <email> <committer> <committer-email> <seconds> <nanos> <offset> <message>\nresume-commit <repo> <external-intent-dir> | resume-prepared <repo>\nstatus <repo> [--staged|--unstaged] | show <repo> [rev] [-- file]\ndiff <repo> [--staged] [rev [rev]] [-- path...] | log <repo> [rev]\nhead | list-refs | history | resolve | get-ref | verify-graph <repo> [argument]\ncommit-meta <repo> <exact-commit-id> | tree-page <repo> <exact-commit-id> <start> <limit>\nreview-page <repo> <exact-base-id> <exact-target-id> <start> <limit>\nfsck <repo> | fsck-inventory <repo>\nref <repo> <name> <expected-id|-> <target-id>\nrestore <repo> <rev> <regular-leaf> | recover-root <repo> | recover-nested <repo>\nNested existing regular replacement restore/recover may use --report-recovery (absolute nonalias repo): verify and report named completed archive, retain both copies. Exit 4 means restore complete, recovery report unverified; inspect the named archive, do not replay restore. Incompatible with retirement.\nNested restore/recover may explicitly add --retire=single-copy-v1 (absolute nonalias repo only); keep one verified dirty original after durable completion, not a second backup. Exit 4 means restore complete, retirement not acknowledged.\ncheckout <repo> <existing-short-branch> | recover-checkout <repo>\nGuarded checkout supports same tree or up to 32 clean root regular replacements (128 MiB combined).\nNo implicit add-all, general checkout, merges, remotes, or production qualification.")
+     0
+ }
+ priv struct Route {binary:str,verb:str}
+diff --git a/blood-port/retirement-archive/main.blood b/blood-port/retirement-archive/main.blood
+index 1bd45e8..6e26dea 100644
+--- a/blood-port/retirement-archive/main.blood
++++ b/blood-port/retirement-archive/main.blood
+@@ -496,6 +496,22 @@ priv fn inspect_held(path:str,root:std.os.DirFd,meta:std.os.DirFd,archive:str,d:
+ // Explicit native restore-only service; not a standalone CLI action. The
+ // caller has already durably retired worktree-journal and owns both guards.
+ // Re-read and bind the exact archive both before and after durable publication.
++pub struct RecoveryReport{pub verified:bool,pub report_json:str,pub reason:str}
++pub fn require_report_candidate(meta:std.os.DirFd,parent:std.os.DirFd,leaf:str,stamp:std.sys.CStat) needs {std.os.Libc,InspectNative} fails {PublishError}{
++    need(private_dir(dir_stat(meta)?)&&ordinary(stamp),"report-recovery-private-single-link-required")?
++    let fd=read_open(parent,leaf)?;defer std.os.close_quiet(move fd)
++    need(stable(stamp,fd_stat(fd)?),"report-recovery-source-changed")?
++    let probe:[u8;1]=[0;1]
++    let n=InspectNative.xattr_count(fd.borrow().raw_fd(),mut probe) catch {std.os.Errno{code}=>fail error("retirement","report-recovery-xattr",false,code)}
++    need(n==0,"report-recovery-xattr")?
++}
++pub fn report_fresh_completion_held(path:str,root:std.os.DirFd,meta:std.os.DirFd,archive:str,d:std.os.DirFd,wt:std.os.Fd,wr:std.os.Fd)->RecoveryReport needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,InspectNative}{
++    let result=try{
++        let json=inspect_held(path,root,meta,archive,d,wt,wr,false,"inspect","",Fault{pause_at:"",fail_at:""},.None)?
++        RecoveryReport{verified:true,report_json:move json,reason:""}
++    }
++    result? catch {PublishError{reason,..}=>RecoveryReport{verified:false,report_json:"",reason:move reason}}
++}
+ pub fn compact_fresh_completion_held(path:str,root:std.os.DirFd,meta:std.os.DirFd,d:std.os.DirFd,wt:std.os.Fd,wr:std.os.Fd,auth:FreshCompletion,pause_at:str,fail_at:str)->RetirementOutcome needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,InspectNative}{
+         let result=try{
+             need(fault_stage(pause_at)&&fault_stage(fail_at),"invalid-fault-stage")?

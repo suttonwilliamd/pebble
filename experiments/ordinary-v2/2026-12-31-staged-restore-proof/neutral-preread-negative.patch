@@ -1,0 +1,50 @@
+--- a/blood-port/nested-restore/main.blood
++++ b/blood-port/nested-restore/main.blood
+@@ -288,12 +288,11 @@
+ // are held before physical capture and subsequent full strict snapshot.
+ // This contains no semantic authority until attach_staged_physical succeeds.
+ priv struct StagedAdmission {marker:Old,head:Old,index:Old,branch:Old,name:str,base:pv2.ID,tree:pv2.ID}
+-priv fn staged_admission(meta:std.os.DirFd,refs:std.os.DirFd,recover:bool)->Option<StagedAdmission> needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++priv fn staged_admission(meta:std.os.DirFd,refs:std.os.DirFd,move idx:Old,recover:bool)->Option<StagedAdmission> needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+     if recover{return .None} // recovery semantics and admission unchanged
+     let marker=old_value(meta,"format",128)?
+     let caps=pv2.marker_caps(marker.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+     if !caps.staging{return .None}
+-    let idx=old_value(meta,"index",8192)?
+     if !idx.exists||std.bytes.cmp(idx.bytes.view_of(),pebble.staging.NEUTRAL)==.Equal{return .None}
+     let decoded=pebble.staging.decode_index(idx.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+     let .Some(state)=decoded else{return .None}
+@@ -314,13 +313,18 @@
+     if !single{return .None} // old full snapshot still runs, including all roots
+     .Some(StagedAdmission{marker:move marker,head:move head,index:move idx,branch:move branch,name:move name,base:state.base,tree:state.tree})
+ }
+-priv fn capture_physical(meta:std.os.DirFd,objects:std.os.DirFd,admission:Option<StagedAdmission>)->Option<Vec<PhysicalLeaf>> needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++priv fn capture_physical(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,recover:bool,mut admission:Option<StagedAdmission>)->Option<Vec<PhysicalLeaf>> needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++    // Same one initial index read and original short-circuit order on
++    // neutral. Staged-only admission has no cost or extra read on neutral.
+     let idx=old_value(meta,"index",8192)?
+-    if !idx.exists||!no_loose_entries(objects)?{return .None}
++    if !idx.exists{return .None}
+     if std.bytes.cmp(idx.bytes.view_of(),pebble.staging.NEUTRAL)!=.Equal{
+-        let .Some(a)=admission else{return .None}
+-        require(same_old(a.index,idx),"pins","staged-index-changed-before-capture",false)?
++        if recover{return .None}
++        let .Some(a)=staged_admission(meta,refs,move idx,recover)? else{return .None}
++        require(same_old(a.index,old_value(meta,"index",8192)?),"pins","staged-index-changed-before-capture",false)?
++        admission=.Some(move a)
+     }
++    if !no_loose_entries(objects)?{return .None}
+     let names=physical_names(meta)?
+     if names.len()<2||names.len()>512||!names.contains("pack-catalog"){return .None}
+     let remaining:u64=33554432
+@@ -973,8 +977,8 @@
+         let result=try{
+             check_pins(path,root,meta,objects,writer,false)?
+             refs_pin(meta,refs,false)?
+-            let admission=staged_admission(meta,refs,recover)?
+-            let physical=capture_physical(meta,objects,admission)?
++            let admission:Option<StagedAdmission>=.None
++            let physical=capture_physical(meta,objects,refs,recover,mut admission)?
+             // Merge initial HEAD/catalog and selected-target proofs only
+             // before journal creation, in the already-bounded packed shape.
+             // Every fallback keeps the original independent proof path.
