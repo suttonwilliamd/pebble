@@ -496,6 +496,22 @@ priv fn inspect_held(path:str,root:std.os.DirFd,meta:std.os.DirFd,archive:str,d:
 // Explicit native restore-only service; not a standalone CLI action. The
 // caller has already durably retired worktree-journal and owns both guards.
 // Re-read and bind the exact archive both before and after durable publication.
+pub struct RecoveryReport{pub verified:bool,pub report_json:str,pub reason:str}
+pub fn require_report_candidate(meta:std.os.DirFd,parent:std.os.DirFd,leaf:str,stamp:std.sys.CStat) needs {std.os.Libc,InspectNative} fails {PublishError}{
+    need(private_dir(dir_stat(meta)?)&&ordinary(stamp),"report-recovery-private-single-link-required")?
+    let fd=read_open(parent,leaf)?;defer std.os.close_quiet(move fd)
+    need(stable(stamp,fd_stat(fd)?),"report-recovery-source-changed")?
+    let probe:[u8;1]=[0;1]
+    let n=InspectNative.xattr_count(fd.borrow().raw_fd(),mut probe) catch {std.os.Errno{code}=>fail error("retirement","report-recovery-xattr",false,code)}
+    need(n==0,"report-recovery-xattr")?
+}
+pub fn report_fresh_completion_held(path:str,root:std.os.DirFd,meta:std.os.DirFd,archive:str,d:std.os.DirFd,wt:std.os.Fd,wr:std.os.Fd)->RecoveryReport needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,InspectNative}{
+    let result=try{
+        let json=inspect_held(path,root,meta,archive,d,wt,wr,false,"inspect","",Fault{pause_at:"",fail_at:""},.None)?
+        RecoveryReport{verified:true,report_json:move json,reason:""}
+    }
+    result? catch {PublishError{reason,..}=>RecoveryReport{verified:false,report_json:"",reason:move reason}}
+}
 pub fn compact_fresh_completion_held(path:str,root:std.os.DirFd,meta:std.os.DirFd,d:std.os.DirFd,wt:std.os.Fd,wr:std.os.Fd,auth:FreshCompletion,pause_at:str,fail_at:str)->RetirementOutcome needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,InspectNative}{
         let result=try{
             need(fault_stage(pause_at)&&fault_stage(fail_at),"invalid-fault-stage")?

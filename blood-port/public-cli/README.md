@@ -175,3 +175,32 @@ review the named archive and retry the documented standalone expected-token
 operation, not the completed restore. No automatic sweep, GC, root-level or
 checkout option, or production qualification. Old Go does not interpret
 the native compact receipt; preserve independent backups before migration.
+
+
+## Explicit experimental named recovery report (keep both images)
+
+Use `pebble-blood restore <absolute-nonalias-repo> <revision> <nested/path> --report-recovery`
+or `pebble-blood recover-nested <absolute-nonalias-repo> --report-recovery`.
+This opt-in supports an existing tracked regular replacement with a single-link
+ordinary original, not arbitrary tree checkout or creation/deletion. Incompatible
+with `--retire=single-copy-v1`. The existing plain command still emits exactly
+`OK`; reporting does not initiate compaction, publish a receipt, or delete data.
+
+After the existing durable journal completion, the helper validates the exact
+completed archive under the already-held guards and emits schema-1 JSON
+with `restore:complete`, `recovery:verified`, a named archive and its independent
+preimage report. Both original and backup remain. Exit 4 in this mode means
+restore is already complete but the recovery report is unverified. Inspect the
+exact named archive; do not replay restore. A process interruption before the
+acknowledgement may leave an active journal or a completed archive whose name
+was not delivered. Use explicit recovery only for an active matching journal;
+if completion happened without ACK, first establish the exact archive name by
+explicit inventory/inspection. Never select the newest archive blindly.
+No automatic archive inventory or preimage export CLI is implemented.
+
+For a known exact archive, the separately built matching native helper
+`pebble-retirement-inspect inspect <absolute-nonalias-repo> <archive-name>`
+validates the completed archive read-only. The default public 11-helper
+installation does not include this standalone executable; build/install it
+explicitly from the same qualified source. The output is a verification report,
+not an exported preimage. This remains an experimental Linux scoped feature.

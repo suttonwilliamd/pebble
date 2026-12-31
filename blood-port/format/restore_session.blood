@@ -114,3 +114,125 @@ pub fn restore_single_root_session(root_path:str,caller_meta:std.os.DirFd,marker
 pub fn restore_current_selection_session(root_path:str,caller_meta:std.os.DirFd,marker:[u8],head_wire:[u8],index:[u8],leaf:str,want_data:bool)->Option<RestoreSelectionSession> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
     restore_one_root(root_path,caller_meta,marker,head_wire,index,.Some(leaf.clone()),want_data)?
 }
+
+// Restore-specific ordinary staged root admission under existing caller
+// guards. The caller owns the exact physical pre/post byte comparison and
+// guard/metadata descriptor identities. This semantic proof never reopens
+// the repository pathname: all object reads are from the pinned directories.
+// Sole canonical branch, HEAD, Base and whole catalog have identical single
+// root vector and strict uncached graph budget. Staged Tree is a distinct
+// root with its own original strict budget, not a fake ref or union budget.
+// A fresh historical selection receives an independent strict source graph,
+// even when present in the current graph. Do not make assumptions about
+// subset traversal depth/virtual budget accounting. Exact tree envelopes
+// (GraphNode intentionally omits paths) are read with separate original
+// read-object budgets. Selected file reconstruction retains the old full
+// separate manifest materialization budget and every packed-copy check.
+pub struct StagedRestoreSelection {pub source:ID,pub prior_entries:Vec<Edge>,pub staged_entries:Vec<Edge>,pub historical_entries:Vec<Edge>,pub manifest:ID,pub target:RestoreTarget}
+priv fn staged_restore_tree_at(meta:std.os.DirFd,objects:std.os.DirFd,packs:Vec<PackInfo>,id:ID)->Vec<Edge> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let budget=MAX_GRAPH_READ
+    let obj=load_object(meta,objects,packs,id,mut budget)?
+    if id.kind==5{
+        require(obj.record.kind==5&&obj.record.edges.len()>0,"not-commit-revision")?
+        let budget=MAX_GRAPH_READ
+        let tree=load_object(meta,objects,packs,obj.record.edges[0].id,mut budget)?
+        require(tree.record.kind==4,"tree-kind")?
+        return tree.record.edges.clone()
+    }
+    require(id.kind==4&&obj.record.kind==4,"tree-kind")?
+    obj.record.edges.clone()
+}
+priv fn staged_restore_entry(entries:Vec<Edge>,path:str)->Option<Edge>{
+    for e in entries{if e.path==path{return .Some(e.clone())}}
+    .None
+}
+priv fn staged_restore_materialize_at(meta:std.os.DirFd,objects:std.os.DirFd,packs:Vec<PackInfo>,entry:Edge)->RestoreTarget needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    require(entry.id.kind==3&&entry.mode<2,"regular-target-required")?
+    let budget=MAX_GRAPH_READ
+    let m=load_object(meta,objects,packs,entry.id,mut budget)?
+    require(m.record.kind==3&&m.record.total<=67108864,"manifest-limit")?
+    let b=std.bytes.Bytes.with_capacity(m.record.total)
+    for i in 0..m.record.edges.len(){
+        let page=m.record.edges[i]
+        let p=load_object(meta,objects,packs,page.id,mut budget)?
+        require(p.record.kind==2&&(i==m.record.edges.len()-1||p.record.edges.len()==PAGE_ENTRIES),"partition")?
+        let len:u64=0
+        for edge in p.record.edges{
+            let chunk=load_object(meta,objects,packs,edge.id,mut budget)?
+            require(chunk.record.kind==1&&chunk.record.chunk.len()==edge.length&&edge.length<=m.record.total-b.len(),"chunk-length")?
+            b.push_bytes(chunk.record.chunk.view_of());len+=edge.length
+        }
+        require(len==page.length,"page-length")?
+    }
+    require(b.len()==m.record.total&&std.crypto.sha256(b.view_of())==m.record.checksum,"manifest-digest")?
+    RestoreTarget{size:m.record.total,checksum:m.record.checksum,mode:entry.mode,data:move b}
+}
+priv fn staged_restore_selected(meta:std.os.DirFd,objects:std.os.DirFd,packs:Vec<PackInfo>,caps:StoreCaps,base:ID,tree:ID,source:ID,path:str)->Option<StagedRestoreSelection> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    // Existing resolve_revision + independent entry_list(source) had the
+    // same [source] strict graph budget. Verify it once independently here.
+    let _=verify_roots(meta,objects,packs,[source],caps)?
+    let prior=staged_restore_tree_at(meta,objects,packs,base)?
+    let staged=staged_restore_tree_at(meta,objects,packs,tree)?
+    let historical=staged_restore_tree_at(meta,objects,packs,source)?
+    let .Some(before)=staged_restore_entry(prior,path) else{return .None}
+    let .Some(indexed)=staged_restore_entry(staged,path) else{return .None}
+    let .Some(target)=staged_restore_entry(historical,path) else{return .None}
+    if before.mode>=2||indexed.id!=before.id||indexed.mode!=before.mode||indexed.length!=before.length||target.mode>=2{return .None}
+    let data=staged_restore_materialize_at(meta,objects,packs,target)?
+    .Some(StagedRestoreSelection{source,prior_entries:move prior,staged_entries:move staged,historical_entries:move historical,manifest:target.id,target:move data})
+}
+priv fn staged_restore_mode(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head_wire:[u8],index:[u8],name:str,base:ID,tree:ID,source:Option<ID>,path:Option<str>)->Option<StagedRestoreSelection> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let caps=marker_caps(marker)?
+    require(caps.staging&&base.kind==5&&tree.kind==4&&parse_head(head_wire)?==name,"staged-restore-root-binding")?
+    let fp=std.enc.hex_32(std.crypto.sha256(index))
+    stage_root_binding(caps,fp,.Some(name.clone()),.Some(tree),.Some(base),.None)?
+    let named_objects=open_child(meta,"objects")?
+    defer std.os.DirFd.close_quiet(move named_objects)
+    let named_refs=open_child(meta,"refs")?
+    defer std.os.DirFd.close_quiet(move named_refs)
+    require(same_name_binding(objects,named_objects)?&&same_name_binding(refs,named_refs)?,"store-changed")?
+    let observed=guard_meta(meta)?
+    require(observed.staging==caps.staging&&observed.filesystem==caps.filesystem,"metadata-changed")?
+    restore_exact_metadata(meta,marker,head_wire,index)?
+    let pins=stage_meta_pins(meta,refs,name)?
+    let expected:Vec<RefEntry>=[RefEntry{name:name.clone(),id:base}]
+    require_ref_catalog_at(refs,expected)?
+    let leaf=ref_filename(name)?
+    let branch=read_at(refs,leaf,MAX_REF_BYTES,MAX_REF_BYTES,"ref-not-found")?
+    let actual=parse_ref(branch.view_of(),leaf)?
+    require(actual.name==name&&actual.id==base,"staged-restore-root-binding")?
+    require(stage_empty_loose(objects)?,"nonempty-loose-store")?
+    let ns=stage_pack_namespace(meta)?
+    let packs=scan_packs(meta)?
+    let graph=verify_roots(meta,objects,packs,[base],caps)?
+    tag_binding(actual,graph)?
+    let _=verify_roots(meta,objects,packs,[tree],caps)?
+    let selected:Option<StagedRestoreSelection>=.None
+    if source is .Some(id){
+        let .Some(leaf)=path else{fail CodecError{rule:"staged-restore-selection-binding"}}
+        // The typed source must be historical in current closure, but still
+        // passes its own independent strict semantic graph and load budgets.
+        if id.kind==5&&id!=base&&graph.index.contains(id){selected=staged_restore_selected(meta,objects,packs,caps,base,tree,id,leaf)?}
+    }
+    // Independently prove full physical pack framing and ref namespace again.
+    // Caller then compares every captured physical byte and metadata stamp.
+    let again=scan_packs(meta)?
+    require(again.len()==packs.len(),"pack-changed")?
+    for i in 0..packs.len(){require(again[i].name==packs[i].name&&again[i].stamp==packs[i].stamp&&again[i].entries.len()==packs[i].entries.len(),"pack-changed")?}
+    require(stage_empty_loose(objects)?&&same_stage_namespace(ns,stage_pack_namespace(meta)?),"store-changed")?
+    require_ref_catalog_at(refs,expected)?
+    require(std.bytes.cmp(branch.view_of(),read_at(refs,leaf,MAX_REF_BYTES,MAX_REF_BYTES,"ref-not-found")?.view_of())==.Equal&&same_stage_meta(pins,stage_meta_pins(meta,refs,name)?),"metadata-changed")?
+    restore_exact_metadata(meta,marker,head_wire,index)?
+    let final_objects=open_child(meta,"objects")?
+    defer std.os.DirFd.close_quiet(move final_objects)
+    let final_refs=open_child(meta,"refs")?
+    defer std.os.DirFd.close_quiet(move final_refs)
+    require(same_name_binding(objects,final_objects)?&&same_name_binding(refs,final_refs)?,"store-changed")?
+    selected
+}
+pub fn verify_staged_restore_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head_wire:[u8],index:[u8],name:str,base:ID,tree:ID) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let _=staged_restore_mode(meta,objects,refs,marker,head_wire,index,name,base,tree,.None,.None)?
+}
+pub fn verify_staged_restore_selection_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head_wire:[u8],index:[u8],name:str,base:ID,tree:ID,source:ID,path:str)->Option<StagedRestoreSelection> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    staged_restore_mode(meta,objects,refs,marker,head_wire,index,name,base,tree,.Some(source),.Some(path.clone()))?
+}
