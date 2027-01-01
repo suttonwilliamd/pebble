@@ -1,0 +1,3 @@
+# Exact ASCII validation: rejected
+
+Exact nine-helper build, compiled native differential across 5,376 ASCII affix combinations and reserved/Unicode/length edges, and 72 pinned actual matched workflows exact PASS. Combined median ms bounded/candidate/Git existing single63.886/56.544/31.038 (paired1.0598, CPU1.0744); existing all195.125/213.559/67.737 (paired1.2121 CPU1.1865); flat first168.838/202.181/64.627 (paired1.0185 CPU1.0184); nested first179.205/165.210/54.343 (paired1.0964 CPU1.0170). Candidate/Git paired1.8555/3.3275/3.2646/2.4015. No robust benefit, existing all regression; not adopted. Qualified b27420b unchanged. Exact correctness is not a speed win. Git remains faster.
