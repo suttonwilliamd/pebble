@@ -40,6 +40,52 @@ priv fn studio_tree_text(id:ID, tree:ID, rec:Record, graph:VerifiedGraph, start:
     require(out.len()<=1048576,"studio-output-limit")?
     out
 }
+// Explicit fast-marker support for read-only exact-revision Studio queries.
+// Preserve the original strict reader unchanged. Use the same existing
+// guard order and full physical/semantic audit as strict fsck, before and
+// after constructing the bounded response. No ref/index/worktree mutation,
+// repair, creation of absent guards, or weaker incremental payload policy.
+priv fn studio_fast_query(root_path:str,root:std.os.DirFd,meta:std.os.DirFd,id:ID,target:Option<ID>,tree_page:bool,start:u64,limit:u64)->str needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let wt=meta.open_at_bytes("worktree.guard",READ_SAFE,0) catch {std.os.Errno{..}=>fail CodecError{rule:"studio-worktree-guard"}}
+    defer std.os.close_quiet(move wt)
+    let ws=fsck_lock(meta,"worktree.guard",wt)?
+    let wr=meta.open_at_bytes("write.guard",READ_SAFE,0) catch {std.os.Errno{..}=>fail CodecError{rule:"studio-write-guard"}}
+    defer std.os.close_quiet(move wr)
+    let rs=fsck_lock(meta,"write.guard",wr)?
+    let objects=open_child(meta,"objects")?;defer std.os.DirFd.close_quiet(move objects)
+    let refs=open_child(meta,"refs")?;defer std.os.DirFd.close_quiet(move refs)
+    let initial=fsck_metadata(meta)?
+    let caps=marker_caps_incremental(initial.marker.bytes.view_of())?
+    let names=fsck_names(meta,true)?;let rn=fsck_names(refs,false)?;let on=fsck_names(objects,false)?
+    let catalog=ref_catalog_raw(refs)?
+    let _=fsck_core(root_path,root,meta)?
+    let packs=scan_packs(meta)?
+    let roots:Vec<ID>=[id]
+    if target is .Some(t){roots.push(t)}
+    let graph=verify_roots(meta,objects,packs,roots,caps)?
+    let budget=graph.budget
+    let commit=load_object(meta,objects,packs,id,mut budget)?
+    let rec=commit.record
+    require(rec.kind==5&&rec.edges.len()>0,"studio-commit")?
+    let tree=rec.edges[0].id
+    let out=if target is .Some(t){
+        let new=load_object(meta,objects,packs,t,mut budget)?
+        require(new.record.kind==5&&new.record.edges.len()>0,"studio-review-commit")?
+        let other=new.record.edges[0].id
+        let before=load_object(meta,objects,packs,tree,mut budget)?
+        let after=load_object(meta,objects,packs,other,mut budget)?
+        studio_review_rows(id,t,tree,other,before.record,after.record,graph,start,limit)?
+    }else if tree_page{
+        let obj=load_object(meta,objects,packs,tree,mut budget)?
+        studio_tree_text(id,tree,obj.record,graph,start,limit)?
+    }else{studio_commit_text(id,rec)?}
+    let _=fsck_core(root_path,root,meta)?
+    require(fsck_metadata_equal(initial,fsck_metadata(meta)?)&&fsck_refs_equal(catalog,ref_catalog_raw(refs)?),"studio-metadata-changed")?
+    require(fsck_names_equal(names,fsck_names(meta,true)?)&&fsck_names_equal(rn,fsck_names(refs,false)?)&&fsck_names_equal(on,fsck_names(objects,false)?),"studio-inventory-changed")?
+    require(fsck_stat_at(meta,"worktree.guard")?==.Some(ws)&&fsck_stat_at(meta,"write.guard")?==.Some(rs),"studio-guard-changed")?
+    fsck_same_dirs(root_path,root,meta,objects,refs)?
+    out
+}
 pub fn studio_read(root_path:str,revision:str,tree_page:bool,start:u64,limit:u64)->str needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
     let id=studio_commit(revision)?
     require(!tree_page||(limit>0&&limit<=STUDIO_PAGE_LIMIT),"studio-page")?
@@ -47,6 +93,10 @@ pub fn studio_read(root_path:str,revision:str,tree_page:bool,start:u64,limit:u64
     defer std.os.DirFd.close_quiet(move root)
     let meta=open_child(root,".pebble")?
     defer std.os.DirFd.close_quiet(move meta)
+    let marker=fsck_read_meta(meta,"format",128)?
+    if marker is .Some(m)&&incremental_marker(m.bytes.view_of()){
+        return studio_fast_query(root_path,root,meta,id,.None,tree_page,start,limit)?
+    }
     let caps=guard_meta(meta)?
     let objects=open_child(meta,"objects")?
     defer std.os.DirFd.close_quiet(move objects)

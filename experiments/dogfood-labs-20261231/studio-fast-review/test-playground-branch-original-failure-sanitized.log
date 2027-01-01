@@ -1,0 +1,8 @@
+Traceback (most recent call last):
+  File "<lab>/test-playground-branch.py", line 22, in <module>
+    before=snap(dest);plan=run([*wrap,'checkout-plan','lab'],repo)
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<lab>/test-playground-branch.py", line 7, in run
+    assert (r.returncode==0)==success,(r.args,r.returncode,r.stdout[-1800:],r.stderr[-1800:])
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: (['/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3', '<lab>/pebble-playground-branch.py', '--bundle', '<lab>/diff-dir-full-bundle', '--playground', '<disposable>/playground', 'checkout-plan', 'lab'], 1, b'', b'ERROR: native review-page refused (1): version\n\n')

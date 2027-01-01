@@ -67,6 +67,10 @@ pub fn studio_review(root_path:str,base_revision:str,target_revision:str,start:u
     defer std.os.DirFd.close_quiet(move root)
     let meta=open_child(root,".pebble")?
     defer std.os.DirFd.close_quiet(move meta)
+    let marker=fsck_read_meta(meta,"format",128)?
+    if marker is .Some(m)&&incremental_marker(m.bytes.view_of()){
+        return studio_fast_query(root_path,root,meta,base,.Some(target),false,start,limit)?
+    }
     let caps=guard_meta(meta)?
     let objects=open_child(meta,"objects")?
     defer std.os.DirFd.close_quiet(move objects)
