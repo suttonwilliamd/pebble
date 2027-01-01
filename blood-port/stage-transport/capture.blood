@@ -188,15 +188,15 @@ priv fn recapture_at(root:std.os.DirFd,captures:Vec<str>,plan:pebble.staging.Sta
     let sorted=captures.clone()
     sorted.sort()
     let name_cache=Map.new<str,pv2.AsciiDirectoryProof>()
-    let i:u64=0
-    while i<sorted.len(){
-        let end=pv2.capture_parent_group_end(sorted,i)
-        pv2.require(portable_path(sorted[i]),"path")?
-        let dir=leaf_parent(root,sorted[i])?
+    // The broad group prototype regressed nested workflows. One up-front
+    // admission only; otherwise execute the original individual path loop.
+    if sorted.len()>=128&&pv2.capture_parent_group_end(sorted,0)==sorted.len(){
+        let first=sorted[0].clone()
+        pv2.require(portable_path(first),"path")?
+        let dir=leaf_parent(root,first)?
         defer std.os.DirFd.close_quiet(move dir)
-        let grouped:Option<pv2.CaptureParentStamp>=if end-i>1{.Some(pv2.capture_parent_stamp(root,dir)?)}else{.None}
-        for j in i..end{
-            let path=sorted[j]
+        let stamp=pv2.capture_parent_stamp(root,dir)?
+        for path in sorted{
             pv2.require(portable_path(path),"path")?
             let .Some(want)=expected.get_cloned(path) else {fail pv2.CodecError{rule:"selection-changed"}}
             let parts=path.split("/")
@@ -214,12 +214,30 @@ priv fn recapture_at(root:std.os.DirFd,captures:Vec<str>,plan:pebble.staging.Sta
             }
             pv2.require(id==want.id && mode==want.mode,"selection-changed")?
         }
-        if grouped is .Some(stamp){
-            let reopened=leaf_parent(root,sorted[i])?
-            defer std.os.DirFd.close_quiet(move reopened)
-            pv2.capture_parent_verify(root,dir,reopened,stamp)?
+        let reopened=leaf_parent(root,first)?
+        defer std.os.DirFd.close_quiet(move reopened)
+        pv2.capture_parent_verify(root,dir,reopened,stamp)?
+    }else{
+        for path in sorted {
+            pv2.require(portable_path(path),"path")?
+            let .Some(want)=expected.get_cloned(path) else {fail pv2.CodecError{rule:"selection-changed"}}
+            let dir=leaf_parent(root,path)?
+            defer std.os.DirFd.close_quiet(move dir)
+            let parts=path.split("/")
+            let leaf=parts[parts.len()-1]
+            if captures.len()<128||!pv2.ascii_directory_cached_exact(dir,path,leaf,mut name_cache)?{exact_name(dir,leaf)?}
+            let before=stat_leaf(dir,leaf)?
+            let mode:u8=0
+            let id=if (before.mode&61440)==40960 {
+                mode=2
+                link_manifest(dir,leaf,before,spool,mut sink)?
+            }else{
+                pv2.require((before.mode&61440)==32768,"unsupported-leaf")?
+                if (before.mode&73)!=0{mode=1}
+                regular_manifest(dir,leaf,before,spool,mut sink)?
+            }
+            pv2.require(id==want.id && mode==want.mode,"selection-changed")?
         }
-        i=end
     }
     for key in name_cache.keys_view(){
         let .Some(proof)=name_cache.get_view(key) else{fail pv2.CodecError{rule:"changed-file"}}
