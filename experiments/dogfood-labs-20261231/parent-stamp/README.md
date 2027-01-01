@@ -1,0 +1,3 @@
+# Parent-stamp grouping prototype, not qualified
+
+One independent stamp pass only. Adjacent paths within the same flat direct child, at least eight files in batches of at least 128, reuse one held parent. Full root and held/named parent generation checks before/after each group; actual per-leaf fstatat and all content recaptures, alias checks, durability, publication and repeated independent stamp passes unchanged. Nested/root and non-ASCII parent paths fall back. Parent generation change conservatively refuses; no persistent proof. Exact workspace build and comparative timings under way. This is a separate experimental branch; do not adopt without live directory rename/replacement and exact regression qualification, and actual speed evidence.

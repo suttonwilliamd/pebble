@@ -23,11 +23,58 @@ priv fn one_selection_stamp(root:std.os.DirFd,path:str)->Option<SelectionStamps>
     if !ordinary(st){return .None}
     .Some(SelectionStamps{parents:move parents,leaf:st})
 }
+// Only group adjacent paths in a single direct-child directory during one
+// independent stamp pass. The held parent MUST still be the same named inode,
+// with unchanged full root and directory generations, both before and after
+// every group. Concurrent directory mutations conservatively refuse the pass.
+// No parent proof survives a pass; actual leaf fstatat and all capture/content
+// and publication boundaries remain independent and unchanged.
+priv fn direct_stamp_parent(path:str)->Option<str>{
+    let p=path.split("/")
+    if p.len()!=2||p[0].is_empty()||p[0]=="."||p[0]==".."||p[1].is_empty()||p[1]=="."||p[1]==".."{return .None}
+    for j in 0..p[0].len(){if p[0].byte(j)>=128{return .None}}
+    .Some(p[0].clone())
+}
+priv fn same_stamp_generation(a:std.sys.CStat,b:std.sys.CStat)->bool{
+    stable(a,b)&&std.sys.stat_mode(a)==std.sys.stat_mode(b)
+}
+priv fn grouped_selection_stamps(root:std.os.DirFd,parent:str,paths:Vec<str>,start:u64,end:u64,mut out:Vec<SelectionStamps>)->bool needs {std.os.Libc} fails {PublishError}{
+    let root_before=root.borrow().fstat() catch {std.os.Errno{code}=>fail error("worktree","capture-root-stat",false,code)}
+    let dir=open_child(root,parent)?
+    defer std.os.DirFd.close_quiet(move dir)
+    let before=dir.borrow().fstat() catch {std.os.Errno{code}=>fail error("worktree","capture-parent-stat",false,code)}
+    let named_before=root.fstatat(parent,NOFOLLOW) catch {std.os.Errno{code}=>fail error("worktree","capture-parent-stat",false,code)}
+    require(same_stamp_generation(before,named_before),"worktree","capture-parent-changed",false)?
+    for j in start..end{
+        let p=paths[j].split("/")
+        let st=dir.fstatat(p[1],NOFOLLOW) catch {std.os.Errno{code}=>fail error("worktree","capture-stat",false,code)}
+        if !ordinary(st){return false}
+        out.push(SelectionStamps{parents:[before],leaf:st})
+    }
+    let after=dir.borrow().fstat() catch {std.os.Errno{code}=>fail error("worktree","capture-parent-stat",false,code)}
+    let named_after=root.fstatat(parent,NOFOLLOW) catch {std.os.Errno{code}=>fail error("worktree","capture-parent-stat",false,code)}
+    let root_after=root.borrow().fstat() catch {std.os.Errno{code}=>fail error("worktree","capture-root-stat",false,code)}
+    require(same_stamp_generation(before,after)&&same_stamp_generation(before,named_after)&&same_stamp_generation(root_before,root_after),"worktree","capture-parent-changed",false)?
+    true
+}
 priv fn fresh_selection_stamps(root:std.os.DirFd,paths:Vec<str>)->Option<Vec<SelectionStamps>> needs {std.os.Libc} fails {PublishError}{
     let out:Vec<SelectionStamps>=[]
-    for path in paths{
-        let .Some(st)=one_selection_stamp(root,path)? else{return .None}
+    let i:u64=0
+    while i<paths.len(){
+        if paths.len()>=128{
+            if direct_stamp_parent(paths[i]) is .Some(parent){
+                let end=i+1
+                while end<paths.len()&&direct_stamp_parent(paths[end])==.Some(parent.clone()){end+=1}
+                if end-i>=8{
+                    if !grouped_selection_stamps(root,parent,paths,i,end,mut out)?{return .None}
+                    i=end
+                    continue
+                }
+            }
+        }
+        let .Some(st)=one_selection_stamp(root,paths[i])? else{return .None}
         out.push(move st)
+        i+=1
     }
     .Some(move out)
 }
