@@ -1,0 +1,11 @@
+# Ordinary DIFF scoped directory proof — isolated qualification checkpoint
+Exact source b36174757d3c6bf25d224b3fdc3a94a6632bec66, isolated native diff-log helper SHA256 97cc65a380b9f0e3cf09d34c799e544e0f651c57c4e833ffbc1c2468e3307222; original eight helpers copied exact. 72 actual native/Git timing samples, six rotating matched triples per layout/clean-dirty cohort. Whole-worktree diff, 1000 tracked small regular files, initial history committed, one dirty changed file or zero dirty. Exact native display hash, complete old/new text independently checked, source and all native metadata/worktree unchanged; independent raw/native/Go full history plus Git logical index/history audits. Git displays compact patch instead of whole sides, durability/integrity behaviors differ. No altered pack validation, no persisted cache, full original repeated per-file data reading/hash. Two independent bounded ASCII directory witnesses with generation and exact name/mode enumeration recheck. Non-ASCII and over-cap decline admission; surviving selected leaf checks unchanged. Conservative new directory proof may refuse a concurrent mutation earlier. All 20 actual differential policy cases passed, including actual test-owned alias injection mid-proof for both baseline/candidate, selected manifest corruption, case aliases, invalid UTF8, Unicode fallback, FIFO, symlink/blocked/missing parents, preserved mtime edit, exact selected patch, no success bytes on refusal. No full 9-helper build qualification yet. 
+   
+| Workload | Native baseline ms | Native candidate ms | Git ms | Paired candidate/base | Paired candidate/Git | Candidate wins/Git |
+|---|---:|---:|---:|---:|---:|---:|
+| flat clean | 1466.719 | 35.766 | 36.940 | 0.0256 | 0.8286 | 4/6 |
+| flat dirty | 1899.593 | 52.370 | 54.142 | 0.0274 | 1.0006 | 3/6 |
+| nested clean | 285.771 | 66.129 | 65.693 | 0.2459 | 1.0762 | 3/6 |
+| nested dirty | 238.628 | 61.503 | 70.589 | 0.2707 | 0.8066 | 4/6 |
+
+Flat ordinary DIFF ~36–37x faster by paired median, near Git; nested ~3.7–4.1x faster, near Git. Some cohorts under Git median, not a universal win. Full exact source build, inherited regression gates and independent matched confirmation required before candidate adoption. No default change, real migration or broad Git replacement claim.

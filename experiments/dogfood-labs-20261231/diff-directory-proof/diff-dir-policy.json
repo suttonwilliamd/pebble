@@ -1,0 +1,142 @@
+{
+  "rows": [
+    {
+      "case": "clean-all",
+      "success": true,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "base_stderr": "",
+      "candidate_stderr": ""
+    },
+    {
+      "case": "dirty-first",
+      "success": true,
+      "stdout_sha256": "aeeff3d74b0f1625bfdf5ec0579d8ddf142921675db5fc35a9aaa174db72b1ba",
+      "base_stderr": "",
+      "candidate_stderr": ""
+    },
+    {
+      "case": "dirty-selected",
+      "success": true,
+      "stdout_sha256": "aeeff3d74b0f1625bfdf5ec0579d8ddf142921675db5fc35a9aaa174db72b1ba",
+      "base_stderr": "",
+      "candidate_stderr": ""
+    },
+    {
+      "case": "missing-leaf",
+      "success": true,
+      "stdout_sha256": "92ae14e24dc486aa0ba522f37cd1c4511fd548d002a57379f4335429d226ca19",
+      "base_stderr": "",
+      "candidate_stderr": ""
+    },
+    {
+      "case": "missing-parent",
+      "success": true,
+      "stdout_sha256": "1da71637ec423f42644254393940ea285df5079848877ca5b2bff1c3ad7a9ccf",
+      "base_stderr": "",
+      "candidate_stderr": ""
+    },
+    {
+      "case": "blocked-parent",
+      "success": true,
+      "stdout_sha256": "1da71637ec423f42644254393940ea285df5079848877ca5b2bff1c3ad7a9ccf",
+      "base_stderr": "",
+      "candidate_stderr": ""
+    },
+    {
+      "case": "executable-change",
+      "success": true,
+      "stdout_sha256": "e79eff7260d35f35e8bb5a027499931a4ffc4485da7e8c9bf2203dee0e4112d8",
+      "base_stderr": "",
+      "candidate_stderr": ""
+    },
+    {
+      "case": "nonascii-sibling-fallback",
+      "success": true,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "base_stderr": "",
+      "candidate_stderr": ""
+    },
+    {
+      "case": "case-alias-sibling",
+      "success": false,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "base_stderr": "path-alias\n",
+      "candidate_stderr": "path-alias\n"
+    },
+    {
+      "case": "case-rename-leaf",
+      "success": false,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "base_stderr": "path-alias\n",
+      "candidate_stderr": "path-alias\n"
+    },
+    {
+      "case": "unrelated-alias-not-selected",
+      "success": true,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "base_stderr": "",
+      "candidate_stderr": ""
+    },
+    {
+      "case": "invalid-utf8-sibling",
+      "success": false,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "base_stderr": "non-utf8-worktree-path\n",
+      "candidate_stderr": "non-utf8-worktree-path\n"
+    },
+    {
+      "case": "untracked-fifo",
+      "success": true,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "base_stderr": "",
+      "candidate_stderr": ""
+    },
+    {
+      "case": "tracked-fifo-refuses",
+      "success": false,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "base_stderr": "unsupported-worktree-leaf\n",
+      "candidate_stderr": "unsupported-worktree-leaf\n"
+    },
+    {
+      "case": "symlink-parent",
+      "success": true,
+      "stdout_sha256": "1da71637ec423f42644254393940ea285df5079848877ca5b2bff1c3ad7a9ccf",
+      "base_stderr": "",
+      "candidate_stderr": ""
+    },
+    {
+      "case": "same-size-preserved-mtime",
+      "success": true,
+      "stdout_sha256": "ba34e4e3d562615b474d70152f642759616668289f25c5db6b73d6ae9e1e826b",
+      "base_stderr": "",
+      "candidate_stderr": ""
+    },
+    {
+      "case": "selected-manifest-corruption",
+      "success": false,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "base_stderr": "length\n",
+      "candidate_stderr": "length\n"
+    },
+    {
+      "case": "unknown-selector",
+      "success": false,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "base_stderr": "path-not-present-in-diff\n",
+      "candidate_stderr": "path-not-present-in-diff\n"
+    },
+    {
+      "case": "mid-proof-alias-base",
+      "refused": true,
+      "actual_mutation": true,
+      "metadata_unchanged": true
+    },
+    {
+      "case": "mid-proof-alias-candidate",
+      "refused": true,
+      "actual_mutation": true,
+      "metadata_unchanged": true
+    }
+  ]
+}
