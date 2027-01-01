@@ -117,7 +117,7 @@ priv fn portable_path(path:str)->bool {
     }
     true
 }
-priv fn check_entries(entries:Vec<pv2.Edge>) fails {pv2.CodecError} {
+priv fn check_entries_original(entries:Vec<pv2.Edge>) fails {pv2.CodecError} {
     let spellings=Map.new<str,str>()
     let leaves=Set.new<str>()
     for e in entries {
@@ -141,6 +141,43 @@ priv fn check_entries(entries:Vec<pv2.Edge>) fails {pv2.CodecError} {
             pv2.require(!leaves.contains(std.text.lower(prefix)),"path-collision")?
         }
     }
+}
+// Preserve original portable-path validation and exact lowercase prefix
+// equality. One map records whether each spelling is a leaf, an ancestor,
+// or both; collision reporting remains after every first-pass path/alias
+// check, preserving the original validation order. No graph or stored trust.
+priv struct TreeSpelling{spelling:str,leaf:bool,ancestor:bool}
+priv fn check_entries_indexed(entries:Vec<pv2.Edge>) fails {pv2.CodecError}{
+    let spellings=Map.new<str,TreeSpelling>()
+    for e in entries{
+        pv2.require(portable_path(e.path),"path")?
+        let prefix=""
+        let parts=e.path.split("/")
+        for j in 0..parts.len(){
+            if j!=0{prefix.push("/")}
+            prefix.push(parts[j])
+            let key=std.text.lower(prefix)
+            let terminal=j+1==parts.len()
+            if spellings.get_view(key) is .Some(previous){
+                pv2.require(previous.spelling==prefix,"path-alias")?
+                if terminal{
+                    pv2.require(!previous.leaf,"path-alias")?
+                    let ancestor=previous.ancestor
+                    spellings.insert(key,TreeSpelling{spelling:prefix.clone(),leaf:true,ancestor})
+                }else if !previous.ancestor{
+                    let leaf=previous.leaf
+                    spellings.insert(key,TreeSpelling{spelling:prefix.clone(),leaf,ancestor:true})
+                }
+            }else{
+                spellings.insert(key,TreeSpelling{spelling:prefix.clone(),leaf:terminal,ancestor:!terminal})
+            }
+        }
+    }
+    for v in spellings.values_view(){pv2.require(!(v.leaf&&v.ancestor),"path-collision")?}
+}
+priv fn check_entries(entries:Vec<pv2.Edge>) fails {pv2.CodecError}{
+    if entries.len()>=128&&entries.len()<=16384{check_entries_indexed(entries)?}
+    else{check_entries_original(entries)?}
 }
 // Same portable effective-tree policy for an independently guarded
 // canonical object snapshot. Not an authority or a graph proof by itself.

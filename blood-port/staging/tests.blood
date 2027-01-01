@@ -47,3 +47,29 @@ test "stage snapshot entry proof compares each field and order" {
     b[1].path="c"
     assert !same_stage_entries(a,b)
 }
+
+priv fn spelling_check_rule(entries:Vec<pv2.Edge>,indexed:bool)->str{
+    if indexed{check_entries_indexed(entries) catch {pv2.CodecError{rule}=>return rule}}
+    else{check_entries_original(entries) catch {pv2.CodecError{rule}=>return rule}}
+    "ok"
+}
+test "tree spelling map matches exact original error order" {
+    let id=pv2.ID{kind:3,digest:[0;32]}
+    let names=["a","A","a/x","a/X","a/b/c","A/b/c","a-b","a-b/x","ab","aa","a/","a//b","a/../b","a/./b","a/CON","a/q?","a/q.","a/q ","Σ/é","σ/é","Ångström","ångström/x","K/v","k/v","x","x/0","x/00","p/q/r","p/qrs","NUL.txt","a/aux.txt","xx/yy","z"]
+    for a in names{
+        for b in names{
+            let entries:Vec<pv2.Edge>=[pv2.Edge{id,path:a.clone(),mode:0,length:0},pv2.Edge{id,path:b.clone(),mode:0,length:0}]
+            assert spelling_check_rule(entries,false)==spelling_check_rule(entries,true)
+        }
+    }
+    // Mixed collision and later alias/path error: the first pass still wins.
+    for extra in ["a/A","A/x","a//x","NUL","z"]{
+        let entries:Vec<pv2.Edge>=[pv2.Edge{id,path:"a",mode:0,length:0},pv2.Edge{id,path:"a/x",mode:0,length:0},pv2.Edge{id,path:extra.clone(),mode:0,length:0}]
+        assert spelling_check_rule(entries,false)==spelling_check_rule(entries,true)
+    }
+    let entries:Vec<pv2.Edge>=[]
+    for i in 0..1000{entries.push(pv2.Edge{id,path:"src/f$i",mode:0,length:0})}
+    assert spelling_check_rule(entries,false)=="ok"&&spelling_check_rule(entries,true)=="ok"
+    entries.push(pv2.Edge{id,path:"src",mode:0,length:0})
+    assert spelling_check_rule(entries,false)=="path-collision"&&spelling_check_rule(entries,true)=="path-collision"
+}
