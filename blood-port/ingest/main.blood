@@ -106,6 +106,26 @@ priv fn leaf_parent(root:std.os.DirFd,path:str)->std.os.DirFd from {} needs {std
     }
     current
 }
+// Admit ancestor spellings into the same operation-local bounded namespace
+// proof as selected leaves. Still reopen every component nofollow, and
+// independently reopen/enumerate all admitted paths at epoch completion.
+priv fn leaf_parent_capture(root:std.os.DirFd,path:str,large:bool,mut cache:Map<str,pv2.AsciiDirectoryProof>)->std.os.DirFd from {} needs {std.os.Libc} fails {pv2.CodecError} {
+    if !large{return leaf_parent(root,path)?}
+    let current=root.open_dir_at_nofollow(".") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-worktree-path"}}
+    let parts=path.split("/")
+    let prefix=""
+    for i in 0..parts.len()-1{
+        let leaf=parts[i]
+        if !prefix.is_empty(){prefix.push("/")}
+        prefix.push(leaf)
+        let admitted=pv2.ascii_directory_cached_exact(current,prefix,leaf,mut cache) catch {pv2.CodecError{rule}=>{std.os.DirFd.close_quiet(move current);fail pv2.CodecError{rule:move rule}}}
+        if !admitted{exact_name(current,leaf) catch {pv2.CodecError{rule}=>{std.os.DirFd.close_quiet(move current);fail pv2.CodecError{rule:move rule}}}}
+        let next=current.open_dir_at_nofollow(leaf) catch {std.os.Errno{..}=>{std.os.DirFd.close_quiet(move current);fail pv2.CodecError{rule:"unsafe-worktree-path"}}}
+        std.os.DirFd.close_quiet(move current)
+        current=move next
+    }
+    current
+}
 priv fn regular_manifest(dir:std.os.DirFd,leaf:str,before:std.sys.Stat,mut objects:Vec<PlannedObject>,mut seen:Set<pv2.ID>) -> pv2.ID needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
     let fd=dir.open_at_bytes(leaf,READ_SAFE,0) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-worktree-leaf"}}
     defer std.os.close_quiet(move fd)
@@ -192,7 +212,7 @@ priv fn plan_sorted_at(root:std.os.DirFd,sorted:Vec<str>)->Plan needs {std.os.Li
     let seen=Set.new<pv2.ID>()
     let name_cache=Map.new<str,pv2.AsciiDirectoryProof>()
     for path in sorted {
-        let dir=leaf_parent(root,path)?
+        let dir=leaf_parent_capture(root,path,sorted.len()>=128,mut name_cache)?
         defer std.os.DirFd.close_quiet(move dir)
         let parts=path.split("/")
         let leaf=parts[parts.len()-1]

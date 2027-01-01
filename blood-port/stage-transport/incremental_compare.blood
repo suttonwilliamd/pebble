@@ -100,7 +100,7 @@ priv fn compare_recapture_at(root:std.os.DirFd,captures:Vec<str>,plan:pebble.sta
         pv2.require(portable_path(path)&&std.bytes.cmp(previous,path)==.Less,"path")?
         previous=path.clone()
         let .Some(want)=expected.get_cloned(path) else{fail pv2.CodecError{rule:"selection-changed"}}
-        let dir=leaf_parent(root,path)?
+        let dir=leaf_parent_capture(root,path,captures.len()>=128,mut name_cache)?
         defer std.os.DirFd.close_quiet(move dir)
         let parts=path.split("/")
         let leaf=parts[parts.len()-1]

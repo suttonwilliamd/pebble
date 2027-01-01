@@ -57,7 +57,7 @@ pub fn ascii_directory_cached_exact(parent:std.os.DirFd,path:str,leaf:str,mut ca
     let key=directory_parent_key(path,leaf)
     if !cache.contains(key){
         // Bounded number of simultaneously retained directory snapshots.
-        if cache.len()>=64{return false}
+        if cache.len()>=128{return false}
         let kept:u64=0;let kept_bytes:u64=0
         for v in cache.values_view(){kept+=v.names.len();kept_bytes+=v.name_bytes}
         if kept>=32768||kept_bytes>=8388608{return false}
