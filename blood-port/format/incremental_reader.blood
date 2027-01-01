@@ -61,12 +61,34 @@ priv fn incremental_scan_pack(meta:std.os.DirFd,name:str)->PackInfo needs {std.o
     require(count>0&&count<=MAX_PACK_OBJECTS&&count<=(end-12)/(RECORD_HEADER+1),"pack-count")?
     let entries=Vec.with_capacity<PackEntry>(count)
     let off:u64=12
+    // Experimental bounded read-ahead only after two small physical records.
+    // Every header is still parsed at its exact physical offset. Incidental
+    // intervening payload bytes in the window are neither interpreted nor
+    // authenticated; the touched-payload policy and final pack pin are unchanged.
+    // Small packs use the original exact read path.
+    let window=std.bytes.Bytes.with_capacity(4096)
+    let window_start:u64=0
+    let window_end:u64=0
+    let short_run:u64=0
     for i in 0..count{
         require(off<=end&&RECORD_HEADER<=end-off,"pack-truncated")?
-        let rh=pread_bytes(fd,off,RECORD_HEADER)?
-        let e=parse_pack_header(rh.view_of(),off+RECORD_HEADER)?
+        let e=if count<128{
+            let rh=pread_bytes(fd,off,RECORD_HEADER)?
+            parse_pack_header(rh.view_of(),off+RECORD_HEADER)?
+        }else{
+            if off<window_start||off>window_end||RECORD_HEADER>window_end-off{
+                let n=if short_run>=2{std.num.min(4096u64,end-off)}else{RECORD_HEADER}
+                window.clear()
+                let got=std.sys.Fs.read_at(fd,off,n,mut window) catch {std.sys.IoError{..}=>fail CodecError{rule:"io"}}
+                require(got==n&&window.len()==n,"pack-truncated")?
+                window_start=off;window_end=off+n
+            }
+            let pos=off-window_start
+            parse_pack_header(window.view_of()[pos..pos+RECORD_HEADER],off+RECORD_HEADER)?
+        }
         require(e.codec==0&&e.offset<=end&&e.stored_size<=end-e.offset,"incremental-raw-pack-only")?
         if i>0{require(id_less(entries[i-1].id,e.id),"pack-order")?}
+        if e.stored_size<=512{if short_run<2{short_run+=1}}else{short_run=0}
         off=e.offset+e.stored_size
         entries.push(e)
     }
