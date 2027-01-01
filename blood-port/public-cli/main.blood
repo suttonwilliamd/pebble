@@ -30,7 +30,7 @@ priv fn dispatch(args:Vec<str>)->u8 needs {std.sys.Stdio,std.sys.Env,std.sys.Pro
     // links and requires the exact marker under both held transaction guards.
     if r.binary=="pebble-singlerestore"&&args.len()>=2{
         let marker=std.sys.Fs.read_regular_bounded_nofollow("${args[1]}/.pebble/format",128) catch {std.sys.IoError{..}=>std.bytes.Bytes.new()}
-        if std.bytes.cmp(marker.view_of(),"pebble-format 2\nrequires incremental-integrity-v1\nrequires staging-v1\n")==.Equal{
+        if std.bytes.cmp(marker.view_of(),"pebble-format 2\nrequires incremental-integrity-v1\nrequires staging-v1\n")==.Equal||std.bytes.cmp(marker.view_of(),"pebble-format 2\nrequires incremental-integrity-v2\nrequires staging-v1\n")==.Equal{
             r.binary="pebble-nestedrestore";r.verb=if args[0]=="restore"{"fast-restore-root"}else{"fast-recover-root"}
         }
     }

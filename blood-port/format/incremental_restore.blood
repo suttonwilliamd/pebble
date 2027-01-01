@@ -115,7 +115,7 @@ priv fn incremental_restore_materialize(meta:std.os.DirFd,objects:std.os.DirFd,m
 // current/optional staged tree, one exact ref, historical source, target
 // content and all locator identities to the actual held dirs. Only selected
 // manifest/pages/chunks are reconstructed; unrelated payload deferred to fsck.
-pub fn incremental_restore_select_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head:[u8],index_wire:[u8],branch_wire:[u8],current:ID,index:Option<ID>,revision:str,leaf:str,journal:Option<std.sys.CStat>)->IncrementalRestoreSelection needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+pub fn incremental_restore_select_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head:[u8],index_wire:[u8],branch_wire:[u8],expected:Vec<RefEntry>,current:ID,index:Option<ID>,revision:str,leaf:str,journal:Option<std.sys.CStat>)->IncrementalRestoreSelection needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
     let _=marker_caps_incremental(marker)?
     require(current.kind==5,"incremental-restore-current")?
     let initial=fsck_metadata(meta)?
@@ -127,9 +127,15 @@ pub fn incremental_restore_select_at(meta:std.os.DirFd,objects:std.os.DirFd,refs
     require(std.bytes.cmp(ref_file.bytes.view_of(),branch_wire)==.Equal,"incremental-restore-branch-changed")?
     let ref=parse_ref(branch_wire,branch)?
     require(ref.name==name&&ref.id==current,"incremental-restore-current")?
-    let expected:Vec<RefEntry>=[RefEntry{name:name.clone(),id:current}]
+    let multi=incremental_multibranch_marker(marker)
+    if multi{
+        require(incremental_branch_selected(expected,name)?==current,"incremental-restore-branch-binding")?
+    }else{
+        require(expected.len()==1&&expected[0].name==name&&expected[0].id==current,"incremental-restore-branch-binding")?
+    }
     require_ref_catalog_at(refs,expected)?
     let snapshot=incremental_open_mode_allow_restore(meta,objects,"","",journal)?
+    for e in expected{require(incremental_has(snapshot,e.id),"incremental-ref-target-missing")?}
     let budget=MAX_GRAPH_READ
     let prior=incremental_restore_tree(meta,objects,mut snapshot,current,mut budget)?
     let staged=if index is .Some(tree){
@@ -139,7 +145,7 @@ pub fn incremental_restore_select_at(meta:std.os.DirFd,objects:std.os.DirFd,refs
     let before=incremental_restore_entry(prior,leaf)?
     let staged_entry=incremental_restore_entry(staged,leaf)?
     require(before.id==staged_entry.id&&before.mode==staged_entry.mode&&before.length==staged_entry.length,"incremental-restore-selected-staging-unsupported")?
-    let source=incremental_restore_source(meta,objects,mut snapshot,current,revision,mut budget)?
+    let source=if multi{incremental_history_resolve(meta,objects,mut snapshot,current,name,revision,expected,mut budget)?}else{incremental_restore_source(meta,objects,mut snapshot,current,revision,mut budget)?}
     let source_entries=if source==current{prior.clone()}else{incremental_restore_tree(meta,objects,mut snapshot,source,mut budget)?}
     let selected=incremental_restore_entry(source_entries,leaf)?
     let target=incremental_restore_materialize(meta,objects,mut snapshot,selected,mut budget)?

@@ -20,7 +20,14 @@ priv fn fast_restore_pins(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:s
         let .Some(proof)=s.fast else{fail codec("incremental-restore-proof")}
         let .Some(branch)=s.branch_raw else{fail codec("incremental-restore-branch-proof")}
         let _=pv2.marker_caps_incremental(s.marker.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
-        require(s.physical is .None&&s.current==proof.current&&s.index==proof.index&&s.refs.len()==1&&s.refs[0].name==s.head&&s.refs[0].id==s.current,"incremental-restore","proof-binding",false)?
+        require(s.physical is .None&&s.current==proof.current&&s.index==proof.index,"incremental-restore","proof-binding",false)?
+        let selected=if pv2.incremental_multibranch_marker(s.marker.bytes.view_of()){
+            pv2.incremental_branch_selected(s.refs,s.head) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        }else{
+            require(s.refs.len()==1&&s.refs[0].name==s.head,"incremental-restore","proof-binding",false)?
+            s.refs[0].id
+        }
+        require(selected==s.current,"incremental-restore","proof-binding",false)?
         let leaf=pv2.ref_filename(s.head) catch {pv2.CodecError{rule}=>fail codec(rule)}
         worktree_pin(meta,wt,false)?;check_pins(path,root,meta,objects,writer,false)?;refs_pin(meta,refs,false)?;legacy_absent(meta)?
         require(same_old(s.marker,old_value(meta,"format",128)?)&&same_old(s.head_raw,old_value(meta,"HEAD",4102)?)&&same_old(s.index_raw,old_value(meta,"index",8192)?)&&same_old(branch,old_value(refs,leaf,pv2.MAX_REF_BYTES)?),"incremental-restore","metadata-changed",false)?
@@ -55,7 +62,9 @@ priv fn fast_restore_prepare(path:str,root:std.os.DirFd,meta:std.os.DirFd,object
     let ref=pv2.parse_ref(branch.bytes.view_of(),ref_leaf) catch {pv2.CodecError{rule}=>fail codec(rule)}
     require(ref.name==name&&ref.id.kind==5,"incremental-restore","branch-binding",false)?
     let current=ref.id
-    let entries:Vec<pv2.RefEntry>=[pv2.RefEntry{name:name.clone(),id:current}]
+    let entries:Vec<pv2.RefEntry>=if pv2.incremental_multibranch_marker(marker.bytes.view_of()){
+        pv2.incremental_branch_catalog_at(refs,name,branch.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    }else{[pv2.RefEntry{name:name.clone(),id:current}]}
     pv2.require_ref_catalog_at(refs,entries) catch {pv2.CodecError{rule}=>fail codec(rule)}
     let state=pebble.staging.decode_index(idx.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
     let index:Option<pv2.ID>=if state is .Some(s){
@@ -67,7 +76,7 @@ priv fn fast_restore_prepare(path:str,root:std.os.DirFd,meta:std.os.DirFd,object
         require(std.bytes.cmp(idx.bytes.view_of(),pebble.staging.NEUTRAL)==.Equal,"incremental-restore","index-canonical",false)?
         .None
     }
-    let checked=pv2.incremental_restore_select_at(meta,objects,refs,marker.bytes.view_of(),head.bytes.view_of(),idx.bytes.view_of(),branch.bytes.view_of(),current,index,revision,leaf,journal) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let checked=pv2.incremental_restore_select_at(meta,objects,refs,marker.bytes.view_of(),head.bytes.view_of(),idx.bytes.view_of(),branch.bytes.view_of(),entries,current,index,revision,leaf,journal) catch {pv2.CodecError{rule}=>fail codec(rule)}
     // Match existing narrow restore path and complete tree spelling checks.
     check_entries(checked.prior_entries) catch {pv2.CodecError{rule}=>fail codec(rule)}
     check_entries(checked.staged_entries) catch {pv2.CodecError{rule}=>fail codec(rule)}

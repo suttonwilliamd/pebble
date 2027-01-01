@@ -192,6 +192,7 @@ priv struct Journal{
     recovery:str,root_id:str,head:str,current:pv2.ID,source:pv2.ID,index:Option<pv2.ID>,path:str,
     original:Option<FileImage>,target:Option<FileImage>,backup:Option<FileImage>,keep:bool,
     dirs:Vec<DirectoryPin>,
+    ref_digest:Option<[u8;32]>,
 }
 priv fn journal_json(j:Journal)->str{
     let f="{\"Path\":\"${j.path}\",\"Original\":${image_json(j.original)},\"Target\":${image_json(j.target)}"
@@ -207,11 +208,13 @@ priv fn journal_json(j:Journal)->str{
     if j.dirs.is_empty(){dirs="null"}
     let s="{\"RecoveryID\":\"${j.recovery}\",\"RootIdentity\":\"${j.root_id}\",\"Kind\":\"restore\",\"RestorePath\":\"${j.path}\",\"BeforeHead\":\"${j.head}\",\"AfterHead\":\"${j.head}\",\"BeforeID\":${id_json(j.current)},\"AfterID\":${id_json(j.current)},\"Files\":[$f],\"Directories\":$dirs,\"RestoreSource\":${id_json(j.source)}"
     if j.index is .Some(id){s.push(",\"RestoreIndex\":");s.push(id_json(id))}
+    if j.ref_digest is .Some(d){s.push(",\"RestoreRefCatalog\":");s.push(digest_json(d))}
     s.push("}");s
 }
 priv fn envelope_json(version:u64,intent:str)->str{
     "{\"Version\":$version,\"Intent\":$intent,\"SHA256\":\"${std.enc.hex_32(std.crypto.sha256(intent))}\"}"
 }
+priv fn restore_envelope(j:Journal)->str{envelope_json(if j.ref_digest.is_some(){5}else{4},journal_json(j))}
 priv fn parse_digest(c:std.json.Cursor)->[u8;32] fails {std.json.Bad}{
     let result:[u8;32]=[0;32]
     for i in 0..32{result[i]=c.index(i)?.as_u64()?.to_u8()}
@@ -231,6 +234,7 @@ priv fn read_record(raw:[u8])->Journal fails {PublishError}{
         let file=c.field("Files")?.index(0)?
         let b=if file.get_field("Backup")? is .Some(i){parse_image(i)?}else{Option<FileImage>.None}
         let index:Option<pv2.ID>=if c.get_field("RestoreIndex")? is .Some(i){.Some(parse_id(i)?)}else{Option<pv2.ID>.None}
+        let ref_digest:Option<[u8;32]>=if c.get_field("RestoreRefCatalog")? is .Some(i){.Some(parse_digest(i)?)}else{.None}
         let dirs:Vec<DirectoryPin>=[]
         let cursor=c.field("Directories")?
         if !(cursor.kind()? is .Null){
@@ -239,12 +243,12 @@ priv fn read_record(raw:[u8])->Journal fails {PublishError}{
                 dirs.push(DirectoryPin{path:d.field("Path")?.as_str()?,identity:d.field("Identity")?.as_str()?})
             }
         }
-        Journal{recovery:c.field("RecoveryID")?.as_str()?,root_id:c.field("RootIdentity")?.as_str()?,head:c.field("BeforeHead")?.as_str()?,current:parse_id(c.field("BeforeID")?)?,source:parse_id(c.field("RestoreSource")?)?,index,path:c.field("RestorePath")?.as_str()?,original:parse_image(file.field("Original")?)?,target:parse_image(file.field("Target")?)?,backup:b,keep:file.field("Keep")?.as_bool()?,dirs:move dirs}
+        Journal{recovery:c.field("RecoveryID")?.as_str()?,root_id:c.field("RootIdentity")?.as_str()?,head:c.field("BeforeHead")?.as_str()?,current:parse_id(c.field("BeforeID")?)?,source:parse_id(c.field("RestoreSource")?)?,index,path:c.field("RestorePath")?.as_str()?,original:parse_image(file.field("Original")?)?,target:parse_image(file.field("Target")?)?,backup:b,keep:file.field("Keep")?.as_bool()?,dirs:move dirs,ref_digest}
     }
     let out=j? catch {std.json.Bad{..}=>fail error("journal","invalid-json",true,0)}
     // Canonical byte equality checks exact Go field order, version, checksum,
     // all fields, no unknown/duplicate members and narrow slot grammar.
-    require(std.bytes.cmp(raw,envelope_json(4,journal_json(out)))==.Equal,"journal","unsupported-or-corrupt-record",true)?
+    require(std.bytes.cmp(raw,restore_envelope(out))==.Equal,"journal","unsupported-or-corrupt-record",true)?
     out
 }
 
@@ -616,6 +620,10 @@ priv fn write_file(dir:std.os.DirFd,name:str,data:[u8],mode:u32,symlink:bool)->F
 priv fn verify_journal(path:str,root:std.os.DirFd,meta:std.os.DirFd,s:Snapshot,j:Journal,head_proof:Option<HeadTargetSummary>,historical_proof:Option<HistoricalTargetSummary>) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
     require((safe_nested(j.path)||(s.fast.is_some()&&safe_leaf(j.path)))&&j.recovery.starts_with("worktree-stage-")&&!j.recovery.contains("/")&&!j.recovery.contains("\\")&&j.root_id==identity(stat_dir(root)?),"journal","root-or-path",true)?
     require(j.head==s.head&&j.current==s.current&&j.index==s.index,"journal","history-or-index-changed",true)?
+    let ref_digest:Option<[u8;32]>=if pv2.incremental_multibranch_marker(s.marker.bytes.view_of()){
+        .Some(pv2.incremental_branch_catalog_digest(s.refs) catch {pv2.CodecError{rule}=>fail error("journal",rule,true,0)})
+    }else{.None}
+    require(j.ref_digest==ref_digest,"journal","restore-ref-catalog-changed",true)?
     let tracked=if s.fast is .Some(t){
         require(head_proof is .None&&historical_proof is .None&&j.source==t.source&&j.current==t.current&&j.index==t.index&&t.path==j.path&&t.manifest.kind==3&&!j.keep,"journal","incremental-restore-proof-binding",true)?
         let .Some(target)=j.target else{fail error("journal","missing-target",true,0)}
@@ -800,7 +808,7 @@ priv fn finish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd
     defer std.os.DirFd.close_quiet(move parent)
     let leaf=parent_leaf(j.path)
     let intent=old_value(stage,"intent.json",LIMIT)?
-    require(intent.exists&&std.bytes.cmp(intent.bytes.view_of(),envelope_json(4,journal_json(j)))==.Equal,"journal","intent-changed",true)?
+    require(intent.exists&&std.bytes.cmp(intent.bytes.view_of(),restore_envelope(j))==.Equal,"journal","intent-changed",true)?
     let state=inspect_slots(parent,stage,j,resident)?
     if state==0{
         hook(fault,"retain",true)?
@@ -1001,7 +1009,10 @@ priv fn start(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,
         }else{.None}
     }else{.None}
     hook(fault,"stage-sync",false)?
-    let j=Journal{recovery:id.clone(),root_id:identity(stat_dir(root)?),head:s.head.clone(),current:s.current,source,index:s.index,path:leaf.clone(),original,target:target_image,backup,keep,dirs:move dirs}
+    let ref_digest:Option<[u8;32]>=if pv2.incremental_multibranch_marker(s.marker.bytes.view_of()){
+        .Some(pv2.incremental_branch_catalog_digest(s.refs) catch {pv2.CodecError{rule}=>fail codec(rule)})
+    }else{.None}
+    let j=Journal{recovery:id.clone(),root_id:identity(stat_dir(root)?),head:s.head.clone(),current:s.current,source,index:s.index,path:leaf.clone(),original,target:target_image,backup,keep,dirs:move dirs,ref_digest}
     // The already SHA-checked original read and exact target/backup
     // stage-file readback bind these local raw buffers to j's FileImages.
     // Only normal regular tracked replacement within the combined cap.
@@ -1016,7 +1027,7 @@ priv fn start(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,
             }
         }
     }
-    let _=write_file(dir,"intent.json",envelope_json(4,journal_json(j)),384,false)?
+    let _=write_file(dir,"intent.json",restore_envelope(j),384,false)?
     dir_sync(dir,false)?
     hook(fault,"journal-publish",false)?
     pins(path,root,meta,objects,refs,wt,writer,s,false)?
@@ -1049,8 +1060,8 @@ priv fn execute_with_retirement(path:str,revision:str,leaf:str,recover:bool,root
             check_pins(path,root,meta,objects,writer,false)?
             refs_pin(meta,refs,false)?
             let marker=old_value(meta,"format",128)?
-            if root_only{require(marker.exists&&std.bytes.cmp(marker.bytes.view_of(),pv2.INCREMENTAL_MARKER)==.Equal,"args","fast-root-marker-required",false)?}
-            if marker.exists&&std.bytes.cmp(marker.bytes.view_of(),pv2.INCREMENTAL_MARKER)==.Equal{
+            if root_only{require(marker.exists&&pv2.incremental_marker(marker.bytes.view_of()),"args","fast-root-marker-required",false)?}
+            if marker.exists&&pv2.incremental_marker(marker.bytes.view_of()){
                 fast_restore_held(path,root,meta,objects,refs,wt,writer,revision,leaf,recover,root_only,request,fault)?
             }else{
             let admission=staged_admission(meta,refs,recover)?
