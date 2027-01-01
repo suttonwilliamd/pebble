@@ -63,7 +63,7 @@ priv fn incremental_read_add_mode(meta:std.os.DirFd,objects:std.os.DirFd,refs:st
     require(std.bytes.cmp(initial.marker.bytes.view_of(),marker)==.Equal&&std.bytes.cmp(initial.head.bytes.view_of(),head)==.Equal&&std.bytes.cmp(ix.bytes.view_of(),live_index)==.Equal,"incremental-add-metadata-changed")?
     let name=parse_head(head)?
     let refs_start=ref_catalog_raw(refs)?;let rn=fsck_names(refs,false)?
-    let current=incremental_branch_at(refs,name,branch_wire,refs_start,rn)?
+    let current=incremental_branch_at(refs,name,branch_wire,refs_start,rn,incremental_multibranch_marker(marker))?
     let live=incremental_add_index(live_index)?
     let prior=incremental_add_index(prior_index)?
     if live is .Some(s){require(s.head==name&&s.base==current,"incremental-add-stale-index")?}
@@ -71,6 +71,7 @@ priv fn incremental_read_add_mode(meta:std.os.DirFd,objects:std.os.DirFd,refs:st
     require(installed||std.bytes.cmp(live_index,prior_index)==.Equal,"incremental-add-prior-mismatch")?
     if installed{require(live.is_some()&&pending.is_empty()&&completed.is_empty(),"incremental-add-installed-index")?}
     let snapshot=if pending.is_empty(){incremental_open_at(meta,objects)?}else{incremental_open_pending_at(meta,objects,pending,base_catalog)?}
+    if incremental_multibranch_marker(marker){for e in refs_start{require(incremental_has(snapshot,e.id),"incremental-ref-target-missing")?}}
     if current==fsck_zero()&&prior.is_none(){
         // With no committed or staged roots, ordinary fresh ADD and pending
         // first-frame repair may use only the exact genuinely empty baseline.
@@ -109,7 +110,7 @@ priv fn incremental_read_add_mode(meta:std.os.DirFd,objects:std.os.DirFd,refs:st
     }
     if pending.is_empty(){incremental_repin_at(meta,objects,snapshot)?}else{incremental_repin_pending_at(meta,objects,snapshot,pending)?}
     let refs_end=ref_catalog_raw(refs)?;let rn_end=fsck_names(refs,false)?
-    require(fsck_metadata_equal(initial,fsck_metadata(meta)?)&&fsck_refs_equal(refs_start,refs_end)&&fsck_names_equal(rn,rn_end)&&incremental_branch_at(refs,name,branch_wire,refs_end,rn_end)?==current,"incremental-add-metadata-changed")?
+    require(fsck_metadata_equal(initial,fsck_metadata(meta)?)&&fsck_refs_equal(refs_start,refs_end)&&fsck_names_equal(rn,rn_end)&&incremental_branch_at(refs,name,branch_wire,refs_end,rn_end,incremental_multibranch_marker(marker))?==current,"incremental-add-metadata-changed")?
     IncrementalAddState{head:move name,current,base_tree,tree,base_entries:move old_entries,entries:move entries,staged:prior.is_some(),snapshot:move snapshot}
 }
 priv fn incremental_add_note_graph(mut snapshot:IncrementalSnapshot,graph:VerifiedGraph,roots:Vec<ID>)->Set<ID> fails {CodecError}{

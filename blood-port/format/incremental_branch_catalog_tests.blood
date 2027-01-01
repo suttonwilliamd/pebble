@@ -1,0 +1,106 @@
+namespace pv2
+
+priv fn test_branch(name:str,n:u8)->RefEntry{
+    RefEntry{name:name.clone(),id:ID{kind:5,digest:[n;32]}}
+}
+priv fn branch_digest_rejected(entries:Vec<RefEntry>,expected:str)->bool{
+    let _=incremental_branch_catalog_digest(entries) catch {CodecError{rule}=>return rule==expected}
+    false
+}
+test "incremental branch catalog binds all refs independent of selected branch" {
+    let a:Vec<RefEntry>=[test_branch("heads/feature",1),test_branch("heads/main",2)]
+    let b:Vec<RefEntry>=[test_branch("heads/feature",3),test_branch("heads/main",2)]
+    assert incremental_branch_catalog_digest(a)?!=incremental_branch_catalog_digest(b)?
+    assert incremental_branch_selected(a,"heads/main")?==incremental_branch_selected(b,"heads/main")?
+    assert incremental_branch_selected(a,"heads/feature")?!=incremental_branch_selected(b,"heads/feature")?
+}
+test "incremental catalog rejects ambiguous and noncanonical entries" {
+    assert branch_digest_rejected([test_branch("heads/main",1),test_branch("heads/feature",2)],"incremental-branch-order")
+    assert branch_digest_rejected([test_branch("heads/main",1),test_branch("heads/main",2)],"incremental-branch-order")
+    assert branch_digest_rejected([test_branch("heads/Main",1),test_branch("heads/main",2)],"ref-collision")
+    assert branch_digest_rejected([test_branch("heads/Main",1),test_branch("heads/main/sub",2)],"ref-collision")
+    assert branch_digest_rejected([test_branch("tags/release",1)],"incremental-branch-type")
+    assert branch_digest_rejected([test_branch("heads/../main",1)],"incremental-branch-type")
+    assert branch_digest_rejected([RefEntry{name:"heads/main",id:ID{kind:4,digest:[0;32]}}],"incremental-branch-type")
+}
+test "incremental unborn is empty main only" {
+    assert incremental_branch_selected([],"heads/main")?==fsck_zero()
+    let _=incremental_branch_selected([],"heads/other") catch {CodecError{rule}=>{assert rule=="incremental-unborn-ref";return}}
+    assert false
+}
+
+priv fn branch_transition_rejected(entries:Vec<RefEntry>,name:str,previous:Option<ID>,next:ID,expected:str)->bool{
+    let _=incremental_branch_transition(entries,name,previous,next) catch {CodecError{rule}=>return rule==expected}
+    false
+}
+priv fn branch_intent_rejected(entries:Vec<RefEntry>,intent:IncrementalBranchIntent,recover:bool)->bool{
+    let _=incremental_branch_intent_state(entries,intent,recover) catch {CodecError{rule}=>return rule=="incremental-branch-intent-changed"}
+    false
+}
+test "incremental branch transition preserves unrelated refs and refuses stale CAS" {
+    let a:Vec<RefEntry>=[test_branch("heads/feature",1),test_branch("heads/main",2)]
+    let old=a[0].id
+    let new=ID{kind:5,digest:[3;32]}
+    let out=incremental_branch_transition(a,"heads/feature",.Some(old),new)?
+    assert out.len()==2&&out[0].id==new&&out[1].id==a[1].id
+    assert branch_transition_rejected(a,"heads/feature",.None,new,"incremental-branch-cas")
+    assert branch_transition_rejected(a,"heads/feature",.Some(new),new,"incremental-branch-cas")
+    assert branch_transition_rejected(a,"heads/new",.Some(old),new,"incremental-branch-cas")
+    assert branch_transition_rejected(a,"heads/Main/sub",.None,new,"ref-collision")
+    assert branch_transition_rejected([],"heads/feature",.None,new,"incremental-unborn-ref")
+    let added=incremental_branch_transition(a,"heads/new",.None,new)?
+    assert added.len()==3&&added[0].id==a[0].id&&added[1].id==a[1].id&&added[2].id==new
+}
+test "incremental branch intent detects unrelated mutation on restart" {
+    let a:Vec<RefEntry>=[test_branch("heads/feature",1),test_branch("heads/main",2)]
+    let next=ID{kind:5,digest:[3;32]}
+    let intent=incremental_branch_intent(a,"heads/feature",.Some(a[0].id),next)?
+    let out=incremental_branch_transition(a,"heads/feature",.Some(a[0].id),next)?
+    assert !incremental_branch_intent_state(a,intent,false)?
+    assert !incremental_branch_intent_state(a,intent,true)?
+    assert branch_intent_rejected(out,intent,false)
+    assert incremental_branch_intent_state(out,intent,true)?
+    assert branch_intent_rejected([test_branch("heads/feature",1),test_branch("heads/main",4)],intent,true)
+    assert branch_intent_rejected([test_branch("heads/feature",3),test_branch("heads/main",4)],intent,true)
+    assert branch_intent_rejected([test_branch("heads/feature",3)],intent,true)
+    assert branch_intent_rejected([test_branch("heads/extra",4),test_branch("heads/feature",3),test_branch("heads/main",2)],intent,true)
+}
+
+priv fn ref_binding_rejected(wire:[u8],op:u8,expected:str)->bool{
+    let _=incremental_ref_binding_parse(wire,op) catch {CodecError{rule}=>return rule==expected}
+    false
+}
+priv fn ref_binding_state_rejected(b:IncrementalRefBinding,entries:Vec<RefEntry>,head:[u8],recover:bool)->bool{
+    let _=incremental_ref_binding_state(b,entries,head,recover) catch {CodecError{rule}=>return rule=="incremental-ref-intent-changed"}
+    false
+}
+test "incremental branch durable ref sub-envelope roundtrip and replay" {
+    let a:Vec<RefEntry>=[test_branch("heads/feature",1),test_branch("heads/main",2)]
+    let next=ID{kind:5,digest:[3;32]}
+    let after=incremental_branch_transition(a,"heads/feature",.Some(a[0].id),next)?
+    let head="ref: heads/feature\n"
+    let b=incremental_ref_binding_build(2,a,after,head,head)?
+    let wire=incremental_ref_binding_wire(b)?
+    assert wire.len()==169
+    let parsed=incremental_ref_binding_parse(wire.view_of(),2)?
+    assert !incremental_ref_binding_state(parsed,a,head,false)?
+    assert incremental_ref_binding_state(parsed,after,head,true)?
+    assert ref_binding_state_rejected(parsed,after,head,false)
+    assert ref_binding_state_rejected(parsed,after,"ref: heads/main\n",true)
+    assert ref_binding_state_rejected(parsed,[test_branch("heads/feature",3),test_branch("heads/main",4)],head,true)
+    assert ref_binding_rejected(wire.view_of(),1,"incremental-ref-op")
+    assert ref_binding_rejected(wire.view_of()[..168],2,"incremental-ref-envelope")
+    let corrupt=std.bytes.Bytes.new();corrupt.push_bytes(wire.view_of()[..40]);corrupt.push_byte(wire.view_of()[40]^1);corrupt.push_bytes(wire.view_of()[41..])
+    assert ref_binding_rejected(corrupt.view_of(),2,"incremental-ref-envelope")
+}
+test "incremental branch checkout binds actual old and new HEAD" {
+    let a:Vec<RefEntry>=[test_branch("heads/feature",1),test_branch("heads/main",2)]
+    let main="ref: heads/main\n";let feature="ref: heads/feature\n"
+    let b=incremental_ref_binding_build(5,a,a,main,feature)?
+    assert !incremental_ref_binding_state(b,a,main,false)?
+    assert ref_binding_state_rejected(b,a,feature,false)
+    assert incremental_ref_binding_state(b,a,feature,true)?
+    let add=incremental_ref_binding_build(1,a,a,main,main)?
+    assert ref_binding_state_rejected(add,a,feature,true)
+    assert ref_binding_state_rejected(b,[test_branch("heads/feature",1),test_branch("heads/main",3)],feature,true)
+}

@@ -60,3 +60,25 @@ test "multi frame exact sorted partition and cross boundary duplicate rejection"
     let _=partitions(malformed.view_of(),4097) catch {PublishError{reason,..}=>{assert reason=="batch-order";return}}
     assert false
 }
+
+test "incremental ADD envelope v1 exact v2 binding roundtrip" {
+    let catalog=std.bytes.Bytes.new();catalog.push_str("PBCATL");catalog.push_byte(0);catalog.push_byte(1);catalog.push_u32_be(0);checked(mut catalog)
+    let batch=std.bytes.Bytes.new();batch.push_str("batch")
+    let sidecar=std.bytes.Bytes.new();sidecar.push_str("sidecar")
+    let prior=std.bytes.Bytes.new();prior.push_str("prior")
+    let b=FastAddBundle{bundle:Bundle{binding:Binding{root_dev:1,root_ino:2,meta_dev:3,meta_ino:4},batch:move batch,sidecar:move sidecar},catalog:move catalog,prior:move prior,pack_name:"",new_addresses:std.bytes.Bytes.new(),refs:.None}
+    let v1=fast_add_encode(b)?
+    assert std.bytes.cmp(v1.view_of()[..7],"PBIADD1")==.Equal
+    let decoded=fast_add_decode(v1.view_of())?
+    assert decoded.refs is .None
+    assert std.bytes.cmp(fast_add_encode(decoded)?.view_of(),v1.view_of())==.Equal
+    let refs:Vec<pv2.RefEntry>=[pv2.RefEntry{name:"heads/feature",id:pv2.ID{kind:5,digest:[1;32]}},pv2.RefEntry{name:"heads/main",id:pv2.ID{kind:5,digest:[2;32]}}]
+    let bind=pv2.incremental_ref_binding_build(1,refs,refs,"ref: heads/main\n","ref: heads/main\n") catch {pv2.CodecError{rule}=>fail codec(rule)}
+    b.refs=.Some(bind)
+    let v2=fast_add_encode(b)?
+    assert v2.len()==v1.len()+169&&std.bytes.cmp(v2.view_of()[..7],"PBIADD2")==.Equal
+    let d=fast_add_decode(v2.view_of())?
+    assert d.refs is .Some
+    assert std.bytes.cmp(fast_add_encode(d)?.view_of(),v2.view_of())==.Equal
+    assert std.bytes.cmp(d.bundle.batch.view_of(),b.bundle.batch.view_of())==.Equal
+}

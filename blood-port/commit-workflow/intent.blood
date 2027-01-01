@@ -200,9 +200,11 @@ priv fn use_incremental_route(repo:str)->bool needs {std.os.Libc,std.sys.Fs} fai
     defer std.os.DirFd.close_quiet(move meta)
     let m=old_value(meta,"format",128)?
     require(m.exists,"route","missing-format",false)?
-    std.bytes.cmp(m.bytes.view_of(),"pebble-format 2\nrequires incremental-integrity-v1\nrequires staging-v1\n")==.Equal
+    pv2.incremental_marker(m.bytes.view_of())
 }
 priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.packappend.Native} fails {PublishError}{
+    if args.len()>0&&(args[0]=="branch-create"||args[0]=="branch-resume"){return br_run(args)?}
+    if args.len()>0&&(args[0]=="branch-switch"||args[0]=="branch-switch-resume"){return sw_run(args)?}
     if args.len()>0&&(args[0]=="fast-commit"||args[0]=="fast-resume"){return fast_run(args)?}
     if args.len()>=3&&(args[0]=="commit"||args[0]=="resume")&&use_incremental_route(args[1])?{
         let forwarded:Vec<str>=[if args[0]=="commit"{"fast-commit"}else{"fast-resume"}]
@@ -252,4 +254,28 @@ test "canonical externally bound commit intent detects tampering"{
     let corrupt=std.bytes.Bytes.new();corrupt.push_bytes(raw.view_of()[..raw.len()-1]);corrupt.push_byte(raw.view_of()[raw.len()-1]^1)
     let result=try{decode_commit_bundle(corrupt.view_of())?}
     assert result is .Err(_)
+}
+
+test "incremental COMMIT envelope v1 exact v2 binding roundtrip" {
+    let catalog=std.bytes.Bytes.new();catalog.push_str("PBCATL");catalog.push_byte(0);catalog.push_byte(1);catalog.push_u32_be(0);checked(mut catalog)
+    let tree=pv2.new_id(4,[0,0,0,0])?
+    let identity=pv2.Identity{author:"A",email:"a@example.invalid",committer:"B",committer_email:"b@example.invalid",seconds_bits:0,nanos:0,offset:"+0000",message:"message"}
+    let wire=pebble.commitintent.construct(tree,pebble.staging.zero(),identity)?
+    let id=pv2.object_id(wire.view_of())?
+    let b=FastBundle{commit:CommitBundle{binding:Binding{root_dev:1,root_ino:2,meta_dev:3,meta_ino:4},head:"heads/main",fingerprint:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",id,wire:move wire},catalog:move catalog,refs:.None}
+    let v1=fast_encode(b)?
+    assert std.bytes.cmp(v1.view_of()[..7],"PBICMT1")==.Equal
+    let d=fast_decode(v1.view_of())?
+    assert d.refs is .None
+    assert std.bytes.cmp(fast_encode(d)?.view_of(),v1.view_of())==.Equal
+    let before:Vec<pv2.RefEntry>=[]
+    let after:Vec<pv2.RefEntry>=[pv2.RefEntry{name:"heads/main",id}]
+    let bind=pv2.incremental_ref_binding_build(2,before,after,"ref: heads/main\n","ref: heads/main\n") catch {pv2.CodecError{rule}=>fail codec(rule)}
+    b.refs=.Some(bind)
+    let v2=fast_encode(b)?
+    assert v2.len()==v1.len()+169&&std.bytes.cmp(v2.view_of()[..7],"PBICMT2")==.Equal
+    let d2=fast_decode(v2.view_of())?
+    assert d2.refs is .Some
+    assert std.bytes.cmp(fast_encode(d2)?.view_of(),v2.view_of())==.Equal
+    assert d2.commit.id==id
 }

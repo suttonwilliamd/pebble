@@ -221,7 +221,7 @@ priv fn fsck_core(root_path:str,root:std.os.DirFd,meta:std.os.DirFd)->FsckResult
     let refs=open_child(meta,"refs")?;defer std.os.DirFd.close_quiet(move refs)
     let meta_start=fsck_metadata(meta)?
     let caps=marker_caps_for_full_fsck(meta_start.marker.bytes.view_of())?
-    let incremental=std.bytes.cmp(meta_start.marker.bytes.view_of(),INCREMENTAL_MARKER)==.Equal
+    let incremental=incremental_marker(meta_start.marker.bytes.view_of())
     // New-marker audit is strict about both guards and pack-only inventory.
     // Legacy repositories retain existing diagnostic-only derived semantics.
     if incremental{
@@ -238,6 +238,7 @@ priv fn fsck_core(root_path:str,root:std.os.DirFd,meta:std.os.DirFd)->FsckResult
         require(derived.catalog=="complete"&&derived.missing==0&&derived.invalid==0&&pack_names.len()==2*packs.len()+1,"incremental-audit-derived")?
     }
     let catalog=ref_catalog_raw(refs)?
+    if incremental_multibranch_marker(meta_start.marker.bytes.view_of()){let _=incremental_branch_catalog_digest(catalog)?}
     let current=fsck_ref_root(catalog,head)?
     let ids:Vec<ID>=[];let seen=Set.new<ID>()
     let loose:Vec<ID>=[];let packed_count:u64=0

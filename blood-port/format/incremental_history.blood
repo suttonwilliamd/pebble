@@ -23,12 +23,14 @@ priv fn incremental_history_commit(meta:std.os.DirFd,objects:std.os.DirFd,mut sn
     for i in 1..rec.edges.len(){require(rec.edges[i].id.kind==5&&incremental_has(snapshot,rec.edges[i].id),"incremental-history-parent")?}
     move rec
 }
-priv fn incremental_history_resolve(meta:std.os.DirFd,objects:std.os.DirFd,mut snapshot:IncrementalSnapshot,current:ID,name:str,revision:str,mut budget:u64)->ID needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+priv fn incremental_history_resolve(meta:std.os.DirFd,objects:std.os.DirFd,mut snapshot:IncrementalSnapshot,current:ID,name:str,revision:str,refs:Vec<RefEntry>,mut budget:u64)->ID needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
     require(!revision.is_empty()&&revision.len()<=4096,"revision-syntax")?
     let split:u64=0
     while split<revision.len()&&revision.byte(split)!=94&&revision.byte(split)!=126{split+=1}
     let base=revision[..split]
-    let id=if base=="HEAD"||base==name||base==name[6..]{current}else{
+    let target:Option<ID>=.None
+    for e in refs{if base==e.name||base==e.name[6..]{target=.Some(e.id);break}}
+    let id=if base=="HEAD"||base==name||base==name[6..]{current}else if target is .Some(x){x}else{
         let exact=parse_id(base)?
         require(exact.kind==5&&id_text(exact)?==base,"incremental-history-revision")?
         exact
@@ -80,13 +82,18 @@ priv fn incremental_history_query(root_path:str,root:std.os.DirFd,meta:std.os.Di
     let ref_file=fsck_read_meta(refs,ref_filename(name)?,MAX_REF_BYTES)?
     let wire=std.bytes.Bytes.new()
     if ref_file is .Some(f){wire.push_bytes(f.bytes.view_of())}
-    let current=incremental_branch_at(refs,name,wire.view_of(),refs_start,names_start)?
+    let current=incremental_branch_at(refs,name,wire.view_of(),refs_start,names_start,incremental_multibranch_marker(initial.marker.bytes.view_of()))?
     let snapshot=incremental_open_at(meta,objects)?
+    let lookup:Vec<RefEntry>=if incremental_multibranch_marker(initial.marker.bytes.view_of()){
+        for e in refs_start{require(incremental_has(snapshot,e.id),"incremental-ref-target-missing")?}
+        refs_start
+    }else{[]}
+
     let budget=MAX_GRAPH_READ
     let staged_patch=patch is .Some(q)&&(q.kind==2||q.kind==3)
     let start=if (history||staged_patch||metadata_only)&&revision.is_none()&&current==fsck_zero(){fsck_zero()}else{
         let rev=if revision is .Some(s){s.clone()}else{"HEAD"}
-        incremental_history_resolve(meta,objects,mut snapshot,current,name,rev,mut budget)?
+        incremental_history_resolve(meta,objects,mut snapshot,current,name,rev,lookup,mut budget)?
     }
     let out:Vec<HistoryEntry>=[]
     if history&&start.kind==5{
@@ -115,11 +122,11 @@ priv fn incremental_history_query(root_path:str,root:std.os.DirFd,meta:std.os.Di
     let patch_result:Option<IncrementalPatchResult>=if patch is .Some(q){
         require(!history&&file.is_none(),"incremental-patch-query")?
         let .Some(idx)=initial.index else{fail CodecError{rule:"incremental-patch-index"}}
-        .Some(incremental_patch_load(root,meta,objects,mut snapshot,start,current,name,idx.bytes.view_of(),q,revision.is_some(),mut budget)?)
+        .Some(incremental_patch_load(root,meta,objects,mut snapshot,start,current,name,idx.bytes.view_of(),q,revision.is_some(),lookup,mut budget)?)
     }else{.None}
     incremental_repin_at(meta,objects,snapshot)?
     let end_refs=ref_catalog_raw(refs)?;let end_names=fsck_names(refs,false)?
-    require(fsck_refs_equal(refs_start,end_refs)&&fsck_names_equal(names_start,end_names)&&incremental_branch_at(refs,name,wire.view_of(),end_refs,end_names)?==current&&fsck_metadata_equal(initial,fsck_metadata(meta)?),"incremental-history-metadata-changed")?
+    require(fsck_refs_equal(refs_start,end_refs)&&fsck_names_equal(names_start,end_names)&&incremental_branch_at(refs,name,wire.view_of(),end_refs,end_names,incremental_multibranch_marker(initial.marker.bytes.view_of()))?==current&&fsck_metadata_equal(initial,fsck_metadata(meta)?),"incremental-history-metadata-changed")?
     require(fsck_stat_at(meta,"write.guard")?==.Some(held),"incremental-history-guard-changed")?
     incremental_history_named_dir(root,".pebble",mg)?
     incremental_history_named_dir(meta,"objects",og)?
@@ -139,7 +146,7 @@ pub fn incremental_show_file(root_path:str,revision:str,path:str)->Option<std.by
     let meta=open_child(root,".pebble")?
     defer std.os.DirFd.close_quiet(move meta)
     let marker=fsck_read_meta(meta,"format",128)?
-    if marker is .Some(m)&&std.bytes.cmp(m.bytes.view_of(),INCREMENTAL_MARKER)==.Equal{
+    if marker is .Some(m)&&incremental_marker(m.bytes.view_of()){
         return incremental_history_query(root_path,root,meta,.Some(revision.clone()),false,.Some(path.clone()),.None,false)?.file
     }
     .None

@@ -1,0 +1,168 @@
+namespace pebble.commitworkflow
+
+priv const SWITCH_LEAF:str="incremental-switch-intent.bin"
+// Dedicated exact HEAD-only intent. All branch refs and the staged index
+// remain unchanged, branch destinations must have identical authenticated tree.
+priv struct SwitchIntent{bound:Binding,from:str,to:str,from_id:pv2.ID,to_id:pv2.ID,tree:pv2.ID,refs:pv2.IncrementalRefBinding,index_hash:[u8;32],pack_hash:[u8;32]}
+priv fn sw_encode(b:SwitchIntent)->std.bytes.Bytes fails {PublishError}{
+    require(b.from.starts_with("heads/")&&b.to.starts_with("heads/")&&pv2.valid_ref(b.from)&&pv2.valid_ref(b.to)&&b.from!=b.to&&b.from_id.kind==5&&b.to_id.kind==5&&b.tree.kind==4,"intent","switch-intent-target",false)?
+    let binding=pv2.incremental_ref_binding_wire(b.refs) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let _=pv2.incremental_ref_binding_parse(binding.view_of(),5) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let out=std.bytes.Bytes.new();out.push_str("PBISWT2");out.push_byte(0)
+    out.push_u64_be(b.bound.root_dev);out.push_u64_be(b.bound.root_ino);out.push_u64_be(b.bound.meta_dev);out.push_u64_be(b.bound.meta_ino)
+    for name in [b.from.clone(),b.to.clone()]{out.push_u64_be(name.len());out.push_str(name)}
+    for id in [b.from_id,b.to_id,b.tree]{out.push_byte(id.kind);out.push_bytes(id.digest)}
+    out.push_bytes(binding.view_of());out.push_bytes(b.index_hash);out.push_bytes(b.pack_hash);checked(mut out)
+    require(out.len()<=REF_INTENT_LIMIT,"intent","switch-intent-limit",false)?
+    out
+}
+priv fn sw_name(mut r:std.bytes.Reader)->str fails {PublishError}{
+    let n=u64read(mut r)?;require(n>0&&n<=4096,"intent","switch-intent-name",false)?
+    let .Some(raw)=r.take(n) else{fail codec("switch-intent-name")}
+    std.text.from_utf8_slice(raw) catch {std.Malformed=>fail codec("switch-intent-name")}
+}
+priv fn sw_id(mut r:std.bytes.Reader)->pv2.ID fails {PublishError}{
+    let .Some(kind)=r.u8() else{fail codec("switch-intent-id")}
+    pv2.ID{kind,digest:br_digest(mut r)?}
+}
+priv fn sw_decode(data:[u8])->SwitchIntent fails {PublishError}{
+    require(data.len()>=420&&data.len()<=REF_INTENT_LIMIT&&std.bytes.cmp(data[..7],"PBISWT2")==.Equal&&data[7]==0&&valid_checksum(data),"intent","switch-intent-envelope",false)?
+    let r=std.bytes.Reader.new(data[8..data.len()-32])
+    let bound=Binding{root_dev:u64read(mut r)?,root_ino:u64read(mut r)?,meta_dev:u64read(mut r)?,meta_ino:u64read(mut r)?}
+    let from=sw_name(mut r)?;let to=sw_name(mut r)?;let from_id=sw_id(mut r)?;let to_id=sw_id(mut r)?;let tree=sw_id(mut r)?
+    let .Some(refs_wire)=r.take(169) else{fail codec("switch-intent-frame")}
+    let refs=pv2.incremental_ref_binding_parse(refs_wire,5) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let index_hash=br_digest(mut r)?;let pack_hash=br_digest(mut r)?
+    require(r.is_empty(),"intent","switch-intent-frame",false)?
+    let b=SwitchIntent{bound,from:move from,to:move to,from_id,to_id,tree,refs,index_hash,pack_hash}
+    require(std.bytes.cmp(sw_encode(b)?.view_of(),data)==.Equal,"intent","switch-intent-canonical",false)?
+    move b
+}
+priv fn sw_tree(meta:std.os.DirFd,objects:std.os.DirFd,mut snap:pv2.IncrementalSnapshot,id:pv2.ID,mut budget:u64)->pv2.ID needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let c=pv2.incremental_load_at(meta,objects,mut snap,id,mut budget) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    require(c.record.kind==5&&c.record.edges.len()>0&&c.record.edges[0].id.kind==4,"graph","switch-selected-commit",false)?
+    for i in 1..c.record.edges.len(){require(pv2.incremental_has(snap,c.record.edges[i].id),"graph","switch-parent-missing",false)?}
+    c.record.edges[0].id
+}
+priv fn sw_pin(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,p:Proof,snapshot:pv2.IncrementalSnapshot,ip:str,idir:std.os.DirFd,old:Old,bound:Binding,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    fast_meta_pin(path,root,meta,objects,refs,wt,writer,p,uncertain)?
+    br_pin_intent(ip,idir,old,bound,uncertain,SWITCH_LEAF)?
+    pv2.incremental_repin_at(meta,objects,snapshot) catch {pv2.CodecError{rule}=>fail error("pins",rule,uncertain,0)}
+    fast_meta_pin(path,root,meta,objects,refs,wt,writer,p,uncertain)?
+    br_pin_intent(ip,idir,old,bound,uncertain,SWITCH_LEAF)?
+}
+priv fn sw_clean(root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,mut snap:pv2.IncrementalSnapshot,tree:pv2.ID,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    let budget=pv2.MAX_GRAPH_READ
+    pv2.incremental_clean_tracked_at(root,meta,objects,mut snap,tree,mut budget) catch {pv2.CodecError{rule}=>fail error("worktree",rule,uncertain,0)}
+}
+priv fn sw_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,ip:str,name:Option<str>,fault:Fault)->bool needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    let bound=bound_dirs(root,meta)?
+    let p=fast_collect(meta,refs)?
+    require(pv2.incremental_multibranch_marker(p.marker.bytes.view_of()),"guard","multibranch-marker-required",false)?
+    require(std.bytes.cmp(p.index.bytes.view_of(),pebble.staging.NEUTRAL)==.Equal,"guard","switch-neutral-index-required",false)?
+    fast_meta_pin(path,root,meta,objects,refs,wt,writer,p,false)?
+    let head=pv2.parse_head(p.head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let current=fast_current(p,head)?;require(current.kind==5,"guard","switch-existing-commit-required",false)?
+    let snap=pv2.incremental_open_at(meta,objects) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    for e in p.refs{require(pv2.incremental_has(snap,e.id),"graph","switch-ref-target-missing",false)?}
+    let budget=pv2.MAX_GRAPH_READ
+    let catalog=pv2.incremental_catalog(snap)
+    let idir=external_intent_dir(ip,bound)?;defer std.os.DirFd.close_quiet(move idir)
+    br_no_conflict(idir,false,SWITCH_LEAF)?
+    let old=if name is .Some(target){
+        require(target!=head,"args","switch-already-selected",false)?
+        let dest=pv2.incremental_branch_selected(p.refs,target) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        let tree=sw_tree(meta,objects,mut snap,current,mut budget)?
+        require(sw_tree(meta,objects,mut snap,dest,mut budget)?==tree,"guard","switch-different-tree-unsupported",false)?
+        sw_clean(root,meta,objects,mut snap,tree,false)?
+        let before="ref: $head\n";let after="ref: $target\n"
+        let binding=pv2.incremental_ref_binding_build(5,p.refs,p.refs,before,after) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        let b=SwitchIntent{bound,from:head.clone(),to:target.clone(),from_id:current,to_id:dest,tree,refs:binding,index_hash:std.crypto.sha256(p.index.bytes.view_of()),pack_hash:std.crypto.sha256(catalog.view_of())}
+        let wire=sw_encode(b)?
+        fast_meta_pin(path,root,meta,objects,refs,wt,writer,p,false)?
+        pv2.incremental_repin_at(meta,objects,snap) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        let saved=br_save(ip,idir,wire.view_of(),bound,fault,SWITCH_LEAF)?
+        hook(fault,"after-bundle",true)?
+        move saved
+    }else{
+        let prior=old_value(idir,SWITCH_LEAF,REF_INTENT_LIMIT)?
+        require(prior.exists,"intent","switch-intent-missing",false)?
+        br_pin_intent(ip,idir,prior,bound,false,SWITCH_LEAF)?
+        reaffirm(idir,SWITCH_LEAF,prior,no_fault())?;dir_sync(idir,false)?
+        br_pin_intent(ip,idir,prior,bound,false,SWITCH_LEAF)?
+        move prior
+    }
+    let b=sw_decode(old.bytes.view_of())?
+    require(b.bound==bound&&b.index_hash==std.crypto.sha256(p.index.bytes.view_of())&&b.pack_hash==std.crypto.sha256(catalog.view_of()),"intent","switch-repository-index-or-pack-changed",false)?
+    let before="ref: ${b.from}\n";let after="ref: ${b.to}\n"
+    let from=pv2.incremental_branch_selected(p.refs,b.from) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let to=pv2.incremental_branch_selected(p.refs,b.to) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    require(from==b.from_id&&to==b.to_id&&sw_tree(meta,objects,mut snap,from,mut budget)?==b.tree&&sw_tree(meta,objects,mut snap,to,mut budget)?==b.tree,"intent","switch-targets-changed",false)?
+    let expected=pv2.incremental_ref_binding_build(5,p.refs,p.refs,before,after) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    require(b.refs.before_refs==expected.before_refs&&b.refs.after_refs==expected.after_refs&&b.refs.before_head==expected.before_head&&b.refs.after_head==expected.after_head,"intent","switch-ref-transition",false)?
+    let consumed=pv2.incremental_ref_binding_state(b.refs,p.refs,p.head.bytes.view_of(),true) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    require(name.is_none()||!consumed,"intent","switch-intent-already-complete",false)?
+    sw_clean(root,meta,objects,mut snap,b.tree,consumed)?
+    sw_pin(path,root,meta,objects,refs,wt,writer,p,snap,ip,idir,old,bound,consumed)?
+    if consumed{
+        reaffirm(meta,"HEAD",p.head,fault)?;dir_sync(meta,true)?
+        sw_pin(path,root,meta,objects,refs,wt,writer,p,snap,ip,idir,old,bound,true)?
+        return true
+    }
+    let staged=stage(meta,"HEAD",after,"switch",fault)?
+    let result=try{
+        hook(fault,"switch-before",true)?
+        sw_clean(root,meta,objects,mut snap,b.tree,true)?
+        sw_pin(path,root,meta,objects,refs,wt,writer,p,snap,ip,idir,old,bound,true)?
+        let candidate=old_value(meta,staged.temp,4102)?
+        require(candidate.exists&&std.bytes.cmp(candidate.bytes.view_of(),after)==.Equal,"cas","switch-stage-changed",true)?
+        let stamp=write_metadata(meta,staged,p.head)?
+        hook(fault,"switch-visible",true)?;dir_sync(meta,true)?;hook(fault,"switch-durable",true)?
+        assert_visible(meta,staged,stamp)?
+        let q=fast_collect(meta,refs)?
+        let after_state=pv2.incremental_ref_binding_state(b.refs,q.refs,q.head.bytes.view_of(),true) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        require(same_old(q.marker,p.marker)&&same_old(q.index,p.index)&&after_state,"cas","switch-post-state",true)?
+        sw_clean(root,meta,objects,mut snap,b.tree,true)?
+        sw_pin(path,root,meta,objects,refs,wt,writer,q,snap,ip,idir,old,bound,true)?
+    }
+    let cleanup=try cleanup_stage(meta,staged.temp,staged.stamp)
+    result?
+    cleanup? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+    false
+}
+priv fn sw_workflow(path:str,ip:str,name:Option<str>,fault:Fault)->bool needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    let root=open_root(path)?;defer std.os.DirFd.close_quiet(move root)
+    let meta=open_child(root,".pebble")?;defer std.os.DirFd.close_quiet(move meta)
+    let objects=open_child(meta,"objects")?;defer std.os.DirFd.close_quiet(move objects)
+    let refs=open_child(meta,"refs")?;defer std.os.DirFd.close_quiet(move refs)
+    fast_marker(meta)?;worktree_guard(meta,false)?
+    let wt=acquire(meta,"worktree.guard")?
+    let result=try{
+        worktree_pin(meta,wt,false)?
+        let writer=acquire(meta,"write.guard")?
+        let result=try sw_locked(path,root,meta,objects,refs,wt,writer,ip,name,fault)
+        let released=try release(move writer)
+        let value=result?;released?;value
+    }
+    let released=try release(move wt)
+    let out=result?;released?;out
+}
+priv fn sw_run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    let create=args[0]=="branch-switch"
+    let n=if create{4u64}else{3u64}
+    require(args.len()>=n&&args.len()<=n+1,"args","switch-args",false)?
+    let fault=no_fault()
+    if args.len()==n+1{
+        let a=args[n]
+        if a.starts_with("--pause="){fault.pause_at=a[8..].clone()}
+        else if a.starts_with("--fail="){fault.fail_at=a[7..].clone()}
+        else{fail codec("switch-args")}
+        let seam=if fault.pause_at!=""{fault.pause_at}else{fault.fail_at}
+        let allowed:Vec<str>=["bundle-before-publish","bundle-visible","bundle-durable","after-bundle","switch-before","switch-visible","switch-durable"]
+        require(allowed.contains(seam),"args","switch-fault",false)?
+    }
+    let name:Option<str>=if create{.Some(args[3].clone())}else{.None}
+    let already=sw_workflow(args[1],args[2],name,fault)?
+    std.sys.Stdio.write_out(if already{"OK switch already-complete\n"}else{"OK branch switched\n"}) catch {std.sys.IoError{..}=>fail error("ack","stdout",true,0)}
+    0
+}

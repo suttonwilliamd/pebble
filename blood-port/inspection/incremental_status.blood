@@ -6,7 +6,7 @@ namespace pebble.inspection
 // use the same worktree walk as the ordinary status command.
 priv fn status_dispatch(root:str,dir:std.os.DirFd,meta:std.os.DirFd,filter:str)->str needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
     let marker=capture_pin(meta,"format","format",128,false)?
-    if std.bytes.cmp(marker.bytes.view_of(),pv2.INCREMENTAL_MARKER)==.Equal{
+    if pv2.incremental_marker(marker.bytes.view_of()){
         return incremental_status_unlocked(root,dir,meta,filter)?
     }
     status_unlocked(root,filter)?

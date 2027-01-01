@@ -1,0 +1,157 @@
+namespace pv2
+
+// Successor-format design experiment. A durable digest binds the exact
+// canonical branch namespace. This does not authenticate any object or prove
+// directory identity: callers must still hold the guards, pin raw names and
+// files, verify selected commit data and reject an unexpected pending intent.
+pub const MAX_INCREMENTAL_BRANCHES:u64=1024
+
+pub fn incremental_branch_catalog_digest(entries:Vec<RefEntry>)->[u8;32] fails {CodecError}{
+    require(entries.len()<=MAX_INCREMENTAL_BRANCHES,"incremental-branch-limit")?
+    let wire=std.bytes.Bytes.new()
+    wire.push_str("PBIBRANCH1");wire.push_byte(0)
+    wire.push_u32_be(entries.len().to_u32())
+    let names=Set.new<str>()
+    for i in 0..entries.len(){
+        let e=entries[i]
+        require(e.name.starts_with("heads/")&&valid_ref(e.name)&&e.id.kind==5,"incremental-branch-type")?
+        if i>0{require(std.bytes.cmp(entries[i-1].name,e.name)==.Less,"incremental-branch-order")?}
+        let key=std.text.ascii_lower_str(e.name)
+        require(!names.contains(key),"ref-collision")?
+        names.insert(move key)
+        wire.push_u32_be(e.name.len().to_u32());wire.push_str(e.name)
+        wire.push_byte(e.id.kind);wire.push_bytes(e.id.digest)
+    }
+    for e in entries{
+        let key=std.text.ascii_lower_str(e.name)
+        let parts=key.split("/")
+        let prefix=""
+        for i in 0..parts.len()-1{
+            if i!=0{prefix.push("/")}
+            prefix.push(parts[i])
+            require(!names.contains(prefix),"ref-collision")?
+        }
+    }
+    std.crypto.sha256(wire.view_of())
+}
+
+pub fn incremental_branch_selected(entries:Vec<RefEntry>,name:str)->ID fails {CodecError}{
+    let _=incremental_branch_catalog_digest(entries)?
+    require(name.starts_with("heads/")&&valid_ref(name),"incremental-branch-name")?
+    if entries.is_empty(){
+        require(name=="heads/main","incremental-unborn-ref")?
+        return fsck_zero()
+    }
+    for e in entries{
+        if e.name==name{return e.id}
+    }
+    fail CodecError{rule:"incremental-selected-branch-missing"}
+}
+
+// Construct exact prospective catalog while preserving all other refs.
+// Creation requires absence; commit replacement requires exact previous
+// selected address. Root commit may create only unborn main.
+pub fn incremental_branch_transition(entries:Vec<RefEntry>,name:str,previous:Option<ID>,next:ID)->Vec<RefEntry> fails {CodecError}{
+    let _=incremental_branch_catalog_digest(entries)?
+    require(name.starts_with("heads/")&&valid_ref(name)&&next.kind==5,"incremental-branch-type")?
+    let out:Vec<RefEntry>=[]
+    let found=false
+    for e in entries{
+        if e.name==name{
+            require(previous==.Some(e.id),"incremental-branch-cas")?
+            found=true
+        }else{
+            out.push(RefEntry{name:e.name.clone(),id:e.id})
+        }
+    }
+    require(found==(previous is .Some),"incremental-branch-cas")?
+    if entries.is_empty(){require(name=="heads/main","incremental-unborn-ref")?}
+    out.push(RefEntry{name:name.clone(),id:next})
+    out.sort_by {a,b=>std.bytes.cmp(a.name,b.name)}
+    let _=incremental_branch_catalog_digest(out)?
+    move out
+}
+
+// Exact baseline and prospective digests for versioned intent envelopes.
+// This is a comparison primitive, not a live metadata or payload proof.
+pub struct IncrementalBranchIntent{
+    pub before:[u8;32],
+    pub after:[u8;32]
+}
+pub fn incremental_branch_intent(entries:Vec<RefEntry>,name:str,previous:Option<ID>,next:ID)->IncrementalBranchIntent fails {CodecError}{
+    let before=incremental_branch_catalog_digest(entries)?
+    let prospective=incremental_branch_transition(entries,name,previous,next)?
+    let after=incremental_branch_catalog_digest(prospective)?
+    require(before!=after,"incremental-branch-no-change")?
+    IncrementalBranchIntent{before,after}
+}
+// Only caller's explicit recovery mode may accept the prospective state.
+pub fn incremental_branch_intent_state(entries:Vec<RefEntry>,intent:IncrementalBranchIntent,recover:bool)->bool fails {CodecError}{
+    let actual=incremental_branch_catalog_digest(entries)?
+    if actual==intent.before{return false}
+    require(recover&&actual==intent.after,"incremental-branch-intent-changed")?
+    true
+}
+
+// Versioned intent sub-envelope for exact before/after ref and symbolic HEAD
+// states. The *outer* durable workflow intent must additionally bind physical
+// repository identity, index, object append and worktree mutation plan.
+// 1=ADD, 2=COMMIT, 3=RESTORE, 4=branch-create, 5=checkout.
+pub struct IncrementalRefBinding{
+    pub op:u8,
+    pub before_refs:[u8;32],
+    pub after_refs:[u8;32],
+    pub before_head:[u8;32],
+    pub after_head:[u8;32]
+}
+pub fn incremental_ref_binding_wire(b:IncrementalRefBinding)->std.bytes.Bytes fails {CodecError}{
+    require(b.op>=1&&b.op<=5,"incremental-ref-op")?
+    if b.op==2||b.op==4{
+        require(b.before_refs!=b.after_refs&&b.before_head==b.after_head,"incremental-ref-transition")?
+    }else if b.op==5{
+        require(b.before_refs==b.after_refs&&b.before_head!=b.after_head,"incremental-ref-transition")?
+    }else{
+        require(b.before_refs==b.after_refs&&b.before_head==b.after_head,"incremental-ref-transition")?
+    }
+    let wire=std.bytes.Bytes.new()
+    wire.push_str("PBIRFB2");wire.push_byte(0);wire.push_byte(b.op)
+    wire.push_bytes(b.before_refs);wire.push_bytes(b.after_refs)
+    wire.push_bytes(b.before_head);wire.push_bytes(b.after_head)
+    wire.push_bytes(std.crypto.sha256(wire.view_of()))
+    wire
+}
+pub fn incremental_ref_binding_parse(wire:[u8],expected_op:u8)->IncrementalRefBinding fails {CodecError}{
+    require(wire.len()==169&&std.bytes.cmp(wire[..7],"PBIRFB2")==.Equal&&wire[7]==0&&valid_checksum(wire),"incremental-ref-envelope")?
+    let r=std.bytes.Reader.new(wire[8..137])
+    let op=read_u8(mut r)?
+    require(op==expected_op,"incremental-ref-op")?
+    let before_refs=read_digest(mut r)?;let after_refs=read_digest(mut r)?
+    let before_head=read_digest(mut r)?;let after_head=read_digest(mut r)?
+    require(r.is_empty(),"incremental-ref-envelope")?
+    let b=IncrementalRefBinding{op,before_refs,after_refs,before_head,after_head}
+    require(std.bytes.cmp(incremental_ref_binding_wire(b)?.view_of(),wire)==.Equal,"incremental-ref-canonical")?
+    b
+}
+pub fn incremental_ref_binding_build(op:u8,before:Vec<RefEntry>,after:Vec<RefEntry>,head_before:[u8],head_after:[u8])->IncrementalRefBinding fails {CodecError}{
+    let _=parse_head(head_before)?;let _=parse_head(head_after)?
+    let b=IncrementalRefBinding{op,before_refs:incremental_branch_catalog_digest(before)?,after_refs:incremental_branch_catalog_digest(after)?,before_head:std.crypto.sha256(head_before),after_head:std.crypto.sha256(head_after)}
+    let _=incremental_ref_binding_wire(b)?
+    b
+}
+pub fn incremental_ref_binding_state(b:IncrementalRefBinding,entries:Vec<RefEntry>,head:[u8],recover:bool)->bool fails {CodecError}{
+    let _=incremental_ref_binding_wire(b)?
+    let _=parse_head(head)?
+    let refs=incremental_branch_catalog_digest(entries)?
+    let h=std.crypto.sha256(head)
+    if refs==b.before_refs&&h==b.before_head{return false}
+    require(recover&&refs==b.after_refs&&h==b.after_head,"incremental-ref-intent-changed")?
+    true
+}
+
+pub fn incremental_branch_catalog_at(refs:std.os.DirFd,name:str,branch_wire:[u8])->Vec<RefEntry> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let names=fsck_names(refs,false)?
+    let catalog=ref_catalog_raw(refs)?
+    let _=incremental_branch_at(refs,name,branch_wire,catalog,names,true)?
+    require(fsck_names_equal(names,fsck_names(refs,false)?)&&fsck_refs_equal(catalog,ref_catalog_raw(refs)?),"incremental-ref-catalog-changed")?
+    move catalog
+}

@@ -219,9 +219,9 @@ priv fn publish_noreplace(root: std.os.DirFd) needs { Native } fails { std.os.Er
 }
 
 priv fn run(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Fs, std.sys.Stdio, Native } fails { std.os.Errno, std.sys.IoError, std.Malformed, RepoError } {
-    if !args.is_empty()&&(args[0]=="fast-init"||args[0]=="recover-fast-init"){return run_fast_init(args)?}
+    if !args.is_empty()&&(args[0]=="fast-init"||args[0]=="recover-fast-init"||args[0]=="fast-init-branches"||args[0]=="recover-fast-init-branches"){return run_fast_init(args)?}
     if args.len() != 1 {
-        std.sys.Stdio.eprintln("usage: pebble-repo init | fast-init | recover-fast-init | discover")
+        std.sys.Stdio.eprintln("usage: pebble-repo init | fast-init | recover-fast-init | fast-init-branches | recover-fast-init-branches | discover")
         return 2
     }
     if args[0] == "init" {

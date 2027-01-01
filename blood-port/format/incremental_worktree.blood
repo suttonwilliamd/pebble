@@ -235,3 +235,20 @@ priv fn incremental_worktree_changes(root:std.os.DirFd,meta:std.os.DirFd,objects
     }
     changes
 }
+
+// Neutral same-tree branch switch preflight. No worktree write is needed;
+// every tracked regular file must still match its authenticated manifest.
+// Untracked files are preserved because the operation only publishes HEAD.
+// Caller holds both guards, pins metadata and repeats before/after the HEAD
+// publication. Do not claim an immutable worktree snapshot against arbitrary
+// noncooperating future filesystem mutation.
+pub fn incremental_clean_tracked_at(root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,mut snapshot:IncrementalSnapshot,tree:ID,mut budget:u64) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let record=incremental_load_at(meta,objects,mut snapshot,tree,mut budget)?.record
+    require(record.kind==4&&record.edges.len()<=WORK_MAX_FILES,"switch-tree")?
+    for e in record.edges{
+        require(e.mode<2,"switch-regular-file-required")?
+        let .Some(live)=work_tracked_live(root,e.path)? else{fail CodecError{rule:"switch-dirty-tracked"}}
+        let manifest=incremental_load_at(meta,objects,mut snapshot,e.id,mut budget)?.record
+        require(manifest.kind==3&&live.mode==e.mode&&live.size==manifest.total&&live.sum==manifest.checksum,"switch-dirty-tracked")?
+    }
+}

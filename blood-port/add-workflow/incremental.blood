@@ -6,7 +6,7 @@ namespace pebble.addworkflow
 priv const FAST_ADD_LEAF:str="incremental-add-intent.bin"
 priv const FAST_ADD_CATALOG:u64=4140
 priv const FAST_ADD_LIMIT:u64=MAX_BUNDLE+FAST_ADD_CATALOG+8192+270336+1024
-priv struct FastAddBundle{bundle:Bundle,catalog:std.bytes.Bytes,prior:std.bytes.Bytes,pack_name:str,new_addresses:std.bytes.Bytes}
+priv struct FastAddBundle{bundle:Bundle,catalog:std.bytes.Bytes,prior:std.bytes.Bytes,pack_name:str,new_addresses:std.bytes.Bytes,refs:Option<pv2.IncrementalRefBinding>}
 priv struct FastAddProof{marker:Old,head:Old,index:Old,branch:Old,branch_name:str,bound:Binding,refs:Vec<pv2.RefEntry>}
 priv struct FastAddFault{local:Fault,pack:Fault,stage:Fault}
 
@@ -16,7 +16,12 @@ priv fn fast_add_encode(b:FastAddBundle)->std.bytes.Bytes fails {PublishError}{
     require(b.new_addresses.len()<=270336&&b.new_addresses.len()%33==0,"intent","incremental-new-addresses",false)?
     let raw=encode_bundle(b.bundle)?
     let out=std.bytes.Bytes.new()
-    out.push_str("PBIADD1");out.push_byte(0)
+    if b.refs is .Some(refs){
+        out.push_str("PBIADD2");out.push_byte(0)
+        let wire=pv2.incremental_ref_binding_wire(refs) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        let _=pv2.incremental_ref_binding_parse(wire.view_of(),1) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        out.push_bytes(wire.view_of())
+    }else{out.push_str("PBIADD1");out.push_byte(0)}
     out.push_u64_be(b.catalog.len());out.push_bytes(b.catalog.view_of())
     out.push_u64_be(b.prior.len());out.push_bytes(b.prior.view_of())
     out.push_u64_be(b.pack_name.len());out.push_str(b.pack_name)
@@ -26,8 +31,12 @@ priv fn fast_add_encode(b:FastAddBundle)->std.bytes.Bytes fails {PublishError}{
     out
 }
 priv fn fast_add_decode(data:[u8])->FastAddBundle fails {PublishError}{
-    require(data.len()>=120&&data.len()<=FAST_ADD_LIMIT&&std.bytes.cmp(data[..7],"PBIADD1")==.Equal&&data[7]==0&&valid_checksum(data),"intent","incremental-envelope",false)?
+    require(data.len()>=120&&data.len()<=FAST_ADD_LIMIT&&(std.bytes.cmp(data[..7],"PBIADD1")==.Equal||std.bytes.cmp(data[..7],"PBIADD2")==.Equal)&&data[7]==0&&valid_checksum(data),"intent","incremental-envelope",false)?
     let r=std.bytes.Reader.new(data[8..data.len()-32])
+    let refs:Option<pv2.IncrementalRefBinding>=if std.bytes.cmp(data[..7],"PBIADD2")==.Equal{
+        let .Some(wire)=r.take(169) else{fail codec("incremental-ref-envelope")}
+        .Some(pv2.incremental_ref_binding_parse(wire,1) catch {pv2.CodecError{rule}=>fail codec(rule)})
+    }else{.None}
     let n=u64read(mut r)?;require(n>=44&&n<=FAST_ADD_CATALOG,"intent","incremental-catalog-length",false)?
     let .Some(cat)=r.take(n) else{fail codec("incremental-catalog")}
     let m=u64read(mut r)?;require(m>0&&m<=8192,"intent","incremental-prior-length",false)?
@@ -42,7 +51,7 @@ priv fn fast_add_decode(data:[u8])->FastAddBundle fails {PublishError}{
     let .Some(raw)=r.take(l) else{fail codec("incremental-bundle")}
     let c=std.bytes.Bytes.new();c.push_bytes(cat)
     let p=std.bytes.Bytes.new();p.push_bytes(prior)
-    let b=FastAddBundle{bundle:decode_bundle(raw)?,catalog:move c,prior:move p,pack_name:move pack_name,new_addresses:move selected}
+    let b=FastAddBundle{bundle:decode_bundle(raw)?,catalog:move c,prior:move p,pack_name:move pack_name,new_addresses:move selected,refs}
     require(std.bytes.cmp(fast_add_encode(b)?.view_of(),data)==.Equal,"intent","incremental-canonical",false)?
     move b
 }
@@ -52,6 +61,7 @@ priv fn fast_add_intent_pin(path:str,dir:std.os.DirFd,old:Old,bound:Binding,unce
         require(old.exists,"intent","incremental-bundle-missing",uncertain)?
         check_old_at(dir,FAST_ADD_LEAF,old,uncertain)?
         require(!old_value(dir,BUNDLE_LEAF,MAX_BUNDLE)?.exists,"intent","legacy-intent-conflict",uncertain)?
+        require(!old_value(dir,"incremental-branch-intent.bin",4800)?.exists&&!old_value(dir,"incremental-switch-intent.bin",9000)?.exists,"intent","branch-intent-conflict",uncertain)?
     }
     result? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
 }
@@ -60,11 +70,13 @@ priv fn fast_add_auth_intent_pin(path:str,dir:std.os.DirFd,old:Old,bound:Binding
         check_intent_dir(path,dir,bound,uncertain)?
         require(old.exists&&same_old(old,old_value(dir,FAST_ADD_LEAF,FAST_ADD_LIMIT)?),"intent","incremental-bundle-changed",uncertain)?
         require(!old_value(dir,BUNDLE_LEAF,MAX_BUNDLE)?.exists,"intent","legacy-intent-conflict",uncertain)?
+        require(!old_value(dir,"incremental-branch-intent.bin",4800)?.exists&&!old_value(dir,"incremental-switch-intent.bin",9000)?.exists,"intent","branch-intent-conflict",uncertain)?
     }
     result? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
 }
 priv fn fast_add_absent(dir:std.os.DirFd) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
     require(!old_value(dir,FAST_ADD_LEAF,FAST_ADD_LIMIT)?.exists&&!old_value(dir,BUNDLE_LEAF,MAX_BUNDLE)?.exists,"intent","intent-already-exists-use-resume",false)?
+    require(!old_value(dir,"incremental-branch-intent.bin",4800)?.exists&&!old_value(dir,"incremental-switch-intent.bin",9000)?.exists,"intent","branch-intent-conflict",false)?
 }
 priv fn fast_add_save(path:str,dir:std.os.DirFd,b:FastAddBundle,fault:Fault)->Old needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
     fast_add_absent(dir)?
@@ -120,15 +132,20 @@ priv fn fast_add_collect(root:std.os.DirFd,meta:std.os.DirFd,refs:std.os.DirFd)-
     let name=pv2.parse_head(head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
     let leaf=pv2.ref_filename(name) catch {pv2.CodecError{rule}=>fail codec(rule)}
     let branch=old_value(refs,leaf,pv2.MAX_REF_BYTES)?
-    let entries:Vec<pv2.RefEntry>=[]
+    let entries:Vec<pv2.RefEntry>=if pv2.incremental_multibranch_marker(marker.bytes.view_of()){
+        pv2.incremental_branch_catalog_at(refs,name,branch.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    }else{
+    let one:Vec<pv2.RefEntry>=[]
     if branch.exists{
         let entry=pv2.parse_ref(branch.bytes.view_of(),leaf) catch {pv2.CodecError{rule}=>fail codec(rule)}
         require(entry.name==name&&entry.id.kind==5,"cas","incremental-branch",false)?
-        entries.push(entry)
+        one.push(entry)
     }else{
         // Only canonical unborn main is supported. require_ref_catalog_at
         // below rejects every unexpected existing reference.
         require(name=="heads/main","cas","incremental-unborn-main-required",false)?
+    }
+    move one
     }
     pv2.require_ref_catalog_at(refs,entries) catch {pv2.CodecError{rule}=>fail codec(rule)}
     FastAddProof{marker:move marker,head:move head,index:move index,branch:move branch,branch_name:move leaf,bound:bound_descriptors(root,meta)?,refs:move entries}
@@ -161,7 +178,13 @@ priv fn fast_add_parse(b:FastAddBundle,p:FastAddProof)->pebble.stagewriter.Stage
     let i=pebble.stagewriter.parse_intent(normalized.view_of()) catch {pebble.stagewriter.PublishError{stage,reason,uncertain,native_code}=>fail error(stage,reason,uncertain,native_code)}
     i.marker=std.bytes.Bytes.new();i.marker.push_bytes(p.marker.bytes.view_of())
     let head=pv2.parse_head(p.head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
-    let current=if p.branch.exists{require(p.refs.len()==1&&p.refs[0].name==head,"cas","incremental-branch",false)?;p.refs[0].id}else{require(p.refs.is_empty()&&head=="heads/main","cas","incremental-unborn-main-required",false)?;pebble.staging.zero()}
+    let current=if pv2.incremental_multibranch_marker(p.marker.bytes.view_of()){
+        pv2.incremental_branch_selected(p.refs,head) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    }else if p.branch.exists{require(p.refs.len()==1&&p.refs[0].name==head,"cas","incremental-branch",false)?;p.refs[0].id}else{require(p.refs.is_empty()&&head=="heads/main","cas","incremental-unborn-main-required",false)?;pebble.staging.zero()}
+    require(pv2.incremental_multibranch_marker(p.marker.bytes.view_of())==(b.refs is .Some),"intent","incremental-ref-v2-marker-required",false)?
+    if b.refs is .Some(binding){
+        let _=pv2.incremental_ref_binding_state(binding,p.refs,p.head.bytes.view_of(),false) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    }
     require(b.bundle.binding==p.bound&&i.state.head==head&&i.state.base==current&&i.prior==std.enc.hex_32(std.crypto.sha256(b.prior.view_of())),"intent","incremental-original-state",false)?
     require(i.batch_bytes==b.bundle.batch.len()&&i.batch_hash==std.enc.hex_32(std.crypto.sha256(b.bundle.batch.view_of())),"intent","batch-binding",false)?
     require(i.captures.len()+i.deletes.len()>0&&i.captures.len()+i.deletes.len()<=10000,"intent","incremental-selection-limit",false)?
@@ -377,7 +400,9 @@ priv fn fast_add_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std
         // one image derivation and aggregate preflight before saving intent.
         let selected=fast_add_select(meta,objects,mut state.snapshot,captured.batch.view_of())?
         let prior=std.bytes.Bytes.new();prior.push_bytes(p.index.bytes.view_of())
-        let b=FastAddBundle{bundle:move captured,catalog:move selected.base_catalog,prior:move prior,pack_name:move selected.pack_name,new_addresses:move selected.addresses}
+        let b=FastAddBundle{bundle:move captured,catalog:move selected.base_catalog,prior:move prior,pack_name:move selected.pack_name,new_addresses:move selected.addresses,refs:if pv2.incremental_multibranch_marker(p.marker.bytes.view_of()){
+            .Some(pv2.incremental_ref_binding_build(1,p.refs,p.refs,p.head.bytes.view_of(),p.head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)})
+        }else{.None}}
         let i=fast_add_parse(b,p)?
         let _=pebble.staging.incremental_verify_intent_plan(before,fast_add_edges(i),i.deletes,b.bundle.batch.view_of(),i.index.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
         pv2.incremental_repin_identity_at(meta,objects,state.snapshot) catch {pv2.CodecError{rule}=>fail codec(rule)}

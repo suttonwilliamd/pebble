@@ -5,12 +5,15 @@ namespace pv2
 // unrelated historical payloads. Full fsck remains a separate full scan.
 // Do not accept this marker in the ordinary strict v2 parser.
 pub const INCREMENTAL_MARKER:str="pebble-format 2\nrequires incremental-integrity-v1\nrequires staging-v1\n"
+pub const MULTIBRANCH_MARKER:str="pebble-format 2\nrequires incremental-integrity-v2\nrequires staging-v1\n"
+pub fn incremental_multibranch_marker(marker:[u8])->bool{std.bytes.cmp(marker,MULTIBRANCH_MARKER)==.Equal}
+pub fn incremental_marker(marker:[u8])->bool{std.bytes.cmp(marker,INCREMENTAL_MARKER)==.Equal||incremental_multibranch_marker(marker)}
 pub fn marker_caps_incremental(marker:[u8])->StoreCaps fails {CodecError}{
-    require(std.bytes.cmp(marker,INCREMENTAL_MARKER)==.Equal,"incremental-required-marker")?
+    require(incremental_marker(marker),"incremental-required-marker")?
     StoreCaps{filesystem:false,staging:true}
 }
 priv fn marker_caps_for_full_fsck(marker:[u8])->StoreCaps fails {CodecError}{
-    if std.bytes.cmp(marker,INCREMENTAL_MARKER)==.Equal{return marker_caps_incremental(marker)?}
+    if incremental_marker(marker){return marker_caps_incremental(marker)?}
     marker_caps(marker)?
 }
 
@@ -343,14 +346,18 @@ pub fn incremental_read_commit_state_pending_at(meta:std.os.DirFd,objects:std.os
 // Exact unborn reference state requires the canonical HEAD name and no
 // raw ref entries (even invisible temporary names). A missing branch is
 // represented by zero ID, never by interpreting an arbitrary ref wire.
-priv fn incremental_branch_at(refs:std.os.DirFd,name:str,wire:[u8],catalog:Vec<RefEntry>,names:Vec<FsckFile>)->ID needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+priv fn incremental_branch_at(refs:std.os.DirFd,name:str,wire:[u8],catalog:Vec<RefEntry>,names:Vec<FsckFile>,multi:bool)->ID needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
     let leaf=ref_filename(name)?
     if wire.is_empty(){
         require(name=="heads/main"&&catalog.is_empty()&&names.is_empty()&&fsck_stat_at(refs,leaf)?.is_none(),"incremental-unborn-ref")?
         return fsck_zero()
     }
     let branch=parse_ref(wire,leaf)?
-    require(catalog.len()==1&&branch.name==name&&catalog[0].name==name&&catalog[0].id==branch.id&&branch.id.kind==5,"incremental-single-branch")?
+    if multi{
+        require(branch.name==name&&branch.id==incremental_branch_selected(catalog,name)?,"incremental-selected-branch")?
+    }else{
+        require(catalog.len()==1&&branch.name==name&&catalog[0].name==name&&catalog[0].id==branch.id&&branch.id.kind==5,"incremental-single-branch")?
+    }
     require(std.bytes.cmp(read_at(refs,leaf,MAX_REF_BYTES,MAX_REF_BYTES,"ref-not-found")?.view_of(),wire)==.Equal,"incremental-ref-changed")?
     branch.id
 }
@@ -364,10 +371,11 @@ priv fn incremental_read_commit_state_mode(meta:std.os.DirFd,objects:std.os.DirF
     require(std.bytes.cmp(initial.marker.bytes.view_of(),marker)==.Equal&&std.bytes.cmp(initial.head.bytes.view_of(),head)==.Equal,"incremental-metadata-changed")?
     let name=parse_head(head)?
     let refs_start=ref_catalog_raw(refs)?;let rn=fsck_names(refs,false)?
-    let current=incremental_branch_at(refs,name,branch_wire,refs_start,rn)?
+    let current=incremental_branch_at(refs,name,branch_wire,refs_start,rn,incremental_multibranch_marker(marker))?
     require((base!=fsck_zero()&&current.kind==5)||(base==fsck_zero()&&name=="heads/main"),"incremental-commit-unborn")?
     require(pending.is_empty()||current==base,"incremental-pending-branch")?
     let snapshot=if pending.is_empty(){incremental_open_at(meta,objects)?}else{incremental_open_pending_at(meta,objects,pending,base_catalog)?}
+    if incremental_multibranch_marker(marker){for e in refs_start{require(incremental_has(snapshot,e.id),"incremental-ref-target-missing")?}}
     let budget=MAX_GRAPH_READ
     let old_entries:Vec<Edge>=if base==fsck_zero(){[]}else{
         let c=incremental_load_at(meta,objects,mut snapshot,base,mut budget)?.record
@@ -390,6 +398,6 @@ priv fn incremental_read_commit_state_mode(meta:std.os.DirFd,objects:std.os.DirF
     incremental_verify_changed(meta,objects,mut snapshot,old_entries,staged.edges)?
     if pending.is_empty(){incremental_repin_at(meta,objects,snapshot)?}else{incremental_repin_pending_at(meta,objects,snapshot,pending)?}
     let refs_end=ref_catalog_raw(refs)?;let rn_end=fsck_names(refs,false)?
-    require(fsck_metadata_equal(initial,fsck_metadata(meta)?)&&fsck_refs_equal(refs_start,refs_end)&&fsck_names_equal(rn,rn_end)&&incremental_branch_at(refs,name,branch_wire,refs_end,rn_end)?==current,"incremental-metadata-changed")?
+    require(fsck_metadata_equal(initial,fsck_metadata(meta)?)&&fsck_refs_equal(refs_start,refs_end)&&fsck_names_equal(rn,rn_end)&&incremental_branch_at(refs,name,branch_wire,refs_end,rn_end,incremental_multibranch_marker(marker))?==current,"incremental-metadata-changed")?
     IncrementalCommitState{base,tree,base_entries:move old_entries,staged_entries:move staged.edges,snapshot:move snapshot}
 }

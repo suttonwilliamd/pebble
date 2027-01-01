@@ -15,7 +15,7 @@ priv fn incremental_patch_matches(name:str,paths:Vec<str>)->bool{
     for path in paths{if path=="."||name==path||name.starts_with("$path/"){return true}}
     false
 }
-priv fn incremental_patch_load(root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,mut s:IncrementalSnapshot,start:ID,current:ID,head:str,index:[u8],request:IncrementalPatchRequest,explicit_revision:bool,mut budget:u64)->IncrementalPatchResult needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+priv fn incremental_patch_load(root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,mut s:IncrementalSnapshot,start:ID,current:ID,head:str,index:[u8],request:IncrementalPatchRequest,explicit_revision:bool,refs:Vec<RefEntry>,mut budget:u64)->IncrementalPatchResult needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
     require(request.kind<=3&&request.paths.len()<=10000,"incremental-patch-query")?
     let identity:Option<Identity>=.None
     let before:Vec<Edge>=[]
@@ -28,7 +28,7 @@ priv fn incremental_patch_load(root:std.os.DirFd,meta:std.os.DirFd,objects:std.o
         identity=.Some(move commit.identity)
     }else if request.kind==1{
         let .Some(base)=request.base else{fail CodecError{rule:"incremental-pair-base"}}
-        let id=incremental_history_resolve(meta,objects,mut s,current,head,base,mut budget)?
+        let id=incremental_history_resolve(meta,objects,mut s,current,head,base,refs,mut budget)?
         before=incremental_patch_tree(meta,objects,mut s,id,mut budget)?
         after=incremental_patch_tree(meta,objects,mut s,start,mut budget)?
     }else{
@@ -81,7 +81,7 @@ pub fn incremental_patch(root_path:str,revision:Option<str>,request:IncrementalP
     let meta=open_child(root,".pebble")?
     defer std.os.DirFd.close_quiet(move meta)
     let marker=fsck_read_meta(meta,"format",128)?
-    if marker is .Some(m)&&std.bytes.cmp(m.bytes.view_of(),INCREMENTAL_MARKER)==.Equal{
+    if marker is .Some(m)&&incremental_marker(m.bytes.view_of()){
         return incremental_history_query(root_path,root,meta,revision,false,.None,.Some(request.clone()),false)?.patch
     }
     .None

@@ -28,7 +28,23 @@ priv fn capture_pins(meta:std.os.DirFd,refs:std.os.DirFd)->Vec<RawPin> needs {st
     let refname="refs/";refname.push(refleaf)
     let index=capture_pin(meta,"index","index",8192,true)?
     let branch=capture_pin(refs,refleaf,refname,pv2.MAX_REF_BYTES,true)?
-    [move marker,move head,move index,move branch]
+    let additional:Vec<RawPin>=[]
+    if pv2.incremental_multibranch_marker(marker.bytes.view_of()){
+        let catalog=pv2.incremental_branch_catalog_at(refs,name,branch.bytes.view_of())?
+        for e in catalog{
+            if e.name==name{continue}
+            let leaf=pv2.ref_filename(e.name)?
+            let pin=capture_pin(refs,leaf,"refs/$leaf",pv2.MAX_REF_BYTES,false)?
+            let actual=pv2.parse_ref(pin.bytes.view_of(),leaf)?
+            pv2.require(actual.name==e.name&&actual.id==e.id,"capture-catalog-pin")?
+            additional.push(move pin)
+        }
+        let expected=pv2.incremental_branch_catalog_at(refs,name,branch.bytes.view_of())?
+        pv2.require(pv2.incremental_branch_catalog_digest(catalog)?==pv2.incremental_branch_catalog_digest(expected)?,"capture-catalog-changed")?
+    }
+    let out:Vec<RawPin>=[move marker,move head,move index,move branch]
+    for p in additional{out.push(RawPin{name:p.name.clone(),stamp:p.stamp,bytes:p.bytes.clone()})}
+    move out
 }
 priv fn pins_equal(a:Vec<RawPin>,b:Vec<RawPin>)->bool{
     if a.len()!=b.len(){return false}

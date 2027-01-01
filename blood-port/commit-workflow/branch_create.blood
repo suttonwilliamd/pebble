@@ -1,0 +1,220 @@
+namespace pebble.commitworkflow
+
+// Separate versioned branch-create transaction. Only the explicit successor
+// marker is admitted. No change to HEAD, worktree, current index, pack catalog
+// or existing ref. The external durable intent is retained for explicit replay.
+priv const BRANCH_LEAF:str="incremental-branch-intent.bin"
+priv const BRANCH_LIMIT:u64=4800
+priv const REF_INTENT_LIMIT:u64=9000
+priv struct BranchIntent{bound:Binding,name:str,target:pv2.ID,refs:pv2.IncrementalRefBinding,index_hash:[u8;32],pack_hash:[u8;32]}
+priv fn br_digest(mut r:std.bytes.Reader)->[u8;32] fails {PublishError}{
+    let .Some(raw)=r.take(32) else{fail codec("branch-intent-frame")}
+    let out:[u8;32]=[0;32]
+    for i in 0..32{out[i]=raw[i]}
+    out
+}
+priv fn br_encode(b:BranchIntent)->std.bytes.Bytes fails {PublishError}{
+    require(b.name.starts_with("heads/")&&pv2.valid_ref(b.name)&&b.target.kind==5,"intent","branch-intent-target",false)?
+    let binding=pv2.incremental_ref_binding_wire(b.refs) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let _=pv2.incremental_ref_binding_parse(binding.view_of(),4) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let out=std.bytes.Bytes.new();out.push_str("PBIBRC2");out.push_byte(0)
+    out.push_u64_be(b.bound.root_dev);out.push_u64_be(b.bound.root_ino);out.push_u64_be(b.bound.meta_dev);out.push_u64_be(b.bound.meta_ino)
+    out.push_u64_be(b.name.len());out.push_str(b.name);out.push_byte(b.target.kind);out.push_bytes(b.target.digest)
+    out.push_bytes(binding.view_of());out.push_bytes(b.index_hash);out.push_bytes(b.pack_hash);checked(mut out)
+    require(out.len()<=BRANCH_LIMIT,"intent","branch-intent-limit",false)?
+    out
+}
+priv fn br_decode(data:[u8])->BranchIntent fails {PublishError}{
+    require(data.len()>=346&&data.len()<=BRANCH_LIMIT&&std.bytes.cmp(data[..7],"PBIBRC2")==.Equal&&data[7]==0&&valid_checksum(data),"intent","branch-intent-envelope",false)?
+    let r=std.bytes.Reader.new(data[8..data.len()-32])
+    let bound=Binding{root_dev:u64read(mut r)?,root_ino:u64read(mut r)?,meta_dev:u64read(mut r)?,meta_ino:u64read(mut r)?}
+    let n=u64read(mut r)?;require(n>0&&n<=4096,"intent","branch-intent-name",false)?
+    let .Some(raw)=r.take(n) else{fail codec("branch-intent-name")}
+    let name=std.text.from_utf8_slice(raw) catch {std.Malformed=>fail codec("branch-intent-name")}
+    let .Some(kind)=r.u8() else{fail codec("branch-intent-target")}
+    let target=pv2.ID{kind,digest:br_digest(mut r)?}
+    let .Some(refs_wire)=r.take(169) else{fail codec("branch-intent-frame")}
+    let refs=pv2.incremental_ref_binding_parse(refs_wire,4) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let index_hash=br_digest(mut r)?;let pack_hash=br_digest(mut r)?
+    require(r.is_empty(),"intent","branch-intent-frame",false)?
+    let b=BranchIntent{bound,name:move name,target,refs,index_hash,pack_hash}
+    require(std.bytes.cmp(br_encode(b)?.view_of(),data)==.Equal,"intent","branch-intent-canonical",false)?
+    move b
+}
+priv fn br_no_conflict(dir:std.os.DirFd,uncertain:bool,leaf_name:str) needs {std.os.Libc} fails {PublishError}{
+    for leaf in [BUNDLE_LEAF,FAST_LEAF,"intent.bin","incremental-add-intent.bin",BRANCH_LEAF,"incremental-switch-intent.bin"]{
+        if leaf==leaf_name{continue}
+        let _=dir.fstatat_bytes(leaf,NOFOLLOW) catch {std.os.Errno{code}=>{if code==2{continue};fail error("intent","branch-intent-conflict-stat",uncertain,code)}}
+        fail error("intent","branch-intent-conflict",uncertain,0)
+    }
+}
+priv fn br_pin_intent(path:str,dir:std.os.DirFd,old:Old,bound:Binding,uncertain:bool,leaf_name:str) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    check_intent_dir(path,dir,bound,uncertain)?
+    br_no_conflict(dir,uncertain,leaf_name)?
+    require(old.exists&&same_old(old,old_value(dir,leaf_name,REF_INTENT_LIMIT)?),"intent","branch-intent-changed",uncertain)?
+}
+priv fn br_save(path:str,dir:std.os.DirFd,wire:[u8],bound:Binding,fault:Fault,leaf_name:str)->Old needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    check_intent_dir(path,dir,bound,false)?;br_no_conflict(dir,false,leaf_name)?
+    let old=old_value(dir,leaf_name,REF_INTENT_LIMIT)?
+    require(!old.exists,"intent","branch-intent-exists-use-resume",false)?
+    let staged=stage(dir,leaf_name,wire,"bundle",fault)?
+    let result=try{
+        hook(fault,"bundle-before-publish",false)?
+        check_intent_dir(path,dir,bound,false)?;br_no_conflict(dir,false,leaf_name)?
+        let candidate=old_value(dir,staged.temp,REF_INTENT_LIMIT)?
+        require(candidate.exists&&std.bytes.cmp(candidate.bytes.view_of(),wire)==.Equal,"intent","branch-intent-temp-changed",false)?
+        let stamp=write_metadata(dir,staged,old)?
+        hook(fault,"bundle-visible",true)?
+        dir_sync(dir,true)?;hook(fault,"bundle-durable",true)?
+        assert_visible(dir,staged,stamp)?
+        let saved=old_value(dir,leaf_name,REF_INTENT_LIMIT)?
+        require(saved.exists&&std.bytes.cmp(saved.bytes.view_of(),wire)==.Equal,"intent","branch-intent-changed",true)?
+        br_pin_intent(path,dir,saved,bound,true,leaf_name)?
+        saved
+    }
+    let cleanup=try cleanup_stage(dir,staged.temp,staged.stamp)
+    let out=result?
+    cleanup? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+    out
+}
+priv fn br_ref_plan(b:BranchIntent,p:Proof)->bool fails {PublishError}{
+    let head=pv2.parse_head(p.head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let current=fast_current(p,head)?
+    require(current==b.target&&head!=b.name&&std.crypto.sha256(p.index.bytes.view_of())==b.index_hash,"intent","branch-original-state-changed",false)?
+    let consumed=pv2.incremental_ref_binding_state(b.refs,p.refs,p.head.bytes.view_of(),true) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let before:Vec<pv2.RefEntry>=if consumed{
+        let old:Vec<pv2.RefEntry>=[]
+        let found=false
+        for e in p.refs{
+            if e.name==b.name{require(e.id==b.target,"intent","branch-target-changed",false)?;found=true}
+            else{old.push(pv2.RefEntry{name:e.name.clone(),id:e.id})}
+        }
+        require(found,"intent","branch-target-missing",false)?
+        move old
+    }else{p.refs}
+    let after=pv2.incremental_branch_transition(before,b.name,.None,b.target) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let binding=pv2.incremental_ref_binding_build(4,before,after,p.head.bytes.view_of(),p.head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    require(binding.before_refs==b.refs.before_refs&&binding.after_refs==b.refs.after_refs&&binding.before_head==b.refs.before_head&&binding.after_head==b.refs.after_head,"intent","branch-ref-transition",false)?
+    consumed
+}
+priv fn br_auth(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,p:Proof,snapshot:pv2.IncrementalSnapshot,ip:str,idir:std.os.DirFd,old:Old,bound:Binding,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    fast_meta_pin(path,root,meta,objects,refs,wt,writer,p,uncertain)?
+    br_pin_intent(ip,idir,old,bound,uncertain,BRANCH_LEAF)?
+    pv2.incremental_repin_at(meta,objects,snapshot) catch {pv2.CodecError{rule}=>fail error("pins",rule,uncertain,0)}
+    fast_meta_pin(path,root,meta,objects,refs,wt,writer,p,uncertain)?
+    br_pin_intent(ip,idir,old,bound,uncertain,BRANCH_LEAF)?
+}
+priv fn br_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,ip:str,name:Option<str>,fault:Fault)->bool needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    let bound=bound_dirs(root,meta)?
+    let p=fast_collect(meta,refs)?
+    require(pv2.incremental_multibranch_marker(p.marker.bytes.view_of()),"guard","multibranch-marker-required",false)?
+    require(std.bytes.cmp(p.index.bytes.view_of(),pebble.staging.NEUTRAL)==.Equal,"guard","branch-neutral-index-required",false)?
+    fast_meta_pin(path,root,meta,objects,refs,wt,writer,p,false)?
+    let head=pv2.parse_head(p.head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let current=fast_current(p,head)?
+    require(current.kind==5,"guard","branch-existing-commit-required",false)?
+    let snap=pv2.incremental_open_at(meta,objects) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    for e in p.refs{require(pv2.incremental_has(snap,e.id),"graph","incremental-ref-target-missing",false)?}
+    let budget=pv2.MAX_GRAPH_READ
+    let c=pv2.incremental_load_at(meta,objects,mut snap,current,mut budget) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    require(c.record.kind==5&&c.record.edges.len()>0&&c.record.edges[0].id.kind==4,"graph","branch-selected-commit",false)?
+    for i in 1..c.record.edges.len(){require(pv2.incremental_has(snap,c.record.edges[i].id),"graph","branch-parent-missing",false)?}
+    let tree=pv2.incremental_load_at(meta,objects,mut snap,c.record.edges[0].id,mut budget) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    require(tree.record.kind==4,"graph","branch-selected-tree",false)?
+    let catalog=pv2.incremental_catalog(snap)
+    let idir=external_intent_dir(ip,bound)?
+    defer std.os.DirFd.close_quiet(move idir)
+    br_no_conflict(idir,false,BRANCH_LEAF)?
+    let old=if name is .Some(target){
+        let after=pv2.incremental_branch_transition(p.refs,target,.None,current) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        let binding=pv2.incremental_ref_binding_build(4,p.refs,after,p.head.bytes.view_of(),p.head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        let b=BranchIntent{bound,name:target.clone(),target:current,refs:binding,index_hash:std.crypto.sha256(p.index.bytes.view_of()),pack_hash:std.crypto.sha256(catalog.view_of())}
+        let wire=br_encode(b)?
+        pv2.incremental_repin_at(meta,objects,snap) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        fast_meta_pin(path,root,meta,objects,refs,wt,writer,p,false)?
+        let saved=br_save(ip,idir,wire.view_of(),bound,fault,BRANCH_LEAF)?
+        hook(fault,"after-bundle",true)?
+        move saved
+    }else{
+        let prior=old_value(idir,BRANCH_LEAF,BRANCH_LIMIT)?
+        require(prior.exists,"intent","branch-intent-missing",false)?
+        br_pin_intent(ip,idir,prior,bound,false,BRANCH_LEAF)?
+        reaffirm(idir,BRANCH_LEAF,prior,no_fault())?;dir_sync(idir,false)?
+        br_pin_intent(ip,idir,prior,bound,false,BRANCH_LEAF)?
+        move prior
+    }
+    let b=br_decode(old.bytes.view_of())?
+    require(b.bound==bound&&b.pack_hash==std.crypto.sha256(catalog.view_of()),"intent","branch-repository-or-pack-changed",false)?
+    let consumed=br_ref_plan(b,p)?
+    require(name.is_none()||!consumed,"intent","branch-intent-already-complete",false)?
+    let leaf=pv2.ref_filename(b.name) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    let target=old_value(refs,leaf,pv2.MAX_REF_BYTES)?
+    let wire=branch_wire(b.name,b.target)
+    require(target.exists==consumed&&(!consumed||std.bytes.cmp(target.bytes.view_of(),wire.view_of())==.Equal),"cas","branch-target-state-changed",false)?
+    br_auth(path,root,meta,objects,refs,wt,writer,p,snap,ip,idir,old,bound,consumed)?
+    // Preserve the old referenced payload's durability before a new ref
+    // can point at it. Same packed-file barriers as guarded commit.
+    let _=fast_reaffirm_physical(meta,snap,fault)?
+    reaffirm(meta,"HEAD",p.head,fault)?;reaffirm(meta,"index",p.index,fault)?;reaffirm(refs,p.leaf,p.branch,fault)?
+    dir_sync(meta,consumed)?;dir_sync(refs,consumed)?
+    if consumed{
+        reaffirm(refs,leaf,target,fault)?;dir_sync(refs,true)?
+        br_auth(path,root,meta,objects,refs,wt,writer,p,snap,ip,idir,old,bound,true)?
+        require(same_old(target,old_value(refs,leaf,pv2.MAX_REF_BYTES)?),"cas","branch-target-changed",true)?
+        return true
+    }
+    let staged=stage(refs,leaf,wire.view_of(),"branch",fault)?
+    let result=try{
+        hook(fault,"branch-before",true)?
+        br_auth(path,root,meta,objects,refs,wt,writer,p,snap,ip,idir,old,bound,true)?
+        let candidate=old_value(refs,staged.temp,pv2.MAX_REF_BYTES)?
+        require(candidate.exists&&std.bytes.cmp(candidate.bytes.view_of(),wire.view_of())==.Equal,"cas","branch-stage-changed",true)?
+        let stamp=write_metadata(refs,staged,target)?
+        hook(fault,"branch-visible",true)?;dir_sync(refs,true)?;hook(fault,"branch-durable",true)?
+        assert_visible(refs,staged,stamp)?
+        p.refs=pv2.incremental_branch_transition(p.refs,b.name,.None,b.target) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        br_auth(path,root,meta,objects,refs,wt,writer,p,snap,ip,idir,old,bound,true)?
+        let exact=old_value(refs,leaf,pv2.MAX_REF_BYTES)?
+        require(exact.exists&&std.bytes.cmp(exact.bytes.view_of(),wire.view_of())==.Equal,"cas","branch-target-changed",true)?
+    }
+    let cleanup=try cleanup_stage(refs,staged.temp,staged.stamp)
+    result?
+    cleanup? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+    false
+}
+priv fn br_workflow(path:str,ip:str,name:Option<str>,fault:Fault)->bool needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    let root=open_root(path)?;defer std.os.DirFd.close_quiet(move root)
+    let meta=open_child(root,".pebble")?;defer std.os.DirFd.close_quiet(move meta)
+    let objects=open_child(meta,"objects")?;defer std.os.DirFd.close_quiet(move objects)
+    let refs=open_child(meta,"refs")?;defer std.os.DirFd.close_quiet(move refs)
+    fast_marker(meta)?;worktree_guard(meta,false)?
+    let wt=acquire(meta,"worktree.guard")?
+    let result=try{
+        worktree_pin(meta,wt,false)?
+        let writer=acquire(meta,"write.guard")?
+        let result=try br_locked(path,root,meta,objects,refs,wt,writer,ip,name,fault)
+        let released=try release(move writer)
+        let value=result?;released?;value
+    }
+    let released=try release(move wt)
+    let out=result?;released?;out
+}
+priv fn br_run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    let create=args[0]=="branch-create"
+    let n=if create{4u64}else{3u64}
+    require(args.len()>=n&&args.len()<=n+1,"args","branch-args",false)?
+    let fault=no_fault()
+    if args.len()==n+1{
+        let a=args[n]
+        if a.starts_with("--pause="){fault.pause_at=a[8..].clone()}
+        else if a.starts_with("--fail="){fault.fail_at=a[7..].clone()}
+        else{fail codec("branch-args")}
+        let seam=if fault.pause_at!=""{fault.pause_at}else{fault.fail_at}
+        let allowed:Vec<str>=["bundle-before-publish","bundle-visible","bundle-durable","after-bundle","branch-before","branch-visible","branch-durable"]
+        require(allowed.contains(seam),"args","branch-fault",false)?
+    }
+    let name:Option<str>=if create{.Some(args[3].clone())}else{.None}
+    let already=br_workflow(args[1],args[2],name,fault)?
+    std.sys.Stdio.write_out(if already{"OK branch already-complete\n"}else{"OK branch created\n"}) catch {std.sys.IoError{..}=>fail error("ack","stdout",true,0)}
+    0
+}

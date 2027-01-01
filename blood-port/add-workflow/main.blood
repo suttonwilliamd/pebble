@@ -292,7 +292,7 @@ priv fn use_incremental_route(repo:str)->bool needs {std.os.Libc,std.sys.Fs} fai
     defer std.os.DirFd.close_quiet(move meta)
     let m=old_value(meta,"format",128)?
     require(m.exists,"route","missing-format",false)?
-    std.bytes.cmp(m.bytes.view_of(),"pebble-format 2\nrequires incremental-integrity-v1\nrequires staging-v1\n")==.Equal
+    pv2.incremental_marker(m.bytes.view_of())
 }
 priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.packappend.Native,pebble.stagewriter.Native,pebble.retentionreceipt.Native,pebble.retentioncompact.Native} fails {PublishError}{
     if args.len()>0&&(args[0]=="fast-add"||args[0]=="fast-add-resume"){return fast_add_run(args)?}
