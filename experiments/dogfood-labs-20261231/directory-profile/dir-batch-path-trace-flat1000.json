@@ -1,0 +1,130 @@
+{
+  "source": "LIBC INTERPOSED DIAGNOSTIC ONLY; not a benchmark",
+  "count": 1000,
+  "layout": "flat",
+  "payload_classes": 256,
+  "seed_digest": "7983f5355e3668d568362b15c9a2ae0e161e1f3d4d4d955e773665323f3d485b",
+  "native_base_bundle_sha256": {
+    "pebble-blood": "f5e87aefa8639b65d9cda51c1a4379e8ea51e9d58829184fd7182435581c3f9c",
+    "pebble-diff-log": "1ca3421ba763f2450e2a1f5786f37105f923d5cfbdf001a3c03dd4eacaeca544",
+    "pebble-guardedcheckout": "47ec746b9f85ddf1a702bee69004c758fcdea45ab7a3c47c8db74b5faef8abad",
+    "pebble-inspect": "b092eb03ff3cbaf126184624de7798980f39e222c6e9a3c220c5b01552252351",
+    "pebble-native-add": "3a5622def3378c2542622f941003750c20491ff8676ef2c0fc17ba8cbbd75d3d",
+    "pebble-native-commit": "74772bd989cd94c6b230a98647cc2bb78748a713f568f4fad1b6ecde2cc4d662",
+    "pebble-nestedrestore": "410f3cd19d94d6c42002032f6dc155d82c6d0bbf784c4821bf5c75cc9ddb4f6d",
+    "pebble-repo": "26f1a0248f61c28cd22a023d381baa636840cfc1c4c96b1b3522ee25857619c5",
+    "pebble-singlerestore": "10558e1588f881af403ed9de65debc26c435bba4d0573b6c6e01038a130f3790",
+    "pv2-codec": "6a4799d71aba5165ff431c1733d67cbe796d7f096fe2df08ab0c4e1501462e0d"
+  },
+  "native_candidate_bundle_sha256": {
+    "pebble-blood": "f5e87aefa8639b65d9cda51c1a4379e8ea51e9d58829184fd7182435581c3f9c",
+    "pebble-diff-log": "1ca3421ba763f2450e2a1f5786f37105f923d5cfbdf001a3c03dd4eacaeca544",
+    "pebble-guardedcheckout": "47ec746b9f85ddf1a702bee69004c758fcdea45ab7a3c47c8db74b5faef8abad",
+    "pebble-inspect": "b092eb03ff3cbaf126184624de7798980f39e222c6e9a3c220c5b01552252351",
+    "pebble-native-add": "9461e3f421dca47ee272dffe1d3b07d67366593f12712be01a7ef7972a27789f",
+    "pebble-native-commit": "74772bd989cd94c6b230a98647cc2bb78748a713f568f4fad1b6ecde2cc4d662",
+    "pebble-nestedrestore": "410f3cd19d94d6c42002032f6dc155d82c6d0bbf784c4821bf5c75cc9ddb4f6d",
+    "pebble-repo": "26f1a0248f61c28cd22a023d381baa636840cfc1c4c96b1b3522ee25857619c5",
+    "pebble-singlerestore": "10558e1588f881af403ed9de65debc26c435bba4d0573b6c6e01038a130f3790",
+    "pv2-codec": "6a4799d71aba5165ff431c1733d67cbe796d7f096fe2df08ab0c4e1501462e0d"
+  },
+  "rows": [
+    {
+      "pair": 0,
+      "lane": "base",
+      "count": 1000,
+      "add": {
+        "wall_s": 0.645752954,
+        "cpu_s": 0.641777,
+        "maxrss_kib": 17280
+      },
+      "commit": {
+        "wall_s": 0.038705988,
+        "cpu_s": 0.037862,
+        "maxrss_kib": 18152
+      },
+      "history": [
+        "05068339c986fbc129fb9b328593924bbf3fce56e9d1175a55add21161c4203a86"
+      ],
+      "records": 770,
+      "pack_bytes": 156278,
+      "staged_file_checks": 1000,
+      "historical_file_checks": 1000,
+      "total_wall_s": 0.684458942,
+      "total_cpu_s": 0.679639
+    },
+    {
+      "pair": 0,
+      "lane": "candidate",
+      "count": 1000,
+      "add": {
+        "wall_s": 0.155853029,
+        "cpu_s": 0.154358,
+        "maxrss_kib": 18152
+      },
+      "commit": {
+        "wall_s": 0.060108738,
+        "cpu_s": 0.05293099999999999,
+        "maxrss_kib": 18280
+      },
+      "history": [
+        "05068339c986fbc129fb9b328593924bbf3fce56e9d1175a55add21161c4203a86"
+      ],
+      "records": 770,
+      "pack_bytes": 156278,
+      "staged_file_checks": 1000,
+      "historical_file_checks": 1000,
+      "total_wall_s": 0.215961767,
+      "total_cpu_s": 0.207289
+    },
+    {
+      "pair": 0,
+      "lane": "git",
+      "count": 1000,
+      "add": {
+        "wall_s": 0.057390197,
+        "cpu_s": 0.05678,
+        "maxrss_kib": 18664
+      },
+      "commit": {
+        "wall_s": 0.022696144,
+        "cpu_s": 0.021163,
+        "maxrss_kib": 18664
+      },
+      "history": [
+        "4649b174ec85f6c9f5b1df725be24be96dbb33d0"
+      ],
+      "staged_file_checks": 1000,
+      "historical_file_checks": 1000,
+      "total_wall_s": 0.080086341,
+      "total_cpu_s": 0.077943
+    }
+  ],
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "method": "fresh disposable directories, exact actual staged and committed file images; same explicit selection all paths; no preexisting history",
+  "git_version": "git version 2.56.1",
+  "exact_native_witness": {
+    "stage": {
+      "HEAD": "416e22d8218bcd2347e25ccd5010ddf883b390111f61812c3a378ca1927aa24e",
+      "format": "0b5665bc417b1c17576e038e894cd8700970e15bdf048e6d1a1f3532a6b1209e",
+      "index": "1cc7d07f004f193dc2b819534c4cde2832416fbfcbf4d0b07f1c88358778ff0b",
+      "pack-957d3cb73db596b0f44e1d76df06840dd2f97392d45ba14227d481ca9983615f.idx": "89cbbbc72e2e2cdc7103fa7eb5f45c8d1e8ceacfa69d2fafabbbbce47713badc",
+      "pack-957d3cb73db596b0f44e1d76df06840dd2f97392d45ba14227d481ca9983615f.pack": "767ff6b155b9dddd894f8d31caaf17e6dd65867d13611120eaa740ad17090cbb",
+      "pack-catalog": "abc032282dea37687790e6498766d4ad45c0ae649d8ca12e5a8b77cc3e094c76"
+    },
+    "final": {
+      "HEAD": "416e22d8218bcd2347e25ccd5010ddf883b390111f61812c3a378ca1927aa24e",
+      "format": "0b5665bc417b1c17576e038e894cd8700970e15bdf048e6d1a1f3532a6b1209e",
+      "index": "77fe11351643f35ed107289837d4142daf30310a620a1329d46f80faf13bed25",
+      "pack-7453ae4b74327030edf5dd50054c4d53b41c440d19128dd99e868026c05409a9.idx": "2d071545828cea384b3e34a82c2a733dd9b125db131c379c2d4bf9680954a41a",
+      "pack-7453ae4b74327030edf5dd50054c4d53b41c440d19128dd99e868026c05409a9.pack": "4830d580959e6445384d51870693c5af028da182951be6c808f38df5c905b3ba",
+      "pack-957d3cb73db596b0f44e1d76df06840dd2f97392d45ba14227d481ca9983615f.idx": "89cbbbc72e2e2cdc7103fa7eb5f45c8d1e8ceacfa69d2fafabbbbce47713badc",
+      "pack-957d3cb73db596b0f44e1d76df06840dd2f97392d45ba14227d481ca9983615f.pack": "767ff6b155b9dddd894f8d31caaf17e6dd65867d13611120eaa740ad17090cbb",
+      "pack-catalog": "cb05b1dccee28f6ecd8fd4f73e5b928b8f397af63c60a1c5185b70b479bd9bcc",
+      "refs/c316ccb36a95a977918874d43e722a5a7d9ef74b138f3b76078f6993c14a799f.ref": "706ffc6625788d8af4820b27f6ee10469492db21abbccf93934cb50d7cb163fe"
+    },
+    "history": [
+      "05068339c986fbc129fb9b328593924bbf3fce56e9d1175a55add21161c4203a86"
+    ]
+  }
+}

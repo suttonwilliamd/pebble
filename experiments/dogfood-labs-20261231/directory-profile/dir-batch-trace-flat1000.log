@@ -1,0 +1,8 @@
+Traceback (most recent call last):
+  File "/workspace/scratch/0287fd54cdb5/pebble-architecture-dec31/many_flat_dogfood_trace.py", line 224, in <module>
+    ad=intent(where,'add');row['add'],_=timed(add_cmd(cli,repo,ad,paths),repo,env)
+                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scratch/0287fd54cdb5/pebble-architecture-dec31/many_flat_dogfood_trace.py", line 63, in timed
+    assert q.returncode==0,(cmd[:5],out[-400:],err[-800:])
+           ^^^^^^^^^^^^^^^
+AssertionError: (['strace', '-f', '-c', '-o', '/workspace/scratch/0287fd54cdb5/pebble-architecture-dec31/dir-batch-trace-flat1000/0-base-add.txt'], b'', b'strace: test_ptrace_get_syscall_info: PTRACE_TRACEME: Operation not permitted\nstrace: ptrace(PTRACE_TRACEME, ...): Operation not permitted\nstrace: PTRACE_SETOPTIONS: Operation not permitted\nstrace: cleanup: waitpid(-1, __WALL): No child processes\n')
