@@ -306,6 +306,7 @@ priv fn incremental_worktree_changes(root:std.os.DirFd,meta:std.os.DirFd,objects
     ordered.sort()
     let changes:Vec<IncrementalPatchEntry>=[];let used:u64=0
     let materialization_proofs=Map.new<str,WorkDirProof>()
+    let materialized:u64=0
     let scoped_materialization=ordered.len()>=128
     for path in ordered{
         let a:Option<Edge>=if old.get_cloned(path) is .Some(i){.Some(before[i].clone())}else{.None}
@@ -317,7 +318,10 @@ priv fn incremental_worktree_changes(root:std.os.DirFd,meta:std.os.DirFd,objects
                 if record.total==f.size&&record.checksum==f.sum{continue}
             }
             let ad=if a is .Some(e){let target=incremental_restore_materialize(meta,objects,mut snapshot,e,mut budget)?;move target.data}else{std.bytes.Bytes.new()}
-            let bd=work_read_live(root,f,scoped_materialization,mut materialization_proofs)?
+            // Preserve the original path for sparse edits. Admit fresh scoped
+            // proofs only after eight actual live materializations.
+            let bd=work_read_live(root,f,scoped_materialization&&materialized>=8,mut materialization_proofs)?
+            materialized+=1
             require(ad.len()<=134217728-used&&bd.len()<=134217728-used-ad.len(),"incremental-patch-bytes-limit")?
             used+=ad.len()+bd.len()
             changes.push(IncrementalPatchEntry{path:path.clone(),old_mode:am,new_mode:.Some(f.mode),old_data:move ad,new_data:move bd})
