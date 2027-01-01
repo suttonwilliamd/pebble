@@ -96,20 +96,33 @@ priv fn compare_recapture_at(root:std.os.DirFd,captures:Vec<str>,plan:pebble.sta
     let sorted=captures.clone();sorted.sort()
     let previous=""
     let name_cache=Map.new<str,pv2.AsciiDirectoryProof>()
-    for path in sorted{
-        pv2.require(portable_path(path)&&std.bytes.cmp(previous,path)==.Less,"path")?
-        previous=path.clone()
-        let .Some(want)=expected.get_cloned(path) else{fail pv2.CodecError{rule:"selection-changed"}}
-        let dir=leaf_parent(root,path)?
+    let i:u64=0
+    while i<sorted.len(){
+        let end=pv2.capture_parent_group_end(sorted,i)
+        pv2.require(portable_path(sorted[i]),"path")?
+        let dir=leaf_parent(root,sorted[i])?
         defer std.os.DirFd.close_quiet(move dir)
-        let parts=path.split("/")
-        let leaf=parts[parts.len()-1]
-        if captures.len()<128||!pv2.ascii_directory_cached_exact(dir,path,leaf,mut name_cache)?{exact_name(dir,leaf)?}
-        let before=stat_leaf(dir,leaf)?
-        pv2.require((before.mode&61440)==32768,"unsupported-leaf")?
-        let mode:u8=if (before.mode&73)!=0{1}else{0}
-        let id=compare_regular_manifest(dir,leaf,before,batch,mut sink)?
-        pv2.require(id==want.id&&mode==want.mode,"selection-changed")?
+        let grouped:Option<pv2.CaptureParentStamp>=if end-i>1{.Some(pv2.capture_parent_stamp(root,dir)?)}else{.None}
+        for j in i..end{
+            let path=sorted[j]
+            pv2.require(portable_path(path)&&std.bytes.cmp(previous,path)==.Less,"path")?
+            previous=path.clone()
+            let .Some(want)=expected.get_cloned(path) else{fail pv2.CodecError{rule:"selection-changed"}}
+            let parts=path.split("/")
+            let leaf=parts[parts.len()-1]
+            if captures.len()<128||!pv2.ascii_directory_cached_exact(dir,path,leaf,mut name_cache)?{exact_name(dir,leaf)?}
+            let before=stat_leaf(dir,leaf)?
+            pv2.require((before.mode&61440)==32768,"unsupported-leaf")?
+            let mode:u8=if (before.mode&73)!=0{1}else{0}
+            let id=compare_regular_manifest(dir,leaf,before,batch,mut sink)?
+            pv2.require(id==want.id&&mode==want.mode,"selection-changed")?
+        }
+        if grouped is .Some(stamp){
+            let reopened=leaf_parent(root,sorted[i])?
+            defer std.os.DirFd.close_quiet(move reopened)
+            pv2.capture_parent_verify(root,dir,reopened,stamp)?
+        }
+        i=end
     }
     for key in name_cache.keys_view(){
         let .Some(proof)=name_cache.get_view(key) else{fail pv2.CodecError{rule:"changed-file"}}

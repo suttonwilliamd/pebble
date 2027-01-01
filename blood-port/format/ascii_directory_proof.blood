@@ -80,3 +80,32 @@ pub fn ascii_directory_verify(parent:std.os.DirFd,old:AsciiDirectoryProof) needs
     require(now.stamp==old.stamp&&now.names.len()==old.names.len(),"changed-file")?
     for i in 0..old.names.len(){require(now.names[i]==old.names[i],"changed-file")?}
 }
+
+// Direct-child grouped capture only, within one independent capture pass.
+// Root and named parent namespace generation must stay unchanged across the
+// group. The caller reopens the parent through the original exact-name walk
+// before verification. Every leaf retains the original actual stat, read and
+// canonical record check, and per-pass final directory proof remains intact.
+pub struct CaptureParentStamp { root:std.sys.Stat,parent:std.sys.Stat }
+pub fn capture_parent_group_end(paths:Vec<str>,start:u64)->u64{
+    if paths.len()<128{return start+1}
+    let path=paths[start]
+    let sep=std.bytes.find_byte(path,0,path.len(),47)
+    if sep==0||sep>=path.len()-1||std.bytes.find_byte(path,sep+1,path.len(),47)!=path.len(){return start+1}
+    let parent=path[..sep]
+    if parent=="."||parent==".."{return start+1}
+    for j in 0..parent.len(){if parent.byte(j)>=128{return start+1}}
+    let i=start+1
+    while i<paths.len(){
+        let next=paths[i]
+        if next.len()<=sep+1||next.byte(sep)!=47||std.bytes.cmp(next[..sep],parent)!=.Equal||std.bytes.find_byte(next,sep+1,next.len(),47)!=next.len(){break}
+        i+=1
+    }
+    if i-start<8{start+1}else{i}
+}
+pub fn capture_parent_stamp(root:std.os.DirFd,parent:std.os.DirFd)->CaptureParentStamp needs {std.os.Libc} fails {CodecError}{
+    CaptureParentStamp{root:directory_stamp(root)?,parent:directory_stamp(parent)?}
+}
+pub fn capture_parent_verify(root:std.os.DirFd,parent:std.os.DirFd,reopened:std.os.DirFd,old:CaptureParentStamp) needs {std.os.Libc} fails {CodecError}{
+    require(directory_stamp(root)?==old.root&&directory_stamp(parent)?==old.parent&&directory_stamp(reopened)?==old.parent,"changed-file")?
+}

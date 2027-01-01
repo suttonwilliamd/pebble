@@ -1,0 +1,21 @@
+[check] rejected type_mismatch: expected `u8`, found `u64`: convert it with `.to_u8()` (pv2.capture_parent_group_end) at format/ascii_directory_proof.blood:94:74 (expr 41)
+  --> format/ascii_directory_proof.blood:94:74
+   |
+94 |     if sep==0||sep>=path.len()-1||std.bytes.find_byte(path,47,path.len(),sep+1)!=path.len(){return start+1}
+[check] rejected type_mismatch: expected `u8`, found `u64`: convert it with `.to_u8()` (pv2.capture_parent_group_end) at format/ascii_directory_proof.blood:101:133 (expr 130)
+   --> format/ascii_directory_proof.blood:101:133
+    |
+101 |         if next.len()<=sep+1||next.byte(sep)!=47||std.bytes.cmp(next[..sep],parent)!=.Equal||std.bytes.find_byte(next,47,next.len(),sep+1)!=next.len(){break}
+[check] rejected dot_call: the leading-dot call .Some has no expected type here to name its owner: write the full name, as Type.Some(..) (pebble.ingest.plan_sorted_at) at ingest/main.blood:199:32 (expr 40)
+   --> ingest/main.blood:199:32
+    |
+199 |         let grouped=if end-i>1{.Some(pv2.capture_parent_stamp(root,dir)?)}else{.None}
+[check] rejected dot_call: the leading-dot call .Some has no expected type here to name its owner: write the full name, as Type.Some(..) (pebble.transport.recapture_at) at stage-transport/capture.blood:197:32 (expr 63)
+   --> stage-transport/capture.blood:197:32
+    |
+197 |         let grouped=if end-i>1{.Some(pv2.capture_parent_stamp(root,dir)?)}else{.None}
+[check] rejected dot_call: the leading-dot call .Some has no expected type here to name its owner: write the full name, as Type.Some(..) (pebble.transport.compare_recapture_at) at stage-transport/incremental_compare.blood:105:32 (expr 65)
+   --> stage-transport/incremental_compare.blood:105:32
+    |
+105 |         let grouped=if end-i>1{.Some(pv2.capture_parent_stamp(root,dir)?)}else{.None}
+error: 4 definition(s) refused
