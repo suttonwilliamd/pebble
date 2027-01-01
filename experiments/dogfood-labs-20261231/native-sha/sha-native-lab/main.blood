@@ -1,0 +1,33 @@
+namespace pebble.sha_native_lab
+extern service Native {fn sha(data:[u8],mut output:[u8])->i32="pebble_sha_native"}
+priv fn native(data:[u8])->[u8;32] needs {Native}{
+ let out:[u8;32]=[0;32]
+ assert Native.sha(data,mut out[..])==1
+ out
+}
+priv fn run()->u8 needs {std.sys.Env,std.sys.Stdio,Native}{
+ let args=std.os.args()
+ if args.len()!=2{return 2}
+ let lane=args[0]
+ let size:u64=if args[1]=="small"{4096}else if args[1]=="large"{16777216}else{1048576}
+ let repeats:u64=if size==4096{8192}else if size==1048576{128}else{16}
+ let data=std.bytes.Bytes.with_capacity(size)
+ for i in 0..size{data.push_byte((i%251).to_u8())}
+ assert native("")==std.crypto.sha256("")
+ assert native("abc")==std.crypto.sha256("abc")
+ assert native(data.view_of())==std.crypto.sha256(data.view_of())
+ let agg:[u8;32]=[0;32]
+ let start=std.perf.now_ns()
+ for i in 0..repeats{
+    let length=size-(i%31)
+    let d=if lane=="native"{native(data.view_of()[..length])}else{std.crypto.sha256(data.view_of()[..length])}
+    for j in 0..32{agg[j]=agg[j]^d[j]^(i%251).to_u8()}
+ }
+ let elapsed=std.perf.now_ns()-start
+ let digest=std.enc.hex_32(agg)
+ std.sys.Stdio.write_out("$lane\t$size\t$repeats\t$elapsed\t$digest\n") catch {std.sys.IoError{..}=>return 1}
+ 0
+}
+pub fn main()->u8 needs {std.sys.Env,std.sys.Stdio}{
+ provide {Native} {run()}
+}
