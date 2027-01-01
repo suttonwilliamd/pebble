@@ -386,6 +386,22 @@ priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.s
         std.sys.Stdio.write_out(text)?
         return 0
     }
+    if args[0]=="fast-status-summary-cache-lab"&&args.len()==3&&args[2]=="--export-cache-v1"{
+        let now=std.sys.Clock.wall().ns.to_u64()
+        let result=cache_status_mode(root,"","",now,true,true)?
+        std.sys.Stdio.eprintln("LAB: metadata-only status plus external stat hints; staged payload graph not audited; normal status or fsck verifies.")
+        std.sys.Stdio.write_out(result.wire.view_of())?
+        return 0
+    }
+    if args[0]=="fast-status-summary-cache-lab"&&(args.len()==4||args.len()==5)&&args[2]=="--cache-v1"{
+        let wire=std.sys.Fs.read_regular_bounded_nofollow(args[3],CACHE_LIMIT) catch {std.sys.IoError{..}=>std.bytes.Bytes.new()}
+        let filter=if args.len()==5{args[4]}else{""}
+        let now=std.sys.Clock.wall().ns.to_u64()
+        let result=cache_status_mode(root,filter,wire.view_of(),now,false,true)?
+        std.sys.Stdio.eprintln("LAB: metadata-only status plus external stat hints; staged payload graph not audited; normal status or fsck verifies.")
+        std.sys.Stdio.write_out(result.text)?
+        return 0
+    }
     if args[0]=="fast-status-summary-lab"&&args.len()<=3{
         let filter=if args.len()==3{args[2]}else{""}
         let text=status_text_mode(root,filter,true)?

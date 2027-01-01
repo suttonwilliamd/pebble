@@ -25,9 +25,9 @@ priv fn incremental_status_mode(root:str,dir:std.os.DirFd,meta:std.os.DirFd,filt
     let pins=capture_pins(meta,refs)?
     let _=pv2.marker_caps_incremental(pins[0].bytes.view_of())?
     pv2.require(pins[2].stamp.is_some(),"incremental-status-requires-index-and-ref")?
-    // No external cache in this explicit metadata-only experiment.
+    // Only the explicitly separate summary-cache CLI can combine this reader
+    // with the existing external stat-hint contract.
     let state=if summary_lab{
-        pv2.require(!exporting&&cache_wire.is_empty(),"status-summary-lab-no-cache")?
         pv2.incremental_read_status_summary_lab_at(meta,objects,refs,pins[0].bytes.view_of(),pins[1].bytes.view_of(),pins[2].bytes.view_of(),pins[3].bytes.view_of())?
     }else{pv2.incremental_read_add_state_at(meta,objects,refs,pins[0].bytes.view_of(),pins[1].bytes.view_of(),pins[2].bytes.view_of(),pins[3].bytes.view_of())?}
     // Same effective-tree path/regular-file constraints and staged graph

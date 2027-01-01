@@ -107,6 +107,9 @@ priv fn cache_hits(wire:[u8],binding:[u8;32],now:u64,entries:Vec<pv2.Edge>,info:
 // Explicit external export/cached report requires an already existing
 // repository worktree guard; no lock creation or cache write inside repo.
 priv fn cache_status(root:str,filter:str,wire:[u8],now:u64,exporting:bool)->CachedStatusResult needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    cache_status_mode(root,filter,wire,now,exporting,false)?
+}
+priv fn cache_status_mode(root:str,filter:str,wire:[u8],now:u64,exporting:bool,summary_lab:bool)->CachedStatusResult needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
     let dir=open_root(root)?
     defer std.os.DirFd.close_quiet(move dir)
     let meta=dir.open_dir_at_nofollow(".pebble") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-repository-path"}}
@@ -117,7 +120,7 @@ priv fn cache_status(root:str,filter:str,wire:[u8],now:u64,exporting:bool)->Cach
     pv2.require((held.mode&61440)==32768,"unsafe-worktree-guard")?
     let _=std.os.Libc.flock(fd.borrow().raw_fd(),6) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"worktree-locked"}}
     pv2.require(held==stat_leaf(meta,"worktree.guard")?,"worktree-guard-changed")?
-    let result=incremental_status_mode(root,dir,meta,filter,wire,now,exporting,false)?
+    let result=incremental_status_mode(root,dir,meta,filter,wire,now,exporting,summary_lab)?
     same_repo_dirs(root,dir,meta)?
     pv2.require(held==stat_leaf(meta,"worktree.guard")?,"worktree-guard-changed")?
     result
