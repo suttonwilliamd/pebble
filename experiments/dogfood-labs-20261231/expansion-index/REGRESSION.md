@@ -1,0 +1,3 @@
+# Ordinary existing-file regression check: do not adopt yet
+
+The final 27 actual matched existing-all edit workflows passed exact correctness. Combined median bounded/candidate/Git 184.721/221.117/65.322 ms; paired candidate/base1.1593, CPU1.1494, candidate/Git3.1042, 3/9 candidate wins. Ordinary one-file cohort near flat. Expansion index does not construct lowercase index for all-existing selection, but 16% combined regression is material and must not be ignored. Independent A/A control (same exact bounded binary both lanes) and A/B confirmation on a second pinned CPU needed before deciding. No promotion yet. All 598 qualification and expansion benefit preserved.
