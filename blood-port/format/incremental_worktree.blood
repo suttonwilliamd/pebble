@@ -164,7 +164,7 @@ priv fn work_scoped_alias(dir:std.os.DirFd,key:str,leaf:str,mut cache:Map<str,Wo
         let stamp=work_dir_stamp(dir)?
         let names=work_names(dir)?
         require(work_dir_stamp(dir)?==stamp,"worktree-changed")?
-        if names.len()>8192||cache.len()>=64{return work_check_alias(names,leaf)?}
+        if names.len()>8192||cache.len()>=128{return work_check_alias(names,leaf)?}
         let bytes:u64=0
         for item in names{if !work_ascii(item.name){return work_check_alias(names,leaf)?};bytes+=item.name.len()}
         if bytes>2097152{return work_check_alias(names,leaf)?}
