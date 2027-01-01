@@ -1,0 +1,56 @@
+{
+  "rows": [
+    {
+      "case": "clean-cache-verified",
+      "exported_rows": 66,
+      "racy_initial_rows": 0,
+      "trace_worktree_asset_bytes": {
+        "blocked": "strace: test_ptrace_get_syscall_info: PTRACE_TRACEME: Operation not permitted\nstrace: ptrace(PTRACE_TRACEME, ...): Operation not permitted\nstrace: PTRACE_SETOPTIONS: Operation not permitted\nstrace: cl"
+      },
+      "exact_status": true
+    },
+    {
+      "case": "same-size-preserved-mtime",
+      "exact_status": true
+    },
+    {
+      "case": "mode-flip",
+      "exact_status": true
+    },
+    {
+      "case": "delete-recreate",
+      "exact_status": true
+    },
+    {
+      "case": "delete-untracked-ignore",
+      "exact_status": true
+    },
+    {
+      "case": "truncated",
+      "exact_fallback": true
+    },
+    {
+      "case": "checksum",
+      "exact_fallback": true
+    },
+    {
+      "case": "future-clock",
+      "exact_fallback": true
+    },
+    {
+      "case": "missing-or-nofollow-cache",
+      "exact_fallback": true
+    },
+    {
+      "case": "foreign-root",
+      "exact_fallback": true
+    },
+    {
+      "case": "staged-dirty-and-stale-tree",
+      "exported_rows": 65,
+      "exact_status": true
+    }
+  ],
+  "source_unchanged": true,
+  "limitations": "External optional stat cache; exact ordinary filesystem stamp semantics, no coherent same-user cache tamper protection, full/no-cache retained; no repository mutation."
+}

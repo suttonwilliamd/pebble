@@ -1,0 +1,5 @@
+# Bounded ASCII directory proof — qualified experimental adoption
+
+Exact nine-helper build, five targeted alias/live hostile groups, 598 exact qualification checks, and 54 balanced actual first all-file workflows completed with exit 0. Per-directory 8192 entries / 2 MiB raw names; per capture 64 directories / 32768 entries / 8 MiB raw names. Overflow and non-ASCII use original exact fallback. No persisted trust or format change. Actual raw typed, physical, staged, historical, resume, native audit and Go reader checks passed.
+
+Median combined milliseconds baseline / candidate / stock Git: flat512 209.969 / 93.605 / 31.340; nested512 140.326 / 120.477 / 35.834; flat1000 719.790 / 158.289 / 46.973. Median paired candidate/base .4666 / .8497 / .2307, candidate/Git 3.1253 / 3.3998 / 3.4193. Flat gains replicated versus prior qualified ROCK, nested modest. Adopt on guarded experimental branch only; do not migrate production or default. Git remains faster. These are first all-file runs on one host, not blanket performance claims.
