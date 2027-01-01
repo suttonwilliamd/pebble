@@ -194,7 +194,7 @@ pub fn incremental_verify_changed(meta:std.os.DirFd,objects:std.os.DirFd,mut sna
         while oldpos<base_entries.len()&&std.bytes.cmp(base_entries[oldpos].path,e.path)==.Less{oldpos+=1}
         if oldpos>=base_entries.len()||base_entries[oldpos].path!=e.path||base_entries[oldpos].mode!=e.mode||base_entries[oldpos].id!=e.id{roots.push(e.id)}
     }
-    let graph=verify_roots(meta,objects,snapshot.packs,roots,StoreCaps{filesystem:false,staging:true})?
+    let graph=incremental_grouped_manifest_graph(meta,objects,mut snapshot,roots,StoreCaps{filesystem:false,staging:true})?
     // Every reachable typed ID actually authenticated by the independent
     // changed graph proof is retained in the snapshot's private touch set.
     let pending:Vec<ID>=[]

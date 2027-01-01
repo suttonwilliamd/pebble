@@ -162,6 +162,16 @@ priv const STAGE_STATUS_CACHE_BYTES:u64=33554432
 priv const STAGE_STATUS_CACHE_OBJECTS:u64=4096
 priv struct ProofChunk {bytes:std.bytes.Bytes,charge:u64}
 priv fn load_node(meta: std.os.DirFd,objects: std.os.DirFd,packs: Vec<PackInfo>,id: ID,mut budget: u64,use_cache:bool,mut cache:Map<ID,ProofChunk>,mut cached_bytes:u64) -> GraphNode needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
+    // The explicit incremental prefill is built from actual grouped pack
+    // reads within this same operation, never from a persistent cache. An
+    // ordinary strict graph starts with an empty cache. Preserve the original
+    // virtual read charges and absence probe at the graph visit.
+    if id.kind==1&&cache.get_view(id) is .Some(hit)&&hit.charge<=budget&&HEADER_SIZE<=budget-hit.charge{
+        require(fsck_stat_at(objects,object_filename(id)?)?.is_none(),"incremental-loose-copy")?
+        budget-=hit.charge
+        require(fsck_stat_at(objects,object_filename(id)?)?.is_none(),"incremental-loose-copy")?
+        return GraphNode{kind:1,size:hit.bytes.len(),total:hit.bytes.len(),checksum:[0;32],edges:[],committer:false,tag_name:"",state:1}
+    }
     let before=budget
     let obj = load_object(meta,objects,packs,id,mut budget)?
     let edges: Vec<GraphEdge> = []
@@ -257,6 +267,9 @@ priv fn verify_roots(meta:std.os.DirFd,objects:std.os.DirFd,packs:Vec<PackInfo>,
 priv fn verify_roots_chunk_mode(meta:std.os.DirFd,objects:std.os.DirFd,packs:Vec<PackInfo>,roots:[ID],caps:StoreCaps,use_cache:bool) -> VerifiedGraph needs {std.os.Libc,std.sys.Fs} fails {CodecError} {
     let chunk_cache=Map.new<ID,ProofChunk>()
     let cached_bytes:u64=0
+    verify_roots_prefilled_mode(meta,objects,packs,roots,caps,use_cache,mut chunk_cache,mut cached_bytes)?
+}
+priv fn verify_roots_prefilled_mode(meta:std.os.DirFd,objects:std.os.DirFd,packs:Vec<PackInfo>,roots:[ID],caps:StoreCaps,use_cache:bool,mut chunk_cache:Map<ID,ProofChunk>,mut cached_bytes:u64)->VerifiedGraph needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
     let nodes: Vec<GraphNode> = []
     let index = Map.new<ID,u64>()
     let metadata: u64 = 0

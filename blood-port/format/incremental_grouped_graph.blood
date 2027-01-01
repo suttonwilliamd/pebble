@@ -1,0 +1,102 @@
+namespace pv2
+
+// Bounded operation-local proof for regular changed manifest roots only.
+// Pre-read authenticated manifests/pages to derive selected chunk addresses;
+// no whole-pack payload scan, no persistent cache or trust in timestamps.
+// Existing full graph traversal still independently verifies metadata/edges,
+// virtual read budgets, page partitioning and ordered file digest.
+priv const GROUP_GRAPH_LIMIT:u64=33554432
+priv const GROUP_GRAPH_IDS:u64=8192
+priv fn grouped_graph_ids(meta:std.os.DirFd,objects:std.os.DirFd,mut snapshot:IncrementalSnapshot,roots:Vec<ID>)->Option<Set<ID>> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    if roots.is_empty()||roots.len()>256{return .None}
+    let seen=Set.new<ID>()
+    let pages=Set.new<ID>()
+    let chunks=Set.new<ID>()
+    let budget=MAX_GRAPH_READ
+    let bytes:u64=0
+    for id in roots{
+        require(id.kind==3,"id-type")?
+        if !seen.insert(id){continue}
+        let m=incremental_load_at(meta,objects,mut snapshot,id,mut budget)?
+        require(m.record.kind==3,"id-type")?
+        for e in m.record.edges{
+            if !pages.insert(e.id){continue}
+            if pages.len()>GROUP_GRAPH_IDS{return .None}
+            let p=incremental_load_at(meta,objects,mut snapshot,e.id,mut budget)?
+            require(p.record.kind==2,"id-type")?
+            for ch in p.record.edges{
+                require(ch.id.kind==1,"id-type")?
+                if !chunks.insert(ch.id){continue}
+                let .Some(loc)=snapshot.locator.get_cloned(ch.id) else{fail CodecError{rule:"incremental-missing-object"}}
+                require(loc.entry.raw_size>=HEADER_SIZE&&loc.entry.codec==0&&loc.entry.raw_size==loc.entry.stored_size,"incremental-record-bounds")?
+                if chunks.len()>GROUP_GRAPH_IDS||loc.entry.raw_size>GROUP_GRAPH_LIMIT-bytes{return .None}
+                bytes+=loc.entry.raw_size
+            }
+        }
+    }
+    if chunks.len()<128{return .None}
+    .Some(move chunks)
+}
+priv fn grouped_graph_cache(meta:std.os.DirFd,objects:std.os.DirFd,snapshot:IncrementalSnapshot,chunks:Set<ID>)->Map<ID,ProofChunk> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let cache=Map.new<ID,ProofChunk>()
+    let total:u64=0
+    for pack in snapshot.packs{
+        let selected=false
+        for e in pack.entries{if chunks.contains(e.id){selected=true;break}}
+        if !selected{continue}
+        let fd=open_pack(meta,pack.name)?
+        defer std.os.close_quiet(move fd)
+        require(regular_pack_stamp(fd)?==pack.stamp,"pack-changed")?
+        let i:u64=0
+        while i<pack.entries.len(){
+            let e=pack.entries[i]
+            if !chunks.contains(e.id){i+=1;continue}
+            require(e.offset>=RECORD_HEADER&&e.codec==0&&e.raw_size==e.stored_size,"incremental-record-bounds")?
+            let start=e.offset-RECORD_HEADER
+            let end=e.offset+e.stored_size
+            let j=i+1
+            while j<pack.entries.len(){
+                let next=pack.entries[j]
+                if !chunks.contains(next.id)||next.offset<RECORD_HEADER||next.offset-RECORD_HEADER!=end||next.offset+next.stored_size-start>1048576{break}
+                end=next.offset+next.stored_size;j+=1
+            }
+            for k in i..j{require(fsck_stat_at(objects,object_filename(pack.entries[k].id)?)?.is_none(),"incremental-loose-copy")?}
+            let raw=pread_bytes(fd,start,end-start)?
+            for k in i..j{
+                let entry=pack.entries[k]
+                require(entry.id.kind==1&&entry.codec==0&&entry.raw_size==entry.stored_size&&entry.raw_size>=HEADER_SIZE&&entry.offset>=RECORD_HEADER&&entry.offset-RECORD_HEADER>=start,"incremental-record-bounds")?
+                let h=entry.offset-RECORD_HEADER-start
+                let pos=entry.offset-start
+                require(pos<=raw.len()&&entry.stored_size<=raw.len()-pos&&h+RECORD_HEADER==pos,"incremental-record-bounds")?
+                let physical=parse_pack_header(raw.view_of()[h..pos],entry.offset)?
+                require(physical.id==entry.id&&physical.codec==0&&physical.raw_size==entry.raw_size&&physical.stored_size==entry.stored_size,"pack-changed")?
+                let wire=raw.view_of()[pos..pos+entry.stored_size]
+                let canonical=header(1,entry.raw_size-HEADER_SIZE)?
+                require(std.bytes.cmp(wire[..HEADER_SIZE],canonical.view_of())==.Equal&&std.crypto.sha256(wire)==entry.id.digest,"address")?
+                require(entry.raw_size<=GROUP_GRAPH_LIMIT-total&&!cache.contains(entry.id),"incremental-grouped-graph-limit")?
+                total+=entry.raw_size
+                let payload=std.bytes.Bytes.with_capacity(entry.raw_size-HEADER_SIZE)
+                payload.push_bytes(wire[HEADER_SIZE..])
+                cache.insert(entry.id,ProofChunk{bytes:move payload,charge:entry.raw_size})
+                require(fsck_stat_at(objects,object_filename(entry.id)?)?.is_none(),"incremental-loose-copy")?
+            }
+            require(regular_pack_stamp(fd)?==pack.stamp,"pack-changed")?
+            i=j
+        }
+        require(regular_pack_stamp(fd)?==pack.stamp,"pack-changed")?
+    }
+    require(cache.len()==chunks.len(),"incremental-touched-closure")?
+    move cache
+}
+priv fn incremental_grouped_manifest_graph(meta:std.os.DirFd,objects:std.os.DirFd,mut snapshot:IncrementalSnapshot,roots:Vec<ID>,caps:StoreCaps)->VerifiedGraph needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let selected=grouped_graph_ids(meta,objects,mut snapshot,roots)?
+    if selected is .Some(chunks){
+        let cache=grouped_graph_cache(meta,objects,snapshot,chunks)?
+        let bytes:u64=0
+        // No other cache fills. The existing graph charges each original
+        // virtual read and all metadata/edge limits; only selected chunk
+        // bytes already authenticated within this proof are reused.
+        return verify_roots_prefilled_mode(meta,objects,snapshot.packs,roots,caps,false,mut cache,mut bytes)?
+    }
+    verify_roots(meta,objects,snapshot.packs,roots,caps)?
+}
