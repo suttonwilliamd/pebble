@@ -40,14 +40,15 @@ priv fn fast_add_rows(batch:[u8])->Vec<FastAddRow> fails {PublishError}{
     rows
 }
 priv struct FastAddFrame {name:str,new_ids:Vec<pv2.ID>,pack:std.bytes.Bytes,index:std.bytes.Bytes}
-priv fn fast_add_frame(batch:[u8],rows:Vec<FastAddRow>,new_addresses:[u8])->FastAddFrame fails {PublishError}{
+priv fn fast_add_frame(batch:[u8],rows:Vec<FastAddRow>,new_addresses:[u8],table:bool)->FastAddFrame fails {PublishError}{
     require(new_addresses.len()%33==0&&new_addresses.len()/33<=FAST_ADD_MAX_NEW,"fast-add-pack","new-address-count",false)?
     let n=new_addresses.len()/33
     let ids:Vec<pv2.ID>=[]
     if n==0{return FastAddFrame{name:"",new_ids:move ids,pack:std.bytes.Bytes.new(),index:std.bytes.Bytes.new()}}
     let pack=std.bytes.Bytes.with_capacity(44+n*50)
     let records=std.bytes.Bytes.with_capacity(n*58)
-    magic(mut pack,"PBPACK");pack.push_u32_be(n.to_u32())
+    let payload=std.bytes.Bytes.new()
+    magic(mut pack,"PBPACK");if table{pack.set(7,2)};pack.push_u32_be(n.to_u32())
     let pos:u64=0
     for row in rows{
         if pos==new_addresses.len(){break}
@@ -56,23 +57,24 @@ priv fn fast_add_frame(batch:[u8],rows:Vec<FastAddRow>,new_addresses:[u8])->Fast
         if order==.Less{continue}
         require(order==.Equal,"fast-add-pack","new-address-order-or-unknown",false)?
         pos+=33
-        let offset=pack.len()+50
+        let offset=if table{12+n*50+payload.len()}else{pack.len()+50}
         require(offset+row.size+32<=MAX_OLD_BYTES&&offset+row.size+32<=pv2.MAX_PACK_BYTES,"fast-add-pack","pack-size-limit",false)?
         let header=std.bytes.Bytes.with_capacity(50)
         header.push_bytes(addr);header.push_byte(0);header.push_u64_be(row.size);header.push_u64_be(row.size)
-        pack.push_bytes(header.view_of());pack.push_bytes(batch[row.start..row.start+row.size])
+        pack.push_bytes(header.view_of());if table{payload.push_bytes(batch[row.start..row.start+row.size])}else{pack.push_bytes(batch[row.start..row.start+row.size])}
         records.push_bytes(header.view_of());records.push_u64_be(offset)
         ids.push(row.id)
     }
     require(pos==new_addresses.len()&&ids.len()==n,"fast-add-pack","new-address-missing-or-duplicate",false)?
+    if table{pack.push_bytes(payload.view_of())}
     let digest=std.crypto.sha256(pack.view_of());pack.push_bytes(digest)
     let index=std.bytes.Bytes.with_capacity(76+records.len())
     magic(mut index,"PBINDX");index.push_u32_be(n.to_u32());index.push_bytes(digest);index.push_bytes(records.view_of());checked(mut index)
     FastAddFrame{name:std.enc.hex_32(digest),new_ids:move ids,pack:move pack,index:move index}
 }
 priv struct FastAddAppendImages {name:str,new_ids:Vec<pv2.ID>,pack:std.bytes.Bytes,index:std.bytes.Bytes,old_names:Vec<str>,catalog:std.bytes.Bytes}
-priv fn fast_add_append_images(batch:[u8],rows:Vec<FastAddRow>,new_addresses:[u8],base_catalog:[u8])->FastAddAppendImages fails {PublishError}{
-    let frame=fast_add_frame(batch,rows,new_addresses)?
+priv fn fast_add_append_images(batch:[u8],rows:Vec<FastAddRow>,new_addresses:[u8],base_catalog:[u8],table:bool)->FastAddAppendImages fails {PublishError}{
+    let frame=fast_add_frame(batch,rows,new_addresses,table)?
     let name=frame.name.clone()
     require(base_catalog.len()>=44&&pack_header(base_catalog,"PBCATL")&&valid_checksum(base_catalog),"fast-add-pack","base-catalog-checksum-version",false)?
     let r=std.bytes.Reader.new(base_catalog[8..base_catalog.len()-32])
@@ -108,11 +110,11 @@ priv struct FastAddPreparedImage {
     rows:Vec<FastAddRow>,
     image:FastAddAppendImages,
 }
-priv fn fast_add_prepare_replay(b:FastAddBundle)->FastAddPreparedImage fails {PublishError}{
+priv fn fast_add_prepare_replay(b:FastAddBundle,table:bool)->FastAddPreparedImage fails {PublishError}{
     let batch=b.bundle.batch.clone()
     let base_catalog=b.catalog.clone()
     let rows=fast_add_rows(batch.view_of())?
-    let image=fast_add_append_images(batch.view_of(),rows,b.new_addresses.view_of(),base_catalog.view_of())?
+    let image=fast_add_append_images(batch.view_of(),rows,b.new_addresses.view_of(),base_catalog.view_of(),table)?
     require(image.name==b.pack_name,"intent","incremental-pack-derivation",false)?
     FastAddPreparedImage{batch:move batch,base_catalog:move base_catalog,rows:move rows,image:move image}
 }
@@ -134,7 +136,9 @@ priv fn fast_add_select(meta:std.os.DirFd,objects:std.os.DirFd,mut snapshot:pv2.
         }
     }
     let cat=pv2.incremental_catalog(snapshot)
-    let image=fast_add_append_images(batch,rows,selected.view_of(),cat.view_of())?
+    let marker=old_value(meta,"format",128)?
+    require(marker.exists,"fast-add-pack","missing-marker",false)?
+    let image=fast_add_append_images(batch,rows,selected.view_of(),cat.view_of(),pv2.incremental_table_lab_marker(marker.bytes.view_of()))?
     let _=fast_add_append_capture_pins(meta,image)? // pre-intent aggregate limits
     pv2.incremental_repin_identity_at(meta,objects,snapshot) catch {pv2.CodecError{rule}=>fail codec(rule)}
     FastAddFreshSelection{addresses:move selected,pack_name:move image.name,base_catalog:move cat}

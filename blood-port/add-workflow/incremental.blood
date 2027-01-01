@@ -337,7 +337,7 @@ priv fn fast_add_replay(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std
     require(installed||std.bytes.cmp(p.index.bytes.view_of(),b.prior.view_of())==.Equal,"cas","incremental-stale-index",false)?
     // New independent replay proof of exact saved bytes; privately owned
     // rows and image remain immutable through this held invocation.
-    let prepared=fast_add_prepare_replay(b)?
+    let prepared=fast_add_prepare_replay(b,pv2.incremental_table_lab_marker(p.marker.bytes.view_of()))?
     let expected=prepared.image.catalog.clone()
     let pending=fast_add_append_partial_at(meta,prepared)?
     let state=fast_add_prior(meta,objects,refs,p,b,pending,installed)?

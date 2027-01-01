@@ -6,7 +6,11 @@ namespace pv2
 // Do not accept this marker in the ordinary strict v2 parser.
 pub const INCREMENTAL_MARKER:str="pebble-format 2\nrequires incremental-integrity-v1\nrequires staging-v1\n"
 pub const MULTIBRANCH_MARKER:str="pebble-format 2\nrequires incremental-integrity-v2\nrequires staging-v1\n"
-pub fn incremental_multibranch_marker(marker:[u8])->bool{std.bytes.cmp(marker,MULTIBRANCH_MARKER)==.Equal}
+// Laboratory-only explicit mixed pack layout: legacy one-record commit
+// frames and new contiguous-header ADD frames. Never select implicitly.
+pub const TABLE_LAB_MARKER:str="pebble-format 2\nrequires incremental-integrity-v2\nrequires pack-table-lab-v1\nrequires staging-v1\n"
+pub fn incremental_table_lab_marker(marker:[u8])->bool{std.bytes.cmp(marker,TABLE_LAB_MARKER)==.Equal}
+pub fn incremental_multibranch_marker(marker:[u8])->bool{std.bytes.cmp(marker,MULTIBRANCH_MARKER)==.Equal||incremental_table_lab_marker(marker)}
 pub fn incremental_marker(marker:[u8])->bool{std.bytes.cmp(marker,INCREMENTAL_MARKER)==.Equal||incremental_multibranch_marker(marker)}
 pub fn marker_caps_incremental(marker:[u8])->StoreCaps fails {CodecError}{
     require(incremental_marker(marker),"incremental-required-marker")?
@@ -55,6 +59,7 @@ priv fn incremental_scan_pack(meta:std.os.DirFd,name:str)->PackInfo needs {std.o
     require(stamp.len>=44&&stamp.len<=MAX_PACK_BYTES,"pack-size")?
     let end=stamp.len-32
     let h=pread_bytes(fd,0,12)?
+    if table_pack_magic(h.view_of()){return scan_table_pack(meta,fd,name,stamp,h.view_of(),false)?}
     require(pack_magic(h.view_of(),"PBPACK"),"pack-version")?
     let r=std.bytes.Reader.new(h.view_of()[8..])
     let count=read_u32(mut r)?.to_u64()
@@ -73,13 +78,13 @@ priv fn incremental_scan_pack(meta:std.os.DirFd,name:str)->PackInfo needs {std.o
     require(off==end,"pack-trailing")?
     let footer=pread_bytes(fd,end,32)?
     require(std.enc.hex_str(footer.view_of())==name&&regular_pack_stamp(fd)?==stamp,"pack-changed")?
-    PackInfo{name:name.clone(),entries:move entries,stamp}
+    PackInfo{name:name.clone(),entries:move entries,stamp,table:false}
 }
 priv fn incremental_pack_equal(a:PackInfo,b:PackInfo)->bool{
     if a.name!=b.name||a.stamp!=b.stamp||a.entries.len()!=b.entries.len(){return false}
     for j in 0..a.entries.len(){
         let x=a.entries[j];let y=b.entries[j]
-        if x.id!=y.id||x.codec!=y.codec||x.raw_size!=y.raw_size||x.stored_size!=y.stored_size||x.offset!=y.offset{return false}
+        if x.id!=y.id||x.codec!=y.codec||x.raw_size!=y.raw_size||x.stored_size!=y.stored_size||x.offset!=y.offset||x.header_offset!=y.header_offset{return false}
     }
     true
 }
@@ -254,6 +259,35 @@ priv fn incremental_rehash_selected_runs(meta:std.os.DirFd,snapshot:IncrementalS
         let fd=open_pack(meta,p.name)?
         defer std.os.close_quiet(move fd)
         require(regular_pack_stamp(fd)?==p.stamp,"incremental-pack-changed")?
+        if p.table{
+            // Read actual table once from the held descriptor, then only
+            // contiguous selected payload runs. Never trust a cached header.
+            let headers=pread_bytes(fd,12,p.entries.len()*RECORD_HEADER)?
+            let k:u64=0
+            while k<p.entries.len(){
+                let e=p.entries[k]
+                if !snapshot.touched.contains(e.id){k+=1;continue}
+                let start=e.offset;let end=e.offset+e.stored_size;let j=k+1
+                while j<p.entries.len(){
+                    let next=p.entries[j]
+                    if !snapshot.touched.contains(next.id)||next.offset!=end||next.offset+next.stored_size-start>1048576{break}
+                    end=next.offset+next.stored_size;j+=1
+                }
+                let raw=pread_bytes(fd,start,end-start)?
+                for t in k..j{
+                    let entry=p.entries[t];let h=t*RECORD_HEADER
+                    let actual=parse_table_header(headers.view_of()[h..h+RECORD_HEADER],entry.offset,12+h)?
+                    require(actual.id==entry.id&&actual.codec==0&&entry.codec==0&&entry.raw_size==entry.stored_size&&actual.raw_size==entry.raw_size&&actual.stored_size==entry.stored_size&&actual.header_offset==entry.header_offset&&entry.raw_size<=budget,"incremental-pack-changed")?
+                    let pos=entry.offset-start
+                    require(pos<=raw.len()&&entry.stored_size<=raw.len()-pos,"incremental-record-bounds")?
+                    require(std.crypto.sha256(raw.view_of()[pos..pos+entry.stored_size])==entry.id.digest,"address")?
+                    budget-=entry.raw_size;count+=1
+                }
+                k=j
+            }
+            require(regular_pack_stamp(fd)?==p.stamp,"incremental-pack-changed")?
+            continue
+        }
         let i:u64=0
         while i<p.entries.len(){
             let e=p.entries[i]

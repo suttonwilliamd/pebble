@@ -15,12 +15,14 @@ pub struct PackEntry {
     pub raw_size: u64,
     pub stored_size: u64,
     pub offset: u64,
+    pub header_offset: u64,
 }
 
 pub struct PackInfo {
     pub name: str,
     pub entries: Vec<PackEntry>,
     pub stamp: std.sys.Stat,
+    pub table: bool,
 }
 
 priv fn id_less(a: ID,b: ID) -> bool {
@@ -74,7 +76,49 @@ priv fn parse_pack_header(h: [u8], offset: u64) -> PackEntry fails {CodecError} 
     require(raw_size >= HEADER_SIZE,"pack-record-length")?
     let _ = header(id.kind,raw_size-HEADER_SIZE)?
     require(stored_size > 0 && stored_size <= raw_size+65536 && codec<=1 && (codec!=0 || stored_size==raw_size),"pack-record-bounds")?
-    PackEntry{id,codec,raw_size,stored_size,offset}
+    PackEntry{id,codec,raw_size,stored_size,offset,header_offset:offset-RECORD_HEADER}
+}
+
+priv fn table_pack_magic(b:[u8])->bool{b.len()>=8&&std.bytes.cmp(b[..6],"PBPACK")==.Equal&&b[6]==0&&b[7]==2}
+priv fn parse_table_header(h:[u8],offset:u64,header_offset:u64)->PackEntry fails {CodecError}{
+    let e=parse_pack_header(h,offset)?
+    PackEntry{id:e.id,codec:e.codec,raw_size:e.raw_size,stored_size:e.stored_size,offset,header_offset}
+}
+// Separate explicit laboratory wire layout. Actual 50-byte headers remain
+// cross-checked by the existing derived index; full audit rehashes every byte.
+priv fn scan_table_pack(meta:std.os.DirFd,fd:std.os.Fd,name:str,stamp:std.sys.Stat,h:[u8],full:bool)->PackInfo needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let .Some(marker)=fsck_read_meta(meta,"format",128)? else{fail CodecError{rule:"pack-table-marker"}}
+    require(incremental_table_lab_marker(marker.bytes.view_of()),"pack-table-marker")?
+    require(table_pack_magic(h)&&h.len()==12,"pack-version")?
+    let end=stamp.len-32
+    let r=std.bytes.Reader.new(h[8..]);let n=read_u32(mut r)?.to_u64()
+    require(n>0&&n<=MAX_PACK_OBJECTS&&n<=(end-12)/(RECORD_HEADER+1),"pack-count")?
+    let table=pread_bytes(fd,12,n*RECORD_HEADER)?
+    let entries=Vec.with_capacity<PackEntry>(n)
+    let off=12+n*RECORD_HEADER
+    for i in 0..n{
+        let at=i*RECORD_HEADER
+        let e=parse_table_header(table.view_of()[at..at+RECORD_HEADER],off,12+at)?
+        require(e.codec==0&&e.offset<=end&&e.stored_size<=end-e.offset,"incremental-raw-pack-only")?
+        if i>0{require(id_less(entries[i-1].id,e.id),"pack-order")?}
+        entries.push(e);off+=e.stored_size
+    }
+    require(off==end,"pack-trailing")?
+    let footer=pread_bytes(fd,end,32)?
+    require(std.enc.hex_str(footer.view_of())==name,"pack-checksum")?
+    if full{
+        let digest=std.crypto.Sha256.new()
+        digest.update(h);digest.update(table.view_of())
+        let at=12+n*RECORD_HEADER
+        while at<end{
+            let count=std.num.min(IO_BLOCK,end-at)
+            let bytes=pread_bytes(fd,at,count)?
+            digest.update(bytes.view_of());at+=count
+        }
+        require(std.bytes.cmp(digest.finish(),footer.view_of())==.Equal,"pack-checksum")?
+    }
+    require(regular_pack_stamp(fd)?==stamp,"pack-changed")?
+    PackInfo{name:name.clone(),entries:move entries,stamp,table:true}
 }
 
 // Scan physical checksummed framing once, without allocating a whole pack.
@@ -85,6 +129,7 @@ priv fn scan_pack(meta: std.os.DirFd,name: str) -> PackInfo needs {std.os.Libc,s
     require(stamp.len >= 44 && stamp.len <= MAX_PACK_BYTES,"pack-size")?
     let body_size = stamp.len-32
     let head = pread_bytes(fd,0,12)?
+    if table_pack_magic(head.view_of()){return scan_table_pack(meta,fd,name,stamp,head.view_of(),true)?}
     require(pack_magic(head.view_of(),"PBPACK"),"pack-version")?
     let reader = std.bytes.Reader.new(head.view_of()[8..])
     let count = read_u32(mut reader)?.to_u64()
@@ -120,7 +165,7 @@ priv fn scan_pack(meta: std.os.DirFd,name: str) -> PackInfo needs {std.os.Libc,s
     let sum=digest.finish()
     require(std.bytes.cmp(footer.view_of(),sum)==.Equal && std.enc.hex_32(sum)==name,"pack-checksum")?
     require(regular_pack_stamp(fd)?==stamp,"pack-changed")?
-    PackInfo{name:name.clone(),entries:move entries,stamp}
+    PackInfo{name:name.clone(),entries:move entries,stamp,table:false}
 }
 
 // Exact index cache comparison. A malformed or missing index is not an
@@ -149,8 +194,8 @@ priv fn read_packed_record(meta: std.os.DirFd,pack: PackInfo,e: PackEntry,mut bu
     // Reconfirm the record header on the reopened physical file, in addition
     // to the session's full checksum and the logical object SHA below.
     require(e.offset>=RECORD_HEADER,"pack-record-bounds")?
-    let rh=pread_bytes(fd,e.offset-RECORD_HEADER,RECORD_HEADER)?
-    let actual=parse_pack_header(rh.view_of(),e.offset)?
+    let rh=pread_bytes(fd,e.header_offset,RECORD_HEADER)?
+    let actual=parse_table_header(rh.view_of(),e.offset,e.header_offset)?
     require(actual.id==e.id && actual.codec==e.codec && actual.raw_size==e.raw_size && actual.stored_size==e.stored_size,"pack-changed")?
     let stored=pread_bytes(fd,e.offset,e.stored_size)?
     let wire=if e.codec==0 {move stored} else {
