@@ -1,0 +1,1501 @@
+--- a/blood-port/add-workflow/incremental.blood
++++ b/blood-port/add-workflow/incremental.blood
+@@ -6,7 +6,7 @@
+ priv const FAST_ADD_LEAF:str="incremental-add-intent.bin"
+ priv const FAST_ADD_CATALOG:u64=4140
+ priv const FAST_ADD_LIMIT:u64=MAX_BUNDLE+FAST_ADD_CATALOG+8192+270336+1024
+-priv struct FastAddBundle{bundle:Bundle,catalog:std.bytes.Bytes,prior:std.bytes.Bytes,pack_name:str,new_addresses:std.bytes.Bytes}
++priv struct FastAddBundle{bundle:Bundle,catalog:std.bytes.Bytes,prior:std.bytes.Bytes,pack_name:str,new_addresses:std.bytes.Bytes,refs:Option<pv2.IncrementalRefBinding>}
+ priv struct FastAddProof{marker:Old,head:Old,index:Old,branch:Old,branch_name:str,bound:Binding,refs:Vec<pv2.RefEntry>}
+ priv struct FastAddFault{local:Fault,pack:Fault,stage:Fault}
+ 
+@@ -16,7 +16,12 @@
+     require(b.new_addresses.len()<=270336&&b.new_addresses.len()%33==0,"intent","incremental-new-addresses",false)?
+     let raw=encode_bundle(b.bundle)?
+     let out=std.bytes.Bytes.new()
+-    out.push_str("PBIADD1");out.push_byte(0)
++    if b.refs is .Some(refs){
++        out.push_str("PBIADD2");out.push_byte(0)
++        let wire=pv2.incremental_ref_binding_wire(refs) catch {pv2.CodecError{rule}=>fail codec(rule)}
++        let _=pv2.incremental_ref_binding_parse(wire.view_of(),1) catch {pv2.CodecError{rule}=>fail codec(rule)}
++        out.push_bytes(wire.view_of())
++    }else{out.push_str("PBIADD1");out.push_byte(0)}
+     out.push_u64_be(b.catalog.len());out.push_bytes(b.catalog.view_of())
+     out.push_u64_be(b.prior.len());out.push_bytes(b.prior.view_of())
+     out.push_u64_be(b.pack_name.len());out.push_str(b.pack_name)
+@@ -26,8 +31,12 @@
+     out
+ }
+ priv fn fast_add_decode(data:[u8])->FastAddBundle fails {PublishError}{
+-    require(data.len()>=120&&data.len()<=FAST_ADD_LIMIT&&std.bytes.cmp(data[..7],"PBIADD1")==.Equal&&data[7]==0&&valid_checksum(data),"intent","incremental-envelope",false)?
++    require(data.len()>=120&&data.len()<=FAST_ADD_LIMIT&&(std.bytes.cmp(data[..7],"PBIADD1")==.Equal||std.bytes.cmp(data[..7],"PBIADD2")==.Equal)&&data[7]==0&&valid_checksum(data),"intent","incremental-envelope",false)?
+     let r=std.bytes.Reader.new(data[8..data.len()-32])
++    let refs:Option<pv2.IncrementalRefBinding>=if std.bytes.cmp(data[..7],"PBIADD2")==.Equal{
++        let .Some(wire)=r.take(169) else{fail codec("incremental-ref-envelope")}
++        .Some(pv2.incremental_ref_binding_parse(wire,1) catch {pv2.CodecError{rule}=>fail codec(rule)})
++    }else{.None}
+     let n=u64read(mut r)?;require(n>=44&&n<=FAST_ADD_CATALOG,"intent","incremental-catalog-length",false)?
+     let .Some(cat)=r.take(n) else{fail codec("incremental-catalog")}
+     let m=u64read(mut r)?;require(m>0&&m<=8192,"intent","incremental-prior-length",false)?
+@@ -42,7 +51,7 @@
+     let .Some(raw)=r.take(l) else{fail codec("incremental-bundle")}
+     let c=std.bytes.Bytes.new();c.push_bytes(cat)
+     let p=std.bytes.Bytes.new();p.push_bytes(prior)
+-    let b=FastAddBundle{bundle:decode_bundle(raw)?,catalog:move c,prior:move p,pack_name:move pack_name,new_addresses:move selected}
++    let b=FastAddBundle{bundle:decode_bundle(raw)?,catalog:move c,prior:move p,pack_name:move pack_name,new_addresses:move selected,refs}
+     require(std.bytes.cmp(fast_add_encode(b)?.view_of(),data)==.Equal,"intent","incremental-canonical",false)?
+     move b
+ }
+@@ -52,6 +61,7 @@
+         require(old.exists,"intent","incremental-bundle-missing",uncertain)?
+         check_old_at(dir,FAST_ADD_LEAF,old,uncertain)?
+         require(!old_value(dir,BUNDLE_LEAF,MAX_BUNDLE)?.exists,"intent","legacy-intent-conflict",uncertain)?
++        require(!old_value(dir,"incremental-branch-intent.bin",4800)?.exists&&!old_value(dir,"incremental-switch-intent.bin",9000)?.exists,"intent","branch-intent-conflict",uncertain)?
+     }
+     result? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+ }
+@@ -60,11 +70,13 @@
+         check_intent_dir(path,dir,bound,uncertain)?
+         require(old.exists&&same_old(old,old_value(dir,FAST_ADD_LEAF,FAST_ADD_LIMIT)?),"intent","incremental-bundle-changed",uncertain)?
+         require(!old_value(dir,BUNDLE_LEAF,MAX_BUNDLE)?.exists,"intent","legacy-intent-conflict",uncertain)?
++        require(!old_value(dir,"incremental-branch-intent.bin",4800)?.exists&&!old_value(dir,"incremental-switch-intent.bin",9000)?.exists,"intent","branch-intent-conflict",uncertain)?
+     }
+     result? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+ }
+ priv fn fast_add_absent(dir:std.os.DirFd) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+     require(!old_value(dir,FAST_ADD_LEAF,FAST_ADD_LIMIT)?.exists&&!old_value(dir,BUNDLE_LEAF,MAX_BUNDLE)?.exists,"intent","intent-already-exists-use-resume",false)?
++    require(!old_value(dir,"incremental-branch-intent.bin",4800)?.exists&&!old_value(dir,"incremental-switch-intent.bin",9000)?.exists,"intent","branch-intent-conflict",false)?
+ }
+ priv fn fast_add_save(path:str,dir:std.os.DirFd,b:FastAddBundle,fault:Fault)->Old needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+     fast_add_absent(dir)?
+@@ -120,15 +132,20 @@
+     let name=pv2.parse_head(head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+     let leaf=pv2.ref_filename(name) catch {pv2.CodecError{rule}=>fail codec(rule)}
+     let branch=old_value(refs,leaf,pv2.MAX_REF_BYTES)?
+-    let entries:Vec<pv2.RefEntry>=[]
++    let entries:Vec<pv2.RefEntry>=if pv2.incremental_multibranch_marker(marker.bytes.view_of()){
++        pv2.incremental_branch_catalog_at(refs,name,branch.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    }else{
++    let one:Vec<pv2.RefEntry>=[]
+     if branch.exists{
+         let entry=pv2.parse_ref(branch.bytes.view_of(),leaf) catch {pv2.CodecError{rule}=>fail codec(rule)}
+         require(entry.name==name&&entry.id.kind==5,"cas","incremental-branch",false)?
+-        entries.push(entry)
++        one.push(entry)
+     }else{
+         // Only canonical unborn main is supported. require_ref_catalog_at
+         // below rejects every unexpected existing reference.
+         require(name=="heads/main","cas","incremental-unborn-main-required",false)?
++    }
++    move one
+     }
+     pv2.require_ref_catalog_at(refs,entries) catch {pv2.CodecError{rule}=>fail codec(rule)}
+     FastAddProof{marker:move marker,head:move head,index:move index,branch:move branch,branch_name:move leaf,bound:bound_descriptors(root,meta)?,refs:move entries}
+@@ -161,7 +178,13 @@
+     let i=pebble.stagewriter.parse_intent(normalized.view_of()) catch {pebble.stagewriter.PublishError{stage,reason,uncertain,native_code}=>fail error(stage,reason,uncertain,native_code)}
+     i.marker=std.bytes.Bytes.new();i.marker.push_bytes(p.marker.bytes.view_of())
+     let head=pv2.parse_head(p.head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+-    let current=if p.branch.exists{require(p.refs.len()==1&&p.refs[0].name==head,"cas","incremental-branch",false)?;p.refs[0].id}else{require(p.refs.is_empty()&&head=="heads/main","cas","incremental-unborn-main-required",false)?;pebble.staging.zero()}
++    let current=if pv2.incremental_multibranch_marker(p.marker.bytes.view_of()){
++        pv2.incremental_branch_selected(p.refs,head) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    }else if p.branch.exists{require(p.refs.len()==1&&p.refs[0].name==head,"cas","incremental-branch",false)?;p.refs[0].id}else{require(p.refs.is_empty()&&head=="heads/main","cas","incremental-unborn-main-required",false)?;pebble.staging.zero()}
++    require(pv2.incremental_multibranch_marker(p.marker.bytes.view_of())==(b.refs is .Some),"intent","incremental-ref-v2-marker-required",false)?
++    if b.refs is .Some(binding){
++        let _=pv2.incremental_ref_binding_state(binding,p.refs,p.head.bytes.view_of(),false) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    }
+     require(b.bundle.binding==p.bound&&i.state.head==head&&i.state.base==current&&i.prior==std.enc.hex_32(std.crypto.sha256(b.prior.view_of())),"intent","incremental-original-state",false)?
+     require(i.batch_bytes==b.bundle.batch.len()&&i.batch_hash==std.enc.hex_32(std.crypto.sha256(b.bundle.batch.view_of())),"intent","batch-binding",false)?
+     require(i.captures.len()+i.deletes.len()>0&&i.captures.len()+i.deletes.len()<=10000,"intent","incremental-selection-limit",false)?
+@@ -377,7 +400,9 @@
+         // one image derivation and aggregate preflight before saving intent.
+         let selected=fast_add_select(meta,objects,mut state.snapshot,captured.batch.view_of())?
+         let prior=std.bytes.Bytes.new();prior.push_bytes(p.index.bytes.view_of())
+-        let b=FastAddBundle{bundle:move captured,catalog:move selected.base_catalog,prior:move prior,pack_name:move selected.pack_name,new_addresses:move selected.addresses}
++        let b=FastAddBundle{bundle:move captured,catalog:move selected.base_catalog,prior:move prior,pack_name:move selected.pack_name,new_addresses:move selected.addresses,refs:if pv2.incremental_multibranch_marker(p.marker.bytes.view_of()){
++            .Some(pv2.incremental_ref_binding_build(1,p.refs,p.refs,p.head.bytes.view_of(),p.head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)})
++        }else{.None}}
+         let i=fast_add_parse(b,p)?
+         let _=pebble.staging.incremental_verify_intent_plan(before,fast_add_edges(i),i.deletes,b.bundle.batch.view_of(),i.index.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+         pv2.incremental_repin_identity_at(meta,objects,state.snapshot) catch {pv2.CodecError{rule}=>fail codec(rule)}
+--- a/blood-port/add-workflow/main.blood
++++ b/blood-port/add-workflow/main.blood
+@@ -292,7 +292,7 @@
+     defer std.os.DirFd.close_quiet(move meta)
+     let m=old_value(meta,"format",128)?
+     require(m.exists,"route","missing-format",false)?
+-    std.bytes.cmp(m.bytes.view_of(),"pebble-format 2\nrequires incremental-integrity-v1\nrequires staging-v1\n")==.Equal
++    pv2.incremental_marker(m.bytes.view_of())
+ }
+ priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.packappend.Native,pebble.stagewriter.Native,pebble.retentionreceipt.Native,pebble.retentioncompact.Native} fails {PublishError}{
+     if args.len()>0&&(args[0]=="fast-add"||args[0]=="fast-add-resume"){return fast_add_run(args)?}
+--- a/blood-port/add-workflow/tests.blood
++++ b/blood-port/add-workflow/tests.blood
+@@ -60,3 +60,25 @@
+     let _=partitions(malformed.view_of(),4097) catch {PublishError{reason,..}=>{assert reason=="batch-order";return}}
+     assert false
+ }
++
++test "incremental ADD envelope v1 exact v2 binding roundtrip" {
++    let catalog=std.bytes.Bytes.new();catalog.push_str("PBCATL");catalog.push_byte(0);catalog.push_byte(1);catalog.push_u32_be(0);checked(mut catalog)
++    let batch=std.bytes.Bytes.new();batch.push_str("batch")
++    let sidecar=std.bytes.Bytes.new();sidecar.push_str("sidecar")
++    let prior=std.bytes.Bytes.new();prior.push_str("prior")
++    let b=FastAddBundle{bundle:Bundle{binding:Binding{root_dev:1,root_ino:2,meta_dev:3,meta_ino:4},batch:move batch,sidecar:move sidecar},catalog:move catalog,prior:move prior,pack_name:"",new_addresses:std.bytes.Bytes.new(),refs:.None}
++    let v1=fast_add_encode(b)?
++    assert std.bytes.cmp(v1.view_of()[..7],"PBIADD1")==.Equal
++    let decoded=fast_add_decode(v1.view_of())?
++    assert decoded.refs is .None
++    assert std.bytes.cmp(fast_add_encode(decoded)?.view_of(),v1.view_of())==.Equal
++    let refs:Vec<pv2.RefEntry>=[pv2.RefEntry{name:"heads/feature",id:pv2.ID{kind:5,digest:[1;32]}},pv2.RefEntry{name:"heads/main",id:pv2.ID{kind:5,digest:[2;32]}}]
++    let bind=pv2.incremental_ref_binding_build(1,refs,refs,"ref: heads/main\n","ref: heads/main\n") catch {pv2.CodecError{rule}=>fail codec(rule)}
++    b.refs=.Some(bind)
++    let v2=fast_add_encode(b)?
++    assert v2.len()==v1.len()+169&&std.bytes.cmp(v2.view_of()[..7],"PBIADD2")==.Equal
++    let d=fast_add_decode(v2.view_of())?
++    assert d.refs is .Some
++    assert std.bytes.cmp(fast_add_encode(d)?.view_of(),v2.view_of())==.Equal
++    assert std.bytes.cmp(d.bundle.batch.view_of(),b.bundle.batch.view_of())==.Equal
++}
+--- /dev/null
++++ b/blood-port/commit-workflow/branch_create.blood
+@@ -0,0 +1,220 @@
++namespace pebble.commitworkflow
++
++// Separate versioned branch-create transaction. Only the explicit successor
++// marker is admitted. No change to HEAD, worktree, current index, pack catalog
++// or existing ref. The external durable intent is retained for explicit replay.
++priv const BRANCH_LEAF:str="incremental-branch-intent.bin"
++priv const BRANCH_LIMIT:u64=4800
++priv const REF_INTENT_LIMIT:u64=9000
++priv struct BranchIntent{bound:Binding,name:str,target:pv2.ID,refs:pv2.IncrementalRefBinding,index_hash:[u8;32],pack_hash:[u8;32]}
++priv fn br_digest(mut r:std.bytes.Reader)->[u8;32] fails {PublishError}{
++    let .Some(raw)=r.take(32) else{fail codec("branch-intent-frame")}
++    let out:[u8;32]=[0;32]
++    for i in 0..32{out[i]=raw[i]}
++    out
++}
++priv fn br_encode(b:BranchIntent)->std.bytes.Bytes fails {PublishError}{
++    require(b.name.starts_with("heads/")&&pv2.valid_ref(b.name)&&b.target.kind==5,"intent","branch-intent-target",false)?
++    let binding=pv2.incremental_ref_binding_wire(b.refs) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    let _=pv2.incremental_ref_binding_parse(binding.view_of(),4) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    let out=std.bytes.Bytes.new();out.push_str("PBIBRC2");out.push_byte(0)
++    out.push_u64_be(b.bound.root_dev);out.push_u64_be(b.bound.root_ino);out.push_u64_be(b.bound.meta_dev);out.push_u64_be(b.bound.meta_ino)
++    out.push_u64_be(b.name.len());out.push_str(b.name);out.push_byte(b.target.kind);out.push_bytes(b.target.digest)
++    out.push_bytes(binding.view_of());out.push_bytes(b.index_hash);out.push_bytes(b.pack_hash);checked(mut out)
++    require(out.len()<=BRANCH_LIMIT,"intent","branch-intent-limit",false)?
++    out
++}
++priv fn br_decode(data:[u8])->BranchIntent fails {PublishError}{
++    require(data.len()>=346&&data.len()<=BRANCH_LIMIT&&std.bytes.cmp(data[..7],"PBIBRC2")==.Equal&&data[7]==0&&valid_checksum(data),"intent","branch-intent-envelope",false)?
++    let r=std.bytes.Reader.new(data[8..data.len()-32])
++    let bound=Binding{root_dev:u64read(mut r)?,root_ino:u64read(mut r)?,meta_dev:u64read(mut r)?,meta_ino:u64read(mut r)?}
++    let n=u64read(mut r)?;require(n>0&&n<=4096,"intent","branch-intent-name",false)?
++    let .Some(raw)=r.take(n) else{fail codec("branch-intent-name")}
++    let name=std.text.from_utf8_slice(raw) catch {std.Malformed=>fail codec("branch-intent-name")}
++    let .Some(kind)=r.u8() else{fail codec("branch-intent-target")}
++    let target=pv2.ID{kind,digest:br_digest(mut r)?}
++    let .Some(refs_wire)=r.take(169) else{fail codec("branch-intent-frame")}
++    let refs=pv2.incremental_ref_binding_parse(refs_wire,4) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    let index_hash=br_digest(mut r)?;let pack_hash=br_digest(mut r)?
++    require(r.is_empty(),"intent","branch-intent-frame",false)?
++    let b=BranchIntent{bound,name:move name,target,refs,index_hash,pack_hash}
++    require(std.bytes.cmp(br_encode(b)?.view_of(),data)==.Equal,"intent","branch-intent-canonical",false)?
++    move b
++}
++priv fn br_no_conflict(dir:std.os.DirFd,uncertain:bool,leaf_name:str) needs {std.os.Libc} fails {PublishError}{
++    for leaf in [BUNDLE_LEAF,FAST_LEAF,"intent.bin","incremental-add-intent.bin",BRANCH_LEAF,"incremental-switch-intent.bin"]{
++        if leaf==leaf_name{continue}
++        let _=dir.fstatat_bytes(leaf,NOFOLLOW) catch {std.os.Errno{code}=>{if code==2{continue};fail error("intent","branch-intent-conflict-stat",uncertain,code)}}
++        fail error("intent","branch-intent-conflict",uncertain,0)
++    }
++}
++priv fn br_pin_intent(path:str,dir:std.os.DirFd,old:Old,bound:Binding,uncertain:bool,leaf_name:str) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++    check_intent_dir(path,dir,bound,uncertain)?
++    br_no_conflict(dir,uncertain,leaf_name)?
++    require(old.exists&&same_old(old,old_value(dir,leaf_name,REF_INTENT_LIMIT)?),"intent","branch-intent-changed",uncertain)?
++}
++priv fn br_save(path:str,dir:std.os.DirFd,wire:[u8],bound:Binding,fault:Fault,leaf_name:str)->Old needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
++    check_intent_dir(path,dir,bound,false)?;br_no_conflict(dir,false,leaf_name)?
++    let old=old_value(dir,leaf_name,REF_INTENT_LIMIT)?
++    require(!old.exists,"intent","branch-intent-exists-use-resume",false)?
++    let staged=stage(dir,leaf_name,wire,"bundle",fault)?
++    let result=try{
++        hook(fault,"bundle-before-publish",false)?
++        check_intent_dir(path,dir,bound,false)?;br_no_conflict(dir,false,leaf_name)?
++        let candidate=old_value(dir,staged.temp,REF_INTENT_LIMIT)?
++        require(candidate.exists&&std.bytes.cmp(candidate.bytes.view_of(),wire)==.Equal,"intent","branch-intent-temp-changed",false)?
++        let stamp=write_metadata(dir,staged,old)?
++        hook(fault,"bundle-visible",true)?
++        dir_sync(dir,true)?;hook(fault,"bundle-durable",true)?
++        assert_visible(dir,staged,stamp)?
++        let saved=old_value(dir,leaf_name,REF_INTENT_LIMIT)?
++        require(saved.exists&&std.bytes.cmp(saved.bytes.view_of(),wire)==.Equal,"intent","branch-intent-changed",true)?
++        br_pin_intent(path,dir,saved,bound,true,leaf_name)?
++        saved
++    }
++    let cleanup=try cleanup_stage(dir,staged.temp,staged.stamp)
++    let out=result?
++    cleanup? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
++    out
++}
++priv fn br_ref_plan(b:BranchIntent,p:Proof)->bool fails {PublishError}{
++    let head=pv2.parse_head(p.head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    let current=fast_current(p,head)?
++    require(current==b.target&&head!=b.name&&std.crypto.sha256(p.index.bytes.view_of())==b.index_hash,"intent","branch-original-state-changed",false)?
++    let consumed=pv2.incremental_ref_binding_state(b.refs,p.refs,p.head.bytes.view_of(),true) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    let before:Vec<pv2.RefEntry>=if consumed{
++        let old:Vec<pv2.RefEntry>=[]
++        let found=false
++        for e in p.refs{
++            if e.name==b.name{require(e.id==b.target,"intent","branch-target-changed",false)?;found=true}
++            else{old.push(pv2.RefEntry{name:e.name.clone(),id:e.id})}
++        }
++        require(found,"intent","branch-target-missing",false)?
++        move old
++    }else{p.refs}
++    let after=pv2.incremental_branch_transition(before,b.name,.None,b.target) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    let binding=pv2.incremental_ref_binding_build(4,before,after,p.head.bytes.view_of(),p.head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    require(binding.before_refs==b.refs.before_refs&&binding.after_refs==b.refs.after_refs&&binding.before_head==b.refs.before_head&&binding.after_head==b.refs.after_head,"intent","branch-ref-transition",false)?
++    consumed
++}
++priv fn br_auth(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,p:Proof,snapshot:pv2.IncrementalSnapshot,ip:str,idir:std.os.DirFd,old:Old,bound:Binding,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++    fast_meta_pin(path,root,meta,objects,refs,wt,writer,p,uncertain)?
++    br_pin_intent(ip,idir,old,bound,uncertain,BRANCH_LEAF)?
++    pv2.incremental_repin_at(meta,objects,snapshot) catch {pv2.CodecError{rule}=>fail error("pins",rule,uncertain,0)}
++    fast_meta_pin(path,root,meta,objects,refs,wt,writer,p,uncertain)?
++    br_pin_intent(ip,idir,old,bound,uncertain,BRANCH_LEAF)?
++}
++priv fn br_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,ip:str,name:Option<str>,fault:Fault)->bool needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
++    let bound=bound_dirs(root,meta)?
++    let p=fast_collect(meta,refs)?
++    require(pv2.incremental_multibranch_marker(p.marker.bytes.view_of()),"guard","multibranch-marker-required",false)?
++    require(std.bytes.cmp(p.index.bytes.view_of(),pebble.staging.NEUTRAL)==.Equal,"guard","branch-neutral-index-required",false)?
++    fast_meta_pin(path,root,meta,objects,refs,wt,writer,p,false)?
++    let head=pv2.parse_head(p.head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    let current=fast_current(p,head)?
++    require(current.kind==5,"guard","branch-existing-commit-required",false)?
++    let snap=pv2.incremental_open_at(meta,objects) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    for e in p.refs{require(pv2.incremental_has(snap,e.id),"graph","incremental-ref-target-missing",false)?}
++    let budget=pv2.MAX_GRAPH_READ
++    let c=pv2.incremental_load_at(meta,objects,mut snap,current,mut budget) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    require(c.record.kind==5&&c.record.edges.len()>0&&c.record.edges[0].id.kind==4,"graph","branch-selected-commit",false)?
++    for i in 1..c.record.edges.len(){require(pv2.incremental_has(snap,c.record.edges[i].id),"graph","branch-parent-missing",false)?}
++    let tree=pv2.incremental_load_at(meta,objects,mut snap,c.record.edges[0].id,mut budget) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    require(tree.record.kind==4,"graph","branch-selected-tree",false)?
++    let catalog=pv2.incremental_catalog(snap)
++    let idir=external_intent_dir(ip,bound)?
++    defer std.os.DirFd.close_quiet(move idir)
++    br_no_conflict(idir,false,BRANCH_LEAF)?
++    let old=if name is .Some(target){
++        let after=pv2.incremental_branch_transition(p.refs,target,.None,current) catch {pv2.CodecError{rule}=>fail codec(rule)}
++        let binding=pv2.incremental_ref_binding_build(4,p.refs,after,p.head.bytes.view_of(),p.head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
++        let b=BranchIntent{bound,name:target.clone(),target:current,refs:binding,index_hash:std.crypto.sha256(p.index.bytes.view_of()),pack_hash:std.crypto.sha256(catalog.view_of())}
++        let wire=br_encode(b)?
++        pv2.incremental_repin_at(meta,objects,snap) catch {pv2.CodecError{rule}=>fail codec(rule)}
++        fast_meta_pin(path,root,meta,objects,refs,wt,writer,p,false)?
++        let saved=br_save(ip,idir,wire.view_of(),bound,fault,BRANCH_LEAF)?
++        hook(fault,"after-bundle",true)?
++        move saved
++    }else{
++        let prior=old_value(idir,BRANCH_LEAF,BRANCH_LIMIT)?
++        require(prior.exists,"intent","branch-intent-missing",false)?
++        br_pin_intent(ip,idir,prior,bound,false,BRANCH_LEAF)?
++        reaffirm(idir,BRANCH_LEAF,prior,no_fault())?;dir_sync(idir,false)?
++        br_pin_intent(ip,idir,prior,bound,false,BRANCH_LEAF)?
++        move prior
++    }
++    let b=br_decode(old.bytes.view_of())?
++    require(b.bound==bound&&b.pack_hash==std.crypto.sha256(catalog.view_of()),"intent","branch-repository-or-pack-changed",false)?
++    let consumed=br_ref_plan(b,p)?
++    require(name.is_none()||!consumed,"intent","branch-intent-already-complete",false)?
++    let leaf=pv2.ref_filename(b.name) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    let target=old_value(refs,leaf,pv2.MAX_REF_BYTES)?
++    let wire=branch_wire(b.name,b.target)
++    require(target.exists==consumed&&(!consumed||std.bytes.cmp(target.bytes.view_of(),wire.view_of())==.Equal),"cas","branch-target-state-changed",false)?
++    br_auth(path,root,meta,objects,refs,wt,writer,p,snap,ip,idir,old,bound,consumed)?
++    // Preserve the old referenced payload's durability before a new ref
++    // can point at it. Same packed-file barriers as guarded commit.
++    let _=fast_reaffirm_physical(meta,snap,fault)?
++    reaffirm(meta,"HEAD",p.head,fault)?;reaffirm(meta,"index",p.index,fault)?;reaffirm(refs,p.leaf,p.branch,fault)?
++    dir_sync(meta,consumed)?;dir_sync(refs,consumed)?
++    if consumed{
++        reaffirm(refs,leaf,target,fault)?;dir_sync(refs,true)?
++        br_auth(path,root,meta,objects,refs,wt,writer,p,snap,ip,idir,old,bound,true)?
++        require(same_old(target,old_value(refs,leaf,pv2.MAX_REF_BYTES)?),"cas","branch-target-changed",true)?
++        return true
++    }
++    let staged=stage(refs,leaf,wire.view_of(),"branch",fault)?
++    let result=try{
++        hook(fault,"branch-before",true)?
++        br_auth(path,root,meta,objects,refs,wt,writer,p,snap,ip,idir,old,bound,true)?
++        let candidate=old_value(refs,staged.temp,pv2.MAX_REF_BYTES)?
++        require(candidate.exists&&std.bytes.cmp(candidate.bytes.view_of(),wire.view_of())==.Equal,"cas","branch-stage-changed",true)?
++        let stamp=write_metadata(refs,staged,target)?
++        hook(fault,"branch-visible",true)?;dir_sync(refs,true)?;hook(fault,"branch-durable",true)?
++        assert_visible(refs,staged,stamp)?
++        p.refs=pv2.incremental_branch_transition(p.refs,b.name,.None,b.target) catch {pv2.CodecError{rule}=>fail codec(rule)}
++        br_auth(path,root,meta,objects,refs,wt,writer,p,snap,ip,idir,old,bound,true)?
++        let exact=old_value(refs,leaf,pv2.MAX_REF_BYTES)?
++        require(exact.exists&&std.bytes.cmp(exact.bytes.view_of(),wire.view_of())==.Equal,"cas","branch-target-changed",true)?
++    }
++    let cleanup=try cleanup_stage(refs,staged.temp,staged.stamp)
++    result?
++    cleanup? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
++    false
++}
++priv fn br_workflow(path:str,ip:str,name:Option<str>,fault:Fault)->bool needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
++    let root=open_root(path)?;defer std.os.DirFd.close_quiet(move root)
++    let meta=open_child(root,".pebble")?;defer std.os.DirFd.close_quiet(move meta)
++    let objects=open_child(meta,"objects")?;defer std.os.DirFd.close_quiet(move objects)
++    let refs=open_child(meta,"refs")?;defer std.os.DirFd.close_quiet(move refs)
++    fast_marker(meta)?;worktree_guard(meta,false)?
++    let wt=acquire(meta,"worktree.guard")?
++    let result=try{
++        worktree_pin(meta,wt,false)?
++        let writer=acquire(meta,"write.guard")?
++        let result=try br_locked(path,root,meta,objects,refs,wt,writer,ip,name,fault)
++        let released=try release(move writer)
++        let value=result?;released?;value
++    }
++    let released=try release(move wt)
++    let out=result?;released?;out
++}
++priv fn br_run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
++    let create=args[0]=="branch-create"
++    let n=if create{4u64}else{3u64}
++    require(args.len()>=n&&args.len()<=n+1,"args","branch-args",false)?
++    let fault=no_fault()
++    if args.len()==n+1{
++        let a=args[n]
++        if a.starts_with("--pause="){fault.pause_at=a[8..].clone()}
++        else if a.starts_with("--fail="){fault.fail_at=a[7..].clone()}
++        else{fail codec("branch-args")}
++        let seam=if fault.pause_at!=""{fault.pause_at}else{fault.fail_at}
++        let allowed:Vec<str>=["bundle-before-publish","bundle-visible","bundle-durable","after-bundle","branch-before","branch-visible","branch-durable"]
++        require(allowed.contains(seam),"args","branch-fault",false)?
++    }
++    let name:Option<str>=if create{.Some(args[3].clone())}else{.None}
++    let already=br_workflow(args[1],args[2],name,fault)?
++    std.sys.Stdio.write_out(if already{"OK branch already-complete\n"}else{"OK branch created\n"}) catch {std.sys.IoError{..}=>fail error("ack","stdout",true,0)}
++    0
++}
+--- /dev/null
++++ b/blood-port/commit-workflow/branch_switch.blood
+@@ -0,0 +1,168 @@
++namespace pebble.commitworkflow
++
++priv const SWITCH_LEAF:str="incremental-switch-intent.bin"
++// Dedicated exact HEAD-only intent. All branch refs and the staged index
++// remain unchanged, branch destinations must have identical authenticated tree.
++priv struct SwitchIntent{bound:Binding,from:str,to:str,from_id:pv2.ID,to_id:pv2.ID,tree:pv2.ID,refs:pv2.IncrementalRefBinding,index_hash:[u8;32],pack_hash:[u8;32]}
++priv fn sw_encode(b:SwitchIntent)->std.bytes.Bytes fails {PublishError}{
++    require(b.from.starts_with("heads/")&&b.to.starts_with("heads/")&&pv2.valid_ref(b.from)&&pv2.valid_ref(b.to)&&b.from!=b.to&&b.from_id.kind==5&&b.to_id.kind==5&&b.tree.kind==4,"intent","switch-intent-target",false)?
++    let binding=pv2.incremental_ref_binding_wire(b.refs) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    let _=pv2.incremental_ref_binding_parse(binding.view_of(),5) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    let out=std.bytes.Bytes.new();out.push_str("PBISWT2");out.push_byte(0)
++    out.push_u64_be(b.bound.root_dev);out.push_u64_be(b.bound.root_ino);out.push_u64_be(b.bound.meta_dev);out.push_u64_be(b.bound.meta_ino)
++    for name in [b.from.clone(),b.to.clone()]{out.push_u64_be(name.len());out.push_str(name)}
++    for id in [b.from_id,b.to_id,b.tree]{out.push_byte(id.kind);out.push_bytes(id.digest)}
++    out.push_bytes(binding.view_of());out.push_bytes(b.index_hash);out.push_bytes(b.pack_hash);checked(mut out)
++    require(out.len()<=REF_INTENT_LIMIT,"intent","switch-intent-limit",false)?
++    out
++}
++priv fn sw_name(mut r:std.bytes.Reader)->str fails {PublishError}{
++    let n=u64read(mut r)?;require(n>0&&n<=4096,"intent","switch-intent-name",false)?
++    let .Some(raw)=r.take(n) else{fail codec("switch-intent-name")}
++    std.text.from_utf8_slice(raw) catch {std.Malformed=>fail codec("switch-intent-name")}
++}
++priv fn sw_id(mut r:std.bytes.Reader)->pv2.ID fails {PublishError}{
++    let .Some(kind)=r.u8() else{fail codec("switch-intent-id")}
++    pv2.ID{kind,digest:br_digest(mut r)?}
++}
++priv fn sw_decode(data:[u8])->SwitchIntent fails {PublishError}{
++    require(data.len()>=420&&data.len()<=REF_INTENT_LIMIT&&std.bytes.cmp(data[..7],"PBISWT2")==.Equal&&data[7]==0&&valid_checksum(data),"intent","switch-intent-envelope",false)?
++    let r=std.bytes.Reader.new(data[8..data.len()-32])
++    let bound=Binding{root_dev:u64read(mut r)?,root_ino:u64read(mut r)?,meta_dev:u64read(mut r)?,meta_ino:u64read(mut r)?}
++    let from=sw_name(mut r)?;let to=sw_name(mut r)?;let from_id=sw_id(mut r)?;let to_id=sw_id(mut r)?;let tree=sw_id(mut r)?
++    let .Some(refs_wire)=r.take(169) else{fail codec("switch-intent-frame")}
++    let refs=pv2.incremental_ref_binding_parse(refs_wire,5) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    let index_hash=br_digest(mut r)?;let pack_hash=br_digest(mut r)?
++    require(r.is_empty(),"intent","switch-intent-frame",false)?
++    let b=SwitchIntent{bound,from:move from,to:move to,from_id,to_id,tree,refs,index_hash,pack_hash}
++    require(std.bytes.cmp(sw_encode(b)?.view_of(),data)==.Equal,"intent","switch-intent-canonical",false)?
++    move b
++}
++priv fn sw_tree(meta:std.os.DirFd,objects:std.os.DirFd,mut snap:pv2.IncrementalSnapshot,id:pv2.ID,mut budget:u64)->pv2.ID needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++    let c=pv2.incremental_load_at(meta,objects,mut snap,id,mut budget) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    require(c.record.kind==5&&c.record.edges.len()>0&&c.record.edges[0].id.kind==4,"graph","switch-selected-commit",false)?
++    for i in 1..c.record.edges.len(){require(pv2.incremental_has(snap,c.record.edges[i].id),"graph","switch-parent-missing",false)?}
++    c.record.edges[0].id
++}
++priv fn sw_pin(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,p:Proof,snapshot:pv2.IncrementalSnapshot,ip:str,idir:std.os.DirFd,old:Old,bound:Binding,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++    fast_meta_pin(path,root,meta,objects,refs,wt,writer,p,uncertain)?
++    br_pin_intent(ip,idir,old,bound,uncertain,SWITCH_LEAF)?
++    pv2.incremental_repin_at(meta,objects,snapshot) catch {pv2.CodecError{rule}=>fail error("pins",rule,uncertain,0)}
++    fast_meta_pin(path,root,meta,objects,refs,wt,writer,p,uncertain)?
++    br_pin_intent(ip,idir,old,bound,uncertain,SWITCH_LEAF)?
++}
++priv fn sw_clean(root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,mut snap:pv2.IncrementalSnapshot,tree:pv2.ID,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++    let budget=pv2.MAX_GRAPH_READ
++    pv2.incremental_clean_tracked_at(root,meta,objects,mut snap,tree,mut budget) catch {pv2.CodecError{rule}=>fail error("worktree",rule,uncertain,0)}
++}
++priv fn sw_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,ip:str,name:Option<str>,fault:Fault)->bool needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
++    let bound=bound_dirs(root,meta)?
++    let p=fast_collect(meta,refs)?
++    require(pv2.incremental_multibranch_marker(p.marker.bytes.view_of()),"guard","multibranch-marker-required",false)?
++    require(std.bytes.cmp(p.index.bytes.view_of(),pebble.staging.NEUTRAL)==.Equal,"guard","switch-neutral-index-required",false)?
++    fast_meta_pin(path,root,meta,objects,refs,wt,writer,p,false)?
++    let head=pv2.parse_head(p.head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    let current=fast_current(p,head)?;require(current.kind==5,"guard","switch-existing-commit-required",false)?
++    let snap=pv2.incremental_open_at(meta,objects) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    for e in p.refs{require(pv2.incremental_has(snap,e.id),"graph","switch-ref-target-missing",false)?}
++    let budget=pv2.MAX_GRAPH_READ
++    let catalog=pv2.incremental_catalog(snap)
++    let idir=external_intent_dir(ip,bound)?;defer std.os.DirFd.close_quiet(move idir)
++    br_no_conflict(idir,false,SWITCH_LEAF)?
++    let old=if name is .Some(target){
++        require(target!=head,"args","switch-already-selected",false)?
++        let dest=pv2.incremental_branch_selected(p.refs,target) catch {pv2.CodecError{rule}=>fail codec(rule)}
++        let tree=sw_tree(meta,objects,mut snap,current,mut budget)?
++        require(sw_tree(meta,objects,mut snap,dest,mut budget)?==tree,"guard","switch-different-tree-unsupported",false)?
++        sw_clean(root,meta,objects,mut snap,tree,false)?
++        let before="ref: $head\n";let after="ref: $target\n"
++        let binding=pv2.incremental_ref_binding_build(5,p.refs,p.refs,before,after) catch {pv2.CodecError{rule}=>fail codec(rule)}
++        let b=SwitchIntent{bound,from:head.clone(),to:target.clone(),from_id:current,to_id:dest,tree,refs:binding,index_hash:std.crypto.sha256(p.index.bytes.view_of()),pack_hash:std.crypto.sha256(catalog.view_of())}
++        let wire=sw_encode(b)?
++        fast_meta_pin(path,root,meta,objects,refs,wt,writer,p,false)?
++        pv2.incremental_repin_at(meta,objects,snap) catch {pv2.CodecError{rule}=>fail codec(rule)}
++        let saved=br_save(ip,idir,wire.view_of(),bound,fault,SWITCH_LEAF)?
++        hook(fault,"after-bundle",true)?
++        move saved
++    }else{
++        let prior=old_value(idir,SWITCH_LEAF,REF_INTENT_LIMIT)?
++        require(prior.exists,"intent","switch-intent-missing",false)?
++        br_pin_intent(ip,idir,prior,bound,false,SWITCH_LEAF)?
++        reaffirm(idir,SWITCH_LEAF,prior,no_fault())?;dir_sync(idir,false)?
++        br_pin_intent(ip,idir,prior,bound,false,SWITCH_LEAF)?
++        move prior
++    }
++    let b=sw_decode(old.bytes.view_of())?
++    require(b.bound==bound&&b.index_hash==std.crypto.sha256(p.index.bytes.view_of())&&b.pack_hash==std.crypto.sha256(catalog.view_of()),"intent","switch-repository-index-or-pack-changed",false)?
++    let before="ref: ${b.from}\n";let after="ref: ${b.to}\n"
++    let from=pv2.incremental_branch_selected(p.refs,b.from) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    let to=pv2.incremental_branch_selected(p.refs,b.to) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    require(from==b.from_id&&to==b.to_id&&sw_tree(meta,objects,mut snap,from,mut budget)?==b.tree&&sw_tree(meta,objects,mut snap,to,mut budget)?==b.tree,"intent","switch-targets-changed",false)?
++    let expected=pv2.incremental_ref_binding_build(5,p.refs,p.refs,before,after) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    require(b.refs.before_refs==expected.before_refs&&b.refs.after_refs==expected.after_refs&&b.refs.before_head==expected.before_head&&b.refs.after_head==expected.after_head,"intent","switch-ref-transition",false)?
++    let consumed=pv2.incremental_ref_binding_state(b.refs,p.refs,p.head.bytes.view_of(),true) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    require(name.is_none()||!consumed,"intent","switch-intent-already-complete",false)?
++    sw_clean(root,meta,objects,mut snap,b.tree,consumed)?
++    sw_pin(path,root,meta,objects,refs,wt,writer,p,snap,ip,idir,old,bound,consumed)?
++    if consumed{
++        reaffirm(meta,"HEAD",p.head,fault)?;dir_sync(meta,true)?
++        sw_pin(path,root,meta,objects,refs,wt,writer,p,snap,ip,idir,old,bound,true)?
++        return true
++    }
++    let staged=stage(meta,"HEAD",after,"switch",fault)?
++    let result=try{
++        hook(fault,"switch-before",true)?
++        sw_clean(root,meta,objects,mut snap,b.tree,true)?
++        sw_pin(path,root,meta,objects,refs,wt,writer,p,snap,ip,idir,old,bound,true)?
++        let candidate=old_value(meta,staged.temp,4102)?
++        require(candidate.exists&&std.bytes.cmp(candidate.bytes.view_of(),after)==.Equal,"cas","switch-stage-changed",true)?
++        let stamp=write_metadata(meta,staged,p.head)?
++        hook(fault,"switch-visible",true)?;dir_sync(meta,true)?;hook(fault,"switch-durable",true)?
++        assert_visible(meta,staged,stamp)?
++        let q=fast_collect(meta,refs)?
++        let after_state=pv2.incremental_ref_binding_state(b.refs,q.refs,q.head.bytes.view_of(),true) catch {pv2.CodecError{rule}=>fail codec(rule)}
++        require(same_old(q.marker,p.marker)&&same_old(q.index,p.index)&&after_state,"cas","switch-post-state",true)?
++        sw_clean(root,meta,objects,mut snap,b.tree,true)?
++        sw_pin(path,root,meta,objects,refs,wt,writer,q,snap,ip,idir,old,bound,true)?
++    }
++    let cleanup=try cleanup_stage(meta,staged.temp,staged.stamp)
++    result?
++    cleanup? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
++    false
++}
++priv fn sw_workflow(path:str,ip:str,name:Option<str>,fault:Fault)->bool needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
++    let root=open_root(path)?;defer std.os.DirFd.close_quiet(move root)
++    let meta=open_child(root,".pebble")?;defer std.os.DirFd.close_quiet(move meta)
++    let objects=open_child(meta,"objects")?;defer std.os.DirFd.close_quiet(move objects)
++    let refs=open_child(meta,"refs")?;defer std.os.DirFd.close_quiet(move refs)
++    fast_marker(meta)?;worktree_guard(meta,false)?
++    let wt=acquire(meta,"worktree.guard")?
++    let result=try{
++        worktree_pin(meta,wt,false)?
++        let writer=acquire(meta,"write.guard")?
++        let result=try sw_locked(path,root,meta,objects,refs,wt,writer,ip,name,fault)
++        let released=try release(move writer)
++        let value=result?;released?;value
++    }
++    let released=try release(move wt)
++    let out=result?;released?;out
++}
++priv fn sw_run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
++    let create=args[0]=="branch-switch"
++    let n=if create{4u64}else{3u64}
++    require(args.len()>=n&&args.len()<=n+1,"args","switch-args",false)?
++    let fault=no_fault()
++    if args.len()==n+1{
++        let a=args[n]
++        if a.starts_with("--pause="){fault.pause_at=a[8..].clone()}
++        else if a.starts_with("--fail="){fault.fail_at=a[7..].clone()}
++        else{fail codec("switch-args")}
++        let seam=if fault.pause_at!=""{fault.pause_at}else{fault.fail_at}
++        let allowed:Vec<str>=["bundle-before-publish","bundle-visible","bundle-durable","after-bundle","switch-before","switch-visible","switch-durable"]
++        require(allowed.contains(seam),"args","switch-fault",false)?
++    }
++    let name:Option<str>=if create{.Some(args[3].clone())}else{.None}
++    let already=sw_workflow(args[1],args[2],name,fault)?
++    std.sys.Stdio.write_out(if already{"OK switch already-complete\n"}else{"OK branch switched\n"}) catch {std.sys.IoError{..}=>fail error("ack","stdout",true,0)}
++    0
++}
+--- a/blood-port/commit-workflow/incremental.blood
++++ b/blood-port/commit-workflow/incremental.blood
+@@ -6,20 +6,29 @@
+ priv const MAX_FAST_BUNDLE:u64=1070000
+ priv const MAX_FAST_CATALOG:u64=4140
+ 
+-priv struct FastBundle{commit:CommitBundle,catalog:std.bytes.Bytes}
++priv struct FastBundle{commit:CommitBundle,catalog:std.bytes.Bytes,refs:Option<pv2.IncrementalRefBinding>}
+ priv fn fast_encode(b:FastBundle)->std.bytes.Bytes fails {PublishError}{
+     require(b.catalog.len()<=MAX_FAST_CATALOG&&pack_header(b.catalog.view_of(),"PBCATL")&&valid_checksum(b.catalog.view_of()),"intent","incremental-catalog",false)?
+     let raw=encode_commit_bundle(b.commit)?
+     let out=std.bytes.Bytes.new()
+-    out.push_str("PBICMT1");out.push_byte(0)
++    if b.refs is .Some(refs){
++        out.push_str("PBICMT2");out.push_byte(0)
++        let wire=pv2.incremental_ref_binding_wire(refs) catch {pv2.CodecError{rule}=>fail codec(rule)}
++        let _=pv2.incremental_ref_binding_parse(wire.view_of(),2) catch {pv2.CodecError{rule}=>fail codec(rule)}
++        out.push_bytes(wire.view_of())
++    }else{out.push_str("PBICMT1");out.push_byte(0)}
+     out.push_u64_be(b.catalog.len());out.push_bytes(b.catalog.view_of())
+     out.push_u64_be(raw.len());out.push_bytes(raw.view_of());checked(mut out)
+     require(out.len()<=MAX_FAST_BUNDLE,"intent","incremental-intent-limit",false)?
+     out
+ }
+ priv fn fast_decode(data:[u8])->FastBundle fails {PublishError}{
+-    require(data.len()>=92&&data.len()<=MAX_FAST_BUNDLE&&std.bytes.cmp(data[..7],"PBICMT1")==.Equal&&data[7]==0&&valid_checksum(data),"intent","incremental-envelope",false)?
++    require(data.len()>=92&&data.len()<=MAX_FAST_BUNDLE&&(std.bytes.cmp(data[..7],"PBICMT1")==.Equal||std.bytes.cmp(data[..7],"PBICMT2")==.Equal)&&data[7]==0&&valid_checksum(data),"intent","incremental-envelope",false)?
+     let r=std.bytes.Reader.new(data[8..data.len()-32])
++    let refs:Option<pv2.IncrementalRefBinding>=if std.bytes.cmp(data[..7],"PBICMT2")==.Equal{
++        let .Some(wire)=r.take(169) else{fail codec("incremental-ref-envelope")}
++        .Some(pv2.incremental_ref_binding_parse(wire,2) catch {pv2.CodecError{rule}=>fail codec(rule)})
++    }else{.None}
+     let n=u64read(mut r)?
+     require(n>=44&&n<=MAX_FAST_CATALOG,"intent","incremental-catalog-length",false)?
+     let .Some(cat)=r.take(n) else{fail codec("incremental-catalog")}
+@@ -27,7 +36,7 @@
+     require(m<=MAX_BUNDLE&&r.remaining()==m,"intent","incremental-bundle-length",false)?
+     let .Some(raw)=r.take(m) else{fail codec("incremental-bundle")}
+     let catalog=std.bytes.Bytes.new();catalog.push_bytes(cat)
+-    let b=FastBundle{commit:decode_commit_bundle(raw)?,catalog:move catalog}
++    let b=FastBundle{commit:decode_commit_bundle(raw)?,catalog:move catalog,refs}
+     require(std.bytes.cmp(fast_encode(b)?.view_of(),data)==.Equal,"intent","incremental-canonical",false)?
+     move b
+ }
+@@ -36,11 +45,13 @@
+         check_intent_dir(path,dir,bound,uncertain)?
+         require(old.exists&&same_old(old,old_value(dir,FAST_LEAF,MAX_FAST_BUNDLE)?),"intent","incremental-bundle-changed",uncertain)?
+         require(!old_value(dir,BUNDLE_LEAF,MAX_BUNDLE)?.exists,"intent","legacy-intent-conflict",uncertain)?
++        require(!old_value(dir,BRANCH_LEAF,BRANCH_LIMIT)?.exists&&!old_value(dir,SWITCH_LEAF,REF_INTENT_LIMIT)?.exists,"intent","branch-intent-conflict",uncertain)?
+     }
+     result? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+ }
+ priv fn fast_save(path:str,dir:std.os.DirFd,b:FastBundle,fault:Fault) needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+     require(!old_value(dir,FAST_LEAF,MAX_FAST_BUNDLE)?.exists&&!old_value(dir,BUNDLE_LEAF,MAX_BUNDLE)?.exists,"intent","intent-already-exists-use-resume",false)?
++    require(!old_value(dir,BRANCH_LEAF,BRANCH_LIMIT)?.exists&&!old_value(dir,SWITCH_LEAF,REF_INTENT_LIMIT)?.exists,"intent","branch-intent-conflict",false)?
+     let raw=fast_encode(b)?
+     let st=stage(dir,FAST_LEAF,raw.view_of(),"bundle",fault)?
+     let result=try{
+@@ -92,20 +103,28 @@
+     let name=pv2.parse_head(head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+     let leaf=pv2.ref_filename(name) catch {pv2.CodecError{rule}=>fail codec(rule)}
+     let branch=old_value(refs,leaf,pv2.MAX_REF_BYTES)?
+-    let entries:Vec<pv2.RefEntry>=[]
++    let entries:Vec<pv2.RefEntry>=if pv2.incremental_multibranch_marker(marker.bytes.view_of()){
++        pv2.incremental_branch_catalog_at(refs,name,branch.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    }else{
++    let one:Vec<pv2.RefEntry>=[]
+     if branch.exists{
+         let entry=pv2.parse_ref(branch.bytes.view_of(),leaf) catch {pv2.CodecError{rule}=>fail codec(rule)}
+         require(entry.name==name&&entry.id.kind==5,"cas","incremental-branch",false)?
+-        entries.push(entry)
++        one.push(entry)
+     }else{
+         // First publication only: exact unborn main, no ref leaf, no other
+         // references. Existing metadata/descriptor pins retain that absence.
+         require(name=="heads/main","cas","incremental-unborn-main-required",false)?
+     }
++    move one
++    }
+     pv2.require_ref_catalog_at(refs,entries) catch {pv2.CodecError{rule}=>fail codec(rule)}
+     Proof{marker:move marker,head:move head,index:move index,branch:move branch,leaf:move leaf,refs:move entries}
+ }
+ priv fn fast_current(p:Proof,head:str)->pv2.ID fails {PublishError}{
++    if pv2.incremental_multibranch_marker(p.marker.bytes.view_of()){
++        return pv2.incremental_branch_selected(p.refs,head) catch {pv2.CodecError{rule}=>fail codec(rule)}
++    }
+     if p.branch.exists{
+         require(p.refs.len()==1&&p.refs[0].name==head&&p.refs[0].id.kind==5,"cas","incremental-branch",false)?
+         return p.refs[0].id
+@@ -137,6 +156,25 @@
+         require(std.bytes.cmp(p.index.bytes.view_of(),pebble.staging.NEUTRAL)==.Equal&&current==id,"cas","incremental-index-changed",false)?
+         "already-complete"
+     }
++    require(pv2.incremental_multibranch_marker(p.marker.bytes.view_of())==(b.refs is .Some),"intent","incremental-ref-v2-marker-required",false)?
++    if b.refs is .Some(binding){
++        let consumed=pv2.incremental_ref_binding_state(binding,p.refs,p.head.bytes.view_of(),true) catch {pv2.CodecError{rule}=>fail codec(rule)}
++        require(consumed==(current==id),"intent","incremental-ref-phase",false)?
++        if !consumed{
++            let after=pv2.incremental_branch_transition(p.refs,head,if base==pebble.staging.zero(){.None}else{.Some(base)},id) catch {pv2.CodecError{rule}=>fail codec(rule)}
++            let expected=pv2.incremental_ref_binding_build(2,p.refs,after,p.head.bytes.view_of(),p.head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
++            require(binding.before_refs==expected.before_refs&&binding.after_refs==expected.after_refs&&binding.before_head==expected.before_head&&binding.after_head==expected.after_head,"intent","incremental-ref-transition",false)?
++        }else{
++            // Reconstruct the sole expected preimage from the accepted actual after-state.
++            let old:Vec<pv2.RefEntry>=[]
++            for e in p.refs{
++                if e.name!=head{old.push(pv2.RefEntry{name:e.name.clone(),id:e.id})}
++                else if base!=pebble.staging.zero(){old.push(pv2.RefEntry{name:e.name.clone(),id:base})}
++            }
++            let expected=pv2.incremental_ref_binding_build(2,old,p.refs,p.head.bytes.view_of(),p.head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
++            require(binding.before_refs==expected.before_refs&&binding.after_refs==expected.after_refs&&binding.before_head==expected.before_head&&binding.after_head==expected.after_head,"intent","incremental-ref-transition",false)?
++        }
++    }
+     pebble.commitintent.CommitPlan{mode,head:move head,base,tree,id,fingerprint:move prior,wire:move wire,prepared:move prepared}
+ }
+ priv fn fast_meta_pin(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,p:Proof,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+@@ -266,7 +304,10 @@
+         let wire=pebble.commitintent.construct(state.tree,state.base,who) catch {pv2.CodecError{rule}=>fail codec(rule)}
+         let id=pv2.object_id(wire.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+         require(!pv2.incremental_has(snapshot,id),"intent","incremental-existing-commit-id",false)?
+-        let b=FastBundle{commit:CommitBundle{binding:bound,head:state.head.clone(),fingerprint:std.enc.hex_32(std.crypto.sha256(p.index.bytes.view_of())),id,wire:move wire},catalog:pv2.incremental_catalog(snapshot)}
++        let b=FastBundle{commit:CommitBundle{binding:bound,head:state.head.clone(),fingerprint:std.enc.hex_32(std.crypto.sha256(p.index.bytes.view_of())),id,wire:move wire},catalog:pv2.incremental_catalog(snapshot),refs:if pv2.incremental_multibranch_marker(p.marker.bytes.view_of()){
++            let after=pv2.incremental_branch_transition(p.refs,head,if current==pebble.staging.zero(){.None}else{.Some(current)},id) catch {pv2.CodecError{rule}=>fail codec(rule)}
++            .Some(pv2.incremental_ref_binding_build(2,p.refs,after,p.head.bytes.view_of(),p.head.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)})
++        }else{.None}}
+         let plan=fast_plan(b,p)?
+         require(plan.mode=="new","intent","incremental-new-required",false)?
+         // Validate catalog shape and exact candidate name before durable save.
+--- a/blood-port/commit-workflow/intent.blood
++++ b/blood-port/commit-workflow/intent.blood
+@@ -200,9 +200,11 @@
+     defer std.os.DirFd.close_quiet(move meta)
+     let m=old_value(meta,"format",128)?
+     require(m.exists,"route","missing-format",false)?
+-    std.bytes.cmp(m.bytes.view_of(),"pebble-format 2\nrequires incremental-integrity-v1\nrequires staging-v1\n")==.Equal
++    pv2.incremental_marker(m.bytes.view_of())
+ }
+ priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.packappend.Native} fails {PublishError}{
++    if args.len()>0&&(args[0]=="branch-create"||args[0]=="branch-resume"){return br_run(args)?}
++    if args.len()>0&&(args[0]=="branch-switch"||args[0]=="branch-switch-resume"){return sw_run(args)?}
+     if args.len()>0&&(args[0]=="fast-commit"||args[0]=="fast-resume"){return fast_run(args)?}
+     if args.len()>=3&&(args[0]=="commit"||args[0]=="resume")&&use_incremental_route(args[1])?{
+         let forwarded:Vec<str>=[if args[0]=="commit"{"fast-commit"}else{"fast-resume"}]
+@@ -253,3 +255,27 @@
+     let result=try{decode_commit_bundle(corrupt.view_of())?}
+     assert result is .Err(_)
+ }
++
++test "incremental COMMIT envelope v1 exact v2 binding roundtrip" {
++    let catalog=std.bytes.Bytes.new();catalog.push_str("PBCATL");catalog.push_byte(0);catalog.push_byte(1);catalog.push_u32_be(0);checked(mut catalog)
++    let tree=pv2.new_id(4,[0,0,0,0])?
++    let identity=pv2.Identity{author:"A",email:"a@example.invalid",committer:"B",committer_email:"b@example.invalid",seconds_bits:0,nanos:0,offset:"+0000",message:"message"}
++    let wire=pebble.commitintent.construct(tree,pebble.staging.zero(),identity)?
++    let id=pv2.object_id(wire.view_of())?
++    let b=FastBundle{commit:CommitBundle{binding:Binding{root_dev:1,root_ino:2,meta_dev:3,meta_ino:4},head:"heads/main",fingerprint:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",id,wire:move wire},catalog:move catalog,refs:.None}
++    let v1=fast_encode(b)?
++    assert std.bytes.cmp(v1.view_of()[..7],"PBICMT1")==.Equal
++    let d=fast_decode(v1.view_of())?
++    assert d.refs is .None
++    assert std.bytes.cmp(fast_encode(d)?.view_of(),v1.view_of())==.Equal
++    let before:Vec<pv2.RefEntry>=[]
++    let after:Vec<pv2.RefEntry>=[pv2.RefEntry{name:"heads/main",id}]
++    let bind=pv2.incremental_ref_binding_build(2,before,after,"ref: heads/main\n","ref: heads/main\n") catch {pv2.CodecError{rule}=>fail codec(rule)}
++    b.refs=.Some(bind)
++    let v2=fast_encode(b)?
++    assert v2.len()==v1.len()+169&&std.bytes.cmp(v2.view_of()[..7],"PBICMT2")==.Equal
++    let d2=fast_decode(v2.view_of())?
++    assert d2.refs is .Some
++    assert std.bytes.cmp(fast_encode(d2)?.view_of(),v2.view_of())==.Equal
++    assert d2.commit.id==id
++}
+--- a/blood-port/format/fsck.blood
++++ b/blood-port/format/fsck.blood
+@@ -221,7 +221,7 @@
+     let refs=open_child(meta,"refs")?;defer std.os.DirFd.close_quiet(move refs)
+     let meta_start=fsck_metadata(meta)?
+     let caps=marker_caps_for_full_fsck(meta_start.marker.bytes.view_of())?
+-    let incremental=std.bytes.cmp(meta_start.marker.bytes.view_of(),INCREMENTAL_MARKER)==.Equal
++    let incremental=incremental_marker(meta_start.marker.bytes.view_of())
+     // New-marker audit is strict about both guards and pack-only inventory.
+     // Legacy repositories retain existing diagnostic-only derived semantics.
+     if incremental{
+@@ -238,6 +238,7 @@
+         require(derived.catalog=="complete"&&derived.missing==0&&derived.invalid==0&&pack_names.len()==2*packs.len()+1,"incremental-audit-derived")?
+     }
+     let catalog=ref_catalog_raw(refs)?
++    if incremental_multibranch_marker(meta_start.marker.bytes.view_of()){let _=incremental_branch_catalog_digest(catalog)?}
+     let current=fsck_ref_root(catalog,head)?
+     let ids:Vec<ID>=[];let seen=Set.new<ID>()
+     let loose:Vec<ID>=[];let packed_count:u64=0
+--- a/blood-port/format/incremental_add.blood
++++ b/blood-port/format/incremental_add.blood
+@@ -63,7 +63,7 @@
+     require(std.bytes.cmp(initial.marker.bytes.view_of(),marker)==.Equal&&std.bytes.cmp(initial.head.bytes.view_of(),head)==.Equal&&std.bytes.cmp(ix.bytes.view_of(),live_index)==.Equal,"incremental-add-metadata-changed")?
+     let name=parse_head(head)?
+     let refs_start=ref_catalog_raw(refs)?;let rn=fsck_names(refs,false)?
+-    let current=incremental_branch_at(refs,name,branch_wire,refs_start,rn)?
++    let current=incremental_branch_at(refs,name,branch_wire,refs_start,rn,incremental_multibranch_marker(marker))?
+     let live=incremental_add_index(live_index)?
+     let prior=incremental_add_index(prior_index)?
+     if live is .Some(s){require(s.head==name&&s.base==current,"incremental-add-stale-index")?}
+@@ -71,6 +71,7 @@
+     require(installed||std.bytes.cmp(live_index,prior_index)==.Equal,"incremental-add-prior-mismatch")?
+     if installed{require(live.is_some()&&pending.is_empty()&&completed.is_empty(),"incremental-add-installed-index")?}
+     let snapshot=if pending.is_empty(){incremental_open_at(meta,objects)?}else{incremental_open_pending_at(meta,objects,pending,base_catalog)?}
++    if incremental_multibranch_marker(marker){for e in refs_start{require(incremental_has(snapshot,e.id),"incremental-ref-target-missing")?}}
+     if current==fsck_zero()&&prior.is_none(){
+         // With no committed or staged roots, ordinary fresh ADD and pending
+         // first-frame repair may use only the exact genuinely empty baseline.
+@@ -109,7 +110,7 @@
+     }
+     if pending.is_empty(){incremental_repin_at(meta,objects,snapshot)?}else{incremental_repin_pending_at(meta,objects,snapshot,pending)?}
+     let refs_end=ref_catalog_raw(refs)?;let rn_end=fsck_names(refs,false)?
+-    require(fsck_metadata_equal(initial,fsck_metadata(meta)?)&&fsck_refs_equal(refs_start,refs_end)&&fsck_names_equal(rn,rn_end)&&incremental_branch_at(refs,name,branch_wire,refs_end,rn_end)?==current,"incremental-add-metadata-changed")?
++    require(fsck_metadata_equal(initial,fsck_metadata(meta)?)&&fsck_refs_equal(refs_start,refs_end)&&fsck_names_equal(rn,rn_end)&&incremental_branch_at(refs,name,branch_wire,refs_end,rn_end,incremental_multibranch_marker(marker))?==current,"incremental-add-metadata-changed")?
+     IncrementalAddState{head:move name,current,base_tree,tree,base_entries:move old_entries,entries:move entries,staged:prior.is_some(),snapshot:move snapshot}
+ }
+ priv fn incremental_add_note_graph(mut snapshot:IncrementalSnapshot,graph:VerifiedGraph,roots:Vec<ID>)->Set<ID> fails {CodecError}{
+--- /dev/null
++++ b/blood-port/format/incremental_branch_catalog.blood
+@@ -0,0 +1,157 @@
++namespace pv2
++
++// Successor-format design experiment. A durable digest binds the exact
++// canonical branch namespace. This does not authenticate any object or prove
++// directory identity: callers must still hold the guards, pin raw names and
++// files, verify selected commit data and reject an unexpected pending intent.
++pub const MAX_INCREMENTAL_BRANCHES:u64=1024
++
++pub fn incremental_branch_catalog_digest(entries:Vec<RefEntry>)->[u8;32] fails {CodecError}{
++    require(entries.len()<=MAX_INCREMENTAL_BRANCHES,"incremental-branch-limit")?
++    let wire=std.bytes.Bytes.new()
++    wire.push_str("PBIBRANCH1");wire.push_byte(0)
++    wire.push_u32_be(entries.len().to_u32())
++    let names=Set.new<str>()
++    for i in 0..entries.len(){
++        let e=entries[i]
++        require(e.name.starts_with("heads/")&&valid_ref(e.name)&&e.id.kind==5,"incremental-branch-type")?
++        if i>0{require(std.bytes.cmp(entries[i-1].name,e.name)==.Less,"incremental-branch-order")?}
++        let key=std.text.ascii_lower_str(e.name)
++        require(!names.contains(key),"ref-collision")?
++        names.insert(move key)
++        wire.push_u32_be(e.name.len().to_u32());wire.push_str(e.name)
++        wire.push_byte(e.id.kind);wire.push_bytes(e.id.digest)
++    }
++    for e in entries{
++        let key=std.text.ascii_lower_str(e.name)
++        let parts=key.split("/")
++        let prefix=""
++        for i in 0..parts.len()-1{
++            if i!=0{prefix.push("/")}
++            prefix.push(parts[i])
++            require(!names.contains(prefix),"ref-collision")?
++        }
++    }
++    std.crypto.sha256(wire.view_of())
++}
++
++pub fn incremental_branch_selected(entries:Vec<RefEntry>,name:str)->ID fails {CodecError}{
++    let _=incremental_branch_catalog_digest(entries)?
++    require(name.starts_with("heads/")&&valid_ref(name),"incremental-branch-name")?
++    if entries.is_empty(){
++        require(name=="heads/main","incremental-unborn-ref")?
++        return fsck_zero()
++    }
++    for e in entries{
++        if e.name==name{return e.id}
++    }
++    fail CodecError{rule:"incremental-selected-branch-missing"}
++}
++
++// Construct exact prospective catalog while preserving all other refs.
++// Creation requires absence; commit replacement requires exact previous
++// selected address. Root commit may create only unborn main.
++pub fn incremental_branch_transition(entries:Vec<RefEntry>,name:str,previous:Option<ID>,next:ID)->Vec<RefEntry> fails {CodecError}{
++    let _=incremental_branch_catalog_digest(entries)?
++    require(name.starts_with("heads/")&&valid_ref(name)&&next.kind==5,"incremental-branch-type")?
++    let out:Vec<RefEntry>=[]
++    let found=false
++    for e in entries{
++        if e.name==name{
++            require(previous==.Some(e.id),"incremental-branch-cas")?
++            found=true
++        }else{
++            out.push(RefEntry{name:e.name.clone(),id:e.id})
++        }
++    }
++    require(found==(previous is .Some),"incremental-branch-cas")?
++    if entries.is_empty(){require(name=="heads/main","incremental-unborn-ref")?}
++    out.push(RefEntry{name:name.clone(),id:next})
++    out.sort_by {a,b=>std.bytes.cmp(a.name,b.name)}
++    let _=incremental_branch_catalog_digest(out)?
++    move out
++}
++
++// Exact baseline and prospective digests for versioned intent envelopes.
++// This is a comparison primitive, not a live metadata or payload proof.
++pub struct IncrementalBranchIntent{
++    pub before:[u8;32],
++    pub after:[u8;32]
++}
++pub fn incremental_branch_intent(entries:Vec<RefEntry>,name:str,previous:Option<ID>,next:ID)->IncrementalBranchIntent fails {CodecError}{
++    let before=incremental_branch_catalog_digest(entries)?
++    let prospective=incremental_branch_transition(entries,name,previous,next)?
++    let after=incremental_branch_catalog_digest(prospective)?
++    require(before!=after,"incremental-branch-no-change")?
++    IncrementalBranchIntent{before,after}
++}
++// Only caller's explicit recovery mode may accept the prospective state.
++pub fn incremental_branch_intent_state(entries:Vec<RefEntry>,intent:IncrementalBranchIntent,recover:bool)->bool fails {CodecError}{
++    let actual=incremental_branch_catalog_digest(entries)?
++    if actual==intent.before{return false}
++    require(recover&&actual==intent.after,"incremental-branch-intent-changed")?
++    true
++}
++
++// Versioned intent sub-envelope for exact before/after ref and symbolic HEAD
++// states. The *outer* durable workflow intent must additionally bind physical
++// repository identity, index, object append and worktree mutation plan.
++// 1=ADD, 2=COMMIT, 3=RESTORE, 4=branch-create, 5=checkout.
++pub struct IncrementalRefBinding{
++    pub op:u8,
++    pub before_refs:[u8;32],
++    pub after_refs:[u8;32],
++    pub before_head:[u8;32],
++    pub after_head:[u8;32]
++}
++pub fn incremental_ref_binding_wire(b:IncrementalRefBinding)->std.bytes.Bytes fails {CodecError}{
++    require(b.op>=1&&b.op<=5,"incremental-ref-op")?
++    if b.op==2||b.op==4{
++        require(b.before_refs!=b.after_refs&&b.before_head==b.after_head,"incremental-ref-transition")?
++    }else if b.op==5{
++        require(b.before_refs==b.after_refs&&b.before_head!=b.after_head,"incremental-ref-transition")?
++    }else{
++        require(b.before_refs==b.after_refs&&b.before_head==b.after_head,"incremental-ref-transition")?
++    }
++    let wire=std.bytes.Bytes.new()
++    wire.push_str("PBIRFB2");wire.push_byte(0);wire.push_byte(b.op)
++    wire.push_bytes(b.before_refs);wire.push_bytes(b.after_refs)
++    wire.push_bytes(b.before_head);wire.push_bytes(b.after_head)
++    wire.push_bytes(std.crypto.sha256(wire.view_of()))
++    wire
++}
++pub fn incremental_ref_binding_parse(wire:[u8],expected_op:u8)->IncrementalRefBinding fails {CodecError}{
++    require(wire.len()==169&&std.bytes.cmp(wire[..7],"PBIRFB2")==.Equal&&wire[7]==0&&valid_checksum(wire),"incremental-ref-envelope")?
++    let r=std.bytes.Reader.new(wire[8..137])
++    let op=read_u8(mut r)?
++    require(op==expected_op,"incremental-ref-op")?
++    let before_refs=read_digest(mut r)?;let after_refs=read_digest(mut r)?
++    let before_head=read_digest(mut r)?;let after_head=read_digest(mut r)?
++    require(r.is_empty(),"incremental-ref-envelope")?
++    let b=IncrementalRefBinding{op,before_refs,after_refs,before_head,after_head}
++    require(std.bytes.cmp(incremental_ref_binding_wire(b)?.view_of(),wire)==.Equal,"incremental-ref-canonical")?
++    b
++}
++pub fn incremental_ref_binding_build(op:u8,before:Vec<RefEntry>,after:Vec<RefEntry>,head_before:[u8],head_after:[u8])->IncrementalRefBinding fails {CodecError}{
++    let _=parse_head(head_before)?;let _=parse_head(head_after)?
++    let b=IncrementalRefBinding{op,before_refs:incremental_branch_catalog_digest(before)?,after_refs:incremental_branch_catalog_digest(after)?,before_head:std.crypto.sha256(head_before),after_head:std.crypto.sha256(head_after)}
++    let _=incremental_ref_binding_wire(b)?
++    b
++}
++pub fn incremental_ref_binding_state(b:IncrementalRefBinding,entries:Vec<RefEntry>,head:[u8],recover:bool)->bool fails {CodecError}{
++    let _=incremental_ref_binding_wire(b)?
++    let _=parse_head(head)?
++    let refs=incremental_branch_catalog_digest(entries)?
++    let h=std.crypto.sha256(head)
++    if refs==b.before_refs&&h==b.before_head{return false}
++    require(recover&&refs==b.after_refs&&h==b.after_head,"incremental-ref-intent-changed")?
++    true
++}
++
++pub fn incremental_branch_catalog_at(refs:std.os.DirFd,name:str,branch_wire:[u8])->Vec<RefEntry> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    let names=fsck_names(refs,false)?
++    let catalog=ref_catalog_raw(refs)?
++    let _=incremental_branch_at(refs,name,branch_wire,catalog,names,true)?
++    require(fsck_names_equal(names,fsck_names(refs,false)?)&&fsck_refs_equal(catalog,ref_catalog_raw(refs)?),"incremental-ref-catalog-changed")?
++    move catalog
++}
+--- /dev/null
++++ b/blood-port/format/incremental_branch_catalog_tests.blood
+@@ -0,0 +1,106 @@
++namespace pv2
++
++priv fn test_branch(name:str,n:u8)->RefEntry{
++    RefEntry{name:name.clone(),id:ID{kind:5,digest:[n;32]}}
++}
++priv fn branch_digest_rejected(entries:Vec<RefEntry>,expected:str)->bool{
++    let _=incremental_branch_catalog_digest(entries) catch {CodecError{rule}=>return rule==expected}
++    false
++}
++test "incremental branch catalog binds all refs independent of selected branch" {
++    let a:Vec<RefEntry>=[test_branch("heads/feature",1),test_branch("heads/main",2)]
++    let b:Vec<RefEntry>=[test_branch("heads/feature",3),test_branch("heads/main",2)]
++    assert incremental_branch_catalog_digest(a)?!=incremental_branch_catalog_digest(b)?
++    assert incremental_branch_selected(a,"heads/main")?==incremental_branch_selected(b,"heads/main")?
++    assert incremental_branch_selected(a,"heads/feature")?!=incremental_branch_selected(b,"heads/feature")?
++}
++test "incremental catalog rejects ambiguous and noncanonical entries" {
++    assert branch_digest_rejected([test_branch("heads/main",1),test_branch("heads/feature",2)],"incremental-branch-order")
++    assert branch_digest_rejected([test_branch("heads/main",1),test_branch("heads/main",2)],"incremental-branch-order")
++    assert branch_digest_rejected([test_branch("heads/Main",1),test_branch("heads/main",2)],"ref-collision")
++    assert branch_digest_rejected([test_branch("heads/Main",1),test_branch("heads/main/sub",2)],"ref-collision")
++    assert branch_digest_rejected([test_branch("tags/release",1)],"incremental-branch-type")
++    assert branch_digest_rejected([test_branch("heads/../main",1)],"incremental-branch-type")
++    assert branch_digest_rejected([RefEntry{name:"heads/main",id:ID{kind:4,digest:[0;32]}}],"incremental-branch-type")
++}
++test "incremental unborn is empty main only" {
++    assert incremental_branch_selected([],"heads/main")?==fsck_zero()
++    let _=incremental_branch_selected([],"heads/other") catch {CodecError{rule}=>{assert rule=="incremental-unborn-ref";return}}
++    assert false
++}
++
++priv fn branch_transition_rejected(entries:Vec<RefEntry>,name:str,previous:Option<ID>,next:ID,expected:str)->bool{
++    let _=incremental_branch_transition(entries,name,previous,next) catch {CodecError{rule}=>return rule==expected}
++    false
++}
++priv fn branch_intent_rejected(entries:Vec<RefEntry>,intent:IncrementalBranchIntent,recover:bool)->bool{
++    let _=incremental_branch_intent_state(entries,intent,recover) catch {CodecError{rule}=>return rule=="incremental-branch-intent-changed"}
++    false
++}
++test "incremental branch transition preserves unrelated refs and refuses stale CAS" {
++    let a:Vec<RefEntry>=[test_branch("heads/feature",1),test_branch("heads/main",2)]
++    let old=a[0].id
++    let new=ID{kind:5,digest:[3;32]}
++    let out=incremental_branch_transition(a,"heads/feature",.Some(old),new)?
++    assert out.len()==2&&out[0].id==new&&out[1].id==a[1].id
++    assert branch_transition_rejected(a,"heads/feature",.None,new,"incremental-branch-cas")
++    assert branch_transition_rejected(a,"heads/feature",.Some(new),new,"incremental-branch-cas")
++    assert branch_transition_rejected(a,"heads/new",.Some(old),new,"incremental-branch-cas")
++    assert branch_transition_rejected(a,"heads/Main/sub",.None,new,"ref-collision")
++    assert branch_transition_rejected([],"heads/feature",.None,new,"incremental-unborn-ref")
++    let added=incremental_branch_transition(a,"heads/new",.None,new)?
++    assert added.len()==3&&added[0].id==a[0].id&&added[1].id==a[1].id&&added[2].id==new
++}
++test "incremental branch intent detects unrelated mutation on restart" {
++    let a:Vec<RefEntry>=[test_branch("heads/feature",1),test_branch("heads/main",2)]
++    let next=ID{kind:5,digest:[3;32]}
++    let intent=incremental_branch_intent(a,"heads/feature",.Some(a[0].id),next)?
++    let out=incremental_branch_transition(a,"heads/feature",.Some(a[0].id),next)?
++    assert !incremental_branch_intent_state(a,intent,false)?
++    assert !incremental_branch_intent_state(a,intent,true)?
++    assert branch_intent_rejected(out,intent,false)
++    assert incremental_branch_intent_state(out,intent,true)?
++    assert branch_intent_rejected([test_branch("heads/feature",1),test_branch("heads/main",4)],intent,true)
++    assert branch_intent_rejected([test_branch("heads/feature",3),test_branch("heads/main",4)],intent,true)
++    assert branch_intent_rejected([test_branch("heads/feature",3)],intent,true)
++    assert branch_intent_rejected([test_branch("heads/extra",4),test_branch("heads/feature",3),test_branch("heads/main",2)],intent,true)
++}
++
++priv fn ref_binding_rejected(wire:[u8],op:u8,expected:str)->bool{
++    let _=incremental_ref_binding_parse(wire,op) catch {CodecError{rule}=>return rule==expected}
++    false
++}
++priv fn ref_binding_state_rejected(b:IncrementalRefBinding,entries:Vec<RefEntry>,head:[u8],recover:bool)->bool{
++    let _=incremental_ref_binding_state(b,entries,head,recover) catch {CodecError{rule}=>return rule=="incremental-ref-intent-changed"}
++    false
++}
++test "incremental branch durable ref sub-envelope roundtrip and replay" {
++    let a:Vec<RefEntry>=[test_branch("heads/feature",1),test_branch("heads/main",2)]
++    let next=ID{kind:5,digest:[3;32]}
++    let after=incremental_branch_transition(a,"heads/feature",.Some(a[0].id),next)?
++    let head="ref: heads/feature\n"
++    let b=incremental_ref_binding_build(2,a,after,head,head)?
++    let wire=incremental_ref_binding_wire(b)?
++    assert wire.len()==169
++    let parsed=incremental_ref_binding_parse(wire.view_of(),2)?
++    assert !incremental_ref_binding_state(parsed,a,head,false)?
++    assert incremental_ref_binding_state(parsed,after,head,true)?
++    assert ref_binding_state_rejected(parsed,after,head,false)
++    assert ref_binding_state_rejected(parsed,after,"ref: heads/main\n",true)
++    assert ref_binding_state_rejected(parsed,[test_branch("heads/feature",3),test_branch("heads/main",4)],head,true)
++    assert ref_binding_rejected(wire.view_of(),1,"incremental-ref-op")
++    assert ref_binding_rejected(wire.view_of()[..168],2,"incremental-ref-envelope")
++    let corrupt=std.bytes.Bytes.new();corrupt.push_bytes(wire.view_of()[..40]);corrupt.push_byte(wire.view_of()[40]^1);corrupt.push_bytes(wire.view_of()[41..])
++    assert ref_binding_rejected(corrupt.view_of(),2,"incremental-ref-envelope")
++}
++test "incremental branch checkout binds actual old and new HEAD" {
++    let a:Vec<RefEntry>=[test_branch("heads/feature",1),test_branch("heads/main",2)]
++    let main="ref: heads/main\n";let feature="ref: heads/feature\n"
++    let b=incremental_ref_binding_build(5,a,a,main,feature)?
++    assert !incremental_ref_binding_state(b,a,main,false)?
++    assert ref_binding_state_rejected(b,a,feature,false)
++    assert incremental_ref_binding_state(b,a,feature,true)?
++    let add=incremental_ref_binding_build(1,a,a,main,main)?
++    assert ref_binding_state_rejected(add,a,feature,true)
++    assert ref_binding_state_rejected(b,[test_branch("heads/feature",1),test_branch("heads/main",3)],feature,true)
++}
+--- a/blood-port/format/incremental_history.blood
++++ b/blood-port/format/incremental_history.blood
+@@ -23,12 +23,14 @@
+     for i in 1..rec.edges.len(){require(rec.edges[i].id.kind==5&&incremental_has(snapshot,rec.edges[i].id),"incremental-history-parent")?}
+     move rec
+ }
+-priv fn incremental_history_resolve(meta:std.os.DirFd,objects:std.os.DirFd,mut snapshot:IncrementalSnapshot,current:ID,name:str,revision:str,mut budget:u64)->ID needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++priv fn incremental_history_resolve(meta:std.os.DirFd,objects:std.os.DirFd,mut snapshot:IncrementalSnapshot,current:ID,name:str,revision:str,refs:Vec<RefEntry>,mut budget:u64)->ID needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+     require(!revision.is_empty()&&revision.len()<=4096,"revision-syntax")?
+     let split:u64=0
+     while split<revision.len()&&revision.byte(split)!=94&&revision.byte(split)!=126{split+=1}
+     let base=revision[..split]
+-    let id=if base=="HEAD"||base==name||base==name[6..]{current}else{
++    let target:Option<ID>=.None
++    for e in refs{if base==e.name||base==e.name[6..]{target=.Some(e.id);break}}
++    let id=if base=="HEAD"||base==name||base==name[6..]{current}else if target is .Some(x){x}else{
+         let exact=parse_id(base)?
+         require(exact.kind==5&&id_text(exact)?==base,"incremental-history-revision")?
+         exact
+@@ -80,13 +82,18 @@
+     let ref_file=fsck_read_meta(refs,ref_filename(name)?,MAX_REF_BYTES)?
+     let wire=std.bytes.Bytes.new()
+     if ref_file is .Some(f){wire.push_bytes(f.bytes.view_of())}
+-    let current=incremental_branch_at(refs,name,wire.view_of(),refs_start,names_start)?
++    let current=incremental_branch_at(refs,name,wire.view_of(),refs_start,names_start,incremental_multibranch_marker(initial.marker.bytes.view_of()))?
+     let snapshot=incremental_open_at(meta,objects)?
++    let lookup:Vec<RefEntry>=if incremental_multibranch_marker(initial.marker.bytes.view_of()){
++        for e in refs_start{require(incremental_has(snapshot,e.id),"incremental-ref-target-missing")?}
++        refs_start
++    }else{[]}
++
+     let budget=MAX_GRAPH_READ
+     let staged_patch=patch is .Some(q)&&(q.kind==2||q.kind==3)
+     let start=if (history||staged_patch||metadata_only)&&revision.is_none()&&current==fsck_zero(){fsck_zero()}else{
+         let rev=if revision is .Some(s){s.clone()}else{"HEAD"}
+-        incremental_history_resolve(meta,objects,mut snapshot,current,name,rev,mut budget)?
++        incremental_history_resolve(meta,objects,mut snapshot,current,name,rev,lookup,mut budget)?
+     }
+     let out:Vec<HistoryEntry>=[]
+     if history&&start.kind==5{
+@@ -115,11 +122,11 @@
+     let patch_result:Option<IncrementalPatchResult>=if patch is .Some(q){
+         require(!history&&file.is_none(),"incremental-patch-query")?
+         let .Some(idx)=initial.index else{fail CodecError{rule:"incremental-patch-index"}}
+-        .Some(incremental_patch_load(root,meta,objects,mut snapshot,start,current,name,idx.bytes.view_of(),q,revision.is_some(),mut budget)?)
++        .Some(incremental_patch_load(root,meta,objects,mut snapshot,start,current,name,idx.bytes.view_of(),q,revision.is_some(),lookup,mut budget)?)
+     }else{.None}
+     incremental_repin_at(meta,objects,snapshot)?
+     let end_refs=ref_catalog_raw(refs)?;let end_names=fsck_names(refs,false)?
+-    require(fsck_refs_equal(refs_start,end_refs)&&fsck_names_equal(names_start,end_names)&&incremental_branch_at(refs,name,wire.view_of(),end_refs,end_names)?==current&&fsck_metadata_equal(initial,fsck_metadata(meta)?),"incremental-history-metadata-changed")?
++    require(fsck_refs_equal(refs_start,end_refs)&&fsck_names_equal(names_start,end_names)&&incremental_branch_at(refs,name,wire.view_of(),end_refs,end_names,incremental_multibranch_marker(initial.marker.bytes.view_of()))?==current&&fsck_metadata_equal(initial,fsck_metadata(meta)?),"incremental-history-metadata-changed")?
+     require(fsck_stat_at(meta,"write.guard")?==.Some(held),"incremental-history-guard-changed")?
+     incremental_history_named_dir(root,".pebble",mg)?
+     incremental_history_named_dir(meta,"objects",og)?
+@@ -139,7 +146,7 @@
+     let meta=open_child(root,".pebble")?
+     defer std.os.DirFd.close_quiet(move meta)
+     let marker=fsck_read_meta(meta,"format",128)?
+-    if marker is .Some(m)&&std.bytes.cmp(m.bytes.view_of(),INCREMENTAL_MARKER)==.Equal{
++    if marker is .Some(m)&&incremental_marker(m.bytes.view_of()){
+         return incremental_history_query(root_path,root,meta,.Some(revision.clone()),false,.Some(path.clone()),.None,false)?.file
+     }
+     .None
+--- a/blood-port/format/incremental_patch.blood
++++ b/blood-port/format/incremental_patch.blood
+@@ -15,7 +15,7 @@
+     for path in paths{if path=="."||name==path||name.starts_with("$path/"){return true}}
+     false
+ }
+-priv fn incremental_patch_load(root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,mut s:IncrementalSnapshot,start:ID,current:ID,head:str,index:[u8],request:IncrementalPatchRequest,explicit_revision:bool,mut budget:u64)->IncrementalPatchResult needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++priv fn incremental_patch_load(root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,mut s:IncrementalSnapshot,start:ID,current:ID,head:str,index:[u8],request:IncrementalPatchRequest,explicit_revision:bool,refs:Vec<RefEntry>,mut budget:u64)->IncrementalPatchResult needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+     require(request.kind<=3&&request.paths.len()<=10000,"incremental-patch-query")?
+     let identity:Option<Identity>=.None
+     let before:Vec<Edge>=[]
+@@ -28,7 +28,7 @@
+         identity=.Some(move commit.identity)
+     }else if request.kind==1{
+         let .Some(base)=request.base else{fail CodecError{rule:"incremental-pair-base"}}
+-        let id=incremental_history_resolve(meta,objects,mut s,current,head,base,mut budget)?
++        let id=incremental_history_resolve(meta,objects,mut s,current,head,base,refs,mut budget)?
+         before=incremental_patch_tree(meta,objects,mut s,id,mut budget)?
+         after=incremental_patch_tree(meta,objects,mut s,start,mut budget)?
+     }else{
+@@ -81,7 +81,7 @@
+     let meta=open_child(root,".pebble")?
+     defer std.os.DirFd.close_quiet(move meta)
+     let marker=fsck_read_meta(meta,"format",128)?
+-    if marker is .Some(m)&&std.bytes.cmp(m.bytes.view_of(),INCREMENTAL_MARKER)==.Equal{
++    if marker is .Some(m)&&incremental_marker(m.bytes.view_of()){
+         return incremental_history_query(root_path,root,meta,revision,false,.None,.Some(request.clone()),false)?.patch
+     }
+     .None
+--- a/blood-port/format/incremental_reader.blood
++++ b/blood-port/format/incremental_reader.blood
+@@ -5,12 +5,15 @@
+ // unrelated historical payloads. Full fsck remains a separate full scan.
+ // Do not accept this marker in the ordinary strict v2 parser.
+ pub const INCREMENTAL_MARKER:str="pebble-format 2\nrequires incremental-integrity-v1\nrequires staging-v1\n"
++pub const MULTIBRANCH_MARKER:str="pebble-format 2\nrequires incremental-integrity-v2\nrequires staging-v1\n"
++pub fn incremental_multibranch_marker(marker:[u8])->bool{std.bytes.cmp(marker,MULTIBRANCH_MARKER)==.Equal}
++pub fn incremental_marker(marker:[u8])->bool{std.bytes.cmp(marker,INCREMENTAL_MARKER)==.Equal||incremental_multibranch_marker(marker)}
+ pub fn marker_caps_incremental(marker:[u8])->StoreCaps fails {CodecError}{
+-    require(std.bytes.cmp(marker,INCREMENTAL_MARKER)==.Equal,"incremental-required-marker")?
++    require(incremental_marker(marker),"incremental-required-marker")?
+     StoreCaps{filesystem:false,staging:true}
+ }
+ priv fn marker_caps_for_full_fsck(marker:[u8])->StoreCaps fails {CodecError}{
+-    if std.bytes.cmp(marker,INCREMENTAL_MARKER)==.Equal{return marker_caps_incremental(marker)?}
++    if incremental_marker(marker){return marker_caps_incremental(marker)?}
+     marker_caps(marker)?
+ }
+ 
+@@ -343,14 +346,18 @@
+ // Exact unborn reference state requires the canonical HEAD name and no
+ // raw ref entries (even invisible temporary names). A missing branch is
+ // represented by zero ID, never by interpreting an arbitrary ref wire.
+-priv fn incremental_branch_at(refs:std.os.DirFd,name:str,wire:[u8],catalog:Vec<RefEntry>,names:Vec<FsckFile>)->ID needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++priv fn incremental_branch_at(refs:std.os.DirFd,name:str,wire:[u8],catalog:Vec<RefEntry>,names:Vec<FsckFile>,multi:bool)->ID needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+     let leaf=ref_filename(name)?
+     if wire.is_empty(){
+         require(name=="heads/main"&&catalog.is_empty()&&names.is_empty()&&fsck_stat_at(refs,leaf)?.is_none(),"incremental-unborn-ref")?
+         return fsck_zero()
+     }
+     let branch=parse_ref(wire,leaf)?
+-    require(catalog.len()==1&&branch.name==name&&catalog[0].name==name&&catalog[0].id==branch.id&&branch.id.kind==5,"incremental-single-branch")?
++    if multi{
++        require(branch.name==name&&branch.id==incremental_branch_selected(catalog,name)?,"incremental-selected-branch")?
++    }else{
++        require(catalog.len()==1&&branch.name==name&&catalog[0].name==name&&catalog[0].id==branch.id&&branch.id.kind==5,"incremental-single-branch")?
++    }
+     require(std.bytes.cmp(read_at(refs,leaf,MAX_REF_BYTES,MAX_REF_BYTES,"ref-not-found")?.view_of(),wire)==.Equal,"incremental-ref-changed")?
+     branch.id
+ }
+@@ -364,10 +371,11 @@
+     require(std.bytes.cmp(initial.marker.bytes.view_of(),marker)==.Equal&&std.bytes.cmp(initial.head.bytes.view_of(),head)==.Equal,"incremental-metadata-changed")?
+     let name=parse_head(head)?
+     let refs_start=ref_catalog_raw(refs)?;let rn=fsck_names(refs,false)?
+-    let current=incremental_branch_at(refs,name,branch_wire,refs_start,rn)?
++    let current=incremental_branch_at(refs,name,branch_wire,refs_start,rn,incremental_multibranch_marker(marker))?
+     require((base!=fsck_zero()&&current.kind==5)||(base==fsck_zero()&&name=="heads/main"),"incremental-commit-unborn")?
+     require(pending.is_empty()||current==base,"incremental-pending-branch")?
+     let snapshot=if pending.is_empty(){incremental_open_at(meta,objects)?}else{incremental_open_pending_at(meta,objects,pending,base_catalog)?}
++    if incremental_multibranch_marker(marker){for e in refs_start{require(incremental_has(snapshot,e.id),"incremental-ref-target-missing")?}}
+     let budget=MAX_GRAPH_READ
+     let old_entries:Vec<Edge>=if base==fsck_zero(){[]}else{
+         let c=incremental_load_at(meta,objects,mut snapshot,base,mut budget)?.record
+@@ -390,6 +398,6 @@
+     incremental_verify_changed(meta,objects,mut snapshot,old_entries,staged.edges)?
+     if pending.is_empty(){incremental_repin_at(meta,objects,snapshot)?}else{incremental_repin_pending_at(meta,objects,snapshot,pending)?}
+     let refs_end=ref_catalog_raw(refs)?;let rn_end=fsck_names(refs,false)?
+-    require(fsck_metadata_equal(initial,fsck_metadata(meta)?)&&fsck_refs_equal(refs_start,refs_end)&&fsck_names_equal(rn,rn_end)&&incremental_branch_at(refs,name,branch_wire,refs_end,rn_end)?==current,"incremental-metadata-changed")?
++    require(fsck_metadata_equal(initial,fsck_metadata(meta)?)&&fsck_refs_equal(refs_start,refs_end)&&fsck_names_equal(rn,rn_end)&&incremental_branch_at(refs,name,branch_wire,refs_end,rn_end,incremental_multibranch_marker(marker))?==current,"incremental-metadata-changed")?
+     IncrementalCommitState{base,tree,base_entries:move old_entries,staged_entries:move staged.edges,snapshot:move snapshot}
+ }
+--- a/blood-port/format/incremental_worktree.blood
++++ b/blood-port/format/incremental_worktree.blood
+@@ -235,3 +235,20 @@
+     }
+     changes
+ }
++
++// Neutral same-tree branch switch preflight. No worktree write is needed;
++// every tracked regular file must still match its authenticated manifest.
++// Untracked files are preserved because the operation only publishes HEAD.
++// Caller holds both guards, pins metadata and repeats before/after the HEAD
++// publication. Do not claim an immutable worktree snapshot against arbitrary
++// noncooperating future filesystem mutation.
++pub fn incremental_clean_tracked_at(root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,mut snapshot:IncrementalSnapshot,tree:ID,mut budget:u64) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    let record=incremental_load_at(meta,objects,mut snapshot,tree,mut budget)?.record
++    require(record.kind==4&&record.edges.len()<=WORK_MAX_FILES,"switch-tree")?
++    for e in record.edges{
++        require(e.mode<2,"switch-regular-file-required")?
++        let .Some(live)=work_tracked_live(root,e.path)? else{fail CodecError{rule:"switch-dirty-tracked"}}
++        let manifest=incremental_load_at(meta,objects,mut snapshot,e.id,mut budget)?.record
++        require(manifest.kind==3&&live.mode==e.mode&&live.size==manifest.total&&live.sum==manifest.checksum,"switch-dirty-tracked")?
++    }
++}
+--- a/blood-port/format/refs.blood
++++ b/blood-port/format/refs.blood
+@@ -163,7 +163,7 @@
+     let meta=open_child(root,".pebble")?
+     defer std.os.DirFd.close_quiet(move meta)
+     let marker=fsck_read_meta(meta,"format",128)?
+-    if marker is .Some(m)&&std.bytes.cmp(m.bytes.view_of(),INCREMENTAL_MARKER)==.Equal{
++    if marker is .Some(m)&&incremental_marker(m.bytes.view_of()){
+         return incremental_history_query(root_path,root,meta,.None,false,.None,.None,true)?.refs
+     }
+     let caps=guard_meta(meta)?
+@@ -182,7 +182,7 @@
+     let meta=open_child(root,".pebble")?
+     defer std.os.DirFd.close_quiet(move meta)
+     let marker=fsck_read_meta(meta,"format",128)?
+-    if marker is .Some(m)&&std.bytes.cmp(m.bytes.view_of(),INCREMENTAL_MARKER)==.Equal{
++    if marker is .Some(m)&&incremental_marker(m.bytes.view_of()){
+         let proof=incremental_history_query(root_path,root,meta,.None,false,.None,.None,true)?
+         for entry in proof.refs{if entry.name==name{return entry.id}}
+         fail CodecError{rule:"ref-not-found"}
+@@ -221,7 +221,7 @@
+     let meta=open_child(root,".pebble")?
+     defer std.os.DirFd.close_quiet(move meta)
+     let marker=fsck_read_meta(meta,"format",128)?
+-    if marker is .Some(m)&&std.bytes.cmp(m.bytes.view_of(),INCREMENTAL_MARKER)==.Equal{
++    if marker is .Some(m)&&incremental_marker(m.bytes.view_of()){
+         return incremental_history_query(root_path,root,meta,.None,false,.None,.None,true)?.head
+     }
+     let caps=guard_meta(meta)?
+@@ -304,7 +304,7 @@
+     let meta=open_child(root,".pebble")?
+     defer std.os.DirFd.close_quiet(move meta)
+     let marker=fsck_read_meta(meta,"format",128)?
+-    if marker is .Some(m)&&std.bytes.cmp(m.bytes.view_of(),INCREMENTAL_MARKER)==.Equal{
++    if marker is .Some(m)&&incremental_marker(m.bytes.view_of()){
+         return incremental_history_query(root_path,root,meta,.Some(revision.clone()),false,.None,.None,false)?.start
+     }
+     let caps=guard_meta(meta)?
+@@ -325,7 +325,7 @@
+     let meta=open_child(root,".pebble")?
+     defer std.os.DirFd.close_quiet(move meta)
+     let marker=fsck_read_meta(meta,"format",128)?
+-    if marker is .Some(m)&&std.bytes.cmp(m.bytes.view_of(),INCREMENTAL_MARKER)==.Equal{
++    if marker is .Some(m)&&incremental_marker(m.bytes.view_of()){
+         return incremental_history_query(root_path,root,meta,revision,true,.None,.None,false)?.entries
+     }
+     let caps=guard_meta(meta)?
+--- a/blood-port/inspection/capture.blood
++++ b/blood-port/inspection/capture.blood
+@@ -28,7 +28,23 @@
+     let refname="refs/";refname.push(refleaf)
+     let index=capture_pin(meta,"index","index",8192,true)?
+     let branch=capture_pin(refs,refleaf,refname,pv2.MAX_REF_BYTES,true)?
+-    [move marker,move head,move index,move branch]
++    let additional:Vec<RawPin>=[]
++    if pv2.incremental_multibranch_marker(marker.bytes.view_of()){
++        let catalog=pv2.incremental_branch_catalog_at(refs,name,branch.bytes.view_of())?
++        for e in catalog{
++            if e.name==name{continue}
++            let leaf=pv2.ref_filename(e.name)?
++            let pin=capture_pin(refs,leaf,"refs/$leaf",pv2.MAX_REF_BYTES,false)?
++            let actual=pv2.parse_ref(pin.bytes.view_of(),leaf)?
++            pv2.require(actual.name==e.name&&actual.id==e.id,"capture-catalog-pin")?
++            additional.push(move pin)
++        }
++        let expected=pv2.incremental_branch_catalog_at(refs,name,branch.bytes.view_of())?
++        pv2.require(pv2.incremental_branch_catalog_digest(catalog)?==pv2.incremental_branch_catalog_digest(expected)?,"capture-catalog-changed")?
++    }
++    let out:Vec<RawPin>=[move marker,move head,move index,move branch]
++    for p in additional{out.push(RawPin{name:p.name.clone(),stamp:p.stamp,bytes:p.bytes.clone()})}
++    move out
+ }
+ priv fn pins_equal(a:Vec<RawPin>,b:Vec<RawPin>)->bool{
+     if a.len()!=b.len(){return false}
+--- a/blood-port/inspection/incremental_status.blood
++++ b/blood-port/inspection/incremental_status.blood
+@@ -6,7 +6,7 @@
+ // use the same worktree walk as the ordinary status command.
+ priv fn status_dispatch(root:str,dir:std.os.DirFd,meta:std.os.DirFd,filter:str)->str needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+     let marker=capture_pin(meta,"format","format",128,false)?
+-    if std.bytes.cmp(marker.bytes.view_of(),pv2.INCREMENTAL_MARKER)==.Equal{
++    if pv2.incremental_marker(marker.bytes.view_of()){
+         return incremental_status_unlocked(root,dir,meta,filter)?
+     }
+     status_unlocked(root,filter)?
+--- a/blood-port/public-cli/main.blood
++++ b/blood-port/public-cli/main.blood
+@@ -1,16 +1,16 @@
+ namespace pebble.publiccli
+ 
+ priv fn help()->u8 needs {std.sys.Stdio}{
+-    std.sys.Stdio.eprintln("Pebble Blood experimental native bundle (Linux)\ninit | fast-init | recover-fast-init | discover  (current directory; fast-init requires absent metadata)\nadd <repo> <external-intent-dir> [--file leaf | --delete missing-leaf]...\nresume-add <repo> <external-intent-dir>\ncommit <repo> <external-intent-dir> <author> <email> <committer> <committer-email> <seconds> <nanos> <offset> <message>\nresume-commit <repo> <external-intent-dir> | resume-prepared <repo>\nstatus <repo> [--staged|--unstaged] | show <repo> [rev] [-- file]\ndiff <repo> [--staged] [rev [rev]] [-- path...] | log <repo> [rev]\nhead | list-refs | history | resolve | get-ref | verify-graph <repo> [argument]\ncommit-meta <repo> <exact-commit-id> | tree-page <repo> <exact-commit-id> <start> <limit>\nreview-page <repo> <exact-base-id> <exact-target-id> <start> <limit>\nfsck <repo> | fsck-inventory <repo>\nref <repo> <name> <expected-id|-> <target-id>\nrestore <repo> <rev> <regular-leaf> | recover-root <repo> | recover-nested <repo>\nNested existing regular replacement restore/recover may use --report-recovery (absolute nonalias repo): verify and report named completed archive, retain both copies. Exit 4 means restore complete, recovery report unverified; inspect the named archive, do not replay restore. Incompatible with retirement.\nNested restore/recover may explicitly add --retire=single-copy-v1 (absolute nonalias repo only); keep one verified dirty original after durable completion, not a second backup. Exit 4 means restore complete, retirement not acknowledged.\ncheckout <repo> <existing-short-branch> | recover-checkout <repo>\nGuarded checkout supports same tree or up to 32 clean root regular replacements (128 MiB combined).\nExplicit fast format: fast-init and recover-fast-init; ordinary add, commit, resume-add and resume-commit choose the exact repository marker. Explicit fast-* aliases remain. No implicit add-all, general checkout, merges, remotes, or production qualification.")
++    std.sys.Stdio.eprintln("Pebble Blood experimental native bundle (Linux)\ninit | fast-init | recover-fast-init | fast-init-branches | recover-fast-init-branches | discover  (current directory; fast-init requires absent metadata)\nadd <repo> <external-intent-dir> [--file leaf | --delete missing-leaf]...\nresume-add <repo> <external-intent-dir>\ncommit <repo> <external-intent-dir> <author> <email> <committer> <committer-email> <seconds> <nanos> <offset> <message>\nresume-commit <repo> <external-intent-dir> | resume-prepared <repo>\nbranch-create <repo> <external-intent-dir> <heads/name> | branch-resume <repo> <external-intent-dir> (successor format, neutral index)\nbranch-switch <repo> <external-intent-dir> <heads/name> | branch-switch-resume <repo> <external-intent-dir> (same tree, clean tracked)\nstatus <repo> [--staged|--unstaged] | show <repo> [rev] [-- file]\ndiff <repo> [--staged] [rev [rev]] [-- path...] | log <repo> [rev]\nhead | list-refs | history | resolve | get-ref | verify-graph <repo> [argument]\ncommit-meta <repo> <exact-commit-id> | tree-page <repo> <exact-commit-id> <start> <limit>\nreview-page <repo> <exact-base-id> <exact-target-id> <start> <limit>\nfsck <repo> | fsck-inventory <repo>\nref <repo> <name> <expected-id|-> <target-id>\nrestore <repo> <rev> <regular-leaf> | recover-root <repo> | recover-nested <repo>\nNested existing regular replacement restore/recover may use --report-recovery (absolute nonalias repo): verify and report named completed archive, retain both copies. Exit 4 means restore complete, recovery report unverified; inspect the named archive, do not replay restore. Incompatible with retirement.\nNested restore/recover may explicitly add --retire=single-copy-v1 (absolute nonalias repo only); keep one verified dirty original after durable completion, not a second backup. Exit 4 means restore complete, retirement not acknowledged.\ncheckout <repo> <existing-short-branch> | recover-checkout <repo>\nGuarded checkout supports same tree or up to 32 clean root regular replacements (128 MiB combined).\nExplicit fast format: fast-init and recover-fast-init; ordinary add, commit, resume-add and resume-commit choose the exact repository marker. Explicit fast-* aliases remain. No implicit add-all, general checkout, merges, remotes, or production qualification.")
+     0
+ }
+ priv struct Route {binary:str,verb:str}
+ priv fn route(args:Vec<str>)->Option<Route>{
+     if args.is_empty(){return .None}
+     let cmd=args[0]
+-    let b=if cmd=="init"||cmd=="fast-init"||cmd=="recover-fast-init"||cmd=="discover"{"pebble-repo"}
++    let b=if cmd=="init"||cmd=="fast-init"||cmd=="recover-fast-init"||cmd=="fast-init-branches"||cmd=="recover-fast-init-branches"||cmd=="discover"{"pebble-repo"}
+     else if cmd=="add"||cmd=="resume-add"||cmd=="enable-staging"||cmd=="fast-add"||cmd=="fast-add-resume"{"pebble-native-add"}
+-    else if cmd=="commit"||cmd=="resume-commit"||cmd=="resume-prepared"||cmd=="fast-commit"||cmd=="fast-resume"{"pebble-native-commit"}
++    else if cmd=="commit"||cmd=="resume-commit"||cmd=="resume-prepared"||cmd=="fast-commit"||cmd=="fast-resume"||cmd=="branch-create"||cmd=="branch-resume"||cmd=="branch-switch"||cmd=="branch-switch-resume"{"pebble-native-commit"}
+     else if cmd=="status"||cmd=="show"{"pebble-inspect"}
+     else if cmd=="diff"||cmd=="log"{"pebble-diff-log"}
+     else if cmd=="head"||cmd=="list-refs"||cmd=="history"||cmd=="resolve"||cmd=="get-ref"||cmd=="verify-graph"||cmd=="fsck"||cmd=="fsck-inventory"||cmd=="commit-meta"||cmd=="tree-page"||cmd=="review-page"{"pv2-codec"}
+--- a/blood-port/repo-foundation/fast_init.blood
++++ b/blood-port/repo-foundation/fast_init.blood
+@@ -3,6 +3,7 @@
+ // Explicit experimental new-repository initialization. Never migrates a
+ // repository or changes the legacy format/init path.
+ pub const FAST_FORMAT:str="pebble-format 2\nrequires incremental-integrity-v1\nrequires staging-v1\n"
++pub const FAST_BRANCH_FORMAT:str="pebble-format 2\nrequires incremental-integrity-v2\nrequires staging-v1\n"
+ priv const FAST_INDEX:str="pebble-index 1\nempty\n"
+ priv fn fast_catalog()->std.bytes.Bytes{
+     let out=std.bytes.Bytes.new()
+@@ -56,10 +57,10 @@
+         fail RepoError{message:"initialization file changed: $name"}
+     }
+ }
+-priv fn fast_check_stage(stage:std.os.DirFd) needs {std.os.Libc,std.sys.Fs} fails {std.os.Errno,std.sys.IoError,std.Malformed,RepoError}{
++priv fn fast_check_stage(stage:std.os.DirFd,multi:bool) needs {std.os.Libc,std.sys.Fs} fails {std.os.Errno,std.sys.IoError,std.Malformed,RepoError}{
+     let names:Vec<str>=["format","HEAD","index","pack-catalog","write.guard","worktree.guard","objects","refs"]
+     fast_raw_names(stage,names)?
+-    fast_check_leaf(stage,"format",FAST_FORMAT)?
++    fast_check_leaf(stage,"format",if multi{FAST_BRANCH_FORMAT}else{FAST_FORMAT})?
+     fast_check_leaf(stage,"HEAD",INITIAL_HEAD)?
+     fast_check_leaf(stage,"index",FAST_INDEX)?
+     let cat=fast_catalog()
+@@ -79,16 +80,16 @@
+ // The explicit recovery authority is written only after all complete stage
+ // leaves and subdirs have been durably synced. Root and stage inode binding
+ // prevents a similarly named directory or legacy empty lock from being used.
+-priv fn fast_init_seal(root:std.os.DirFd,stage:std.os.DirFd)->str needs {std.os.Libc} fails {std.os.Errno}{
++priv fn fast_init_seal(root:std.os.DirFd,stage:std.os.DirFd,multi:bool)->str needs {std.os.Libc} fails {std.os.Errno}{
+     let r=root.borrow().fstat()?
+     let s=stage.borrow().fstat()?
+-    "pebble-fast-init 1\nroot:${std.sys.stat_dev(r)}:${std.sys.stat_ino(r)}\nstage:${std.sys.stat_dev(s)}:${std.sys.stat_ino(s)}\n"
+-}
+-priv fn fast_lock_pin(root:std.os.DirFd,lock:std.os.Fd,stage:std.os.DirFd) needs {std.os.Libc,std.sys.Fs} fails {std.os.Errno,std.sys.IoError,RepoError}{
++    "pebble-fast-init ${if multi{2u8}else{1u8}}\nroot:${std.sys.stat_dev(r)}:${std.sys.stat_ino(r)}\nstage:${std.sys.stat_dev(s)}:${std.sys.stat_ino(s)}\n"
++}
++priv fn fast_lock_pin(root:std.os.DirFd,lock:std.os.Fd,stage:std.os.DirFd,multi:bool) needs {std.os.Libc,std.sys.Fs} fails {std.os.Errno,std.sys.IoError,RepoError}{
+     let st=lock.fstat()?
+     if (std.sys.stat_mode(st)&61440)!=32768||std.sys.stat_nlink(st)!=1{fail RepoError{message:"unsafe initialization lock"}}
+     require_same(st,root.fstatat_bytes(".pebble-init.lock",AT_SYMLINK_NOFOLLOW)?)?
+-    let expected=fast_init_seal(root,stage)?
++    let expected=fast_init_seal(root,stage,multi)?
+     fast_check_leaf(root,".pebble-init.lock",expected)?
+     require_same(st,root.fstatat_bytes(".pebble-init.lock",AT_SYMLINK_NOFOLLOW)?)?
+ }
+@@ -116,7 +117,7 @@
+         }
+     }
+ }
+-priv fn fast_finish_init(root_path:str,root:std.os.DirFd,lock:std.os.Fd,stage:std.os.DirFd,have_stage:bool,pause_at:str)->Repository needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,Native} fails {std.os.Errno,std.sys.IoError,std.Malformed,RepoError}{
++priv fn fast_finish_init(root_path:str,root:std.os.DirFd,lock:std.os.Fd,stage:std.os.DirFd,have_stage:bool,pause_at:str,multi:bool)->Repository needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,Native} fails {std.os.Errno,std.sys.IoError,std.Malformed,RepoError}{
+     // Retain both actual new guard descriptors through publication and ACK.
+     let worktree=stage.open_at_bytes("worktree.guard",READ_SAFE,0)?
+     defer std.os.close_quiet(move worktree)
+@@ -125,15 +126,15 @@
+     let _=std.os.Libc.flock(worktree.borrow().raw_fd(),6)?
+     let _=std.os.Libc.flock(writer.borrow().raw_fd(),6)?
+     fast_init_names(root,if have_stage{1u8}else{2u8})?
+-    fast_lock_pin(root,lock,stage)?
+-    fast_check_stage(stage)?
++    fast_lock_pin(root,lock,stage,multi)?
++    fast_check_stage(stage,multi)?
+     let stage_leaf=if have_stage{".pebble-init-stage"}else{".pebble"}
+     require_same(stage.borrow().fstat()?,root.fstatat_bytes(stage_leaf,AT_SYMLINK_NOFOLLOW)?)?
+     if have_stage{
+         fast_init_pause("before-publish",pause_at)?
+         fast_init_names(root,1)?
+-        fast_lock_pin(root,lock,stage)?
+-        fast_check_stage(stage)?
++        fast_lock_pin(root,lock,stage,multi)?
++        fast_check_stage(stage,multi)?
+         require_same(stage.borrow().fstat()?,root.fstatat_bytes(stage_leaf,AT_SYMLINK_NOFOLLOW)?)?
+         publish_noreplace(root)?
+         root.sync()?
+@@ -141,17 +142,17 @@
+     fast_init_pause("published",pause_at)?
+     // Exact published pristine skeleton, no clobber existing ignore data.
+     fast_init_names(root,2)?
+-    fast_lock_pin(root,lock,stage)?
++    fast_lock_pin(root,lock,stage,multi)?
+     require_same(stage.borrow().fstat()?,root.fstatat_bytes(".pebble",AT_SYMLINK_NOFOLLOW)?)?
+-    fast_check_stage(stage)?
++    fast_check_stage(stage,multi)?
+     create_synced(root,".pebbleignore",IGNORE,420) catch {
+         std.os.Errno{code}=>{if code!=17{fail std.os.Errno{code}}}
+     }
+     fast_init_pause("before-unlock",pause_at)?
+     fast_init_names(root,2)?
+-    fast_lock_pin(root,lock,stage)?
++    fast_lock_pin(root,lock,stage,multi)?
+     require_same(stage.borrow().fstat()?,root.fstatat_bytes(".pebble",AT_SYMLINK_NOFOLLOW)?)?
+-    fast_check_stage(stage)?
++    fast_check_stage(stage,multi)?
+     let named=std.os.DirFd.open_dir_nofollow(root_path)?
+     defer std.os.DirFd.close_quiet(move named)
+     require_same(root.borrow().fstat()?,named.borrow().fstat()?)?
+@@ -161,7 +162,7 @@
+     root.sync()?
+     Repository{root:root_path.clone(),head:"heads/main",filesystem:false,staging:true}
+ }
+-pub fn fast_init_repository(path:str,pause_at:str)->Repository needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,Native} fails {std.os.Errno,std.sys.IoError,std.Malformed,RepoError}{
++priv fn fast_init_mode(path:str,pause_at:str,multi:bool)->Repository needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,Native} fails {std.os.Errno,std.sys.IoError,std.Malformed,RepoError}{
+     let root_path=ordinary_root(path)?
+     let root=std.os.DirFd.open_dir_nofollow(root_path)?
+     defer std.os.DirFd.close_quiet(move root)
+@@ -180,7 +181,7 @@
+     fast_init_pause("stage-created",pause_at)?
+     synced_subdir(stage,"objects")?
+     synced_subdir(stage,"refs")?
+-    create_synced(stage,"format",FAST_FORMAT,384)?
++    create_synced(stage,"format",if multi{FAST_BRANCH_FORMAT}else{FAST_FORMAT},384)?
+     create_synced(stage,"HEAD",INITIAL_HEAD,384)?
+     create_synced(stage,"index",FAST_INDEX,384)?
+     let cat=fast_catalog()
+@@ -188,16 +189,16 @@
+     create_synced(stage,"write.guard","",384)?
+     create_synced(stage,"worktree.guard","",384)?
+     stage.sync()?
+-    let sealed=fast_init_seal(root,stage)?
++    let sealed=fast_init_seal(root,stage,multi)?
+     std.os.write_all(lock,sealed)?
+     std.os.Libc.fsync(lock.borrow().raw_fd())?
+     root.sync()?
+-    fast_finish_init(root_path,root,lock,stage,true,pause_at)?
++    fast_finish_init(root_path,root,lock,stage,true,pause_at,multi)?
+ }
+ // Recovery is explicit and can finish only exact completely sealed,
+ // otherwise pristine in-progress state. Unsealed partial directories and
+ // competing/stale legacy locks deliberately require manual inspection.
+-pub fn recover_fast_init(path:str)->Repository needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,Native} fails {std.os.Errno,std.sys.IoError,std.Malformed,RepoError}{
++priv fn recover_fast_init_mode(path:str,multi:bool)->Repository needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,Native} fails {std.os.Errno,std.sys.IoError,std.Malformed,RepoError}{
+     let root_path=ordinary_root(path)?
+     let root=std.os.DirFd.open_dir_nofollow(root_path)?
+     defer std.os.DirFd.close_quiet(move root)
+@@ -208,12 +209,18 @@
+     let leaf=if installed{".pebble"}else{".pebble-init-stage"}
+     let stage=root.open_dir_at_nofollow(leaf)?
+     defer std.os.DirFd.close_quiet(move stage)
+-    fast_finish_init(root_path,root,lock,stage,!installed,"")?
++    fast_finish_init(root_path,root,lock,stage,!installed,"",multi)?
++}
++pub fn fast_init_repository(path:str,pause_at:str)->Repository needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,Native} fails {std.os.Errno,std.sys.IoError,std.Malformed,RepoError}{
++    fast_init_mode(path,pause_at,false)?
++}
++pub fn recover_fast_init(path:str)->Repository needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,Native} fails {std.os.Errno,std.sys.IoError,std.Malformed,RepoError}{
++    recover_fast_init_mode(path,false)?
+ }
+ priv fn run_fast_init(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,Native} fails {std.os.Errno,std.sys.IoError,std.Malformed,RepoError}{
+-    if args[0]=="recover-fast-init"{
++    if args[0]=="recover-fast-init"||args[0]=="recover-fast-init-branches"{
+         if args.len()!=1{return 2}
+-        let r=recover_fast_init(".")?
++        let r=recover_fast_init_mode(".",args[0]=="recover-fast-init-branches")?
+         std.sys.Stdio.write_out("Recovered empty fast Pebble repository in ${r.root}\n")?
+         return 0
+     }
+@@ -224,7 +231,7 @@
+         pause_at=args[1][8..].clone()
+         if pause_at!="stage-created" && pause_at!="before-publish" && pause_at!="published" && pause_at!="before-unlock"{return 2}
+     }
+-    let r=fast_init_repository(".",pause_at)?
++    let r=fast_init_mode(".",pause_at,args[0]=="fast-init-branches")?
+     std.sys.Stdio.write_out("Initialized empty fast Pebble repository in ${r.root}\n")?
+     0
+ }
+--- a/blood-port/repo-foundation/main.blood
++++ b/blood-port/repo-foundation/main.blood
+@@ -219,9 +219,9 @@
+ }
+ 
+ priv fn run(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Fs, std.sys.Stdio, Native } fails { std.os.Errno, std.sys.IoError, std.Malformed, RepoError } {
+-    if !args.is_empty()&&(args[0]=="fast-init"||args[0]=="recover-fast-init"){return run_fast_init(args)?}
++    if !args.is_empty()&&(args[0]=="fast-init"||args[0]=="recover-fast-init"||args[0]=="fast-init-branches"||args[0]=="recover-fast-init-branches"){return run_fast_init(args)?}
+     if args.len() != 1 {
+-        std.sys.Stdio.eprintln("usage: pebble-repo init | fast-init | recover-fast-init | discover")
++        std.sys.Stdio.eprintln("usage: pebble-repo init | fast-init | recover-fast-init | fast-init-branches | recover-fast-init-branches | discover")
+         return 2
+     }
+     if args[0] == "init" {

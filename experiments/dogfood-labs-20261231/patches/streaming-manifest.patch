@@ -1,0 +1,80 @@
+--- a/blood-port/format/incremental_reader.blood
++++ b/blood-port/format/incremental_reader.blood
+@@ -191,21 +191,62 @@
+         while oldpos<base_entries.len()&&std.bytes.cmp(base_entries[oldpos].path,e.path)==.Less{oldpos+=1}
+         if oldpos>=base_entries.len()||base_entries[oldpos].path!=e.path||base_entries[oldpos].mode!=e.mode||base_entries[oldpos].id!=e.id{roots.push(e.id)}
+     }
+-    let graph=verify_roots(meta,objects,snapshot.packs,roots,StoreCaps{filesystem:false,staging:true})?
+-    // Every reachable typed ID actually authenticated by the independent
+-    // changed graph proof is retained in the snapshot's private touch set.
+-    let pending:Vec<ID>=[]
+-    for id in roots{pending.push(id)}
+-    let noted=Set.new<ID>()
+-    while !pending.is_empty(){
+-        let id=pending.pop() catch {std.NotFound=>fail CodecError{rule:"internal-graph-stack"}}
+-        if !noted.insert(id){continue}
+-        incremental_note_touch(mut snapshot,id)?
+-        let node=graph.nodes[node_index(graph.index,id)?]
+-        for e in node.edges{pending.push(e.id)}
+-    }
+-    require(noted.len()==graph.nodes.len(),"incremental-changed-graph-closure")?
+-}
++    // Regular manifests have a fixed, typed manifest→page→chunk DAG.
++    // Prove each actual chunk while it is in hand for the ordered aggregate,
++    // rather than loading once to populate a generic graph and loading again
++    // for the aggregate. Every actual load still uses the original duplicate,
++    // canonical wire, physical header/stamp/hash and genuine-loose-absence
++    // verifier. The independent post-publication touched rehash is unchanged.
++    let seen=Set.new<ID>()
++    let budget=MAX_GRAPH_READ
++    let metadata:u64=0
++    let edges:u64=0
++    for root in roots{
++        if seen.contains(root){continue}
++        let manifest=load_object(meta,objects,snapshot.packs,root,mut budget)?
++        require(manifest.record.kind==3,"id-type")?
++        incremental_stream_note(mut snapshot,mut seen,mut metadata,mut edges,root,manifest)?
++        let digest=std.crypto.Sha256.new()
++        for i in 0..manifest.record.edges.len(){
++            let link=manifest.record.edges[i]
++            // Unique metadata carries the same virtual graph charge.
++            // A shared page may be reread; its actual bytes still authenticate.
++            let page=if !seen.contains(link.id){
++                load_object(meta,objects,snapshot.packs,link.id,mut budget)?
++            }else{
++                let temp=MAX_GRAPH_READ
++                load_object(meta,objects,snapshot.packs,link.id,mut temp)?
++            }
++            require(page.record.kind==2&&page.record.total==link.length,"length")?
++            require(i==manifest.record.edges.len()-1||page.record.edges.len()==PAGE_ENTRIES,"partition")?
++            incremental_stream_note(mut snapshot,mut seen,mut metadata,mut edges,link.id,page)?
++            for ch in page.record.edges{
++                let first=!seen.contains(ch.id)
++                let obj=load_object(meta,objects,snapshot.packs,ch.id,mut budget)?
++                require(obj.record.kind==1&&obj.record.chunk.len()==ch.length,"length")?
++                if first{
++                    // Explicitly preserve the original unique graph-read
++                    // charge plus its semantic traversal charge, including
++                    // the minimum remaining loose-absence probe budget.
++                    require(obj.wire.len()<=budget&&HEADER_SIZE<=budget-obj.wire.len(),"graph-limit")?
++                    budget-=obj.wire.len()
++                }
++                incremental_stream_note(mut snapshot,mut seen,mut metadata,mut edges,ch.id,obj)?
++                digest.update(obj.record.chunk.view_of())
++            }
++        }
++        require(digest.finish()==manifest.record.checksum,"checksum")?
++    }
++}
++priv fn incremental_stream_note(mut snapshot:IncrementalSnapshot,mut seen:Set<ID>,mut metadata:u64,mut edges:u64,id:ID,obj:LooseObject) fails {CodecError}{
++    if !seen.insert(id){return}
++    require(seen.len()<=MAX_GRAPH_OBJECTS,"graph-limit")?
++    let weight=128+obj.record.edges.len()*48+(if id.kind==1{0}else{obj.wire.len()-HEADER_SIZE})
++    require(weight<=MAX_GRAPH_METADATA-metadata&&obj.record.edges.len()<=MAX_GRAPH_EDGES-edges,"graph-limit")?
++    metadata+=weight;edges+=obj.record.edges.len()
++    incremental_note_touch(mut snapshot,id)?
++}
++
+ priv fn incremental_inventory_equal(a:IncrementalSnapshot,b:IncrementalSnapshot)->bool{
+     if !fsck_names_equal(a.names,b.names)||!fsck_meta_equal(a.catalog,b.catalog)||a.packs.len()!=b.packs.len(){return false}
+     for i in 0..a.packs.len(){

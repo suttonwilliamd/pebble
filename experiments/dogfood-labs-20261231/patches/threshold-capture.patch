@@ -1,0 +1,145 @@
+--- a/blood-port/add-workflow/incremental.blood
++++ b/blood-port/add-workflow/incremental.blood
+@@ -261,7 +261,7 @@
+     dir_sync(refs,false)?;dir_sync(meta,false)?
+     syncs
+ }
+-priv fn fast_add_publish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,mut p:FastAddProof,b:FastAddBundle,i:pebble.stagewriter.StageIntent,mut state:pv2.IncrementalAddState,plan:pebble.staging.StagePlan,intent_path:str,intent_dir:std.os.DirFd,intent_old:Old,fault:Fault,installed:bool,stamps:Vec<SelectionStamps>)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
++priv fn fast_add_publish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,mut p:FastAddProof,b:FastAddBundle,i:pebble.stagewriter.StageIntent,mut state:pv2.IncrementalAddState,plan:pebble.staging.StagePlan,intent_path:str,intent_dir:std.os.DirFd,intent_old:Old,fault:Fault,installed:bool,stamps:Vec<SelectionStamps>,fresh:bool)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+     let edges=fast_add_edges(i)
+     pv2.incremental_verify_add_published_at(meta,objects,mut state.snapshot,i.state.tree,edges,i.deletes,b.bundle.batch.view_of()) catch {pv2.CodecError{rule}=>fail error("proof",rule,true,0)}
+     fast_add_boundary(path,root,meta,objects,refs,wt,writer,p,state.snapshot,intent_path,intent_dir,intent_old,"",true)?
+@@ -277,7 +277,18 @@
+     let result=try{
+         hook(fault,"before-publish",true)?
+         fast_add_boundary(path,root,meta,objects,refs,wt,writer,p,state.snapshot,intent_path,intent_dir,intent_old,"",true)?
+-        fast_add_compare_capture(root,p,b,i,fast_add_paths(i),plan,stamps)?
++        // Canonical plan and batch were independently reconstructed before
++        // append, then actual published selected graph verified. Recheck the
++        // plan shape here and authenticate exact live aggregate content
++        // instead of re-chunking the same files a second time.
++        require(plan.state.head==i.state.head&&plan.state.base==i.state.base&&plan.state.tree==i.state.tree&&plan.state.next==i.state.next&&plan.prior_fingerprint==i.prior&&std.bytes.cmp(plan.wire.view_of(),i.index.view_of())==.Equal,"cas","working-selection-or-planned-state-changed",true)?
++        require(i.batch_bytes==b.bundle.batch.len()&&i.batch_count==plan.objects.len(),"cas","working-selection-or-planned-state-changed",true)?
++        if fresh{
++            pv2.incremental_match_selected_content_at(root,meta,objects,mut state.snapshot,edges) catch {pv2.CodecError{rule}=>fail error("cas",rule,true,0)}
++            require_fresh_stamps(root,fast_add_paths(i),stamps)?
++        }else{
++            fast_add_compare_capture(root,p,b,i,fast_add_paths(i),plan,stamps)?
++        }
+         pv2.incremental_repin_at(meta,objects,state.snapshot) catch {pv2.CodecError{rule}=>fail error("proof",rule,true,0)}
+         fast_add_boundary(path,root,meta,objects,refs,wt,writer,p,state.snapshot,intent_path,intent_dir,intent_old,"",true)?
+         let candidate=old_value(meta,staged.temp,8192)?
+@@ -308,7 +319,7 @@
+     out
+ }
+ 
+-priv fn fast_add_replay(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,mut p:FastAddProof,b:FastAddBundle,intent_path:str,intent_dir:std.os.DirFd,intent_old:Old,fault:FastAddFault)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
++priv fn fast_add_replay(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,mut p:FastAddProof,b:FastAddBundle,intent_path:str,intent_dir:std.os.DirFd,intent_old:Old,fault:FastAddFault,fresh:bool)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+     let i=fast_add_parse(b,p)?
+     let installed=std.bytes.cmp(p.index.bytes.view_of(),i.index.view_of())==.Equal
+     require(installed||std.bytes.cmp(p.index.bytes.view_of(),b.prior.view_of())==.Equal,"cas","incremental-stale-index",false)?
+@@ -328,7 +339,17 @@
+     if !installed{
+         let .Some(now)=fresh_selection_stamps(root,files)? else{fail codec("working-selection-changed")}
+         stamps=move now
+-        fast_add_compare_capture(root,p,b,i,files,plan,stamps)?
++        if fresh{
++            // Same-process original deterministic capture, durable exact saved
++            // bytes, verified plan and full independent live content hash.
++            require(plan.state.head==i.state.head&&plan.state.base==i.state.base&&plan.state.tree==i.state.tree&&plan.state.next==i.state.next&&plan.prior_fingerprint==i.prior&&std.bytes.cmp(plan.wire.view_of(),i.index.view_of())==.Equal,"cas","working-selection-or-planned-state-changed",false)?
++            require(i.batch_bytes==b.bundle.batch.len()&&i.batch_count==plan.objects.len()&&i.captures.len()==files.len(),"cas","working-selection-or-planned-state-changed",false)?
++            pv2.incremental_match_fresh_batch_live_at(root,fast_add_edges(i),b.bundle.batch.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
++            require_fresh_stamps(root,files,stamps)?
++            fast_add_check_deletes(root,i.deletes)?
++        }else{
++            fast_add_compare_capture(root,p,b,i,files,plan,stamps)?
++        }
+     }
+     let pending_name=if pending{b.pack_name.clone()}else{""}
+     hook(fault.local,"before-pack",false)?
+@@ -346,7 +367,7 @@
+         let before_after=fast_add_snapshot(after,p,b.prior.view_of())?
+         let publish_plan=pebble.staging.incremental_verify_intent_plan(before_after,fast_add_edges(i),i.deletes,b.bundle.batch.view_of(),i.index.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+         hook(fault.local,"before-stage",true)?
+-        let out=fast_add_publish(path,root,meta,objects,refs,wt,writer,mut p,b,i,mut after,publish_plan,intent_path,intent_dir,intent_old,fault.stage,installed,stamps)?
++        let out=fast_add_publish(path,root,meta,objects,refs,wt,writer,mut p,b,i,mut after,publish_plan,intent_path,intent_dir,intent_old,fault.stage,installed,stamps,fresh)?
+         hook(fault.local,"after-stage",true)?
+         require_binding(path,p.bound)?
+         fast_add_auth_intent_pin(intent_path,intent_dir,intent_old,p.bound,true)?
+@@ -404,7 +425,11 @@
+     }else{fast_add_read(intent_path,dir,p.bound)?}
+     let b=fast_add_decode(old.bytes.view_of())?
+     require(b.bundle.binding==p.bound,"intent","wrong-repository",false)?
+-    fast_add_replay(path,root,meta,objects,refs,wt,writer,mut p,b,intent_path,dir,old,fault)?
++    // Fresh large batches are the measured favorable workload. Small batches
++    // retain the original independent canonical recapture path, as do all
++    // resumed invocations. This is not a correctness-policy or format change.
++    let fresh_large=!resume&&b.bundle.batch.len()>=8388608
++    fast_add_replay(path,root,meta,objects,refs,wt,writer,mut p,b,intent_path,dir,old,fault,fresh_large)?
+ }
+ priv fn fast_add_workflow(path:str,intent_path:str,files:Vec<str>,deletes:Vec<str>,resume:bool,fault:FastAddFault)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+     let root=open_root(path)?
+--- a/blood-port/format/incremental_worktree.blood
++++ b/blood-port/format/incremental_worktree.blood
+@@ -235,3 +235,61 @@
+     }
+     changes
+ }
++
++// Final staged publication content proof. The caller has already performed
++// the prior independent canonical live recapture in this invocation and the
++// actual staged graph/manifest/chunk proof against the exact retained batch.
++// A second full chunking/sidecar reconstruction is unnecessary: the
++// authenticated aggregate manifest SHA and exact mode/byte count bind live
++// file content. Caller retains selected path stamps and independent rehash
++// of all touched stored objects; no persistent cache or cross-process shortcut.
++pub fn incremental_match_selected_content_at(root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,mut snapshot:IncrementalSnapshot,captures:Vec<Edge>) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    let budget=MAX_GRAPH_READ
++    require(captures.len()<=10000,"working-selection-or-planned-state-changed")?
++    for e in captures{
++        require(e.mode<2&&e.id.kind==3,"working-selection-or-planned-state-changed")?
++        let .Some(live)=work_tracked_live(root,e.path)? else{fail CodecError{rule:"working-selection-or-planned-state-changed"}}
++        let obj=incremental_load_at(meta,objects,mut snapshot,e.id,mut budget)?
++        require(obj.record.kind==3&&e.mode==live.mode&&obj.record.total==live.size&&obj.record.checksum==live.sum,"working-selection-or-planned-state-changed")?
++    }
++}
++
++// Fresh invocation only: the caller has just produced the canonical batch
++// from live selected objects, validated the exact plan, saved the exact bytes,
++// and pinned/redecoded them in the same process. This read checks every live
++// selected byte and mode again before append, not a persistent receipt. The
++// resumed path must still do an independent deterministic canonical recapture.
++@derive(Copy)
++priv struct FreshManifestDigest{size:u64,sum:[u8;32]}
++pub fn incremental_match_fresh_batch_live_at(root:std.os.DirFd,captures:Vec<Edge>,batch:[u8]) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    require(captures.len()<=10000&&batch.len()>=12&&batch.len()<=67108864&&std.bytes.cmp(batch[..8],"PBBATCH\0")==.Equal,"incremental-add-batch")?
++    let wanted=Set.new<ID>()
++    for e in captures{
++        require(e.id.kind==3&&e.mode<2,"working-selection-or-planned-state-changed")?
++        let _=wanted.insert(e.id)
++    }
++    let found=Map.new<ID,FreshManifestDigest>()
++    let r=std.bytes.Reader.new(batch[8..])
++    let count=read_u32(mut r)?.to_u64()
++    require(count>0&&count<=8192,"incremental-add-batch-count")?
++    let previous:Option<ID>=.None
++    for j in 0..count{
++        let id=read_link(mut r,0)?
++        if previous is .Some(p){require(id_less(p,id),"incremental-add-batch-order")?}
++        require(id.kind<=4,"incremental-add-batch-set")?
++        let n=read_u64(mut r)?
++        let .Some(wire)=r.take(n) else{fail CodecError{rule:"incremental-add-batch-length"}}
++        if wanted.contains(id){
++            let rec=decode(wire)?
++            require(rec.kind==3&&std.crypto.sha256(wire)==id.digest&&!found.contains(id),"incremental-add-batch-address")?
++            found.insert(id,FreshManifestDigest{size:rec.total,sum:rec.checksum})
++        }
++        previous=.Some(id)
++    }
++    require(r.remaining()==0&&found.len()==wanted.len(),"incremental-add-batch-trailing")?
++    for e in captures{
++        let .Some(expect)=found.get_cloned(e.id) else{fail CodecError{rule:"incremental-add-batch-set"}}
++        let .Some(live)=work_tracked_live(root,e.path)? else{fail CodecError{rule:"working-selection-or-planned-state-changed"}}
++        require(e.mode==live.mode&&expect.size==live.size&&expect.sum==live.sum,"working-selection-or-planned-state-changed")?
++    }
++}

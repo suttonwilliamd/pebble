@@ -1,0 +1,160 @@
+--- a/blood-port/add-workflow/fast_append.blood
++++ b/blood-port/add-workflow/fast_append.blood
+@@ -123,16 +123,17 @@
+ priv fn fast_add_select(meta:std.os.DirFd,objects:std.os.DirFd,mut snapshot:pv2.IncrementalSnapshot,batch:[u8])->FastAddFreshSelection needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+     let rows=fast_add_rows(batch)?
+     let selected=std.bytes.Bytes.new()
++    let reused=Set.new<pv2.ID>()
+     let budget=pv2.MAX_GRAPH_READ
+     for row in rows{
+         if pv2.incremental_has(snapshot,row.id){
+-            let actual=pv2.incremental_load_at(meta,objects,mut snapshot,row.id,mut budget) catch {pv2.CodecError{rule}=>fail codec(rule)}
+-            require(std.bytes.cmp(actual.wire.view_of(),batch[row.start..row.start+row.size])==.Equal,"fast-add-pack","reused-wire-conflict",false)?
++            require(reused.insert(row.id),"fast-add-pack","reused-address-duplicate",false)?
+         }else{
+             require(selected.len()/33<FAST_ADD_MAX_NEW,"fast-add-pack","new-address-count",false)?
+             selected.push_bytes(batch[row.address..row.address+33])
+         }
+     }
++    pv2.incremental_compare_batch_wires_at(meta,objects,mut snapshot,batch,reused,false,mut budget) catch {pv2.CodecError{rule}=>fail codec(rule)}
+     let cat=pv2.incremental_catalog(snapshot)
+     let image=fast_add_append_images(batch,rows,selected.view_of(),cat.view_of())?
+     let _=fast_add_append_capture_pins(meta,image)? // pre-intent aggregate limits
+@@ -148,16 +149,17 @@
+     let batch=prepared.batch.view_of()
+     let selected=Set.new<pv2.ID>()
+     for id in prepared.image.new_ids{require(selected.insert(id),"fast-add-pack","new-address-duplicate",false)?}
++    let reused=Set.new<pv2.ID>()
+     let budget=pv2.MAX_GRAPH_READ
+     for row in prepared.rows{
+         if selected.contains(row.id){
+             require(pv2.incremental_has(snapshot,row.id)==installed,"fast-add-pack","new-address-conflict",false)?
+         }else{
+             require(pv2.incremental_has(snapshot,row.id),"fast-add-pack","reused-address-missing",false)?
+-            let actual=pv2.incremental_load_at(meta,objects,mut snapshot,row.id,mut budget) catch {pv2.CodecError{rule}=>fail codec(rule)}
+-            require(std.bytes.cmp(actual.wire.view_of(),batch[row.start..row.start+row.size])==.Equal,"fast-add-pack","reused-wire-conflict",false)?
+-        }
+-    }
++            require(reused.insert(row.id),"fast-add-pack","reused-address-duplicate",false)?
++        }
++    }
++    pv2.incremental_compare_batch_wires_at(meta,objects,mut snapshot,batch,reused,false,mut budget) catch {pv2.CodecError{rule}=>fail codec(rule)}
+ }
+ priv struct FastAddAppendObserved {pack:Old,index:Old,catalog:Old,final_catalog:bool}
+ priv fn fast_add_append_observed(meta:std.os.DirFd,image:FastAddAppendImages,base_catalog:[u8])->FastAddAppendObserved needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+--- a/blood-port/format/incremental_add.blood
++++ b/blood-port/format/incremental_add.blood
+@@ -173,22 +173,7 @@
+     let graph=verify_roots(meta,objects,snapshot.packs,roots,StoreCaps{filesystem:false,staging:true})?
+     let closure=incremental_add_note_graph(mut snapshot,graph,roots)?
+     require(closure.insert(tree),"incremental-add-batch-set")?
+-    let r=std.bytes.Reader.new(batch[8..])
+-    let count=read_u32(mut r)?.to_u64()
+-    require(count>0&&count<=8192&&count==closure.len(),"incremental-add-batch-count")?
+-    let prev:Option<ID>=.None;let ids=Set.new<ID>()
+-    for j in 0..count{
+-        let id=read_link(mut r,0)?
+-        if prev is .Some(p){require(id_less(p,id),"incremental-add-batch-order")?}
+-        require(id.kind<=4&&closure.contains(id)&&ids.insert(id),"incremental-add-batch-set")?
+-        let n=read_u64(mut r)?
+-        let .Some(wire)=r.take(n) else{fail CodecError{rule:"incremental-add-batch-length"}}
+-        require(object_id(wire)?==id,"incremental-add-batch-address")?
+-        let actual=incremental_load_at(meta,objects,mut snapshot,id,mut budget)?
+-        require(std.bytes.cmp(actual.wire.view_of(),wire)==.Equal,"incremental-add-batch-object-mismatch")?
+-        prev=.Some(id)
+-    }
+-    require(r.remaining()==0&&ids.len()==closure.len(),"incremental-add-batch-trailing")?
++    incremental_compare_batch_wires_at(meta,objects,mut snapshot,batch,closure,true,mut budget)?
+ }
+ // ADD-specific append transition. All supplied new typed IDs must be unique,
+ // disjoint from the authenticated old locator, kinds 1–4. Full checksum of
+--- /dev/null
++++ b/blood-port/format/incremental_batch_compare.blood
+@@ -0,0 +1,87 @@
++namespace pv2
++
++@derive(Copy)
++priv struct BatchWireRange{offset:u64,size:u64}
++
++// Exact batch bytes are already retained by the caller's immutable ADD
++// intent. Independently verify each expected envelope and its typed SHA, then
++// prove the same actual physical wire by equality, not a second decode/hash.
++// All original actual physical headers, raw lengths, stamps and genuine loose
++// absence checks remain. Adjacent selected wire records can share a bounded
++// pread; no unrelated payload bytes are fetched. The independent touched-wire
++// rehash at the subsequent publication boundary remains unchanged.
++// A caller-supplied arbitrary address list never constitutes an identity proof:
++// every wanted ID must appear exactly once in the parsed immutable batch.
++pub fn incremental_compare_batch_wires_at(meta:std.os.DirFd,objects:std.os.DirFd,mut snapshot:IncrementalSnapshot,batch:[u8],wanted:Set<ID>,exact:bool,mut budget:u64) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    require(batch.len()>=12&&batch.len()<=67108864&&std.bytes.cmp(batch[..8],"PBBATCH\0")==.Equal,"incremental-add-batch")?
++    require(wanted.len()<=8192,"incremental-add-batch-count")?
++    let r=std.bytes.Reader.new(batch[8..])
++    let count=read_u32(mut r)?.to_u64()
++    require(count>0&&count<=8192&&(!exact||count==wanted.len()),"incremental-add-batch-count")?
++    let previous:Option<ID>=.None
++    let ranges=Map.new<ID,BatchWireRange>()
++    for j in 0..count{
++        let id=read_link(mut r,0)?
++        if previous is .Some(p){require(id_less(p,id),"incremental-add-batch-order")?}
++        require(id.kind<=4,"incremental-add-batch-set")?
++        let n=read_u64(mut r)?
++        let start=r.pos()+8
++        let .Some(wire)=r.take(n) else{fail CodecError{rule:"incremental-add-batch-length"}}
++        if wanted.contains(id){
++            require(incremental_has(snapshot,id)&&object_id(wire)?==id&&!ranges.contains(id),"incremental-add-batch-address")?
++            ranges.insert(id,BatchWireRange{offset:start,size:n})
++        }else{require(!exact,"incremental-add-batch-set")?}
++        previous=.Some(id)
++    }
++    require(r.remaining()==0&&ranges.len()==wanted.len(),"incremental-add-batch-trailing")?
++    let compared:u64=0
++    for p in snapshot.packs{
++        let selected=false
++        for e in p.entries{if ranges.contains(e.id){selected=true;break}}
++        if !selected{continue}
++        let fd=open_pack(meta,p.name)?
++        defer std.os.close_quiet(move fd)
++        require(regular_pack_stamp(fd)?==p.stamp,"pack-changed")?
++        let i:u64=0
++        while i<p.entries.len(){
++            let first=p.entries[i]
++            if !ranges.contains(first.id){i+=1;continue}
++            require(first.codec==0&&first.offset>=RECORD_HEADER,"incremental-record-bounds")?
++            let start=first.offset-RECORD_HEADER
++            let end=first.offset+first.stored_size
++            let j=i+1
++            while j<p.entries.len(){
++                let e=p.entries[j]
++                if !ranges.contains(e.id)||e.offset<RECORD_HEADER||e.offset-RECORD_HEADER!=end||e.offset+e.stored_size-start>1048576{break}
++                end=e.offset+e.stored_size;j+=1
++            }
++            let charge:u64=0
++            for k in i..j{
++                let e=p.entries[k]
++                require(e.codec==0&&e.raw_size==e.stored_size&&e.offset>=RECORD_HEADER&&e.offset-RECORD_HEADER>=start&&e.raw_size<=budget-charge,"incremental-record-bounds")?
++                charge+=e.raw_size
++                require(fsck_stat_at(objects,object_filename(e.id)?)?.is_none(),"incremental-loose-copy")?
++            }
++            require(regular_pack_stamp(fd)?==p.stamp,"pack-changed")?
++            let raw=pread_bytes(fd,start,end-start)?
++            require(regular_pack_stamp(fd)?==p.stamp,"pack-changed")?
++            for k in i..j{
++                let e=p.entries[k]
++                let .Some(w)=ranges.get_cloned(e.id) else{fail CodecError{rule:"incremental-add-batch-set"}}
++                let pos=e.offset-start
++                let h=pos-RECORD_HEADER
++                require(pos<=raw.len()&&e.stored_size<=raw.len()-pos&&w.size==e.raw_size,"incremental-record-bounds")?
++                let actual=parse_pack_header(raw.view_of()[h..pos],e.offset)?
++                require(actual.id==e.id&&actual.codec==e.codec&&actual.raw_size==e.raw_size&&actual.stored_size==e.stored_size,"pack-changed")?
++                require(std.bytes.cmp(raw.view_of()[pos..pos+e.stored_size],batch[w.offset..w.offset+w.size])==.Equal,"incremental-add-batch-object-mismatch")?
++                require(fsck_stat_at(objects,object_filename(e.id)?)?.is_none(),"incremental-loose-copy")?
++                incremental_note_touch(mut snapshot,e.id)?
++                compared+=1
++            }
++            budget-=charge
++            i=j
++        }
++        require(regular_pack_stamp(fd)?==p.stamp,"pack-changed")?
++    }
++    require(compared==wanted.len(),"incremental-add-batch-set")?
++}

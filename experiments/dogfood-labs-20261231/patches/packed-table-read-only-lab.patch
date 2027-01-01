@@ -1,0 +1,139 @@
+--- a/blood-port/format/main.blood
++++ b/blood-port/format/main.blood
+@@ -4,6 +4,11 @@
+     if args.len() < 2 {
+         std.sys.Stdio.eprintln("usage: pv2 <id|roundtrip|verify|parse-id> <path-or-id> [id] | pv2 new-id <kind-name> <payload-file> | pv2 <verify-graph|copy-object|get-ref|resolve> <repo> <id-or-ref> | pv2 <head|list-refs|history> <repo> [revision] | pv2 <fsck|fsck-inventory> <repo>")
+         return 2
++    }
++    if args[0]=="layout-lab"{
++        let out=packed_table_lab(args)?
++        std.sys.Stdio.write_out(out)?
++        return 0
+     }
+     if args[0]=="review-page"{
+         require(args.len()==6,"usage")?
+--- /dev/null
++++ b/blood-port/format/packed_table_lab.blood
+@@ -0,0 +1,122 @@
++namespace pv2
++
++// Read-only physical-format lab. No production reader, marker, or writer is
++// changed. PBPACK version 2 stores all existing 50-byte record headers in one
++// contiguous physical table before the payloads. The footer is still SHA256
++// of the full preceding wire; IDs are still SHA256 of exact canonical objects.
++priv fn lab_table_scan(meta:std.os.DirFd,name:str)->PackInfo needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    let fd=open_pack(meta,name)?
++    defer std.os.close_quiet(move fd)
++    let stamp=regular_pack_stamp(fd)?
++    require(stamp.len>=44&&stamp.len<=MAX_PACK_BYTES,"pack-size")?
++    let end=stamp.len-32
++    let h=pread_bytes(fd,0,12)?
++    let b=h.view_of()
++    require(std.bytes.cmp(b[..6],"PBPACK")==.Equal&&b[6]==0&&b[7]==2,"pack-version")?
++    let r=std.bytes.Reader.new(b[8..])
++    let count=read_u32(mut r)?.to_u64()
++    require(count>0&&count<=MAX_PACK_OBJECTS&&count<=(end-12)/(RECORD_HEADER+1),"pack-count")?
++    let table=pread_bytes(fd,12,count*RECORD_HEADER)?
++    let entries=Vec.with_capacity<PackEntry>(count)
++    let off:u64=12+count*RECORD_HEADER
++    for i in 0..count{
++        let at=i*RECORD_HEADER
++        let e=parse_pack_header(table.view_of()[at..at+RECORD_HEADER],off)?
++        require(e.codec==0&&e.offset<=end&&e.stored_size<=end-e.offset,"incremental-raw-pack-only")?
++        if i>0{require(id_less(entries[i-1].id,e.id),"pack-order")?}
++        entries.push(e);off+=e.stored_size
++    }
++    require(off==end,"pack-trailing")?
++    let footer=pread_bytes(fd,end,32)?
++    require(std.enc.hex_str(footer.view_of())==name&&regular_pack_stamp(fd)?==stamp,"pack-changed")?
++    PackInfo{name:name.clone(),entries:move entries,stamp}
++}
++priv fn lab_table_read(meta:std.os.DirFd,p:PackInfo,i:u64)->LooseObject needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    let e=p.entries[i]
++    let fd=open_pack(meta,p.name)?
++    defer std.os.close_quiet(move fd)
++    require(regular_pack_stamp(fd)?==p.stamp,"pack-changed")?
++    let rh=pread_bytes(fd,12+i*RECORD_HEADER,RECORD_HEADER)?
++    let actual=parse_pack_header(rh.view_of(),e.offset)?
++    require(actual.id==e.id&&actual.codec==e.codec&&actual.raw_size==e.raw_size&&actual.stored_size==e.stored_size,"pack-changed")?
++    let wire=pread_bytes(fd,e.offset,e.stored_size)?
++    require(wire.len()==e.raw_size&&regular_pack_stamp(fd)?==p.stamp,"pack-changed")?
++    let rec=decode(wire.view_of())?
++    require(rec.kind==e.id.kind&&std.crypto.sha256(wire.view_of())==e.id.digest,"address")?
++    LooseObject{record:move rec,wire:move wire}
++}
++priv fn lab_table_full_checksum(meta:std.os.DirFd,p:PackInfo) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    let fd=open_pack(meta,p.name)?
++    defer std.os.close_quiet(move fd)
++    require(regular_pack_stamp(fd)?==p.stamp,"pack-changed")?
++    let end=p.stamp.len-32
++    let digest=std.crypto.Sha256.new()
++    let pos:u64=0
++    while pos<end{
++        let n=std.num.min(IO_BLOCK,end-pos)
++        let raw=pread_bytes(fd,pos,n)?
++        digest.update(raw.view_of());pos+=n
++    }
++    let sum=digest.finish()
++    let footer=pread_bytes(fd,end,32)?
++    require(std.enc.hex_32(sum)==p.name&&std.bytes.cmp(footer.view_of(),sum)==.Equal&&regular_pack_stamp(fd)?==p.stamp,"pack-checksum")?
++}
++priv fn lab_layout_once(meta:std.os.DirFd,table:bool,full:bool,selected:bool)->str needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    let all=fsck_names(meta,true)?
++    let ids=Set.new<ID>()
++    let sorted:Vec<str>=[]
++    let packs:u64=0
++    let payload:u64=0
++    let names:Vec<str>=[]
++    for f in all{
++        if f.name=="pack-catalog"{continue}
++        require(f.name.len()==73||f.name.len()==74,"pack-filename")?
++        let name=f.name[5..69].clone()
++        require(valid_pack_name(name),"pack-filename")?
++        if f.name[69..]==".idx"{continue}
++        require(f.name[69..]==".pack","pack-filename")?
++        let p=if table{lab_table_scan(meta,name)?}else{incremental_scan_pack(meta,name)?}
++        require(p.stamp==f.stamp,"pack-changed")?
++        let .Some(ix)=fsck_read_meta(meta,"pack-${name}.idx",44+INDEX_ENTRY*MAX_PACK_OBJECTS+32)? else{fail CodecError{rule:"incremental-missing-index"}}
++        require(matches_index(p,ix.bytes.view_of())?,"incremental-index-mismatch")?
++        if full{lab_table_full_checksum(meta,p)?}
++        let budget=MAX_GRAPH_READ
++        for i in 0..p.entries.len(){
++            let e=p.entries[i]
++            require(ids.insert(e.id),"incremental-duplicate-id")?
++            sorted.push(id_text(e.id)?)
++            payload+=e.stored_size
++            if full||(selected&&(i==0||i==p.entries.len()-1)){
++                let _=if table{lab_table_read(meta,p,i)?}else{read_packed_record(meta,p,e,mut budget)?}
++            }
++        }
++        require(fsck_stat_at(meta,"pack-${name}.idx")?==.Some(ix.stamp),"incremental-index-changed")?
++        require(fsck_stat_at(meta,f.name)?==.Some(p.stamp),"incremental-pack-changed")?
++        names.push(move name);packs+=1
++    }
++    require(all.len()==2*packs+1,"incremental-complete-inventory")?
++    let .Some(cat)=fsck_read_meta(meta,"pack-catalog",12+32*MAX_PACKS+32)? else{fail CodecError{rule:"incremental-missing-catalog"}}
++    let raw=cat.bytes.view_of()
++    require(raw.len()==44+32*packs&&pack_magic(raw,"PBCATL")&&valid_checksum(raw),"incremental-catalog")?
++    let d=std.bytes.Reader.new(raw[8..])
++    require(read_u32(mut d)?.to_u64()==packs,"incremental-catalog-count")?
++    for name in names{require(std.enc.hex_32(read_digest(mut d)?)==name,"incremental-catalog-membership")?}
++    require(d.remaining()==32&&fsck_stat_at(meta,"pack-catalog")?==.Some(cat.stamp)&&fsck_names_equal(all,fsck_names(meta,true)?),"incremental-inventory-changed")?
++    sorted.sort_by{a,b=>std.bytes.cmp(a,b)}
++    let dig=std.crypto.Sha256.new()
++    for s in sorted{dig.update(s)}
++    "${packs}\t${ids.len()}\t${payload}\t${std.enc.hex_32(dig.finish())}\n"
++}
++pub fn packed_table_lab(args:[str])->str needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    require(args.len()==5&&(args[2]=="v1"||args[2]=="v2")&&(args[4]=="headers"||args[4]=="sample"||args[4]=="full"),"lab-usage")?
++    let repetitions=studio_uint(args[3])?
++    require(repetitions>0&&repetitions<=500,"lab-repetitions")?
++    let meta=open_root(args[1])?
++    defer std.os.DirFd.close_quiet(move meta)
++    let result=""
++    for j in 0..repetitions{
++        let row=lab_layout_once(meta,args[2]=="v2",args[4]=="full",args[4]=="sample")?
++        if j==0{result=move row}else{require(result==row,"lab-output-changed")?}
++    }
++    result
++}

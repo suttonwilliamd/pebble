@@ -1,0 +1,138 @@
+--- a/blood-port/add-workflow/main.blood
++++ b/blood-port/add-workflow/main.blood
+@@ -292,7 +292,7 @@
+     defer std.os.DirFd.close_quiet(move meta)
+     let m=old_value(meta,"format",128)?
+     require(m.exists,"route","missing-format",false)?
+-    std.bytes.cmp(m.bytes.view_of(),"pebble-format 2\nrequires incremental-integrity-v1\nrequires staging-v1\n")==.Equal
++    std.bytes.cmp(m.bytes.view_of(),"pebble-format 2\nrequires incremental-integrity-v1\nrequires staged-payload-audit-v1\nrequires staging-v1\n")==.Equal
+ }
+ priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.packappend.Native,pebble.stagewriter.Native,pebble.retentionreceipt.Native,pebble.retentioncompact.Native} fails {PublishError}{
+     if args.len()>0&&(args[0]=="fast-add"||args[0]=="fast-add-resume"){return fast_add_run(args)?}
+--- a/blood-port/commit-workflow/intent.blood
++++ b/blood-port/commit-workflow/intent.blood
+@@ -200,7 +200,7 @@
+     defer std.os.DirFd.close_quiet(move meta)
+     let m=old_value(meta,"format",128)?
+     require(m.exists,"route","missing-format",false)?
+-    std.bytes.cmp(m.bytes.view_of(),"pebble-format 2\nrequires incremental-integrity-v1\nrequires staging-v1\n")==.Equal
++    std.bytes.cmp(m.bytes.view_of(),"pebble-format 2\nrequires incremental-integrity-v1\nrequires staged-payload-audit-v1\nrequires staging-v1\n")==.Equal
+ }
+ priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,pebble.packappend.Native} fails {PublishError}{
+     if args.len()>0&&(args[0]=="fast-commit"||args[0]=="fast-resume"){return fast_run(args)?}
+--- a/blood-port/format/incremental_reader.blood
++++ b/blood-port/format/incremental_reader.blood
+@@ -4,7 +4,7 @@
+ // authenticates pack framing/index/catalog and touched object bytes, not
+ // unrelated historical payloads. Full fsck remains a separate full scan.
+ // Do not accept this marker in the ordinary strict v2 parser.
+-pub const INCREMENTAL_MARKER:str="pebble-format 2\nrequires incremental-integrity-v1\nrequires staging-v1\n"
++pub const INCREMENTAL_MARKER:str="pebble-format 2\nrequires incremental-integrity-v1\nrequires staged-payload-audit-v1\nrequires staging-v1\n"
+ pub fn marker_caps_incremental(marker:[u8])->StoreCaps fails {CodecError}{
+     require(std.bytes.cmp(marker,INCREMENTAL_MARKER)==.Equal,"incremental-required-marker")?
+     StoreCaps{filesystem:false,staging:true}
+@@ -384,10 +384,12 @@
+         require(next.kind==5&&next.edges.len()==(if base==fsck_zero(){1}else{2})&&next.edges[0].id==tree,"incremental-consumed-commit")?
+         if base!=fsck_zero(){require(next.edges[1].id==base,"incremental-consumed-commit")?}
+     }
+-    // On unborn base the empty old entry set makes every staged manifest a
+-    // changed root; the same typed checksum/length graph verifier must read
+-    // every selected payload before first commit can be acknowledged.
+-    incremental_verify_changed(meta,objects,mut snapshot,old_entries,staged.edges)?
++    // LAB-ONLY DIFFERENT INTEGRITY POLICY: ADD still authenticates every
++    // payload. COMMIT authenticates canonical staged metadata and proves
++    // physical referenced chunk headers/lengths but defers payload SHA and
++    // aggregate checksum to explicit full fsck. This can accept post-ADD
++    // latent payload corruption until audited. Never use for v1 repositories.
++    incremental_commit_metadata_proof_at(meta,objects,mut snapshot,old_entries,staged.edges)?
+     if pending.is_empty(){incremental_repin_at(meta,objects,snapshot)?}else{incremental_repin_pending_at(meta,objects,snapshot,pending)?}
+     let refs_end=ref_catalog_raw(refs)?;let rn_end=fsck_names(refs,false)?
+     require(fsck_metadata_equal(initial,fsck_metadata(meta)?)&&fsck_refs_equal(refs_start,refs_end)&&fsck_names_equal(rn,rn_end)&&incremental_branch_at(refs,name,branch_wire,refs_end,rn_end)?==current,"incremental-metadata-changed")?
+--- /dev/null
++++ b/blood-port/format/staged_payload_audit_lab.blood
+@@ -0,0 +1,63 @@
++namespace pv2
++
++@derive(Copy)
++priv struct CommitPageMeta{length:u64,full:bool}
++
++// Experimental policy under distinct required marker. Intentionally does NOT
++// claim same selected-data corruption timing as the existing fast format.
++// ADD retains exact complete data proof; COMMIT validates actual canonical
++// staged manifest/page metadata, all chunk locators and physical headers,
++// and lengths, while deferring chunk payload SHA/aggregate digest to fsck.
++// Current inventory is still physically scanned and exact index/catalog
++// checked; touched metadata is independently rehashed before publication.
++// No old-repository support, migration, or production enablement.
++priv fn incremental_commit_metadata_proof_at(meta:std.os.DirFd,objects:std.os.DirFd,mut snapshot:IncrementalSnapshot,base_entries:Vec<Edge>,staged_entries:Vec<Edge>) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    fsck_effective_paths(base_entries)?;fsck_effective_paths(staged_entries)?
++    for e in base_entries{require(e.mode<2&&e.id.kind==3&&incremental_has(snapshot,e.id),"incremental-regular-existing-manifest")?}
++    let roots:Vec<ID>=[]
++    let oldpos:u64=0
++    for e in staged_entries{
++        require(e.mode<2&&e.id.kind==3&&incremental_has(snapshot,e.id),"incremental-regular-existing-manifest")?
++        while oldpos<base_entries.len()&&std.bytes.cmp(base_entries[oldpos].path,e.path)==.Less{oldpos+=1}
++        if oldpos>=base_entries.len()||base_entries[oldpos].path!=e.path||base_entries[oldpos].mode!=e.mode||base_entries[oldpos].id!=e.id{roots.push(e.id)}
++    }
++    let manifests=Set.new<ID>()
++    let pages=Map.new<ID,CommitPageMeta>() // cached canonical page observation, length and entry count
++    let chunks=Set.new<ID>()
++    let budget=MAX_GRAPH_READ
++    let metadata:u64=0
++    let edges:u64=0
++    for root in roots{
++        if !manifests.insert(root){continue}
++        let m=incremental_load_at(meta,objects,mut snapshot,root,mut budget)?
++        require(m.record.kind==3,"id-type")?
++        let w=128+m.record.edges.len()*48+m.wire.len()-HEADER_SIZE
++        require(w<=MAX_GRAPH_METADATA-metadata&&m.record.edges.len()<=MAX_GRAPH_EDGES-edges,"graph-limit")?
++        metadata+=w;edges+=m.record.edges.len()
++        for j in 0..m.record.edges.len(){
++            let link=m.record.edges[j]
++            if pages.get_cloned(link.id) is .Some(cached){
++                require(cached.length==link.length&&(j==m.record.edges.len()-1||cached.full),"length")?
++                continue
++            }
++            let p=incremental_load_at(meta,objects,mut snapshot,link.id,mut budget)?
++            require(p.record.kind==2&&p.record.total==link.length,"length")?
++            require(j==m.record.edges.len()-1||p.record.edges.len()==PAGE_ENTRIES,"partition")?
++            let pw=128+p.record.edges.len()*48+p.wire.len()-HEADER_SIZE
++            require(pw<=MAX_GRAPH_METADATA-metadata&&p.record.edges.len()<=MAX_GRAPH_EDGES-edges,"graph-limit")?
++            metadata+=pw;edges+=p.record.edges.len()
++            for c in p.record.edges{
++                let .Some(loc)=snapshot.locator.get_cloned(c.id) else{fail CodecError{rule:"incremental-missing-object"}}
++                require(c.id.kind==1&&loc.entry.raw_size==c.length+HEADER_SIZE&&loc.entry.codec==0,"length")?
++                if chunks.insert(c.id){
++                    require(128<=MAX_GRAPH_METADATA-metadata,"graph-limit")?
++                    metadata+=128
++                    require(fsck_stat_at(objects,object_filename(c.id)?)?.is_none(),"incremental-loose-copy")?
++                }
++            }
++            pages.insert(link.id,CommitPageMeta{length:link.length,full:p.record.edges.len()==PAGE_ENTRIES})
++            require(manifests.len()+pages.len()+chunks.len()<=MAX_GRAPH_OBJECTS,"graph-limit")?
++        }
++        require(manifests.len()+pages.len()+chunks.len()<=MAX_GRAPH_OBJECTS,"graph-limit")?
++    }
++}
+--- a/blood-port/public-cli/main.blood
++++ b/blood-port/public-cli/main.blood
+@@ -30,7 +30,7 @@
+     // links and requires the exact marker under both held transaction guards.
+     if r.binary=="pebble-singlerestore"&&args.len()>=2{
+         let marker=std.sys.Fs.read_regular_bounded_nofollow("${args[1]}/.pebble/format",128) catch {std.sys.IoError{..}=>std.bytes.Bytes.new()}
+-        if std.bytes.cmp(marker.view_of(),"pebble-format 2\nrequires incremental-integrity-v1\nrequires staging-v1\n")==.Equal{
++        if std.bytes.cmp(marker.view_of(),"pebble-format 2\nrequires incremental-integrity-v1\nrequires staged-payload-audit-v1\nrequires staging-v1\n")==.Equal{
+             r.binary="pebble-nestedrestore";r.verb=if args[0]=="restore"{"fast-restore-root"}else{"fast-recover-root"}
+         }
+     }
+--- a/blood-port/repo-foundation/fast_init.blood
++++ b/blood-port/repo-foundation/fast_init.blood
+@@ -2,7 +2,7 @@
+ 
+ // Explicit experimental new-repository initialization. Never migrates a
+ // repository or changes the legacy format/init path.
+-pub const FAST_FORMAT:str="pebble-format 2\nrequires incremental-integrity-v1\nrequires staging-v1\n"
++pub const FAST_FORMAT:str="pebble-format 2\nrequires incremental-integrity-v1\nrequires staged-payload-audit-v1\nrequires staging-v1\n"
+ priv const FAST_INDEX:str="pebble-index 1\nempty\n"
+ priv fn fast_catalog()->std.bytes.Bytes{
+     let out=std.bytes.Bytes.new()
