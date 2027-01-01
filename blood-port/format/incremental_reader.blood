@@ -244,13 +244,35 @@ pub fn incremental_repin_identity_at(meta:std.os.DirFd,objects:std.os.DirFd,snap
 // unrelated payload is read. Reconstructing/decoding the same SHA-verified
 // wire a second time is redundant. Initial graph verification, appended
 // frame proof, pending recovery and full strict fsck remain unchanged.
+// CPU-only parallel proof over private immutable bytes from the original
+// held pack descriptor. Actual headers and all locator bounds are checked
+// before enqueue; no worker accesses filesystem or publication state.
+@derive(Copy)
+priv struct SelectedHashSpan{at:u64,len:u64,digest:[u8;32]}
+priv struct SelectedHashRun{bytes:std.bytes.Bytes,spans:Vec<SelectedHashSpan>}
+priv fn selected_hash_run(run:SelectedHashRun)->bool{
+    for x in run.spans{
+        if x.at>run.bytes.len()||x.len>run.bytes.len()-x.at{return false}
+        if std.crypto.sha256(run.bytes.view_of()[x.at..x.at+x.len])!=x.digest{return false}
+    }
+    true
+}
+priv fn selected_hash_parallel(runs:Vec<SelectedHashRun>)->bool needs {std.tasks.Tasks}{
+    let results=std.tasks.par_map_dynamic(runs,1,{v=>selected_hash_run(v)})
+    for ok in results{if !ok{return false}}
+    results.len()==runs.len()
+}
 priv fn incremental_rehash_selected_runs(meta:std.os.DirFd,snapshot:IncrementalSnapshot) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
     let budget=MAX_GRAPH_READ
     let count:u64=0
     for p in snapshot.packs{
-        let selected=false
-        for e in p.entries{if snapshot.touched.contains(e.id){selected=true;break}}
-        if !selected{continue}
+        let selected_count:u64=0;let selected_bytes:u64=0
+        for e in p.entries{if snapshot.touched.contains(e.id){selected_count+=1;selected_bytes+=e.stored_size+RECORD_HEADER}}
+        if selected_count==0{continue}
+        // Small or too-large proofs stay on the existing serial route.
+        // Bound retained run bytes even when the touched closure is huge.
+        let parallel=selected_count>=512&&selected_bytes>=2097152&&selected_bytes<=33554432
+        let jobs:Vec<SelectedHashRun>=[]
         let fd=open_pack(meta,p.name)?
         defer std.os.close_quiet(move fd)
         require(regular_pack_stamp(fd)?==p.stamp,"incremental-pack-changed")?
@@ -269,6 +291,7 @@ priv fn incremental_rehash_selected_runs(meta:std.os.DirFd,snapshot:IncrementalS
                 j+=1
             }
             let raw=pread_bytes(fd,start,end-start)?
+            let spans:Vec<SelectedHashSpan>=[]
             for k in i..j{
                 let entry=p.entries[k]
                 require(entry.codec==0&&entry.raw_size==entry.stored_size&&entry.raw_size<=budget&&entry.offset>=RECORD_HEADER&&entry.offset-RECORD_HEADER>=start,"incremental-record-bounds")?
@@ -277,12 +300,20 @@ priv fn incremental_rehash_selected_runs(meta:std.os.DirFd,snapshot:IncrementalS
                 require(pos<=raw.len()&&entry.stored_size<=raw.len()-pos&&h+RECORD_HEADER==pos,"incremental-record-bounds")?
                 let actual=parse_pack_header(raw.view_of()[h..pos],entry.offset)?
                 require(actual.id==entry.id&&actual.codec==entry.codec&&actual.raw_size==entry.raw_size&&actual.stored_size==entry.stored_size,"incremental-pack-changed")?
-                require(std.crypto.sha256(raw.view_of()[pos..pos+entry.stored_size])==entry.id.digest,"address")?
+                if parallel{spans.push(SelectedHashSpan{at:pos,len:entry.stored_size,digest:entry.id.digest})}
+                else{require(std.crypto.sha256(raw.view_of()[pos..pos+entry.stored_size])==entry.id.digest,"address")?}
                 budget-=entry.raw_size;count+=1
             }
+            if parallel{jobs.push(SelectedHashRun{bytes:move raw,spans:move spans})}
             i=j
         }
         require(regular_pack_stamp(fd)?==p.stamp,"incremental-pack-changed")?
+        if parallel{
+            // Join all hash work before any proof can authorize publication.
+            let exact=provide {std.tasks.PoolTasks}{selected_hash_parallel(jobs)}
+            require(exact,"address")?
+            require(regular_pack_stamp(fd)?==p.stamp,"incremental-pack-changed")?
+        }
     }
     require(count==snapshot.touched_order.len(),"incremental-touched-closure")?
 }

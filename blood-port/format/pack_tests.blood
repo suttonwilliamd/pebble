@@ -36,3 +36,15 @@ test "zlib bounded stream reports exact consumed bytes" (seed:u64,mut tape:std.T
     assert result.written==n && result.consumed==expected
     assert std.bytes.cmp(decoded,input.view_of())==.Equal
 }
+
+test "parallel selected wire proof refuses altered digest and range"{
+    let a=std.bytes.Bytes.new();a.push_bytes("xxabczz")
+    let b=std.bytes.Bytes.new();b.push_bytes("payload")
+    let good:Vec<SelectedHashRun>=[SelectedHashRun{bytes:move a,spans:[SelectedHashSpan{at:2,len:3,digest:std.crypto.sha256("abc")}]},SelectedHashRun{bytes:move b,spans:[SelectedHashSpan{at:0,len:7,digest:std.crypto.sha256("payload")}]}]
+    assert provide {std.tasks.PoolTasks}{selected_hash_parallel(good)}
+    let wrong=std.bytes.Bytes.new();wrong.push_bytes("payload")
+    let bad:Vec<SelectedHashRun>=[SelectedHashRun{bytes:move wrong,spans:[SelectedHashSpan{at:0,len:7,digest:std.crypto.sha256("notpayload")}]}]
+    assert !provide {std.tasks.PoolTasks}{selected_hash_parallel(bad)}
+    let tiny=std.bytes.Bytes.new();tiny.push_bytes("a")
+    assert !selected_hash_run(SelectedHashRun{bytes:move tiny,spans:[SelectedHashSpan{at:1,len:1,digest:std.crypto.sha256("a")} ]})
+}
