@@ -1,0 +1,51 @@
+namespace pebble.ingest
+
+// Deterministic native differential: no dependency on the property runner's
+// default retained trial count. Each case exercises real implementation and
+// the literal reference with varied policies, EOF and pathological zero runs.
+@overflow(wrap)
+priv fn rock_exact_rng(x:u64)->u64{
+    let y=x
+    y^=y<<13
+    y^=y>>7
+    y^=y<<17
+    y
+}
+test "1280 deterministic exact ROCK reference differentials"{
+    let state:u64=0x9e3779b97f4a7c15
+    for case in 0..1280{
+        state=rock_exact_rng(state)
+        let min_size=1+(state%256)
+        state=rock_exact_rng(state)
+        let max_size=min_size+(state%1024)
+        state=rock_exact_rng(state)
+        let window=1+(state%min_size)
+        let p=if case%5==0{defaults()}else{Policy{min_size,max_size,window}}
+        let power=prime_power(p.window)
+        state=rock_exact_rng(state)
+        let n=state%(p.max_size+2)
+        let bytes=std.bytes.Bytes.with_capacity(n)
+        let flavor=case%8
+        for i in 0..n{
+            state=rock_exact_rng(state)
+            let v=(state&255).to_u8()
+            bytes.push_byte(if flavor==0{0}else if flavor==1{if v==0{1}else{v}}else if flavor==2{if i%127<103{0}else{v}}else if flavor==3{if i%2==0{0}else{v}}else{v})
+        }
+        let x=bytes.view_of()
+        let prior=boundary_reference(x,p,power)
+        assert boundary(x,p,power)==prior
+        assert boundary_prior(x,p,power)==prior
+        if case%17==0{assert boundary(x,p,power^1)==boundary_prior(x,p,power^1)}
+        if n>0{
+            let at:u64=0
+            while at<n{
+                let z=std.num.min(n,at+p.max_size+1)
+                let actual=boundary(x[at..z],p,power)
+                assert actual==boundary_reference(x[at..z],p,power)
+                assert actual>0
+                at+=actual
+            }
+            assert at==n
+        }
+    }
+}
