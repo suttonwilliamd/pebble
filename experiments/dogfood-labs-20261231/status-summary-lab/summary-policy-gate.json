@@ -1,0 +1,39 @@
+{
+  "rows": [
+    {
+      "case": "healthy-staged-exact",
+      "status": "On branch main\nM  assets/scene.bin\nM  src/file000.py\n",
+      "warning": true,
+      "no_writes": true
+    },
+    {
+      "case": "staged-child-corrupt",
+      "normal_refuses": true,
+      "summary_succeeds": true,
+      "fsck_refuses": true,
+      "restored_fixture": true
+    },
+    {
+      "case": "staged-manifest-corrupt",
+      "normal_refuses": true,
+      "summary_succeeds": false,
+      "fsck_refuses": true,
+      "restored_fixture": true
+    },
+    {
+      "case": "staged-tree-corrupt",
+      "normal_refuses": true,
+      "summary_succeeds": false,
+      "fsck_refuses": true,
+      "restored_fixture": true
+    },
+    {
+      "case": "loose-duplicate",
+      "both_refuse": true
+    },
+    {
+      "case": "v1-marker-refuses",
+      "summary_refuses": true
+    }
+  ]
+}
