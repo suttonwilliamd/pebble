@@ -113,7 +113,7 @@ priv fn lower_path_conflicts(index:LowerPathIndex,lower:str)->bool{
     }
     lo<index.names.len()&&index.names[lo].starts_with(prefix)
 }
-priv fn incremental_validate_selection(before:Snapshot,files:Vec<str>,deletes:Vec<str>)->u64 fails {pv2.CodecError}{
+priv fn incremental_validate_selection_indexed(before:Snapshot,files:Vec<str>,deletes:Vec<str>)->u64 fails {pv2.CodecError}{
     pv2.require(files.len()+deletes.len()>0&&files.len()+deletes.len()<=10000,"incremental-add-selection-limit")?
     let seen=Set.new<str>()
     let added:u64=0
@@ -141,6 +141,46 @@ priv fn incremental_validate_selection(before:Snapshot,files:Vec<str>,deletes:Ve
         }
     }
     added
+}
+priv fn incremental_validate_selection_original(before:Snapshot,files:Vec<str>,deletes:Vec<str>)->u64 fails {pv2.CodecError}{
+    pv2.require(files.len()+deletes.len()>0&&files.len()+deletes.len()<=10000,"incremental-add-selection-limit")?
+    let seen=Set.new<str>()
+    let added:u64=0
+    for path in files{
+        pv2.require(portable_path(path)&&seen.insert(path.clone()),"incremental-add-selection")?
+        if incremental_find_tracked(before.entries,path) is .Some(pos){
+            pv2.require(before.entries[pos].mode<2,"incremental-add-selection-kind")?
+        }else{
+            let lower=std.text.lower(path)
+            let prefix="${lower}/"
+            for e in before.entries{
+                let old=std.text.lower(e.path)
+                pv2.require(old!=lower&&!old.starts_with(prefix)&&!lower.starts_with("${old}/"),"incremental-add-path-replacement")?
+            }
+            added+=1
+        }
+    }
+    added
+}
+// Keep the ordinary tracked-only admission path separate from the index
+// machinery. On the first missing exact tracked path, independently validate
+// the full original selection from scratch through the bounded index route.
+// Small/oversized prior sets retain the exact original implementation.
+priv fn incremental_validate_selection(before:Snapshot,files:Vec<str>,deletes:Vec<str>)->u64 fails {pv2.CodecError}{
+    if files.len()<32||before.entries.len()<128||before.entries.len()>16384{
+        return incremental_validate_selection_original(before,files,deletes)?
+    }
+    pv2.require(files.len()+deletes.len()>0&&files.len()+deletes.len()<=10000,"incremental-add-selection-limit")?
+    let seen=Set.new<str>()
+    for path in files{
+        pv2.require(portable_path(path)&&seen.insert(path.clone()),"incremental-add-selection")?
+        if incremental_find_tracked(before.entries,path) is .Some(pos){
+            pv2.require(before.entries[pos].mode<2,"incremental-add-selection-kind")?
+        }else{
+            return incremental_validate_selection_indexed(before,files,deletes)?
+        }
+    }
+    0
 }
 // Independent postcondition on the actual merged tree, including replay:
 // every prior unselected leaf survives exactly. No unexpected new leaves,

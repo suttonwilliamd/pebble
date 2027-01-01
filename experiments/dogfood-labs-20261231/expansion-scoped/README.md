@@ -1,0 +1,3 @@
+# Isolated ordinary selection fast path
+
+Expansion broad index delivered confirmed bulk gains and all 598 exact tests, but ordinary existing-all timing varied over A/B cohorts and pooled median +5.2%. Scope the index implementation into a separate function, preserve exact original function for small/oversized inputs, and for eligible all-tracked selections validate the original per-path selection and tracked mode in a minimal loop with no index state. On first missing tracked entry independently validate the full original selection from scratch using bounded lowercase index. No changed content, alias or publication semantics. Exact workspace check passed; 5 hostile, native differential, 108 matched gates pending. No adoption until qualified.
