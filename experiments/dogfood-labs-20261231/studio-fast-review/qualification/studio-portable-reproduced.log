@@ -1,0 +1,98 @@
+pebble-blood: OK
+pebble-diff-log: OK
+pebble-guardedcheckout: OK
+pebble-inspect: OK
+pebble-native-add: OK
+pebble-native-commit: OK
+pebble-nestedrestore: OK
+pebble-repo: OK
+pebble-singlerestore: OK
+pv2-codec: OK
+pebble-blood: OK
+pebble-diff-log: OK
+pebble-guardedcheckout: OK
+pebble-inspect: OK
+pebble-native-add: OK
+pebble-native-commit: OK
+pebble-nestedrestore: OK
+pebble-playground-branch.py: OK
+pebble-playground.py: OK
+pebble-repo: OK
+pebble-singlerestore: OK
+pv2-codec: OK
+README.md: OK
+GUARDED-REFERENCE.md: OK
+SEED-DOGFOOD-README.md: OK
+seed-dogfood-from-git.py: OK
+test-playground-branch.py: OK
+smoke.sh: OK
+Initialized empty fast Pebble repository in /tmp/pebble-dogfood-smoke.o1UPPAQV/repo
+OK incremental staged reaffirmed=false file_syncs=10 directory_syncs=6
+OK incremental staged reaffirmed=true file_syncs=9 directory_syncs=5
+OK incremental mode=new commit=pv2:commit:sha256:347d90ce82395e50fd93b5a9c3094a944182796f45cc36d9a21d1e4a41a043a6 file_syncs=18 directory_syncs=10
+OK incremental mode=already-complete commit=pv2:commit:sha256:347d90ce82395e50fd93b5a9c3094a944182796f45cc36d9a21d1e4a41a043a6 file_syncs=10 directory_syncs=4
+Verified 8 stored objects and all references
+On branch main
+?? .pebbleignore
+ M src/a.txt
+ M src/b.txt
+diff --pebble "src/a.txt"
+old mode regular
+new mode regular
+--- "a/src/a.txt"
++++ "b/src/a.txt"
+@@ -1,1 +1,1 @@
+-hello first revision
++hello second revision
+diff --pebble "src/b.txt"
+old mode regular
+new mode regular
+--- "a/src/b.txt"
++++ "b/src/b.txt"
+@@ -1,1 +1,1 @@
+-unrelated original
++unrelated local dirty
+OK incremental staged reaffirmed=false file_syncs=19 directory_syncs=6
+OK incremental mode=new commit=pv2:commit:sha256:94c9c3b0ce9f7e2ed03e87962b45d858104a15deeda1246de84c92e21eda23b3 file_syncs=27 directory_syncs=10
+commit pv2:commit:sha256:94c9c3b0ce9f7e2ed03e87962b45d858104a15deeda1246de84c92e21eda23b3
+Author: Dogfood <dogfood@example.invalid>
+Date:   Fri Jan 15 08:00:01 2027 +0000
+
+    second smoke
+
+Committer: Dogfood <dogfood@example.invalid>
+
+commit pv2:commit:sha256:347d90ce82395e50fd93b5a9c3094a944182796f45cc36d9a21d1e4a41a043a6
+Author: Dogfood <dogfood@example.invalid>
+Date:   Fri Jan 15 08:00:00 2027 +0000
+
+    initial smoke
+
+Committer: Dogfood <dogfood@example.invalid>
+
+hello second revision
+OK
+Verified 13 stored objects and all references
+OK branch created
+OK branch switched
+Verified 13 stored objects and all references
+On branch smoke
+?? .pebbleignore
+PASS disposable dogfood smoke: add, retry, commit, diff, show, preserve unrelated dirty content, restore, same-tree branch, fsck
+PASS branch create/same-tree switch, both exact reaffirmations; read-only same-tree preview
+PASS actual bounded root checkout round trip, native fsck
+PASS actual clean divergent nested checkout refusal leaves all repo bytes unchanged
+PASS root replacement fits scope, nested/addition/dirty blockers, divergent switch refusal; previews and original Git unchanged
+  Class:                             ELF64   Machine:                           Advanced Micro Devices X86-64  pebble-blood max symbol version GLIBC_2.34
+  Class:                             ELF64   Machine:                           Advanced Micro Devices X86-64  pebble-diff-log max symbol version GLIBC_2.34
+  Class:                             ELF64   Machine:                           Advanced Micro Devices X86-64  pebble-guardedcheckout max symbol version GLIBC_2.34
+  Class:                             ELF64   Machine:                           Advanced Micro Devices X86-64  pebble-inspect max symbol version GLIBC_2.34
+  Class:                             ELF64   Machine:                           Advanced Micro Devices X86-64  pebble-native-add max symbol version GLIBC_2.34
+  Class:                             ELF64   Machine:                           Advanced Micro Devices X86-64  pebble-native-commit max symbol version GLIBC_2.34
+  Class:                             ELF64   Machine:                           Advanced Micro Devices X86-64  pebble-nestedrestore max symbol version GLIBC_2.34
+  Class:                             ELF64   Machine:                           Advanced Micro Devices X86-64  pebble-repo max symbol version GLIBC_2.34
+  Class:                             ELF64   Machine:                           Advanced Micro Devices X86-64  pebble-singlerestore max symbol version GLIBC_2.34
+  Class:                             ELF64   Machine:                           Advanced Micro Devices X86-64  pv2-codec max symbol version GLIBC_2.34
+14208a152c364f5640c5b2c7a9b86d81169af86dfd0813113bc9106a3250e218  <lab>/studio-reproduced.tar.gz
+PASS extracted exact Studio dogfood bundle
+PASS byte-identical reproduction
