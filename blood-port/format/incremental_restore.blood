@@ -155,3 +155,58 @@ pub fn incremental_restore_select_at(meta:std.os.DirFd,objects:std.os.DirFd,refs
     require(fsck_meta_equal(ref_file,ref_again)&&fsck_metadata_equal(initial,fsck_metadata(meta)?),"incremental-restore-metadata-changed")?
     IncrementalRestoreSelection{snapshot:move snapshot,source,prior_entries:move prior,staged_entries:move staged,source_entries:move source_entries,manifest:selected.id,target:move target}
 }
+
+// Explicit v2 bounded all-file checkout under the caller's held guards.
+// Unlike the legacy loose graph path, authenticate actual selected manifests
+// and data and all bound ref identities, without auditing unrelated payloads.
+pub struct IncrementalCheckoutPair{pub path:str,pub old:RestoreTarget,pub target:RestoreTarget}
+pub struct IncrementalCheckoutSelection{pub prior:Vec<Edge>,pub next:Vec<Edge>,pub pairs:Vec<IncrementalCheckoutPair>}
+pub fn incremental_checkout_validate_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,expected:Vec<RefEntry>,name:str,current:ID,journal:Option<std.sys.CStat>) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    require(incremental_branch_selected(expected,name)?==current&&current.kind==5,"incremental-checkout-current")?
+    require_ref_catalog_at(refs,expected)?
+    let snapshot=incremental_open_mode_allow_restore(meta,objects,"","",journal)?
+    for e in expected{require(incremental_has(snapshot,e.id),"incremental-ref-target-missing")?}
+    let budget=MAX_GRAPH_READ
+    let _=incremental_restore_tree(meta,objects,mut snapshot,current,mut budget)?
+    incremental_restore_repin_at(meta,objects,snapshot,journal)?
+    require_ref_catalog_at(refs,expected)?
+}
+pub fn incremental_checkout_select_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,expected:Vec<RefEntry>,marker:[u8],head:[u8],index_wire:[u8],before:ID,after:ID,journal:Option<std.sys.CStat>)->IncrementalCheckoutSelection needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    require(before.kind==5&&after.kind==5,"incremental-checkout-commit")?
+    require_ref_catalog_at(refs,expected)?
+    let initial=fsck_metadata(meta)?
+    require(incremental_multibranch_marker(initial.marker.bytes.view_of()),"multibranch-marker-required")?
+    let .Some(idx)=initial.index else{fail CodecError{rule:"incremental-checkout-index"}}
+    require(std.bytes.cmp(initial.marker.bytes.view_of(),marker)==.Equal&&std.bytes.cmp(initial.head.bytes.view_of(),head)==.Equal&&std.bytes.cmp(idx.bytes.view_of(),index_wire)==.Equal,"incremental-checkout-metadata-changed")?
+    let snapshot=incremental_open_mode_allow_restore(meta,objects,"","",journal)?
+    for e in expected{require(incremental_has(snapshot,e.id),"incremental-ref-target-missing")?}
+    let budget=MAX_GRAPH_READ
+    let prior=incremental_restore_tree(meta,objects,mut snapshot,before,mut budget)?
+    let next=incremental_restore_tree(meta,objects,mut snapshot,after,mut budget)?
+    require(prior.len()==next.len(),"addition-or-deletion-unsupported")?
+    let selected:Vec<u64>=[]
+    let total:u64=0
+    for i in 0..prior.len(){
+        let a=prior[i];let b=next[i]
+        require(a.path==b.path,"addition-or-deletion-unsupported")?
+        if a.id!=b.id||a.mode!=b.mode{
+            require(selected.len()<32&&!a.path.contains("/")&&a.mode<2&&b.mode<2,"root-regular-replacement-limit-or-scope")?
+            let am=incremental_load_at(meta,objects,mut snapshot,a.id,mut budget)?
+            let bm=incremental_load_at(meta,objects,mut snapshot,b.id,mut budget)?
+            require(am.record.kind==3&&bm.record.kind==3&&am.record.total<=67108864&&bm.record.total<=67108864&&am.record.total+bm.record.total<=134217728-total,"combined-file-limit")?
+            total+=am.record.total+bm.record.total
+            selected.push(i)
+        }
+    }
+    let pairs:Vec<IncrementalCheckoutPair>=[]
+    for i in selected{
+        let a=prior[i];let b=next[i]
+        let old=incremental_restore_materialize(meta,objects,mut snapshot,a,mut budget)?
+        let target=incremental_restore_materialize(meta,objects,mut snapshot,b,mut budget)?
+        pairs.push(IncrementalCheckoutPair{path:a.path.clone(),old:move old,target:move target})
+    }
+    incremental_restore_repin_at(meta,objects,snapshot,journal)?
+    require_ref_catalog_at(refs,expected)?
+    require(fsck_metadata_equal(initial,fsck_metadata(meta)?),"incremental-checkout-metadata-changed")?
+    IncrementalCheckoutSelection{prior:move prior,next:move next,pairs:move pairs}
+}

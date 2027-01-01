@@ -102,7 +102,7 @@ priv fn legacy_absent(meta:std.os.DirFd) needs {std.os.Libc} fails {PublishError
 priv fn guard(meta:std.os.DirFd) -> pv2.StoreCaps needs {std.os.Libc,std.sys.Fs} fails {PublishError} {
     legacy_absent(meta)?
     let raw=read_meta(meta,"format",128)?
-    let caps=pv2.marker_caps(raw.view_of()) catch {pv2.CodecError{rule}=>fail error("guard",rule,false,0)}
+    let caps=try {if pv2.incremental_multibranch_marker(raw.view_of()){pv2.marker_caps_incremental(raw.view_of())?}else{pv2.marker_caps(raw.view_of())?}} catch {pv2.CodecError{rule}=>fail error("guard",rule,false,0)}
     let refs=open_child(meta,"refs")?
     std.os.DirFd.close_quiet(move refs)
     caps

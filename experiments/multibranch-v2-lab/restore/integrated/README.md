@@ -1,0 +1,1 @@
+Exact source 669910e1e5dcaacec96e979e725a6dd99e66c34a: eight helpers rebuilt and 54 focused v2 restore + 84 integrated v2 + 373 v1 regression gate groups passed (511). This source precedes checkout change, which has its own 52 focused gates. No production migration or Git performance claim.
