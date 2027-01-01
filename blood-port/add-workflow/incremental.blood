@@ -246,7 +246,7 @@ priv fn fast_add_compare_capture(root:std.os.DirFd,p:FastAddProof,b:FastAddBundl
     // canonical wire must equal the already authenticated retained intent.
     // Do not regenerate or write a complete private transport spool.
     pebble.transport.incremental_compare_transport_at(root,files,i.deletes,plan,p.marker.bytes.view_of(),b.bundle.batch.view_of(),b.bundle.sidecar.view_of(),i.batch_hash) catch {pv2.CodecError{rule}=>fail codec(rule)}
-    require_fresh_stamps(root,files,stamps)?
+    require_fast_fresh_stamps(root,files,stamps)?
 }
 priv fn fast_add_snapshot(state:pv2.IncrementalAddState,p:FastAddProof,prior:[u8])->pebble.staging.Snapshot fails {PublishError}{
     pebble.staging.incremental_snapshot_from_read(state,p.marker.bytes.view_of(),prior) catch {pv2.CodecError{rule}=>fail codec(rule)}
@@ -305,11 +305,11 @@ priv fn fast_add_publish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:st
         fast_add_boundary(path,root,meta,objects,refs,wt,writer,p,state.snapshot,intent_path,intent_dir,intent_old,"",true)?
         let candidate=old_value(meta,staged.temp,8192)?
         require(candidate.exists&&std.bytes.cmp(candidate.bytes.view_of(),i.index.view_of())==.Equal,"publish","staged-index-changed",true)?
-        require_fresh_stamps(root,fast_add_paths(i),stamps)?
+        require_fast_fresh_stamps(root,fast_add_paths(i),stamps)?
         fast_add_check_deletes(root,i.deletes)?
         fast_add_meta_pin(path,root,meta,objects,refs,wt,writer,p,true)?
         fast_add_auth_intent_pin(intent_path,intent_dir,intent_old,p.bound,true)?
-        require_fresh_stamps(root,fast_add_paths(i),stamps)?
+        require_fast_fresh_stamps(root,fast_add_paths(i),stamps)?
         fast_add_check_deletes(root,i.deletes)?
         fast_add_meta_pin(path,root,meta,objects,refs,wt,writer,p,true)?
         let stamp=write_metadata(meta,staged,p.index)?
@@ -349,14 +349,14 @@ priv fn fast_add_replay(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std
     let files=fast_add_paths(i)
     let stamps:Vec<SelectionStamps>=[]
     if !installed{
-        let .Some(now)=fresh_selection_stamps(root,files)? else{fail codec("working-selection-changed")}
+        let .Some(now)=fast_fresh_selection_stamps(root,files)? else{fail codec("working-selection-changed")}
         stamps=move now
         fast_add_compare_capture(root,p,b,i,files,plan,stamps)?
     }
     let pending_name=if pending{b.pack_name.clone()}else{""}
     hook(fault.local,"before-pack",false)?
     fast_add_boundary(path,root,meta,objects,refs,wt,writer,p,state.snapshot,intent_path,intent_dir,intent_old,pending_name,false)?
-    if !installed{require_fresh_stamps(root,files,stamps)?;fast_add_check_deletes(root,i.deletes)?}
+    if !installed{require_fast_fresh_stamps(root,files,stamps)?;fast_add_check_deletes(root,i.deletes)?}
     // The append helper validates exact selected objects, prior generation,
     // immutable candidate and known partial state. No nested guards.
     let append=fast_add_append_at(path,root,meta,objects,refs,wt,writer,p,prepared,fault.pack,intent_dir,intent_path,intent_old,p.bound)?
@@ -390,10 +390,10 @@ priv fn fast_add_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std
         fast_add_absent(dir)?
         let state=pv2.incremental_read_add_state_at(meta,objects,refs,p.marker.bytes.view_of(),p.head.bytes.view_of(),p.index.bytes.view_of(),p.branch.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
         let before=fast_add_snapshot(state,p,p.index.bytes.view_of())?
-        let .Some(stamps)=fresh_selection_stamps(root,files)? else{fail codec("working-selection-changed")}
+        let .Some(stamps)=fast_fresh_selection_stamps(root,files)? else{fail codec("working-selection-changed")}
         let captured=fast_add_capture(root,p,files,deletes,before)?
         hook(fault.local,"after-transport",false)?
-        require_fresh_stamps(root,files,stamps)?
+        require_fast_fresh_stamps(root,files,stamps)?
         fast_add_check_deletes(root,deletes)?
         fast_add_meta_pin(path,root,meta,objects,refs,wt,writer,p,false)?
         // Fresh independent canonical proof, exact reused-wire checks,
@@ -406,7 +406,7 @@ priv fn fast_add_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std
         let i=fast_add_parse(b,p)?
         let _=pebble.staging.incremental_verify_intent_plan(before,fast_add_edges(i),i.deletes,b.bundle.batch.view_of(),i.index.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
         pv2.incremental_repin_identity_at(meta,objects,state.snapshot) catch {pv2.CodecError{rule}=>fail codec(rule)}
-        require_fresh_stamps(root,files,stamps)?
+        require_fast_fresh_stamps(root,files,stamps)?
         fast_add_check_deletes(root,deletes)?
         fast_add_meta_pin(path,root,meta,objects,refs,wt,writer,p,false)?
         let saved=fast_add_save(intent_path,dir,b,fault.local)?
@@ -416,7 +416,7 @@ priv fn fast_add_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std
         // durable intent boundary. A resumed process authenticates anew.
         fast_add_intent_pin(intent_path,dir,saved,p.bound,true)?
         pv2.incremental_repin_identity_at(meta,objects,state.snapshot) catch {pv2.CodecError{rule}=>fail error("pins",rule,true,0)}
-        require_fresh_stamps(root,files,stamps)?
+        require_fast_fresh_stamps(root,files,stamps)?
         fast_add_check_deletes(root,deletes)?
         fast_add_meta_pin(path,root,meta,objects,refs,wt,writer,p,true)?
         retained=.Some(move saved)

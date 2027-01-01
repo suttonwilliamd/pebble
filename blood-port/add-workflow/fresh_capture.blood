@@ -43,6 +43,78 @@ priv fn require_fresh_stamps(root:std.os.DirFd,files:Vec<str>,old:Vec<SelectionS
     let .Some(now)=fresh_selection_stamps(root,files)? else{fail codec("working-selection-changed")}
     require(same_selection_stamps(old,now),"cas","working-selection-changed",false)?
 }
+// Fast-format stamp capture only. The original strict/default path remains
+// untouched. A contiguous group holds one named parent descriptor, checks
+// its generation after every leaf, and independently reopens the entire
+// ancestor chain at group end. All live bytes and canonical transport checks
+// remain independent; no stamp or descriptor survives this proof invocation.
+priv fn stamp_parent_key(path:str)->str{
+    let parts=path.split("/")
+    let leaf=parts[parts.len()-1]
+    if path.len()==leaf.len(){return ""}
+    path[..path.len()-leaf.len()-1].clone()
+}
+priv fn stamp_same_generation(a:std.sys.CStat,b:std.sys.CStat)->bool{
+    stable(a,b)&&std.sys.stat_mode(a)==std.sys.stat_mode(b)
+}
+priv fn fast_stamp_group(root:std.os.DirFd,paths:Vec<str>,start:u64,end:u64)->Option<Vec<SelectionStamps>> needs {std.os.Libc} fails {PublishError}{
+    let root_before=root.borrow().fstat() catch {std.os.Errno{code}=>fail error("worktree","capture-parent-stat",false,code)}
+    let parts=paths[start].split("/")
+    let dir=open_child(root,".")?
+    let parents:Vec<std.sys.CStat>=[]
+    for j in 0..parts.len()-1{
+        let next=open_child(dir,parts[j]) catch {PublishError{stage,reason,uncertain,native_code}=>{std.os.DirFd.close_quiet(move dir);fail PublishError{stage,reason,uncertain,native_code}}}
+        let st=next.borrow().fstat() catch {std.os.Errno{code}=>{std.os.DirFd.close_quiet(move next);std.os.DirFd.close_quiet(move dir);fail error("worktree","capture-parent-stat",false,code)}}
+        parents.push(st)
+        std.os.DirFd.close_quiet(move dir);dir=move next
+    }
+    defer std.os.DirFd.close_quiet(move dir)
+    let parent=parents[parents.len()-1]
+    let out:Vec<SelectionStamps>=[]
+    for i in start..end{
+        let pieces=paths[i].split("/")
+        let leaf=pieces[pieces.len()-1]
+        let st=dir.fstatat(leaf,NOFOLLOW) catch {std.os.Errno{code}=>fail error("worktree","capture-stat",false,code)}
+        if !ordinary(st){return .None}
+        let current=dir.borrow().fstat() catch {std.os.Errno{code}=>fail error("worktree","capture-parent-stat",false,code)}
+        require(stamp_same_generation(parent,current),"cas","working-selection-changed",false)?
+        let copied:Vec<std.sys.CStat>=[]
+        for v in parents{copied.push(v)}
+        out.push(SelectionStamps{parents:move copied,leaf:st})
+    }
+    // Independent nofollow reopen verifies exact ancestor generations and the
+    // last leaf. Changed/renamed directory is refused, never a stale proof.
+    let .Some(last)=one_selection_stamp(root,paths[end-1])? else{return .None}
+    require(last.parents.len()==parents.len(),"cas","working-selection-changed",false)?
+    for j in 0..parents.len(){require(stamp_same_generation(last.parents[j],parents[j]),"cas","working-selection-changed",false)?}
+    require(stamp_same_generation(last.leaf,out[out.len()-1].leaf),"cas","working-selection-changed",false)?
+    let root_after=root.borrow().fstat() catch {std.os.Errno{code}=>fail error("worktree","capture-parent-stat",false,code)}
+    require(stamp_same_generation(root_before,root_after),"cas","working-selection-changed",false)?
+    .Some(move out)
+}
+priv fn fast_fresh_selection_stamps(root:std.os.DirFd,paths:Vec<str>)->Option<Vec<SelectionStamps>> needs {std.os.Libc} fails {PublishError}{
+    if paths.len()<128{return fresh_selection_stamps(root,paths)?}
+    let out:Vec<SelectionStamps>=[]
+    let i:u64=0
+    while i<paths.len(){
+        let key=stamp_parent_key(paths[i])
+        let end=i+1
+        if !key.is_empty(){while end<paths.len()&&end-i<256&&stamp_parent_key(paths[end])==key{end+=1}}
+        if end-i>=4{
+            let .Some(group)=fast_stamp_group(root,paths,i,end)? else{return .None}
+            for v in group{out.push(SelectionStamps{parents:v.parents.clone(),leaf:v.leaf})}
+            i=end
+        }else{
+            let .Some(v)=one_selection_stamp(root,paths[i])? else{return .None}
+            out.push(move v);i+=1
+        }
+    }
+    .Some(move out)
+}
+priv fn require_fast_fresh_stamps(root:std.os.DirFd,files:Vec<str>,old:Vec<SelectionStamps>) needs {std.os.Libc} fails {PublishError}{
+    let .Some(now)=fast_fresh_selection_stamps(root,files)? else{fail codec("working-selection-changed")}
+    require(same_selection_stamps(old,now),"cas","working-selection-changed",false)?
+}
 priv fn guarded_initial_capture(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,worktree:std.os.Fd,writer:std.os.Fd,p:CapProof,snapshot:pebble.staging.Snapshot,selection:FreshSelection,fault:Fault)->Option<Bundle> needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {PublishError}{
     require(p.resident&&p.snapshot.is_some()&&p.fresh_branch.is_some()&&p.caps.staging&&p.refs.len()==1,"cas","fresh-proof",false)?
     let tracked=Set.new<str>()
