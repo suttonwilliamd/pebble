@@ -1,0 +1,3 @@
+# Original (unbounded) directory proof confirmation
+
+598 exact native qualification checks and 54 independent matched first all-file workflows passed. Median combined milliseconds baseline / candidate / Git: flat512 269.119 / 117.022 / 34.852; nested512 136.375 / 118.778 / 36.047; flat1000 753.382 / 166.481 / 51.772. Paired candidate/base .4342 / .9721 / .2269, candidate/Git 3.4141 / 3.2630 / 3.2209. Flat gains replicated; nested benefit not established by matched pairs. Do not adopt this original version: aggregate memory limits insufficient. Strict bounded variant separately in qualification. Git remains faster.
