@@ -217,8 +217,21 @@ priv fn incremental_inventory_equal(a:IncrementalSnapshot,b:IncrementalSnapshot)
     true
 }
 priv fn incremental_rehash_touched(meta:std.os.DirFd,objects:std.os.DirFd,old:IncrementalSnapshot,mut current:IncrementalSnapshot) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
-    let budget=MAX_GRAPH_READ
-    for id in old.touched_order{let _=incremental_load_at(meta,objects,mut current,id,mut budget)?}
+    // Callers proved each old pack, locator inventory and index identical
+    // to current, excluding the separately authenticated append. These IDs
+    // were already semantically decoded in the previous proof. Re-read all
+    // exact old wire bytes and physical headers in bounded consecutive runs
+    // (the same verifier used by incremental_repin_at), then carry the exact
+    // original touch order. Keep the loose namespace probes and the caller's
+    // final inventory boundary. Newly appended IDs still use the full decoder.
+    for id in old.touched_order{
+        require(current.locator.contains(id)&&fsck_stat_at(objects,object_filename(id)?)?.is_none(),"incremental-loose-copy")?
+    }
+    incremental_rehash_selected_runs(meta,old)?
+    for id in old.touched_order{
+        require(fsck_stat_at(objects,object_filename(id)?)?.is_none(),"incremental-loose-copy")?
+        incremental_note_touch(mut current,id)?
+    }
 }
 priv fn incremental_repin_boundary(meta:std.os.DirFd,objects:std.os.DirFd,snapshot:IncrementalSnapshot,pending:str) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
     let _=incremental_read_marker_at(meta)?
