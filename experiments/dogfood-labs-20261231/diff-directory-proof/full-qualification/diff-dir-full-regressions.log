@@ -1,0 +1,21 @@
+PASS full-direct-policy: PASS 20 actual differential diff directory policy cases
+PASS work-diff: PASS 53 actual SHOW file cases
+PASS read: PASS 9 actual branch read groups
+PASS public: PASS 8 integrated public gates
+FAIL status-cache:     with os.scandir(src) as itr:          ^^^^^^^^^^^^^^^ FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/0287fd54cdb5/pebble-recovery-jan1/pebble-toolchain-dec30/add-audit/result-dec30-qualified/source' 
+FAIL status-hostile:     assert probe.is_file() and strict.is_file() and not report.exists()            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ AssertionError 
+PASS init: PASS 6 actual explicit init gates
+FAIL create:     return io.open(self, mode, buffering, encoding, errors, newline)            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/0287fd54cdb5/pebble-recovery-jan1/pebble-toolchain-dec30/add-audit/result-long1-reader-verified/source/.pebble/format' 
+FAIL route:     return io.open(self, mode, buffering, encoding, errors, newline)            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/0287fd54cdb5/pebble-recovery-jan1/pebble-toolchain-dec30/add-audit/result-long1-reader-verified/source/.pebble/format' 
+PASS switch: PASS 10 actual branch-switch groups
+PASS checkout: PASS 52 actual multibranch checkout gate groups
+PASS legacy_checkout: PASS 35 actual legacy v5 checkout gate groups
+PASS restore: PASS 54 actual multibranch restore gates
+FAIL restore-kill:     return io.open(self, mode, buffering, encoding, errors, newline)            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/0287fd54cdb5/pebble-recovery-jan1/pebble-toolchain-dec30/add-audit/result-long1-reader-verified/seed.bin' 
+FAIL restore-hostile:     assert probe.is_file() and strict.is_file() and not report.exists()            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ AssertionError 
+FAIL restore-extended:     assert probe.is_file() and strict.is_file() and not report.exists()            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ AssertionError 
+FAIL add-hostile:   File "/workspace/scratch/0287fd54cdb5/pebble-recovery-jan1/diff-dir-qualification/fast_add_hostile.py", line 27, in <module>     import audit ModuleNotFoundError: No module named 'audit' 
+FAIL add-kill:     return io.open(self, mode, buffering, encoding, errors, newline)            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/0287fd54cdb5/pebble-recovery-jan1/pebble-toolchain-dec30/add-audit/result-long1-reader-verified/source/.pebble/format' 
+FAIL commit-kill:     return io.open(self, mode, buffering, encoding, errors, newline)            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/0287fd54cdb5/pebble-recovery-jan1/diff-dir-qualification/probe-long1/staged/.pebble/format' 
+FAIL mb-add-kill:     return io.open(self, mode, buffering, encoding, errors, newline)            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/0287fd54cdb5/pebble-recovery-jan1/pebble-toolchain-dec30/add-audit/result-long1-reader-verified/source/.pebble/format' 
+FAIL mb-commit-kill:     return io.open(self, mode, buffering, encoding, errors, newline)            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/0287fd54cdb5/pebble-recovery-jan1/diff-dir-qualification/probe-long1/staged/.pebble/format' 

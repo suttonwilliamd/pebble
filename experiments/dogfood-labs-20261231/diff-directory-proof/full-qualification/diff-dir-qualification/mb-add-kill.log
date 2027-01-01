@@ -1,0 +1,11 @@
+Traceback (most recent call last):
+  File "/workspace/scratch/0287fd54cdb5/pebble-recovery-jan1/diff-dir-qualification/multibranch_add_recovery_gate.py", line 5, in <module>
+    src=t/'add-audit/result-long1-reader-verified';source=src/'source';seed=src/'seed.bin';rev=20;marker=b'pebble-format 2\nrequires incremental-integrity-v2\nrequires staging-v1\n';oldmarker=(source/'.pebble/format').read_bytes();oldcli=r.parent/'pebble-add-next-dec30/actual-full-bundle/pebble-blood';intent_name='incremental-add-intent.bin'
+                                                                                                                                                                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/pathlib.py", line 1019, in read_bytes
+    with self.open(mode='rb') as f:
+         ^^^^^^^^^^^^^^^^^^^^
+  File "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/pathlib.py", line 1013, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/0287fd54cdb5/pebble-recovery-jan1/pebble-toolchain-dec30/add-audit/result-long1-reader-verified/source/.pebble/format'

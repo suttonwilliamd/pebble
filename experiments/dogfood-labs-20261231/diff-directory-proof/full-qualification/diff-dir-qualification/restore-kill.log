@@ -1,0 +1,14 @@
+Traceback (most recent call last):
+  File "/workspace/scratch/0287fd54cdb5/pebble-recovery-jan1/diff-dir-qualification/fast_restore_recovery_gate.py", line 5, in <module>
+    src=t/'add-audit/result-long1-reader-verified';source=src/'source';seed=src/'seed.bin';rev=20;marker=b'pebble-format 2\nrequires incremental-integrity-v1\nrequires staging-v1\n';leaf='assets/scene.bin';want=fixture.expected_history(seed,rev-1)[-3][leaf];revision='HEAD~2'
+                                                                                                                                                                                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scratch/0287fd54cdb5/pebble-recovery-jan1/pebble-toolchain-dec30/add-audit/fixture.py", line 113, in expected_history
+    data = bytearray(seed.read_bytes()); src = source_bytes(0)
+                     ^^^^^^^^^^^^^^^^^
+  File "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/pathlib.py", line 1019, in read_bytes
+    with self.open(mode='rb') as f:
+         ^^^^^^^^^^^^^^^^^^^^
+  File "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/pathlib.py", line 1013, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/0287fd54cdb5/pebble-recovery-jan1/pebble-toolchain-dec30/add-audit/result-long1-reader-verified/seed.bin'

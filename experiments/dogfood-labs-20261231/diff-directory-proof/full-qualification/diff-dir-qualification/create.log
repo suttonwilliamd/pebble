@@ -1,0 +1,11 @@
+Traceback (most recent call last):
+  File "/workspace/scratch/0287fd54cdb5/pebble-recovery-jan1/diff-dir-qualification/dir_bounded_integrated_create_gate.py", line 4, in <module>
+    src=t/'add-audit/result-long1-reader-verified/source';legacy=(src/'.pebble/format').read_bytes();v2=b'pebble-format 2\nrequires incremental-integrity-v2\nrequires staging-v1\n';v1=v2.replace(b'integrity-v2',b'integrity-v1')
+                                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/pathlib.py", line 1019, in read_bytes
+    with self.open(mode='rb') as f:
+         ^^^^^^^^^^^^^^^^^^^^
+  File "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/pathlib.py", line 1013, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/0287fd54cdb5/pebble-recovery-jan1/pebble-toolchain-dec30/add-audit/result-long1-reader-verified/source/.pebble/format'

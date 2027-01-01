@@ -1,0 +1,9 @@
+{'case': 'pristine', 'legacy_rc': 0, 'new_legacy_rc': 0, 'new_policy_rc': 0, 'stderr': ['', '', '']}
+{'case': 'missing-index', 'legacy_rc': 0, 'new_legacy_rc': 0, 'new_policy_rc': 1, 'stderr': ['', '', 'incremental-audit-derived\n']}
+{'case': 'bad-index', 'legacy_rc': 0, 'new_legacy_rc': 0, 'new_policy_rc': 1, 'stderr': ['', '', 'incremental-audit-derived\n']}
+{'case': 'missing-catalog', 'legacy_rc': 0, 'new_legacy_rc': 0, 'new_policy_rc': 1, 'stderr': ['', '', 'incremental-audit-derived\n']}
+Traceback (most recent call last):
+  File "/workspace/scratch/0287fd54cdb5/pebble-recovery-jan1/recreated-audit-policy-gate.py", line 30, in <module>
+    assert (x[0]==0)==(y[0]==0)==(case!='payload-corrupt') and (z[0]==0)==(case=='pristine'),(case,x,y,z)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: ('partial-catalog', (1, 'pack-catalog-checksum-version\n'), (1, 'pack-catalog-checksum-version\n'), (1, 'pack-catalog-checksum-version\n'))

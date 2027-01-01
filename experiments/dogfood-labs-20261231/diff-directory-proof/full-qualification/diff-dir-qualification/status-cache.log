@@ -1,0 +1,11 @@
+Traceback (most recent call last):
+  File "/workspace/scratch/0287fd54cdb5/pebble-recovery-jan1/diff-dir-qualification/fast_status_cache_gate.py", line 33, in <module>
+    w=P.Path(td);env=fixture.environment(w/'home',w/'tmp');repo=prepare(w/'repo');cache=w/'cache';n0,raw0=export(repo,w/'racy',env);assert 0<=n0<=66
+                                                                ^^^^^^^^^^^^^^^^^
+  File "/workspace/scratch/0287fd54cdb5/pebble-recovery-jan1/diff-dir-qualification/fast_status_cache_gate.py", line 12, in prepare
+    shutil.copytree(staged if staged_mode else source,dest);(dest/'.pebble/format').write_bytes(marker)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/shutil.py", line 598, in copytree
+    with os.scandir(src) as itr:
+         ^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/0287fd54cdb5/pebble-recovery-jan1/pebble-toolchain-dec30/add-audit/result-dec30-qualified/source'
