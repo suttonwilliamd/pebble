@@ -304,6 +304,15 @@ priv fn incremental_worktree_changes(root:std.os.DirFd,meta:std.os.DirFd,objects
     let ordered:Vec<str>=[]
     for name in names.items_view(){if incremental_patch_matches(name,paths){ordered.push(name.clone())}}
     ordered.sort()
+    let requests=Map.new<ID,u64>()
+    if ordered.len()>=128{
+        for path in ordered{
+            if old.get_cloned(path) is .Some(i)&&live.get_view(path) is .Some(f)&&before[i].mode==f.mode{
+                let id=before[i].id;let count=if requests.get_cloned(id) is .Some(n){n}else{0u64};requests.insert(id,count+1)
+            }
+        }
+    }
+    let summaries=if !requests.is_empty(){incremental_manifest_summaries(meta,objects,mut snapshot,requests,mut budget)?}else{Map.new<ID,IncrementalManifestSummary>()}
     let changes:Vec<IncrementalPatchEntry>=[];let used:u64=0
     let materialization_proofs=Map.new<str,WorkDirProof>()
     let materialized:u64=0
@@ -313,9 +322,13 @@ priv fn incremental_worktree_changes(root:std.os.DirFd,meta:std.os.DirFd,objects
         let am:Option<u8>=if a is .Some(e){.Some(e.mode)}else{.None}
         if live.get_view(path) is .Some(f){
             if a is .Some(e)&&e.mode==f.mode{
-                let record=incremental_load_at(meta,objects,mut snapshot,e.id,mut budget)?.record
-                require(record.kind==3,"manifest-type")?
-                if record.total==f.size&&record.checksum==f.sum{continue}
+                if summaries.get_cloned(e.id) is .Some(summary){
+                    if summary.size==f.size&&summary.sum==f.sum{continue}
+                }else{
+                    let record=incremental_load_at(meta,objects,mut snapshot,e.id,mut budget)?.record
+                    require(record.kind==3,"manifest-type")?
+                    if record.total==f.size&&record.checksum==f.sum{continue}
+                }
             }
             let ad=if a is .Some(e){let target=incremental_restore_materialize(meta,objects,mut snapshot,e,mut budget)?;move target.data}else{std.bytes.Bytes.new()}
             // Preserve the original path for sparse edits. Admit fresh scoped

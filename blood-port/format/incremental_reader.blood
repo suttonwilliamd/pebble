@@ -181,6 +181,62 @@ pub fn incremental_load_at(meta:std.os.DirFd,objects:std.os.DirFd,mut snapshot:I
     incremental_note_touch(mut snapshot,id)?
     move obj
 }
+// Operation-local manifest summaries, not a cross-process cache. Caller
+// supplies only the selected same-mode manifest IDs from authenticated trees.
+// Every exact selected wire/header is decoded and hashed, original logical
+// budget charged by reference multiplicity, loose-copy checks retained.
+@derive(Copy)
+priv struct IncrementalManifestSummary{size:u64,sum:[u8;32]}
+priv fn incremental_manifest_summaries(meta:std.os.DirFd,objects:std.os.DirFd,mut snapshot:IncrementalSnapshot,requests:Map<ID,u64>,mut budget:u64)->Map<ID,IncrementalManifestSummary> needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let summaries=Map.new<ID,IncrementalManifestSummary>()
+    require(requests.len()<=10000,"incremental-manifest-batch-limit")?
+    for p in snapshot.packs{
+        let selected=for e in p.entries{if requests.contains(e.id){break true}}else{false}
+        if !selected{continue}
+        let fd=open_pack(meta,p.name)?
+        defer std.os.close_quiet(move fd)
+        require(regular_pack_stamp(fd)?==p.stamp,"pack-changed")?
+        let i:u64=0
+        while i<p.entries.len(){
+            let e=p.entries[i]
+            if !requests.contains(e.id){i+=1;continue}
+            require(e.id.kind==3&&e.codec==0&&e.offset>=RECORD_HEADER&&e.stored_size==e.raw_size,"incremental-manifest-record")?
+            let start=e.offset-RECORD_HEADER;let end=e.offset+e.stored_size
+            let j=i+1
+            while j<p.entries.len(){
+                let next=p.entries[j]
+                if !requests.contains(next.id)||next.id.kind!=3||next.codec!=0||next.offset<RECORD_HEADER||next.offset-RECORD_HEADER!=end||next.offset+next.stored_size-start>1048576{break}
+                end=next.offset+next.stored_size;j+=1
+            }
+            // Original per-object loose-copy checks before and after grouped
+            // read. No payload for unrequested IDs. A final independent exact
+            // rehash and snapshot identity repin remain caller-owned.
+            for k in i..j{require(fsck_stat_at(objects,object_filename(p.entries[k].id)?)?.is_none(),"incremental-loose-copy")?}
+            require(regular_pack_stamp(fd)?==p.stamp,"pack-changed")?
+            let raw=pread_bytes(fd,start,end-start)?
+            require(regular_pack_stamp(fd)?==p.stamp,"pack-changed")?
+            for k in i..j{
+                let entry=p.entries[k];let .Some(n)=requests.get_cloned(entry.id) else{fail CodecError{rule:"incremental-manifest-batch-id"}}
+                require(n>0&&entry.raw_size>0&&n<=budget/entry.raw_size&&entry.raw_size==entry.stored_size&&entry.offset-RECORD_HEADER>=start,"graph-limit")?
+                let h=entry.offset-RECORD_HEADER-start;let pos=entry.offset-start
+                require(pos<=raw.len()&&entry.stored_size<=raw.len()-pos&&h+RECORD_HEADER==pos,"incremental-record-bounds")?
+                let actual=parse_pack_header(raw.view_of()[h..pos],entry.offset)?
+                require(actual.id==entry.id&&actual.codec==entry.codec&&actual.raw_size==entry.raw_size&&actual.stored_size==entry.stored_size,"pack-changed")?
+                let wire=raw.view_of()[pos..pos+entry.stored_size]
+                require(std.crypto.sha256(wire)==entry.id.digest,"address")?
+                let record=decode(wire)?;require(record.kind==3,"manifest-type")?
+                require(fsck_stat_at(objects,object_filename(entry.id)?)?.is_none(),"incremental-loose-copy")?
+                incremental_note_touch(mut snapshot,entry.id)?
+                require(!summaries.contains(entry.id),"incremental-duplicate-id")?
+                summaries.insert(entry.id,IncrementalManifestSummary{size:record.total,sum:record.checksum});budget-=entry.raw_size*n
+            }
+            i=j
+        }
+        require(regular_pack_stamp(fd)?==p.stamp,"pack-changed")?
+    }
+    require(summaries.len()==requests.len(),"incremental-missing-object")?
+    move summaries
+}
 // Verify changed/new regular manifests against current actual pack payloads;
 // all old/new tree edges must name an existing manifest locator. Canonical
 // tree bytes must already have been authenticated separately by the caller.
