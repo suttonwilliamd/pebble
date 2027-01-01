@@ -78,6 +78,6 @@ with tempfile.TemporaryDirectory(prefix='pebble-status-summary-policy-') as td:
  pack,pos,raw=locate(repo,newmid);n=struct.unpack_from('>Q',raw,pos-50+34)[0];leaf=repo/'.pebble/objects'/f'03-{newmid[1:].hex()}.obj'
  leaf.write_bytes(raw[pos:pos+n]);status(repo,env,False,False);leaf.unlink();mark('loose-duplicate',both_refuse=True)
  marker=repo/'.pebble/format';original=marker.read_bytes();marker.write_bytes(b'pebble-format 2\nrequires incremental-integrity-v1\nrequires staging-v1\n')
- run([cand,'fast-status-summary-lab',repo],repo,env,False);marker.write_bytes(original);mark('v1-marker-refuses',summary_refuses=True)
+ run([cand,'fast-status-summary-lab',repo],repo,env,False);run([cand,'fast-status-summary-cache-lab',repo,'--cache-v1',cache],repo,env,False);run([cand,'fast-status-summary-cache-lab',repo,'--export-cache-v1'],repo,env,False);marker.write_bytes(original);mark('v1-marker-refuses',summary_refuses=True,combined_cache_refuses=True,combined_export_refuses=True)
  run([cand,'fsck',repo],repo,env,True)
 print('PASS',len(rows),'explicit combined summary-cache policy groups')
