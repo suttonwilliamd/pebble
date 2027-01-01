@@ -145,6 +145,91 @@ priv fn work_tracked_live(root:std.os.DirFd,path:str)->Option<IncrementalWorkLiv
     std.os.DirFd.close_quiet(move current)
     .None
 }
+// Bounded operation-local namespace proof for DIFF only. Each selected leaf
+// still gets the original nofollow fstat/open/read/hash, and the original
+// independent final selected witness. A directory is admitted only if every
+// sibling is ASCII and the original full name+mode enumeration succeeded.
+// A changed generation refuses rather than reusing an old proof. Both
+// epochs independently reopen and enumerate every admitted directory.
+priv struct WorkDirProof{stamp:std.sys.Stat,names:Vec<IncrementalWorkName>,exact:Set<str>,folded:Map<str,u64>,bytes:u64}
+priv fn work_dir_stamp(dir:std.os.DirFd)->std.sys.Stat needs {std.os.Libc} fails {CodecError}{
+    let st=dir.borrow().fstat() catch {std.os.Errno{..}=>fail CodecError{rule:"worktree-changed"}}
+    require((std.sys.stat_mode(st)&61440)==16384,"unsafe-worktree-path")?
+    std.sys.stat_meta(st)
+}
+priv fn work_ascii(s:str)->bool{for i in 0..s.len(){if s.byte(i)>=128{return false}};true}
+priv fn work_scoped_alias(dir:std.os.DirFd,key:str,leaf:str,mut cache:Map<str,WorkDirProof>)->bool needs {std.os.Libc} fails {CodecError}{
+    if !work_ascii(leaf){return work_check_alias(work_names(dir)?,leaf)?}
+    if !cache.contains(key){
+        let stamp=work_dir_stamp(dir)?
+        let names=work_names(dir)?
+        require(work_dir_stamp(dir)?==stamp,"worktree-changed")?
+        if names.len()>8192||cache.len()>=64{return work_check_alias(names,leaf)?}
+        let bytes:u64=0
+        for item in names{if !work_ascii(item.name){return work_check_alias(names,leaf)?};bytes+=item.name.len()}
+        if bytes>2097152{return work_check_alias(names,leaf)?}
+        let kept:u64=0;let kept_bytes:u64=0
+        for p in cache.values_view(){kept+=p.names.len();kept_bytes+=p.bytes}
+        if names.len()>32768-kept||bytes>8388608-kept_bytes{return work_check_alias(names,leaf)?}
+        let exact=Set.new<str>();let folded=Map.new<str,u64>()
+        for item in names{
+            require(exact.insert(item.name.clone()),"path-alias")?
+            let lower=std.text.lower(item.name);let count=if folded.get_cloned(lower) is .Some(n){n}else{0u64}
+            folded.insert(lower,count+1)
+        }
+        cache.insert(key.clone(),WorkDirProof{stamp,names:move names,exact:move exact,folded:move folded,bytes})
+    }
+    let .Some(p)=cache.get_view(key) else{fail CodecError{rule:"worktree-changed"}}
+    require(work_dir_stamp(dir)?==p.stamp,"worktree-changed")?
+    let found=p.exact.contains(leaf)
+    let folded=if p.folded.get_cloned(std.text.lower(leaf)) is .Some(n){n}else{0u64}
+    require(folded==(if found{1u64}else{0u64}),"path-alias")?
+    found
+}
+priv fn work_finish_proofs(root:std.os.DirFd,cache:Map<str,WorkDirProof>) needs {std.os.Libc} fails {CodecError}{
+    for key in cache.keys_view(){
+        let .Some(p)=cache.get_view(key) else{fail CodecError{rule:"worktree-changed"}}
+        let path=if key.is_empty(){"_witness"}else{"$key/_witness"}
+        let dir=work_leaf_parent(root,path)?
+        defer std.os.DirFd.close_quiet(move dir)
+        require(work_dir_stamp(dir)?==p.stamp,"worktree-changed")?
+        let now=work_names(dir)?
+        require(work_dir_stamp(dir)?==p.stamp&&now.len()==p.names.len(),"worktree-changed")?
+        for i in 0..now.len(){require(now[i].name==p.names[i].name&&now[i].mode==p.names[i].mode,"worktree-changed")?}
+    }
+}
+priv fn work_tracked_live_scoped(root:std.os.DirFd,path:str,mut cache:Map<str,WorkDirProof>)->Option<IncrementalWorkLive> needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    pv2.require(work_portable_path(path),"worktree-path")?
+    let current=root.open_dir_at_nofollow(".") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-worktree-path"}}
+    let parts=path.split("/")
+    let prefix=""
+    for j in 0..parts.len(){
+        let leaf=parts[j]
+        let exact=work_scoped_alias(current,prefix,leaf,mut cache) catch {pv2.CodecError{rule}=>{std.os.DirFd.close_quiet(move current);fail pv2.CodecError{rule:move rule}}}
+        let raw=current.fstatat(leaf,256) catch {std.os.Errno{code}=>{
+            std.os.DirFd.close_quiet(move current)
+            if code==2&&!exact{return .None}
+            fail pv2.CodecError{rule:"worktree-changed"}
+        }}
+        if !exact{std.os.DirFd.close_quiet(move current);fail pv2.CodecError{rule:"path-alias"}}
+        let st=std.sys.stat_meta(raw)
+        let dir=(st.mode&61440)==16384
+        if j+1==parts.len(){
+            if dir{std.os.DirFd.close_quiet(move current);return .None}
+            let live=try work_hash_leaf(current,leaf,path,st)
+            std.os.DirFd.close_quiet(move current)
+            return .Some(live?)
+        }
+        if !dir{std.os.DirFd.close_quiet(move current);return .None}
+        let next=current.open_dir_at_nofollow(leaf) catch {std.os.Errno{..}=>{std.os.DirFd.close_quiet(move current);fail pv2.CodecError{rule:"unsafe-worktree-path"}}}
+        std.os.DirFd.close_quiet(move current)
+        current=move next
+        if !prefix.is_empty(){prefix.push("/")}
+        prefix.push(leaf)
+    }
+    std.os.DirFd.close_quiet(move current)
+    .None
+}
 priv const WORK_MAX_SHOW:u64=67108864
 // A fresh read proves the previously scanned tracked leaf still owns these
 // bytes/stat. Never materialize a directory or follow a link target.
@@ -183,13 +268,15 @@ priv fn incremental_worktree_changes(root:std.os.DirFd,meta:std.os.DirFd,objects
     let live=Map.new<str,IncrementalWorkLive>();let tracked:Vec<str>=[]
     for name in known.keys_view(){if incremental_patch_matches(name,paths){tracked.push(name.clone())}}
     tracked.sort();require(tracked.len()<=WORK_MAX_FILES,"diff-tracked-limit")?
+    let initial_proofs=Map.new<str,WorkDirProof>()
     for path in tracked{
-        if work_tracked_live(root,path)? is .Some(f){
+        if work_tracked_live_scoped(root,path,mut initial_proofs)? is .Some(f){
             let hint=known.get_cloned(path)
             if f.mode==2&&hint==.Some(3u8){f.mode=3}
             live.insert(path.clone(),move f)
         }
     }
+    work_finish_proofs(root,initial_proofs)?
     let names=Set.new<str>()
     for e in before{names.insert(e.path.clone())}
     for name in live.keys_view(){names.insert(name.clone())}
@@ -226,13 +313,15 @@ priv fn incremental_worktree_changes(root:std.os.DirFd,meta:std.os.DirFd,objects
     // Rehash selected live paths, even unchanged ones. The same held root
     // and metadata inventory are pinned and touched stored bytes rechecked
     // again by the caller before delivering any patch bytes.
+    let final_proofs=Map.new<str,WorkDirProof>()
     for path in tracked{
-        let actual=work_tracked_live(root,path)?
+        let actual=work_tracked_live_scoped(root,path,mut final_proofs)?
         if live.get_view(path) is .Some(f){
             let .Some(now)=actual else{fail CodecError{rule:"worktree-changed"}}
             require(work_unchanged(f.stamp,now.stamp)&&f.size==now.size&&f.sum==now.sum&&(f.mode==now.mode||(f.mode==3&&now.mode==2)),"worktree-changed")?
         }else{require(actual is .None,"worktree-changed")?}
     }
+    work_finish_proofs(root,final_proofs)?
     changes
 }
 
