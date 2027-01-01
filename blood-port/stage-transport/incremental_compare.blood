@@ -66,7 +66,7 @@ priv fn compare_regular_manifest(dir:std.os.DirFd,leaf:str,before:std.sys.Stat,b
     let manifest=pv2.empty_record(3)
     let page=pv2.empty_record(2)
     let hash=std.crypto.Sha256.new()
-    let p=pebble.ingest.defaults()
+    let p=pebble.ingest.policy_for_file(opened.len)
     let power=pebble.ingest.prime_power(p.window)
     let cap=p.max_size+1
     let buffer=std.bytes.Bytes.with_capacity(cap)
