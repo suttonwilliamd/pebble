@@ -55,14 +55,19 @@ priv fn studio_fast_query(root_path:str,root:std.os.DirFd,meta:std.os.DirFd,id:I
     let objects=open_child(meta,"objects")?;defer std.os.DirFd.close_quiet(move objects)
     let refs=open_child(meta,"refs")?;defer std.os.DirFd.close_quiet(move refs)
     let initial=fsck_metadata(meta)?
-    let caps=marker_caps_incremental(initial.marker.bytes.view_of())?
+    let _=marker_caps_incremental(initial.marker.bytes.view_of())?
     let names=fsck_names(meta,true)?;let rn=fsck_names(refs,false)?;let on=fsck_names(objects,false)?
     let catalog=ref_catalog_raw(refs)?
-    let _=fsck_core(root_path,root,meta)?
-    let packs=scan_packs(meta)?
-    let roots:Vec<ID>=[id]
-    if target is .Some(t){roots.push(t)}
-    let graph=verify_roots(meta,objects,packs,roots,caps)?
+    // The initial complete strict audit has already authenticated every
+    // stored object and physical pack, including exact final audit repins.
+    // Retain its invocation-local graph instead of repeating a third graph
+    // traversal for the selected revisions. Keep fresh actual selected
+    // commit/tree loads and the independent final full audit below.
+    let proof=fsck_core_proof(root_path,root,meta)?
+    let packs=move proof.packs
+    let graph=move proof.graph
+    require(graph.nodes[node_index(graph.index,id)?].kind==5,"studio-commit")?
+    if target is .Some(t){require(graph.nodes[node_index(graph.index,t)?].kind==5,"studio-review-commit")?}
     let budget=graph.budget
     let commit=load_object(meta,objects,packs,id,mut budget)?
     let rec=commit.record

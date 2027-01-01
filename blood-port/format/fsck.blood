@@ -215,7 +215,15 @@ priv fn fsck_same_dirs(root_path:str,root:std.os.DirFd,meta:std.os.DirFd,objects
     let named_refs=open_child(named_meta,"refs")?;defer std.os.DirFd.close_quiet(move named_refs)
     require(same_name_binding(root,named_root)?&&same_name_binding(meta,named_meta)?&&same_name_binding(objects,named_objects)?&&same_name_binding(refs,named_refs)?,"fsck-store-rebound")?
 }
+// Invocation-local authenticated proof from a completed full fsck. It is
+// never persisted and does not authorize writes. Ordinary fsck callers
+// retain the exact original result and validation path.
+priv struct FsckProof{result:FsckResult,graph:VerifiedGraph,packs:Vec<PackInfo>}
 priv fn fsck_core(root_path:str,root:std.os.DirFd,meta:std.os.DirFd)->FsckResult needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let proof=fsck_core_proof(root_path,root,meta)?
+    move proof.result
+}
+priv fn fsck_core_proof(root_path:str,root:std.os.DirFd,meta:std.os.DirFd)->FsckProof needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
     fsck_forbid(meta)?
     let objects=open_child(meta,"objects")?;defer std.os.DirFd.close_quiet(move objects)
     let refs=open_child(meta,"refs")?;defer std.os.DirFd.close_quiet(move refs)
@@ -314,7 +322,8 @@ priv fn fsck_core(root_path:str,root:std.os.DirFd,meta:std.os.DirFd)->FsckResult
     require(fsck_metadata_equal(meta_start,fsck_metadata(meta)?)&&fsck_refs_equal(catalog,ref_catalog_raw(refs)?),"fsck-metadata-changed")?
     fsck_same_dirs(root_path,root,meta,objects,refs)?;fsck_forbid(meta)?
     require(fsck_names_equal(loose_names,fsck_names(objects,false)?)&&fsck_names_equal(ref_names,fsck_names(refs,false)?)&&fsck_names_equal(pack_names,fsck_names(meta,true)?),"fsck-namespace-changed")?
-    FsckResult{ids:move ids,reachable:move reachable,loose_copies:loose.len(),packed_copies:packed_count,refs:catalog.len(),packs:packs.len(),missing_indexes:derived.missing,invalid_indexes:derived.invalid,catalog:move derived.catalog,index_state:move state}
+    let result=FsckResult{ids:move ids,reachable:move reachable,loose_copies:loose.len(),packed_copies:packed_count,refs:catalog.len(),packs:packs.len(),missing_indexes:derived.missing,invalid_indexes:derived.invalid,catalog:move derived.catalog,index_state:move state}
+    FsckProof{result:move result,graph:move graph,packs:move packs}
 }
 priv fn fsck_lock(meta:std.os.DirFd,name:str,fd:std.os.Fd)->std.sys.Stat needs {std.os.Libc} fails {CodecError}{
     let stamp=regular_pack_stamp(fd)?
