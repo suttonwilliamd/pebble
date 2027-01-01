@@ -4,17 +4,18 @@ namespace pebble.inspection
 // may use it. Legacy marker and strict status code remain unchanged. No stat
 // cache, no writes, no historical claim, no skip of tracked/ignored paths;
 // use the same worktree walk as the ordinary status command.
-priv fn status_dispatch(root:str,dir:std.os.DirFd,meta:std.os.DirFd,filter:str)->str needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+priv fn status_dispatch(root:str,dir:std.os.DirFd,meta:std.os.DirFd,filter:str,summary_lab:bool)->str needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
     let marker=capture_pin(meta,"format","format",128,false)?
+    if summary_lab{pv2.require(pv2.incremental_multibranch_marker(marker.bytes.view_of()),"status-summary-lab-requires-v2")?}
     if pv2.incremental_marker(marker.bytes.view_of()){
-        return incremental_status_unlocked(root,dir,meta,filter)?
+        return incremental_status_unlocked(root,dir,meta,filter,summary_lab)?
     }
     status_unlocked(root,filter)?
 }
-priv fn incremental_status_unlocked(root:str,dir:std.os.DirFd,meta:std.os.DirFd,filter:str)->str needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
-    incremental_status_mode(root,dir,meta,filter,"",0,false)?.text
+priv fn incremental_status_unlocked(root:str,dir:std.os.DirFd,meta:std.os.DirFd,filter:str,summary_lab:bool)->str needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    incremental_status_mode(root,dir,meta,filter,"",0,false,summary_lab)?.text
 }
-priv fn incremental_status_mode(root:str,dir:std.os.DirFd,meta:std.os.DirFd,filter:str,cache_wire:[u8],now:u64,exporting:bool)->CachedStatusResult needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+priv fn incremental_status_mode(root:str,dir:std.os.DirFd,meta:std.os.DirFd,filter:str,cache_wire:[u8],now:u64,exporting:bool,summary_lab:bool)->CachedStatusResult needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
     pv2.require(filter==""||filter=="--staged"||filter=="--unstaged","usage")?
     let refs=meta.open_dir_at_nofollow("refs") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-ref-directory"}}
     defer std.os.DirFd.close_quiet(move refs)
@@ -24,7 +25,11 @@ priv fn incremental_status_mode(root:str,dir:std.os.DirFd,meta:std.os.DirFd,filt
     let pins=capture_pins(meta,refs)?
     let _=pv2.marker_caps_incremental(pins[0].bytes.view_of())?
     pv2.require(pins[2].stamp.is_some(),"incremental-status-requires-index-and-ref")?
-    let state=pv2.incremental_read_add_state_at(meta,objects,refs,pins[0].bytes.view_of(),pins[1].bytes.view_of(),pins[2].bytes.view_of(),pins[3].bytes.view_of())?
+    // No external cache in this explicit metadata-only experiment.
+    let state=if summary_lab{
+        pv2.require(!exporting&&cache_wire.is_empty(),"status-summary-lab-no-cache")?
+        pv2.incremental_read_status_summary_lab_at(meta,objects,refs,pins[0].bytes.view_of(),pins[1].bytes.view_of(),pins[2].bytes.view_of(),pins[3].bytes.view_of())?
+    }else{pv2.incremental_read_add_state_at(meta,objects,refs,pins[0].bytes.view_of(),pins[1].bytes.view_of(),pins[2].bytes.view_of(),pins[3].bytes.view_of())?}
     // Same effective-tree path/regular-file constraints and staged graph
     // proof as fast ADD. The manifest's canonical authenticated wire is
     // sufficient for live-size/checksum comparison; chunk payloads of a

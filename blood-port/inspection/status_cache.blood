@@ -117,7 +117,7 @@ priv fn cache_status(root:str,filter:str,wire:[u8],now:u64,exporting:bool)->Cach
     pv2.require((held.mode&61440)==32768,"unsafe-worktree-guard")?
     let _=std.os.Libc.flock(fd.borrow().raw_fd(),6) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"worktree-locked"}}
     pv2.require(held==stat_leaf(meta,"worktree.guard")?,"worktree-guard-changed")?
-    let result=incremental_status_mode(root,dir,meta,filter,wire,now,exporting)?
+    let result=incremental_status_mode(root,dir,meta,filter,wire,now,exporting,false)?
     same_repo_dirs(root,dir,meta)?
     pv2.require(held==stat_leaf(meta,"worktree.guard")?,"worktree-guard-changed")?
     result

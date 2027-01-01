@@ -127,13 +127,16 @@ priv fn same_repo_dirs(path:str,root:std.os.DirFd,meta:std.os.DirFd) needs {std.
     pv2.require(std.sys.stat_dev(a)==std.sys.stat_dev(b)&&std.sys.stat_ino(a)==std.sys.stat_ino(b)&&std.sys.stat_dev(c)==std.sys.stat_dev(d)&&std.sys.stat_ino(c)==std.sys.stat_ino(d),"repository-changed")?
 }
 pub fn status_text(root:str,filter:str)->str needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+    status_text_mode(root,filter,false)?
+}
+priv fn status_text_mode(root:str,filter:str,summary_lab:bool)->str needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
     let dir=open_root(root)?
     defer std.os.DirFd.close_quiet(move dir)
     let meta=dir.open_dir_at_nofollow(".pebble") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-repository-path"}}
     defer std.os.DirFd.close_quiet(move meta)
     let fd=meta.open_at_bytes("worktree.guard",READ_SAFE,0) catch {std.os.Errno{code}=>{
         if code==2{
-            let result=status_dispatch(root,dir,meta,filter)?
+            let result=status_dispatch(root,dir,meta,filter,summary_lab)?
             same_repo_dirs(root,dir,meta)?
             let _=meta.fstatat("worktree.guard",256) catch {std.os.Errno{code}=>{if code==2{return result};fail pv2.CodecError{rule:"worktree-guard-stat"}}}
             fail pv2.CodecError{rule:"worktree-guard-changed"}
@@ -146,7 +149,7 @@ pub fn status_text(root:str,filter:str)->str needs {std.os.Libc,std.sys.Fs} fail
     let _=std.os.Libc.flock(fd.borrow().raw_fd(),6) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"worktree-locked"}}
     let named=meta.fstatat("worktree.guard",256) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"worktree-guard-changed"}}
     pv2.require(std.sys.stat_ino(held)==std.sys.stat_ino(named)&&std.sys.stat_dev(held)==std.sys.stat_dev(named),"worktree-guard-changed")?
-    let result=status_dispatch(root,dir,meta,filter)?
+    let result=status_dispatch(root,dir,meta,filter,summary_lab)?
     same_repo_dirs(root,dir,meta)?
     let after=meta.fstatat("worktree.guard",256) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"worktree-guard-changed"}}
     pv2.require(std.sys.stat_ino(held)==std.sys.stat_ino(after)&&std.sys.stat_dev(held)==std.sys.stat_dev(after),"worktree-guard-changed")?
@@ -361,7 +364,7 @@ pub fn show_commit(root:str,revision:str)->std.bytes.Bytes needs {std.os.Libc,st
     out
 }
 priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.sys.Clock} fails {pv2.CodecError,std.sys.IoError}{
-    if args.len()<2{std.sys.Stdio.eprintln("usage: pebble-inspect status <repo> [--staged|--unstaged] | show <repo> [revision] [-- file] | capture-status <repo>");return 2}
+    if args.len()<2{std.sys.Stdio.eprintln("usage: pebble-inspect status <repo> [--staged|--unstaged] | show <repo> [revision] [-- file] | fast-status-summary-lab <repo> [--staged|--unstaged] | capture-status <repo>");return 2}
     let root=args[1]
     if args[0]=="status"&&args.len()==3&&args[2]=="--export-cache-v1"{
         let now=std.sys.Clock.wall().ns.to_u64()
@@ -380,6 +383,13 @@ priv fn run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Stdio,std.s
     if args[0]=="status"&&args.len()<=3{
         let filter=if args.len()==3&&args[2]!="--no-cache"{args[2]}else{""}
         let text=status_text(root,filter)?
+        std.sys.Stdio.write_out(text)?
+        return 0
+    }
+    if args[0]=="fast-status-summary-lab"&&args.len()<=3{
+        let filter=if args.len()==3{args[2]}else{""}
+        let text=status_text_mode(root,filter,true)?
+        std.sys.Stdio.eprintln("LAB: metadata-only status; staged payload graph not audited; use normal status or fsck to verify.") 
         std.sys.Stdio.write_out(text)?
         return 0
     }

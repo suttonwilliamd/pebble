@@ -34,11 +34,11 @@ priv fn incremental_add_prove_paths(snapshot:IncrementalSnapshot,entries:Vec<Edg
     for e in entries{require(e.mode<2&&e.id.kind==3&&incremental_has(snapshot,e.id),"incremental-add-regular-existing-manifest")?}
 }
 pub fn incremental_read_add_state_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head:[u8],index:[u8],branch_wire:[u8])->IncrementalAddState needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
-    incremental_read_add_mode(meta,objects,refs,marker,head,index,index,branch_wire,"","",false,"")?
+    incremental_read_add_mode(meta,objects,refs,marker,head,index,index,branch_wire,"","",false,"",false)?
 }
 pub fn incremental_read_add_state_pending_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head:[u8],index:[u8],branch_wire:[u8],known_name:str,base_catalog:[u8])->IncrementalAddState needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
     require(valid_pack_name(known_name),"incremental-pending-name")?
-    incremental_read_add_mode(meta,objects,refs,marker,head,index,index,branch_wire,known_name,base_catalog,false,"")?
+    incremental_read_add_mode(meta,objects,refs,marker,head,index,index,branch_wire,known_name,base_catalog,false,"",false)?
 }
 // Installed retry only. Caller independently requires the live index to be
 // exactly the saved intent's prospective index and the prior index to be the
@@ -46,7 +46,7 @@ pub fn incremental_read_add_state_pending_at(meta:std.os.DirFd,objects:std.os.Di
 // from the authenticated prior tree + immutable batch without rereading later
 // worktree changes. This helper does NOT authorize an arbitrary index rewind.
 pub fn incremental_read_add_installed_prior_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head:[u8],live_index:[u8],prior_index:[u8],branch_wire:[u8])->IncrementalAddState needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
-    incremental_read_add_mode(meta,objects,refs,marker,head,live_index,prior_index,branch_wire,"","",true,"")?
+    incremental_read_add_mode(meta,objects,refs,marker,head,live_index,prior_index,branch_wire,"","",true,"",false)?
 }
 // First ADD recovery only: the known deterministic new pack+index+catalog
 // became visible while the live index remained exact neutral. The caller
@@ -54,9 +54,16 @@ pub fn incremental_read_add_installed_prior_at(meta:std.os.DirFd,objects:std.os.
 // catalogue, exact expected final catalogue and publication phase.
 pub fn incremental_read_add_completed_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head:[u8],index:[u8],branch_wire:[u8],known_name:str,base_catalog:[u8])->IncrementalAddState needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
     require(valid_pack_name(known_name)&&incremental_empty_catalog(base_catalog)&&branch_wire.is_empty()&&std.bytes.cmp(index,"pebble-index 1\nempty\n")==.Equal,"incremental-first-completed")?
-    incremental_read_add_mode(meta,objects,refs,marker,head,index,index,branch_wire,"",base_catalog,false,known_name)?
+    incremental_read_add_mode(meta,objects,refs,marker,head,index,index,branch_wire,"",base_catalog,false,known_name,false)?
 }
-priv fn incremental_read_add_mode(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head:[u8],live_index:[u8],prior_index:[u8],branch_wire:[u8],pending:str,base_catalog:[u8],installed:bool,completed:str)->IncrementalAddState needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+// Explicit read-only status lab: authenticate ref/index/tree/manifest
+// metadata and touched wire bytes, but do NOT claim stored staged child
+// payload authentication. Never used by ADD, COMMIT or recovery.
+pub fn incremental_read_status_summary_lab_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head:[u8],index:[u8],branch_wire:[u8])->IncrementalAddState needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    require(incremental_multibranch_marker(marker),"status-summary-lab-requires-v2")?
+    incremental_read_add_mode(meta,objects,refs,marker,head,index,index,branch_wire,"","",false,"",true)?
+}
+priv fn incremental_read_add_mode(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head:[u8],live_index:[u8],prior_index:[u8],branch_wire:[u8],pending:str,base_catalog:[u8],installed:bool,completed:str,summary_lab:bool)->IncrementalAddState needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
     let _=marker_caps_incremental(marker)?
     let initial=fsck_metadata(meta)?
     let .Some(ix)=initial.index else{fail CodecError{rule:"missing-index"}}
@@ -102,7 +109,11 @@ priv fn incremental_read_add_mode(meta:std.os.DirFd,objects:std.os.DirFd,refs:st
     }
     // No old tree on the unborn branch: every staged manifest is a changed
     // root and receives the full semantic proof, never only a locator check.
-    incremental_verify_changed(meta,objects,mut snapshot,old_entries,entries)?
+    if summary_lab{
+        require(!installed&&pending.is_empty()&&completed.is_empty()&&incremental_multibranch_marker(marker),"status-summary-lab-requires-v2")?
+        incremental_add_prove_paths(snapshot,old_entries)?
+        incremental_add_prove_paths(snapshot,entries)?
+    }else{incremental_verify_changed(meta,objects,mut snapshot,old_entries,entries)?}
     if installed&&live is .Some(s)&&s.tree!=tree{
         let p=incremental_load_at(meta,objects,mut snapshot,s.tree,mut budget)?.record
         require(p.kind==4&&(current!=fsck_zero()||!p.edges.is_empty()),"incremental-add-installed-tree")?
