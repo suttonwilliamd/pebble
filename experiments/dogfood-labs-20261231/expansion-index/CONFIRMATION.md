@@ -1,0 +1,3 @@
+# Independent expansion confirmation; final ordinary regression cohort pending
+
+Full 598 exact qualification checks passed. Independent 54 actual matches under CPU2 pin passed. 128 new combined bounded/candidate/Git 116.049/88.736/39.277ms, ADD98.202/67.604/22.857; paired combined .8130 CPU.8066 candidate/Git2.2054, 8/9 wins. 1000 new combined419.811/219.586/86.153, ADD387.553/185.368/65.919, paired .5071 CPU.5013 candidate/Git2.3209, 9/9 wins. Ordinary one existing changed file combined56.182/53.522/20.787, paired1.0114 CPU1.0043, near flat, exact matches PASS. Ordinary all-file edit final cohort still running. No promotion until final results.

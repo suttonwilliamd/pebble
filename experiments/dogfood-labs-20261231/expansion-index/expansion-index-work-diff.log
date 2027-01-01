@@ -1,0 +1,54 @@
+{'case': 'unborn', 'refused': True}
+{'case': 'unborn-diff-empty', 'exact': True}
+{'case': 'unborn-ref-read', 'exact': True}
+{'case': 'read-ref-parity', 'verb': 'head', 'exact': True}
+{'case': 'read-ref-parity', 'verb': 'list-refs', 'exact': True}
+{'case': 'read-ref-parity', 'verb': 'get-ref', 'exact': True}
+{'case': 'revision-parity', 'rev': 'HEAD', 'files': 4, 'exact': True}
+{'case': 'revision-parity', 'rev': 'main', 'files': 4, 'exact': True}
+{'case': 'revision-parity', 'rev': 'heads/main', 'files': 4, 'exact': True}
+{'case': 'revision-parity', 'rev': 'HEAD^0', 'files': 4, 'exact': True}
+{'case': 'revision-parity', 'rev': 'HEAD~1', 'files': 4, 'exact': True}
+{'case': 'revision-parity', 'rev': 'HEAD^', 'files': 4, 'exact': True}
+{'case': 'revision-parity', 'rev': 'pv2:commit:sha256:60894cf68e618233c1b010457ef3582e785f967f57b73869cbf193c0313f3549', 'files': 4, 'exact': True}
+{'case': 'revision-parity', 'rev': 'pv2:commit:sha256:e09794c69a064468ccd3ceb7a94825fc91d887eb51b1a1659453e3482a5c8f30', 'files': 4, 'exact': True}
+{'case': 'full-show', 'rev': 'HEAD', 'exact': True}
+{'case': 'full-show', 'rev': 'HEAD~1', 'exact': True}
+{'case': 'full-show', 'rev': 'pv2:commit:sha256:60894cf68e618233c1b010457ef3582e785f967f57b73869cbf193c0313f3549', 'exact': True}
+{'case': 'full-show', 'rev': 'pv2:commit:sha256:e09794c69a064468ccd3ceb7a94825fc91d887eb51b1a1659453e3482a5c8f30', 'exact': True}
+{'case': 'immutable-diff', 'left': 'HEAD~1', 'right': 'HEAD', 'paths': [], 'exact': True}
+{'case': 'immutable-diff', 'left': 'HEAD', 'right': 'HEAD~1', 'paths': [], 'exact': True}
+{'case': 'immutable-diff', 'left': 'HEAD', 'right': 'HEAD', 'paths': [], 'exact': True}
+{'case': 'immutable-diff', 'left': 'HEAD~1', 'right': 'HEAD', 'paths': ['src'], 'exact': True}
+{'case': 'immutable-diff', 'left': 'HEAD~1', 'right': 'HEAD', 'paths': ['src/a'], 'exact': True}
+{'case': 'immutable-diff', 'left': 'HEAD~1', 'right': 'HEAD', 'paths': ['root-bin.dat'], 'exact': True}
+{'case': 'staged-not-read', 'exact': True}
+{'case': 'staged-diff', 'args': ['--staged'], 'exact': True}
+{'case': 'staged-diff', 'args': ['--staged', 'HEAD~1'], 'exact': True}
+{'case': 'staged-diff', 'args': ['--staged', '--', 'src/a'], 'exact': True}
+{'case': 'staged-diff', 'args': ['--staged', '--', 'root-bin.dat'], 'exact': True}
+{'case': 'working-diff-before-extra-dirt', 'args': [], 'exact': True}
+{'case': 'working-diff-before-extra-dirt', 'args': ['HEAD'], 'exact': True}
+{'case': 'working-diff-before-extra-dirt', 'args': ['HEAD~1'], 'exact': True}
+{'case': 'working-diff-before-extra-dirt', 'args': ['--', 'src/a'], 'exact': True}
+{'case': 'working-diff-before-extra-dirt', 'args': ['HEAD', '--', 'src'], 'exact': True}
+{'case': 'working-diff-dirty', 'args': [], 'exact': True}
+{'case': 'working-diff-dirty', 'args': ['HEAD'], 'exact': True}
+{'case': 'working-diff-dirty', 'args': ['HEAD~1'], 'exact': True}
+{'case': 'working-diff-dirty', 'args': ['--', 'src'], 'exact': True}
+{'case': 'working-diff-dirty', 'args': ['--', 'root-bin.dat'], 'exact': True}
+{'case': 'working-diff-dirty', 'args': ['HEAD', '--', 'src/a'], 'exact': True}
+{'case': 'working-diff-invalid', 'args': ['--', '../bad']}
+{'case': 'working-diff-invalid', 'args': ['--', 'no-such']}
+{'case': 'working-diff-invalid', 'args': ['HEAD~2']}
+{'case': 'invalid', 'rev': 'HEAD', 'path': '../secret'}
+{'case': 'invalid', 'rev': 'HEAD', 'path': 'src/missing'}
+{'case': 'invalid', 'rev': 'HEAD~2', 'path': 'src/a'}
+{'case': 'invalid', 'rev': 'HEAD^2', 'path': 'src/a'}
+{'case': 'held-guard', 'refused': True}
+{'case': 'changed-selected', 'head_read': False, 'full_audit_refused': True}
+{'case': 'old-selected', 'head_read': True, 'full_audit_refused': True}
+{'case': 'unrelated', 'head_read': True, 'full_audit_refused': True}
+{'case': 'ref-corrupt', 'refused': True}
+{'case': 'marker-corrupt', 'refused': True}
+PASS 53 actual SHOW file cases
