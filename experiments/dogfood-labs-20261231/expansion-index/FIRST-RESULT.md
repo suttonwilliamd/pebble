@@ -1,0 +1,3 @@
+# Expansion index promising initial result; qualification pending
+
+Exact nine helper build, 5 actual conflict/valid path cases PASS with raw parity, native compiled differential test PASS (over 6,000 queries against original relation), 36 actual matched workflows PASS under CPU2 pin all lanes. 128 new files median combined baseline/candidate/Git 110.849/82.243/27.748ms, ADD90.045/64.706/17.259; paired total .7422, CPU.7459 and candidate/Git2.6565. 1000 new files combined361.104/166.000/68.778, ADD330.923/142.326/52.890; paired total .4726, CPU.4679 and candidate/Git2.4985. 6/6 paired wins both sizes. Full 598 integrated checks, independent 9-rotation confirmation and ordinary existing edit regression comparisons pending. No adoption or migration yet; Git still faster.
