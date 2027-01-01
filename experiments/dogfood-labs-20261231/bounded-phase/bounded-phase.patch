@@ -1,0 +1,387 @@
+--- a/blood-port/add-workflow/fast_append.blood
++++ b/blood-port/add-workflow/fast_append.blood
+@@ -1,4 +1,7 @@
+ namespace pebble.addworkflow
++
++priv fn bounded_diag_begin1(label:str) needs {std.os.Libc}{std.os.write_raw_all(2,"PBP_BEGIN $label\n") catch {std.os.Errno{..}=>{}}}
++priv fn bounded_diag_end1(label:str) needs {std.os.Libc}{std.os.write_raw_all(2,"PBP_END $label\n") catch {std.os.Errno{..}=>{}}}
+ 
+ // Versioned incremental selected-file ADD writer only, no v2 entry point.
+ // Exactly one canonical PBBATCH may be filtered to one raw frame (<=8192
+@@ -121,6 +124,9 @@
+ // versioned ADD intent is written. All already present records are actually
+ // authenticated and compared; an index entry alone never establishes dedup.
+ priv fn fast_add_select(meta:std.os.DirFd,objects:std.os.DirFd,mut snapshot:pv2.IncrementalSnapshot,batch:[u8])->FastAddFreshSelection needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++    bounded_diag_begin1("add-workflow.fast_add_select")
++    defer bounded_diag_end1("add-workflow.fast_add_select")
++
+     let rows=fast_add_rows(batch)?
+     let selected=std.bytes.Bytes.new()
+     let budget=pv2.MAX_GRAPH_READ
+@@ -255,6 +261,9 @@
+     directory_syncs:u64,
+ }
+ priv fn fast_add_append_at(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,p:FastAddProof,prepared:FastAddPreparedImage,fault:Fault,intent_dir:std.os.DirFd,intent_path:str,intent_old:Old,bound:Binding)->FastAddAppendResult needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
++    bounded_diag_begin1("add-workflow.fast_add_append_at")
++    defer bounded_diag_end1("add-workflow.fast_add_append_at")
++
+     let image=prepared.image
+     let base_catalog=prepared.base_catalog.view_of()
+     let current=fast_add_append_observed(meta,image,base_catalog)?
+--- a/blood-port/add-workflow/fresh_capture.blood
++++ b/blood-port/add-workflow/fresh_capture.blood
+@@ -1,4 +1,7 @@
+ namespace pebble.addworkflow
++
++priv fn bounded_diag_begin2(label:str) needs {std.os.Libc}{std.os.write_raw_all(2,"PBP_BEGIN $label\n") catch {std.os.Errno{..}=>{}}}
++priv fn bounded_diag_end2(label:str) needs {std.os.Libc}{std.os.write_raw_all(2,"PBP_END $label\n") catch {std.os.Errno{..}=>{}}}
+ 
+ // Local held transaction only. No proof survives guard release and no
+ // durable output is allowed before both old inspection seams close.
+@@ -24,6 +27,9 @@
+     .Some(SelectionStamps{parents:move parents,leaf:st})
+ }
+ priv fn fresh_selection_stamps(root:std.os.DirFd,paths:Vec<str>)->Option<Vec<SelectionStamps>> needs {std.os.Libc} fails {PublishError}{
++    bounded_diag_begin2("add-workflow.fresh_selection_stamps")
++    defer bounded_diag_end2("add-workflow.fresh_selection_stamps")
++
+     let out:Vec<SelectionStamps>=[]
+     for path in paths{
+         let .Some(st)=one_selection_stamp(root,path)? else{return .None}
+--- a/blood-port/add-workflow/incremental.blood
++++ b/blood-port/add-workflow/incremental.blood
+@@ -1,4 +1,7 @@
+ namespace pebble.addworkflow
++
++priv fn bounded_diag_begin0(label:str) needs {std.os.Libc}{std.os.write_raw_all(2,"PBP_BEGIN $label\n") catch {std.os.Errno{..}=>{}}}
++priv fn bounded_diag_end0(label:str) needs {std.os.Libc}{std.os.write_raw_all(2,"PBP_END $label\n") catch {std.os.Errno{..}=>{}}}
+ 
+ // New required integrity policy, isolated entry points only.
+ // Retained full PBADD capture plus exact preappend catalogue, prior index and
+@@ -79,6 +82,9 @@
+     require(!old_value(dir,"incremental-branch-intent.bin",4800)?.exists&&!old_value(dir,"incremental-switch-intent.bin",9000)?.exists,"intent","branch-intent-conflict",false)?
+ }
+ priv fn fast_add_save(path:str,dir:std.os.DirFd,b:FastAddBundle,fault:Fault)->Old needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
++    bounded_diag_begin0("add-workflow.fast_add_save")
++    defer bounded_diag_end0("add-workflow.fast_add_save")
++
+     fast_add_absent(dir)?
+     let raw=fast_add_encode(b)?
+     let st=stage(dir,FAST_ADD_LEAF,raw.view_of(),"bundle",fault)?
+@@ -151,6 +157,9 @@
+     FastAddProof{marker:move marker,head:move head,index:move index,branch:move branch,branch_name:move leaf,bound:bound_descriptors(root,meta)?,refs:move entries}
+ }
+ priv fn fast_add_meta_pin(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,p:FastAddProof,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++    bounded_diag_begin0("add-workflow.fast_add_meta_pin")
++    defer bounded_diag_end0("add-workflow.fast_add_meta_pin")
++
+     let result=try{
+         worktree_pin(meta,wt,uncertain)?
+         check_pins(path,root,meta,objects,writer,uncertain)?
+@@ -203,6 +212,9 @@
+     out
+ }
+ priv fn fast_add_prior(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,p:FastAddProof,b:FastAddBundle,pending:bool,installed:bool)->pv2.IncrementalAddState needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++    bounded_diag_begin0("add-workflow.fast_add_prior")
++    defer bounded_diag_end0("add-workflow.fast_add_prior")
++
+     let marker=p.marker.bytes.view_of();let head=p.head.bytes.view_of();let branch=p.branch.bytes.view_of()
+     if installed{
+         require(!pending,"intent","installed-index-with-pending-pack",true)?
+@@ -229,6 +241,9 @@
+     pebble.staging.incremental_check_deleted_at(root,deletes) catch {pv2.CodecError{rule}=>fail codec(rule)}
+ }
+ priv fn fast_add_capture(root:std.os.DirFd,p:FastAddProof,files:Vec<str>,deletes:Vec<str>,before:pebble.staging.Snapshot)->Bundle needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++    bounded_diag_begin0("add-workflow.fast_add_capture")
++    defer bounded_diag_end0("add-workflow.fast_add_capture")
++
+     let plan=pebble.staging.incremental_plan_at(root,files,deletes,before) catch {pv2.CodecError{rule}=>fail codec(rule)}
+     provide {std.sys.Stdio.Capture}{
+         pebble.transport.incremental_transport_at(root,files,deletes,plan,p.marker.bytes) catch {pv2.CodecError{rule}=>fail codec(rule),std.sys.IoError{..}=>fail codec("transport-output")}
+@@ -236,6 +251,9 @@
+     }
+ }
+ priv fn fast_add_compare_capture(root:std.os.DirFd,p:FastAddProof,b:FastAddBundle,i:pebble.stagewriter.StageIntent,files:Vec<str>,plan:pebble.staging.StagePlan,stamps:Vec<SelectionStamps>) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++    bounded_diag_begin0("add-workflow.fast_add_compare_capture")
++    defer bounded_diag_end0("add-workflow.fast_add_compare_capture")
++
+     // This plan has already been reconstructed independently from the exact
+     // authenticated prior and retained batch. The direct comparison below still
+     // reads and hashes every selected live file and compares every canonical
+@@ -252,6 +270,9 @@
+     pebble.staging.incremental_snapshot_from_read(state,p.marker.bytes.view_of(),prior) catch {pv2.CodecError{rule}=>fail codec(rule)}
+ }
+ priv fn fast_add_boundary(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,p:FastAddProof,state:pv2.IncrementalSnapshot,intent_path:str,intent_dir:std.os.DirFd,intent_old:Old,pending:str,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++    bounded_diag_begin0("add-workflow.fast_add_boundary")
++    defer bounded_diag_end0("add-workflow.fast_add_boundary")
++
+     fast_add_meta_pin(path,root,meta,objects,refs,wt,writer,p,uncertain)?
+     fast_add_intent_pin(intent_path,intent_dir,intent_old,p.bound,uncertain)?
+     if pending!=""{
+@@ -285,6 +306,9 @@
+     syncs
+ }
+ priv fn fast_add_publish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,mut p:FastAddProof,b:FastAddBundle,i:pebble.stagewriter.StageIntent,mut state:pv2.IncrementalAddState,plan:pebble.staging.StagePlan,intent_path:str,intent_dir:std.os.DirFd,intent_old:Old,fault:Fault,installed:bool,stamps:Vec<SelectionStamps>)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
++    bounded_diag_begin0("add-workflow.fast_add_publish")
++    defer bounded_diag_end0("add-workflow.fast_add_publish")
++
+     let edges=fast_add_edges(i)
+     pv2.incremental_verify_add_published_at(meta,objects,mut state.snapshot,i.state.tree,edges,i.deletes,b.bundle.batch.view_of()) catch {pv2.CodecError{rule}=>fail error("proof",rule,true,0)}
+     fast_add_boundary(path,root,meta,objects,refs,wt,writer,p,state.snapshot,intent_path,intent_dir,intent_old,"",true)?
+@@ -332,6 +356,9 @@
+ }
+ 
+ priv fn fast_add_replay(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,mut p:FastAddProof,b:FastAddBundle,intent_path:str,intent_dir:std.os.DirFd,intent_old:Old,fault:FastAddFault)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
++    bounded_diag_begin0("add-workflow.fast_add_replay")
++    defer bounded_diag_end0("add-workflow.fast_add_replay")
++
+     let i=fast_add_parse(b,p)?
+     let installed=std.bytes.cmp(p.index.bytes.view_of(),i.index.view_of())==.Equal
+     require(installed||std.bytes.cmp(p.index.bytes.view_of(),b.prior.view_of())==.Equal,"cas","incremental-stale-index",false)?
+@@ -381,6 +408,9 @@
+     after_result? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+ }
+ priv fn fast_add_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,intent_path:str,files:Vec<str>,deletes:Vec<str>,resume:bool,fault:FastAddFault)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
++    bounded_diag_begin0("add-workflow.fast_add_locked")
++    defer bounded_diag_end0("add-workflow.fast_add_locked")
++
+     let p=fast_add_collect(root,meta,refs)?
+     fast_add_meta_pin(path,root,meta,objects,refs,wt,writer,p,false)?
+     let dir=external_intent_dir(intent_path,p.bound)?
+--- a/blood-port/commit-workflow/fast_append.blood
++++ b/blood-port/commit-workflow/fast_append.blood
+@@ -1,4 +1,7 @@
+ namespace pebble.commitworkflow
++
++priv fn bounded_diag_begin7(label:str) needs {std.os.Libc}{std.os.write_raw_all(2,"PBP_BEGIN $label\n") catch {std.os.Errno{..}=>{}}}
++priv fn bounded_diag_end7(label:str) needs {std.os.Libc}{std.os.write_raw_all(2,"PBP_END $label\n") catch {std.os.Errno{..}=>{}}}
+ 
+ // Experimental versioned fast-commit writer only. No public v2 entry point.
+ // All calls require the coordinator's existing worktree and writer guards.
+@@ -166,6 +169,9 @@
+     directory_syncs:u64,
+ }
+ priv fn incremental_commit_append_at(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,p:Proof,wire:[u8],base_catalog:[u8],fault:Fault,intent_dir:std.os.DirFd,intent_path:str,intent_old:Old,bound:Binding)->IncrementalAppendResult needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
++    bounded_diag_begin7("commit-workflow.incremental_commit_append_at")
++    defer bounded_diag_end7("commit-workflow.incremental_commit_append_at")
++
+     let image=incremental_append_images(wire,base_catalog)?
+     let current=incremental_append_observed(meta,image,base_catalog)?
+     let was_final=current.final_catalog
+--- a/blood-port/commit-workflow/incremental.blood
++++ b/blood-port/commit-workflow/incremental.blood
+@@ -1,4 +1,7 @@
+ namespace pebble.commitworkflow
++
++priv fn bounded_diag_begin6(label:str) needs {std.os.Libc}{std.os.write_raw_all(2,"PBP_BEGIN $label\n") catch {std.os.Errno{..}=>{}}}
++priv fn bounded_diag_end6(label:str) needs {std.os.Libc}{std.os.write_raw_all(2,"PBP_END $label\n") catch {std.os.Errno{..}=>{}}}
+ 
+ // Isolated new required policy, never accepted by ordinary v2 commands.
+ // Exact external PBCOMMIT is wrapped with preappend catalog and separate magic.
+@@ -50,6 +53,9 @@
+     result? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
+ }
+ priv fn fast_save(path:str,dir:std.os.DirFd,b:FastBundle,fault:Fault) needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
++    bounded_diag_begin6("commit-workflow.fast_save")
++    defer bounded_diag_end6("commit-workflow.fast_save")
++
+     require(!old_value(dir,FAST_LEAF,MAX_FAST_BUNDLE)?.exists&&!old_value(dir,BUNDLE_LEAF,MAX_BUNDLE)?.exists,"intent","intent-already-exists-use-resume",false)?
+     require(!old_value(dir,BRANCH_LEAF,BRANCH_LIMIT)?.exists&&!old_value(dir,SWITCH_LEAF,REF_INTENT_LIMIT)?.exists,"intent","branch-intent-conflict",false)?
+     let raw=fast_encode(b)?
+@@ -76,6 +82,9 @@
+     cleanup? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
+ }
+ priv fn fast_read(path:str,dir:std.os.DirFd,bound:Binding)->Old needs {std.os.Libc,std.sys.Fs,std.sys.Stdio} fails {PublishError}{
++    bounded_diag_begin6("commit-workflow.fast_read")
++    defer bounded_diag_end6("commit-workflow.fast_read")
++
+     check_intent_dir(path,dir,bound,false)?
+     let old=old_value(dir,FAST_LEAF,MAX_FAST_BUNDLE)?
+     require(old.exists,"intent","incremental-intent-missing",false)?
+@@ -196,6 +205,9 @@
+     incremental_intent_pin(intent_path,intent_dir,intent_old,bound,uncertain)?
+ }
+ priv fn fast_auth_pin(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,p:Proof,snapshot:pv2.IncrementalSnapshot,intent_path:str,intent_dir:std.os.DirFd,intent_old:Old,bound:Binding,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++    bounded_diag_begin6("commit-workflow.fast_auth_pin")
++    defer bounded_diag_end6("commit-workflow.fast_auth_pin")
++
+     fast_meta_pin(path,root,meta,objects,refs,wt,writer,p,uncertain)?
+     incremental_intent_pin(intent_path,intent_dir,intent_old,bound,uncertain)?
+     pv2.incremental_repin_at(meta,objects,snapshot) catch {pv2.CodecError{rule}=>fail error("pins",rule,uncertain,0)}
+@@ -203,6 +215,9 @@
+     incremental_intent_pin(intent_path,intent_dir,intent_old,bound,uncertain)?
+ }
+ priv fn fast_publish_local(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,p:Proof,snapshot:pv2.IncrementalSnapshot,intent_path:str,intent_dir:std.os.DirFd,intent_old:Old,bound:Binding,dir:std.os.DirFd,leaf:str,old:Old,wire:[u8],label:str,fault:Fault,uncertain:bool)->Old needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
++    bounded_diag_begin6("commit-workflow.fast_publish_local")
++    defer bounded_diag_end6("commit-workflow.fast_publish_local")
++
+     let staged=stage(dir,leaf,wire,label,fault) catch {PublishError{stage,reason,uncertain:inner,native_code}=>fail error(stage,reason,uncertain||inner,native_code)}
+     let result=try{
+         hook(fault,"$label-before",uncertain)?
+@@ -228,6 +243,9 @@
+ }
+ // Reaffirm the same old file and dir barriers without reading old pack payload.
+ priv fn fast_reaffirm_physical(meta:std.os.DirFd,snapshot:pv2.IncrementalSnapshot,fault:Fault)->u64 needs {std.os.Libc,std.sys.Stdio} fails {PublishError}{
++    bounded_diag_begin6("commit-workflow.fast_reaffirm_physical")
++    defer bounded_diag_end6("commit-workflow.fast_reaffirm_physical")
++
+     let ns=names(meta)?
+     let leaves:Vec<str>=[]
+     for n in ns.packs{leaves.push("pack-$n.pack");leaves.push("pack-$n.idx")}
+@@ -247,10 +265,16 @@
+     count
+ }
+ priv fn fast_reader(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,p:Proof,base:pv2.ID,tree:pv2.ID)->pv2.IncrementalSnapshot needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
++    bounded_diag_begin6("commit-workflow.fast_reader")
++    defer bounded_diag_end6("commit-workflow.fast_reader")
++
+     let state=pv2.incremental_read_commit_state_at(meta,objects,refs,p.marker.bytes.view_of(),p.head.bytes.view_of(),p.branch.bytes.view_of(),base,tree) catch {pv2.CodecError{rule}=>fail codec(rule)}
+     move state.snapshot
+ }
+ priv fn fast_finish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,intent_path:str,intent_dir:std.os.DirFd,intent_old:Old,bound:Binding,b:FastBundle,mut p:Proof,plan:pebble.commitintent.CommitPlan,mut snapshot:pv2.IncrementalSnapshot,fault:Fault,append_files:u64,append_dirs:u64)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
++    bounded_diag_begin6("commit-workflow.fast_finish")
++    defer bounded_diag_end6("commit-workflow.fast_finish")
++
+     let budget=pv2.MAX_GRAPH_READ
+     let stored=pv2.incremental_load_at(meta,objects,mut snapshot,plan.id,mut budget) catch {pv2.CodecError{rule}=>fail error("intent",rule,true,0)}
+     require(std.bytes.cmp(stored.wire.view_of(),b.commit.wire.view_of())==.Equal,"intent","incremental-commit-object-mismatch",true)?
+@@ -286,6 +310,9 @@
+     Outcome{file_syncs:syncs,directory_syncs:dirs,mode:plan.mode.clone(),commit:plan.id}
+ }
+ priv fn fast_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,intent_path:str,identity:Option<pv2.Identity>,local:Fault,pack:Fault,writer_fault:Fault)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
++    bounded_diag_begin6("commit-workflow.fast_locked")
++    defer bounded_diag_end6("commit-workflow.fast_locked")
++
+     let bound=bound_dirs(root,meta)?
+     let intent_dir=external_intent_dir(intent_path,bound)?
+     defer std.os.DirFd.close_quiet(move intent_dir)
+--- a/blood-port/format/incremental_reader.blood
++++ b/blood-port/format/incremental_reader.blood
+@@ -1,4 +1,7 @@
+ namespace pv2
++
++priv fn bounded_diag_begin8(label:str) needs {std.os.Libc}{std.os.write_raw_all(2,"PBP_BEGIN $label\n") catch {std.os.Errno{..}=>{}}}
++priv fn bounded_diag_end8(label:str) needs {std.os.Libc}{std.os.write_raw_all(2,"PBP_END $label\n") catch {std.os.Errno{..}=>{}}}
+ 
+ // Explicitly versioned experimental contract: ordinary guarded mutation
+ // authenticates pack framing/index/catalog and touched object bytes, not
+@@ -100,6 +103,9 @@
+ // Caller must independently authenticate the entire deterministic pending
+ // pack and index and enforce the intended publication/recovery phase.
+ priv fn incremental_open_mode_allow_restore(meta:std.os.DirFd,objects:std.os.DirFd,pending:str,expected_catalog:[u8],journal:Option<std.sys.CStat>)->IncrementalSnapshot needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    bounded_diag_begin8("format.incremental_open_mode_allow_restore")
++    defer bounded_diag_end8("format.incremental_open_mode_allow_restore")
++
+     incremental_restore_journal_guard(meta,journal)?
+     require(stage_empty_loose(objects)?,"incremental-pack-only")?
+     let marker=incremental_read_marker_at(meta)?
+@@ -186,6 +192,9 @@
+ // tree bytes must already have been authenticated separately by the caller.
+ // No authorization can be obtained by simply supplying invented edges here.
+ pub fn incremental_verify_changed(meta:std.os.DirFd,objects:std.os.DirFd,mut snapshot:IncrementalSnapshot,base_entries:Vec<Edge>,staged_entries:Vec<Edge>) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    bounded_diag_begin8("format.incremental_verify_changed")
++    defer bounded_diag_end8("format.incremental_verify_changed")
++
+     fsck_effective_paths(base_entries)?;fsck_effective_paths(staged_entries)?
+     for e in base_entries{require(e.mode<2&&e.id.kind==3&&incremental_has(snapshot,e.id),"incremental-regular-existing-manifest")?}
+     let roots:Vec<ID>=[];let oldpos:u64=0
+@@ -245,6 +254,9 @@
+ // wire a second time is redundant. Initial graph verification, appended
+ // frame proof, pending recovery and full strict fsck remain unchanged.
+ priv fn incremental_rehash_selected_runs(meta:std.os.DirFd,snapshot:IncrementalSnapshot) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    bounded_diag_begin8("format.incremental_rehash_selected_runs")
++    defer bounded_diag_end8("format.incremental_rehash_selected_runs")
++
+     let budget=MAX_GRAPH_READ
+     let count:u64=0
+     for p in snapshot.packs{
+@@ -303,6 +315,9 @@
+ // New commit pack is small and fully hash-verified, never treated as old
+ // skipped history. Return a new snapshot carrying the old touched evidence.
+ pub fn incremental_repin_after_append_at(meta:std.os.DirFd,objects:std.os.DirFd,old:IncrementalSnapshot,new_pack_name:str,new_id:ID)->IncrementalSnapshot needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    bounded_diag_begin8("format.incremental_repin_after_append_at")
++    defer bounded_diag_end8("format.incremental_repin_after_append_at")
++
+     require(valid_pack_name(new_pack_name)&&new_id.kind==5&&!incremental_has(old,new_id),"incremental-new-commit")?
+     let current=incremental_open_at(meta,objects)?
+     require(current.packs.len()==old.packs.len()+1&&current.names.len()==old.names.len()+2,"incremental-append-membership")?
+@@ -365,6 +380,9 @@
+     wire.len()==44&&pack_magic(wire,"PBCATL")&&wire[8]==0&&wire[9]==0&&wire[10]==0&&wire[11]==0&&valid_checksum(wire)
+ }
+ priv fn incremental_read_commit_state_mode(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head:[u8],branch_wire:[u8],base:ID,tree:ID,pending:str,base_catalog:[u8])->IncrementalCommitState needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
++    bounded_diag_begin8("format.incremental_read_commit_state_mode")
++    defer bounded_diag_end8("format.incremental_read_commit_state_mode")
++
+     let _=marker_caps_incremental(marker)?
+     require((base.kind==5||base==fsck_zero())&&tree.kind==4,"incremental-base-tree")?
+     let initial=fsck_metadata(meta)?
+--- a/blood-port/ingest/main.blood
++++ b/blood-port/ingest/main.blood
+@@ -1,4 +1,7 @@
+ namespace pebble.ingest
++
++priv fn bounded_diag_begin3(label:str) needs {std.os.Libc}{std.os.write_raw_all(2,"PBP_BEGIN $label\n") catch {std.os.Errno{..}=>{}}}
++priv fn bounded_diag_end3(label:str) needs {std.os.Libc}{std.os.write_raw_all(2,"PBP_END $label\n") catch {std.os.Errno{..}=>{}}}
+ 
+ // Read-only plan for explicitly selected leaf paths. No automatic traversal,
+ // ignore or staging mutations, and no publication of provisional objects.
+@@ -187,6 +190,9 @@
+     plan_sorted_at(root,sorted_selection(paths)?)?
+ }
+ priv fn plan_sorted_at(root:std.os.DirFd,sorted:Vec<str>)->Plan needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
++    bounded_diag_begin3("ingest.plan_sorted_at")
++    defer bounded_diag_end3("ingest.plan_sorted_at")
++
+     let tree=pv2.empty_record(4)
+     let objects:Vec<PlannedObject>=[]
+     let seen=Set.new<pv2.ID>()
+--- a/blood-port/stage-transport/capture.blood
++++ b/blood-port/stage-transport/capture.blood
+@@ -1,4 +1,7 @@
+ namespace pebble.transport
++
++priv fn bounded_diag_begin4(label:str) needs {std.os.Libc}{std.os.write_raw_all(2,"PBP_BEGIN $label\n") catch {std.os.Errno{..}=>{}}}
++priv fn bounded_diag_end4(label:str) needs {std.os.Libc}{std.os.write_raw_all(2,"PBP_END $label\n") catch {std.os.Errno{..}=>{}}}
+ 
+ // Isolated recapture extension of frozen ingest: same bounded read and
+ // canonical rules, different output sink. Reunify under a common sink API
+@@ -183,6 +186,9 @@
+     recapture_at(root,captures,plan,spool,mut sink)?
+ }
+ priv fn recapture_at(root:std.os.DirFd,captures:Vec<str>,plan:pebble.staging.StagePlan,spool:std.os.Fd,mut sink:Sink) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError} {
++    bounded_diag_begin4("stage-transport.recapture_at")
++    defer bounded_diag_end4("stage-transport.recapture_at")
++
+     let expected=Map.new<str,ExpectedLeaf>()
+     for e in plan.entries {expected.insert(e.path.clone(),ExpectedLeaf{id:e.id,mode:e.mode})}
+     let sorted=captures.clone()
+--- a/blood-port/stage-transport/incremental_compare.blood
++++ b/blood-port/stage-transport/incremental_compare.blood
+@@ -1,4 +1,7 @@
+ namespace pebble.transport
++
++priv fn bounded_diag_begin5(label:str) needs {std.os.Libc}{std.os.write_raw_all(2,"PBP_BEGIN $label\n") catch {std.os.Errno{..}=>{}}}
++priv fn bounded_diag_end5(label:str) needs {std.os.Libc}{std.os.write_raw_all(2,"PBP_END $label\n") catch {std.os.Errno{..}=>{}}}
+ 
+ // Experimental fast ADD comparison only. Fresh initial capture still uses
+ // the original private spool. Here the caller has already authenticated
+@@ -91,6 +94,9 @@
+ // nofollow opens, exact mode, complete canonical byte reads and stamps.
+ // Unlike the original spool, compare every repeated record too.
+ priv fn compare_recapture_at(root:std.os.DirFd,captures:Vec<str>,plan:pebble.staging.StagePlan,batch:[u8],mut sink:CompareSink) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
++    bounded_diag_begin5("stage-transport.compare_recapture_at")
++    defer bounded_diag_end5("stage-transport.compare_recapture_at")
++
+     let expected=Map.new<str,ExpectedLeaf>()
+     for e in plan.entries{expected.insert(e.path.clone(),ExpectedLeaf{id:e.id,mode:e.mode})}
+     let sorted=captures.clone();sorted.sort()
+@@ -126,6 +132,9 @@
+ // byte is compared through canonical header/address/length/order and freshly
+ // regenerated record wire, so no need to hash a newly serialized batch.
+ pub fn incremental_compare_transport_at(root:std.os.DirFd,captures:Vec<str>,deletes:Vec<str>,plan:pebble.staging.StagePlan,marker:[u8],batch:[u8],sidecar:[u8],batch_sha:str) needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
++    bounded_diag_begin5("stage-transport.incremental_compare_transport_at")
++    defer bounded_diag_end5("stage-transport.incremental_compare_transport_at")
++
+     let caps=pv2.marker_caps_incremental(marker)?
+     pv2.require(caps.staging&&!caps.filesystem&&!plan.requires_staging&&plan.state.next==pebble.staging.zero()&&(plan.state.base.kind==5||(plan.state.base==pebble.staging.zero()&&plan.state.head=="heads/main"))&&captures.len()+deletes.len()>0&&captures.len()+deletes.len()<=10000&&plan.objects.len()<=8192,"incremental-add-transport-admission")?
+     pv2.require(batch_sha.len()==64&&std.enc.is_lower_hex(batch_sha),"incremental-compare-hash")?
