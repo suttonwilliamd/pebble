@@ -1,0 +1,728 @@
+{
+  "source": "EXPLICIT SEALED SNAPSHOT LAB (different concurrent worktree semantics); qualified native public CLI existing repository edit ADD/COMMIT, matched stock Git",
+  "edit_mode": "all",
+  "count": 1000,
+  "layout": "flat",
+  "payload_classes": 256,
+  "seed_digest": "7983f5355e3668d568362b15c9a2ae0e161e1f3d4d4d955e773665323f3d485b",
+  "native_base_bundle_sha256": {
+    "pebble-blood": "f5e87aefa8639b65d9cda51c1a4379e8ea51e9d58829184fd7182435581c3f9c",
+    "pebble-diff-log": "1ca3421ba763f2450e2a1f5786f37105f923d5cfbdf001a3c03dd4eacaeca544",
+    "pebble-guardedcheckout": "47ec746b9f85ddf1a702bee69004c758fcdea45ab7a3c47c8db74b5faef8abad",
+    "pebble-inspect": "b092eb03ff3cbaf126184624de7798980f39e222c6e9a3c220c5b01552252351",
+    "pebble-native-add": "9461e3f421dca47ee272dffe1d3b07d67366593f12712be01a7ef7972a27789f",
+    "pebble-native-commit": "74772bd989cd94c6b230a98647cc2bb78748a713f568f4fad1b6ecde2cc4d662",
+    "pebble-nestedrestore": "410f3cd19d94d6c42002032f6dc155d82c6d0bbf784c4821bf5c75cc9ddb4f6d",
+    "pebble-repo": "26f1a0248f61c28cd22a023d381baa636840cfc1c4c96b1b3522ee25857619c5",
+    "pebble-singlerestore": "10558e1588f881af403ed9de65debc26c435bba4d0573b6c6e01038a130f3790",
+    "pv2-codec": "6a4799d71aba5165ff431c1733d67cbe796d7f096fe2df08ab0c4e1501462e0d"
+  },
+  "native_candidate_bundle_sha256": {
+    "pebble-blood": "36741a146e81ad2ad1f33451c009ed05eb19689cd01c14ca6a338343a8fd8fa2",
+    "pebble-diff-log": "1ca3421ba763f2450e2a1f5786f37105f923d5cfbdf001a3c03dd4eacaeca544",
+    "pebble-guardedcheckout": "47ec746b9f85ddf1a702bee69004c758fcdea45ab7a3c47c8db74b5faef8abad",
+    "pebble-inspect": "b092eb03ff3cbaf126184624de7798980f39e222c6e9a3c220c5b01552252351",
+    "pebble-native-add": "6213a75323ed7981dfce403e824a27ae3329cd70dcc717df668c5460fc357979",
+    "pebble-native-commit": "74772bd989cd94c6b230a98647cc2bb78748a713f568f4fad1b6ecde2cc4d662",
+    "pebble-nestedrestore": "410f3cd19d94d6c42002032f6dc155d82c6d0bbf784c4821bf5c75cc9ddb4f6d",
+    "pebble-repo": "26f1a0248f61c28cd22a023d381baa636840cfc1c4c96b1b3522ee25857619c5",
+    "pebble-singlerestore": "10558e1588f881af403ed9de65debc26c435bba4d0573b6c6e01038a130f3790",
+    "pv2-codec": "6a4799d71aba5165ff431c1733d67cbe796d7f096fe2df08ab0c4e1501462e0d"
+  },
+  "rows": [
+    {
+      "pair": 0,
+      "lane": "base",
+      "count": 1000,
+      "add": {
+        "wall_s": 0.598985773,
+        "cpu_s": 0.48085100000000003,
+        "maxrss_kib": 18628
+      },
+      "commit": {
+        "wall_s": 0.021681041,
+        "cpu_s": 0.021038,
+        "maxrss_kib": 18756
+      },
+      "history": [
+        "05068339c986fbc129fb9b328593924bbf3fce56e9d1175a55add21161c4203a86",
+        "05c7e1f5df98c97ecebf47b6a599ebb02e420bd4a9cb01d21b40b26371fd98938c"
+      ],
+      "records": 1540,
+      "pack_bytes": 315916,
+      "staged_file_checks": 1000,
+      "historical_file_checks": 2000,
+      "total_wall_s": 0.620666814,
+      "total_cpu_s": 0.501889
+    },
+    {
+      "pair": 0,
+      "lane": "candidate",
+      "count": 1000,
+      "add": {
+        "wall_s": 0.121422466,
+        "cpu_s": 0.119623,
+        "maxrss_kib": 19140
+      },
+      "commit": {
+        "wall_s": 0.038141246,
+        "cpu_s": 0.03690499999999999,
+        "maxrss_kib": 19140
+      },
+      "history": [
+        "05068339c986fbc129fb9b328593924bbf3fce56e9d1175a55add21161c4203a86",
+        "05c7e1f5df98c97ecebf47b6a599ebb02e420bd4a9cb01d21b40b26371fd98938c"
+      ],
+      "records": 1540,
+      "pack_bytes": 315916,
+      "staged_file_checks": 1000,
+      "historical_file_checks": 2000,
+      "total_wall_s": 0.159563712,
+      "total_cpu_s": 0.156528
+    },
+    {
+      "pair": 0,
+      "lane": "git",
+      "count": 1000,
+      "add": {
+        "wall_s": 0.060130058,
+        "cpu_s": 0.057078000000000004,
+        "maxrss_kib": 20036
+      },
+      "commit": {
+        "wall_s": 0.226765897,
+        "cpu_s": 0.151558,
+        "maxrss_kib": 20036
+      },
+      "history": [
+        "4649b174ec85f6c9f5b1df725be24be96dbb33d0",
+        "04aed496ab0f68a639d55cd2bb6c1755584fee9f"
+      ],
+      "staged_file_checks": 1000,
+      "historical_file_checks": 2000,
+      "total_wall_s": 0.286895955,
+      "total_cpu_s": 0.208636
+    },
+    {
+      "pair": 1,
+      "lane": "candidate",
+      "count": 1000,
+      "add": {
+        "wall_s": 0.09861008,
+        "cpu_s": 0.096648,
+        "maxrss_kib": 21108
+      },
+      "commit": {
+        "wall_s": 0.0255891,
+        "cpu_s": 0.023868,
+        "maxrss_kib": 21108
+      },
+      "history": [
+        "05068339c986fbc129fb9b328593924bbf3fce56e9d1175a55add21161c4203a86",
+        "05c7e1f5df98c97ecebf47b6a599ebb02e420bd4a9cb01d21b40b26371fd98938c"
+      ],
+      "records": 1540,
+      "pack_bytes": 315916,
+      "staged_file_checks": 1000,
+      "historical_file_checks": 2000,
+      "total_wall_s": 0.12419918,
+      "total_cpu_s": 0.120516
+    },
+    {
+      "pair": 1,
+      "lane": "git",
+      "count": 1000,
+      "add": {
+        "wall_s": 0.042932023,
+        "cpu_s": 0.042379,
+        "maxrss_kib": 21108
+      },
+      "commit": {
+        "wall_s": 0.012018785,
+        "cpu_s": 0.010026,
+        "maxrss_kib": 21108
+      },
+      "history": [
+        "4649b174ec85f6c9f5b1df725be24be96dbb33d0",
+        "04aed496ab0f68a639d55cd2bb6c1755584fee9f"
+      ],
+      "staged_file_checks": 1000,
+      "historical_file_checks": 2000,
+      "total_wall_s": 0.054950808000000004,
+      "total_cpu_s": 0.052405
+    },
+    {
+      "pair": 1,
+      "lane": "base",
+      "count": 1000,
+      "add": {
+        "wall_s": 0.137321619,
+        "cpu_s": 0.133946,
+        "maxrss_kib": 21224
+      },
+      "commit": {
+        "wall_s": 0.034553392,
+        "cpu_s": 0.032910999999999996,
+        "maxrss_kib": 21224
+      },
+      "history": [
+        "05068339c986fbc129fb9b328593924bbf3fce56e9d1175a55add21161c4203a86",
+        "05c7e1f5df98c97ecebf47b6a599ebb02e420bd4a9cb01d21b40b26371fd98938c"
+      ],
+      "records": 1540,
+      "pack_bytes": 315916,
+      "staged_file_checks": 1000,
+      "historical_file_checks": 2000,
+      "total_wall_s": 0.17187501100000002,
+      "total_cpu_s": 0.166857
+    },
+    {
+      "pair": 2,
+      "lane": "git",
+      "count": 1000,
+      "add": {
+        "wall_s": 0.052040443,
+        "cpu_s": 0.051031999999999994,
+        "maxrss_kib": 21224
+      },
+      "commit": {
+        "wall_s": 0.018047022,
+        "cpu_s": 0.014525999999999999,
+        "maxrss_kib": 21224
+      },
+      "history": [
+        "4649b174ec85f6c9f5b1df725be24be96dbb33d0",
+        "04aed496ab0f68a639d55cd2bb6c1755584fee9f"
+      ],
+      "staged_file_checks": 1000,
+      "historical_file_checks": 2000,
+      "total_wall_s": 0.070087465,
+      "total_cpu_s": 0.06555799999999999
+    },
+    {
+      "pair": 2,
+      "lane": "base",
+      "count": 1000,
+      "add": {
+        "wall_s": 0.152726528,
+        "cpu_s": 0.14732099999999998,
+        "maxrss_kib": 21316
+      },
+      "commit": {
+        "wall_s": 0.02913393,
+        "cpu_s": 0.027282,
+        "maxrss_kib": 21316
+      },
+      "history": [
+        "05068339c986fbc129fb9b328593924bbf3fce56e9d1175a55add21161c4203a86",
+        "05c7e1f5df98c97ecebf47b6a599ebb02e420bd4a9cb01d21b40b26371fd98938c"
+      ],
+      "records": 1540,
+      "pack_bytes": 315916,
+      "staged_file_checks": 1000,
+      "historical_file_checks": 2000,
+      "total_wall_s": 0.181860458,
+      "total_cpu_s": 0.17460299999999998
+    },
+    {
+      "pair": 2,
+      "lane": "candidate",
+      "count": 1000,
+      "add": {
+        "wall_s": 0.123322678,
+        "cpu_s": 0.121202,
+        "maxrss_kib": 21316
+      },
+      "commit": {
+        "wall_s": 0.032192422,
+        "cpu_s": 0.030413,
+        "maxrss_kib": 21316
+      },
+      "history": [
+        "05068339c986fbc129fb9b328593924bbf3fce56e9d1175a55add21161c4203a86",
+        "05c7e1f5df98c97ecebf47b6a599ebb02e420bd4a9cb01d21b40b26371fd98938c"
+      ],
+      "records": 1540,
+      "pack_bytes": 315916,
+      "staged_file_checks": 1000,
+      "historical_file_checks": 2000,
+      "total_wall_s": 0.15551510000000002,
+      "total_cpu_s": 0.151615
+    },
+    {
+      "pair": 3,
+      "lane": "base",
+      "count": 1000,
+      "add": {
+        "wall_s": 0.202635453,
+        "cpu_s": 0.199929,
+        "maxrss_kib": 21316
+      },
+      "commit": {
+        "wall_s": 0.029998086,
+        "cpu_s": 0.027922,
+        "maxrss_kib": 21316
+      },
+      "history": [
+        "05068339c986fbc129fb9b328593924bbf3fce56e9d1175a55add21161c4203a86",
+        "05c7e1f5df98c97ecebf47b6a599ebb02e420bd4a9cb01d21b40b26371fd98938c"
+      ],
+      "records": 1540,
+      "pack_bytes": 315916,
+      "staged_file_checks": 1000,
+      "historical_file_checks": 2000,
+      "total_wall_s": 0.232633539,
+      "total_cpu_s": 0.227851
+    },
+    {
+      "pair": 3,
+      "lane": "candidate",
+      "count": 1000,
+      "add": {
+        "wall_s": 0.102304627,
+        "cpu_s": 0.10105999999999998,
+        "maxrss_kib": 21316
+      },
+      "commit": {
+        "wall_s": 0.026427973,
+        "cpu_s": 0.024591,
+        "maxrss_kib": 21316
+      },
+      "history": [
+        "05068339c986fbc129fb9b328593924bbf3fce56e9d1175a55add21161c4203a86",
+        "05c7e1f5df98c97ecebf47b6a599ebb02e420bd4a9cb01d21b40b26371fd98938c"
+      ],
+      "records": 1540,
+      "pack_bytes": 315916,
+      "staged_file_checks": 1000,
+      "historical_file_checks": 2000,
+      "total_wall_s": 0.1287326,
+      "total_cpu_s": 0.12565099999999998
+    },
+    {
+      "pair": 3,
+      "lane": "git",
+      "count": 1000,
+      "add": {
+        "wall_s": 0.05235489,
+        "cpu_s": 0.051496,
+        "maxrss_kib": 21316
+      },
+      "commit": {
+        "wall_s": 0.013683541,
+        "cpu_s": 0.010068,
+        "maxrss_kib": 21316
+      },
+      "history": [
+        "4649b174ec85f6c9f5b1df725be24be96dbb33d0",
+        "04aed496ab0f68a639d55cd2bb6c1755584fee9f"
+      ],
+      "staged_file_checks": 1000,
+      "historical_file_checks": 2000,
+      "total_wall_s": 0.06603843100000001,
+      "total_cpu_s": 0.061564
+    },
+    {
+      "pair": 4,
+      "lane": "candidate",
+      "count": 1000,
+      "add": {
+        "wall_s": 0.106769096,
+        "cpu_s": 0.10386899999999999,
+        "maxrss_kib": 21492
+      },
+      "commit": {
+        "wall_s": 0.024698821,
+        "cpu_s": 0.023034,
+        "maxrss_kib": 21492
+      },
+      "history": [
+        "05068339c986fbc129fb9b328593924bbf3fce56e9d1175a55add21161c4203a86",
+        "05c7e1f5df98c97ecebf47b6a599ebb02e420bd4a9cb01d21b40b26371fd98938c"
+      ],
+      "records": 1540,
+      "pack_bytes": 315916,
+      "staged_file_checks": 1000,
+      "historical_file_checks": 2000,
+      "total_wall_s": 0.131467917,
+      "total_cpu_s": 0.126903
+    },
+    {
+      "pair": 4,
+      "lane": "git",
+      "count": 1000,
+      "add": {
+        "wall_s": 0.04329296,
+        "cpu_s": 0.042498,
+        "maxrss_kib": 21492
+      },
+      "commit": {
+        "wall_s": 0.011380322,
+        "cpu_s": 0.009744,
+        "maxrss_kib": 21492
+      },
+      "history": [
+        "4649b174ec85f6c9f5b1df725be24be96dbb33d0",
+        "04aed496ab0f68a639d55cd2bb6c1755584fee9f"
+      ],
+      "staged_file_checks": 1000,
+      "historical_file_checks": 2000,
+      "total_wall_s": 0.054673282,
+      "total_cpu_s": 0.052242
+    },
+    {
+      "pair": 4,
+      "lane": "base",
+      "count": 1000,
+      "add": {
+        "wall_s": 0.168672797,
+        "cpu_s": 0.16525299999999998,
+        "maxrss_kib": 21492
+      },
+      "commit": {
+        "wall_s": 0.024950001,
+        "cpu_s": 0.023308,
+        "maxrss_kib": 21492
+      },
+      "history": [
+        "05068339c986fbc129fb9b328593924bbf3fce56e9d1175a55add21161c4203a86",
+        "05c7e1f5df98c97ecebf47b6a599ebb02e420bd4a9cb01d21b40b26371fd98938c"
+      ],
+      "records": 1540,
+      "pack_bytes": 315916,
+      "staged_file_checks": 1000,
+      "historical_file_checks": 2000,
+      "total_wall_s": 0.193622798,
+      "total_cpu_s": 0.18856099999999998
+    },
+    {
+      "pair": 5,
+      "lane": "git",
+      "count": 1000,
+      "add": {
+        "wall_s": 0.04827732,
+        "cpu_s": 0.047438999999999995,
+        "maxrss_kib": 21492
+      },
+      "commit": {
+        "wall_s": 0.008703348,
+        "cpu_s": 0.006608999999999999,
+        "maxrss_kib": 21492
+      },
+      "history": [
+        "4649b174ec85f6c9f5b1df725be24be96dbb33d0",
+        "04aed496ab0f68a639d55cd2bb6c1755584fee9f"
+      ],
+      "staged_file_checks": 1000,
+      "historical_file_checks": 2000,
+      "total_wall_s": 0.056980668,
+      "total_cpu_s": 0.05404799999999999
+    },
+    {
+      "pair": 5,
+      "lane": "base",
+      "count": 1000,
+      "add": {
+        "wall_s": 0.237554338,
+        "cpu_s": 0.23527099999999998,
+        "maxrss_kib": 21492
+      },
+      "commit": {
+        "wall_s": 0.026483108,
+        "cpu_s": 0.02531,
+        "maxrss_kib": 21492
+      },
+      "history": [
+        "05068339c986fbc129fb9b328593924bbf3fce56e9d1175a55add21161c4203a86",
+        "05c7e1f5df98c97ecebf47b6a599ebb02e420bd4a9cb01d21b40b26371fd98938c"
+      ],
+      "records": 1540,
+      "pack_bytes": 315916,
+      "staged_file_checks": 1000,
+      "historical_file_checks": 2000,
+      "total_wall_s": 0.264037446,
+      "total_cpu_s": 0.26058099999999995
+    },
+    {
+      "pair": 5,
+      "lane": "candidate",
+      "count": 1000,
+      "add": {
+        "wall_s": 0.10288254,
+        "cpu_s": 0.10115199999999999,
+        "maxrss_kib": 21492
+      },
+      "commit": {
+        "wall_s": 0.021560492,
+        "cpu_s": 0.020413,
+        "maxrss_kib": 21492
+      },
+      "history": [
+        "05068339c986fbc129fb9b328593924bbf3fce56e9d1175a55add21161c4203a86",
+        "05c7e1f5df98c97ecebf47b6a599ebb02e420bd4a9cb01d21b40b26371fd98938c"
+      ],
+      "records": 1540,
+      "pack_bytes": 315916,
+      "staged_file_checks": 1000,
+      "historical_file_checks": 2000,
+      "total_wall_s": 0.124443032,
+      "total_cpu_s": 0.12156499999999999
+    },
+    {
+      "pair": 6,
+      "lane": "base",
+      "count": 1000,
+      "add": {
+        "wall_s": 0.154451227,
+        "cpu_s": 0.152463,
+        "maxrss_kib": 21492
+      },
+      "commit": {
+        "wall_s": 0.025918677,
+        "cpu_s": 0.024609,
+        "maxrss_kib": 21492
+      },
+      "history": [
+        "05068339c986fbc129fb9b328593924bbf3fce56e9d1175a55add21161c4203a86",
+        "05c7e1f5df98c97ecebf47b6a599ebb02e420bd4a9cb01d21b40b26371fd98938c"
+      ],
+      "records": 1540,
+      "pack_bytes": 315916,
+      "staged_file_checks": 1000,
+      "historical_file_checks": 2000,
+      "total_wall_s": 0.180369904,
+      "total_cpu_s": 0.17707199999999998
+    },
+    {
+      "pair": 6,
+      "lane": "candidate",
+      "count": 1000,
+      "add": {
+        "wall_s": 0.171558357,
+        "cpu_s": 0.169215,
+        "maxrss_kib": 21492
+      },
+      "commit": {
+        "wall_s": 0.030677461,
+        "cpu_s": 0.027568,
+        "maxrss_kib": 21492
+      },
+      "history": [
+        "05068339c986fbc129fb9b328593924bbf3fce56e9d1175a55add21161c4203a86",
+        "05c7e1f5df98c97ecebf47b6a599ebb02e420bd4a9cb01d21b40b26371fd98938c"
+      ],
+      "records": 1540,
+      "pack_bytes": 315916,
+      "staged_file_checks": 1000,
+      "historical_file_checks": 2000,
+      "total_wall_s": 0.20223581799999998,
+      "total_cpu_s": 0.196783
+    },
+    {
+      "pair": 6,
+      "lane": "git",
+      "count": 1000,
+      "add": {
+        "wall_s": 0.082080052,
+        "cpu_s": 0.08001699999999999,
+        "maxrss_kib": 21492
+      },
+      "commit": {
+        "wall_s": 0.02384235,
+        "cpu_s": 0.020538999999999998,
+        "maxrss_kib": 21492
+      },
+      "history": [
+        "4649b174ec85f6c9f5b1df725be24be96dbb33d0",
+        "04aed496ab0f68a639d55cd2bb6c1755584fee9f"
+      ],
+      "staged_file_checks": 1000,
+      "historical_file_checks": 2000,
+      "total_wall_s": 0.105922402,
+      "total_cpu_s": 0.10055599999999999
+    },
+    {
+      "pair": 7,
+      "lane": "candidate",
+      "count": 1000,
+      "add": {
+        "wall_s": 0.129922069,
+        "cpu_s": 0.12767399999999998,
+        "maxrss_kib": 21492
+      },
+      "commit": {
+        "wall_s": 0.031309831,
+        "cpu_s": 0.029834,
+        "maxrss_kib": 21492
+      },
+      "history": [
+        "05068339c986fbc129fb9b328593924bbf3fce56e9d1175a55add21161c4203a86",
+        "05c7e1f5df98c97ecebf47b6a599ebb02e420bd4a9cb01d21b40b26371fd98938c"
+      ],
+      "records": 1540,
+      "pack_bytes": 315916,
+      "staged_file_checks": 1000,
+      "historical_file_checks": 2000,
+      "total_wall_s": 0.1612319,
+      "total_cpu_s": 0.15750799999999998
+    },
+    {
+      "pair": 7,
+      "lane": "git",
+      "count": 1000,
+      "add": {
+        "wall_s": 0.06191609,
+        "cpu_s": 0.059095999999999996,
+        "maxrss_kib": 21492
+      },
+      "commit": {
+        "wall_s": 0.013725045,
+        "cpu_s": 0.011767999999999999,
+        "maxrss_kib": 21492
+      },
+      "history": [
+        "4649b174ec85f6c9f5b1df725be24be96dbb33d0",
+        "04aed496ab0f68a639d55cd2bb6c1755584fee9f"
+      ],
+      "staged_file_checks": 1000,
+      "historical_file_checks": 2000,
+      "total_wall_s": 0.075641135,
+      "total_cpu_s": 0.070864
+    },
+    {
+      "pair": 7,
+      "lane": "base",
+      "count": 1000,
+      "add": {
+        "wall_s": 0.226050361,
+        "cpu_s": 0.206837,
+        "maxrss_kib": 21520
+      },
+      "commit": {
+        "wall_s": 0.030557034,
+        "cpu_s": 0.027655,
+        "maxrss_kib": 21520
+      },
+      "history": [
+        "05068339c986fbc129fb9b328593924bbf3fce56e9d1175a55add21161c4203a86",
+        "05c7e1f5df98c97ecebf47b6a599ebb02e420bd4a9cb01d21b40b26371fd98938c"
+      ],
+      "records": 1540,
+      "pack_bytes": 315916,
+      "staged_file_checks": 1000,
+      "historical_file_checks": 2000,
+      "total_wall_s": 0.256607395,
+      "total_cpu_s": 0.23449199999999998
+    },
+    {
+      "pair": 8,
+      "lane": "git",
+      "count": 1000,
+      "add": {
+        "wall_s": 0.050330827,
+        "cpu_s": 0.049640000000000004,
+        "maxrss_kib": 21520
+      },
+      "commit": {
+        "wall_s": 0.017761754,
+        "cpu_s": 0.015241,
+        "maxrss_kib": 21520
+      },
+      "history": [
+        "4649b174ec85f6c9f5b1df725be24be96dbb33d0",
+        "04aed496ab0f68a639d55cd2bb6c1755584fee9f"
+      ],
+      "staged_file_checks": 1000,
+      "historical_file_checks": 2000,
+      "total_wall_s": 0.068092581,
+      "total_cpu_s": 0.06488100000000001
+    },
+    {
+      "pair": 8,
+      "lane": "base",
+      "count": 1000,
+      "add": {
+        "wall_s": 0.244973768,
+        "cpu_s": 0.220198,
+        "maxrss_kib": 21520
+      },
+      "commit": {
+        "wall_s": 0.033570122,
+        "cpu_s": 0.032337,
+        "maxrss_kib": 21520
+      },
+      "history": [
+        "05068339c986fbc129fb9b328593924bbf3fce56e9d1175a55add21161c4203a86",
+        "05c7e1f5df98c97ecebf47b6a599ebb02e420bd4a9cb01d21b40b26371fd98938c"
+      ],
+      "records": 1540,
+      "pack_bytes": 315916,
+      "staged_file_checks": 1000,
+      "historical_file_checks": 2000,
+      "total_wall_s": 0.27854389,
+      "total_cpu_s": 0.252535
+    },
+    {
+      "pair": 8,
+      "lane": "candidate",
+      "count": 1000,
+      "add": {
+        "wall_s": 0.111825421,
+        "cpu_s": 0.11005,
+        "maxrss_kib": 21520
+      },
+      "commit": {
+        "wall_s": 0.030162895,
+        "cpu_s": 0.028593,
+        "maxrss_kib": 21520
+      },
+      "history": [
+        "05068339c986fbc129fb9b328593924bbf3fce56e9d1175a55add21161c4203a86",
+        "05c7e1f5df98c97ecebf47b6a599ebb02e420bd4a9cb01d21b40b26371fd98938c"
+      ],
+      "records": 1540,
+      "pack_bytes": 315916,
+      "staged_file_checks": 1000,
+      "historical_file_checks": 2000,
+      "total_wall_s": 0.141988316,
+      "total_cpu_s": 0.138643
+    }
+  ],
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "method": "fresh disposable directories, exact actual staged and committed file images; same explicit selection all paths; no preexisting history",
+  "git_version": "git version 2.56.1",
+  "exact_native_witness": {
+    "stage": {
+      "HEAD": "416e22d8218bcd2347e25ccd5010ddf883b390111f61812c3a378ca1927aa24e",
+      "format": "0b5665bc417b1c17576e038e894cd8700970e15bdf048e6d1a1f3532a6b1209e",
+      "index": "6134e56fba7227940ef6a2412c2bad8a66e1571291c4b7eb775e81661f921767",
+      "pack-7453ae4b74327030edf5dd50054c4d53b41c440d19128dd99e868026c05409a9.idx": "2d071545828cea384b3e34a82c2a733dd9b125db131c379c2d4bf9680954a41a",
+      "pack-7453ae4b74327030edf5dd50054c4d53b41c440d19128dd99e868026c05409a9.pack": "4830d580959e6445384d51870693c5af028da182951be6c808f38df5c905b3ba",
+      "pack-957d3cb73db596b0f44e1d76df06840dd2f97392d45ba14227d481ca9983615f.idx": "89cbbbc72e2e2cdc7103fa7eb5f45c8d1e8ceacfa69d2fafabbbbce47713badc",
+      "pack-957d3cb73db596b0f44e1d76df06840dd2f97392d45ba14227d481ca9983615f.pack": "767ff6b155b9dddd894f8d31caaf17e6dd65867d13611120eaa740ad17090cbb",
+      "pack-b1670fc198665b5784bf009637cdec4d5ddd694adedad8efa402c20198c51500.idx": "f8c2c3d5e18c9914e4d09c90399d62820097c226c4ba58985be4f102904d7b44",
+      "pack-b1670fc198665b5784bf009637cdec4d5ddd694adedad8efa402c20198c51500.pack": "5a123e7965a85db062a7922197c5686021f1a3ada3037e03d1084de09a7b0daa",
+      "pack-catalog": "fd5202633ec5c9959f83d4790a757691eb91c218ac2693bb574e56b7e28887f6",
+      "refs/c316ccb36a95a977918874d43e722a5a7d9ef74b138f3b76078f6993c14a799f.ref": "706ffc6625788d8af4820b27f6ee10469492db21abbccf93934cb50d7cb163fe"
+    },
+    "final": {
+      "HEAD": "416e22d8218bcd2347e25ccd5010ddf883b390111f61812c3a378ca1927aa24e",
+      "format": "0b5665bc417b1c17576e038e894cd8700970e15bdf048e6d1a1f3532a6b1209e",
+      "index": "77fe11351643f35ed107289837d4142daf30310a620a1329d46f80faf13bed25",
+      "pack-7453ae4b74327030edf5dd50054c4d53b41c440d19128dd99e868026c05409a9.idx": "2d071545828cea384b3e34a82c2a733dd9b125db131c379c2d4bf9680954a41a",
+      "pack-7453ae4b74327030edf5dd50054c4d53b41c440d19128dd99e868026c05409a9.pack": "4830d580959e6445384d51870693c5af028da182951be6c808f38df5c905b3ba",
+      "pack-957d3cb73db596b0f44e1d76df06840dd2f97392d45ba14227d481ca9983615f.idx": "89cbbbc72e2e2cdc7103fa7eb5f45c8d1e8ceacfa69d2fafabbbbce47713badc",
+      "pack-957d3cb73db596b0f44e1d76df06840dd2f97392d45ba14227d481ca9983615f.pack": "767ff6b155b9dddd894f8d31caaf17e6dd65867d13611120eaa740ad17090cbb",
+      "pack-b1670fc198665b5784bf009637cdec4d5ddd694adedad8efa402c20198c51500.idx": "f8c2c3d5e18c9914e4d09c90399d62820097c226c4ba58985be4f102904d7b44",
+      "pack-b1670fc198665b5784bf009637cdec4d5ddd694adedad8efa402c20198c51500.pack": "5a123e7965a85db062a7922197c5686021f1a3ada3037e03d1084de09a7b0daa",
+      "pack-catalog": "a3d03d0da96ee6aacaa8a5719a29710624021d27495e8ad43605b1a4e1115952",
+      "pack-e933eb03eed8f767a75f25828a8e844e1b8d1a216936fd2bfea4f62bb8dd5c44.idx": "b44a6b5d5ffa7843838beb04300a8d57f683c26877e4bdbdbf3974e18785cc23",
+      "pack-e933eb03eed8f767a75f25828a8e844e1b8d1a216936fd2bfea4f62bb8dd5c44.pack": "4484e73c3737a9850ba9ed01abb4f1007af0ffa77f75a6051261a576856d34cc",
+      "refs/c316ccb36a95a977918874d43e722a5a7d9ef74b138f3b76078f6993c14a799f.ref": "1c62498e41d6318260a7a0a090aeebbc6f548ce4cfcfd809248d3eb7d7fe4e8e"
+    },
+    "history": [
+      "05068339c986fbc129fb9b328593924bbf3fce56e9d1175a55add21161c4203a86",
+      "05c7e1f5df98c97ecebf47b6a599ebb02e420bd4a9cb01d21b40b26371fd98938c"
+    ]
+  }
+}
