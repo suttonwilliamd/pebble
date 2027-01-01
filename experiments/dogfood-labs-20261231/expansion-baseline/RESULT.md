@@ -1,0 +1,3 @@
+# Existing repository expansion baseline
+
+Actual 1000-file initial commit, then explicitly stage 128 or 1000 new small files. Four matched native/Git pairs each, all 16 verified, pinned CPU2 for all lanes. Initial setup excluded. Median combined native/Git 126.087/45.893 ms (128 new), 503.635/103.867 ms (1000 new); ADD native/Git 108.416/27.224 and 472.140/78.347 ms. Qualified bounded native b27420b. New path validation scans every prior entry and repeatedly lowercases it for each newly selected path; isolate a bounded operation-local ordered lower-path membership/prefix index, preserve exact original alias and ancestor/descendant rules plus independent final checks. No current source change. Git still faster.
