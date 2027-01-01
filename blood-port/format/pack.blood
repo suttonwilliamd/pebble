@@ -149,10 +149,24 @@ priv fn read_packed_record(meta: std.os.DirFd,pack: PackInfo,e: PackEntry,mut bu
     // Reconfirm the record header on the reopened physical file, in addition
     // to the session's full checksum and the logical object SHA below.
     require(e.offset>=RECORD_HEADER,"pack-record-bounds")?
-    let rh=pread_bytes(fd,e.offset-RECORD_HEADER,RECORD_HEADER)?
-    let actual=parse_pack_header(rh.view_of(),e.offset)?
-    require(actual.id==e.id && actual.codec==e.codec && actual.raw_size==e.raw_size && actual.stored_size==e.stored_size,"pack-changed")?
-    let stored=pread_bytes(fd,e.offset,e.stored_size)?
+    // Read the exact adjacent header and stored bytes in one bounded call for
+    // small raw records. The locator's physical extent was already validated
+    // by pack framing, no unrelated bytes are included. Header equality is
+    // still required before decoding/authenticating the selected payload.
+    // Compressed and larger records retain the original two reads.
+    let stored=if e.codec==0&&e.stored_size<=512{
+        let both=pread_bytes(fd,e.offset-RECORD_HEADER,RECORD_HEADER+e.stored_size)?
+        let actual=parse_pack_header(both.view_of()[..RECORD_HEADER],e.offset)?
+        require(actual.id==e.id && actual.codec==e.codec && actual.raw_size==e.raw_size && actual.stored_size==e.stored_size,"pack-changed")?
+        let payload=std.bytes.Bytes.with_capacity(e.stored_size)
+        payload.push_bytes(both.view_of()[RECORD_HEADER..])
+        move payload
+    }else{
+        let rh=pread_bytes(fd,e.offset-RECORD_HEADER,RECORD_HEADER)?
+        let actual=parse_pack_header(rh.view_of(),e.offset)?
+        require(actual.id==e.id && actual.codec==e.codec && actual.raw_size==e.raw_size && actual.stored_size==e.stored_size,"pack-changed")?
+        pread_bytes(fd,e.offset,e.stored_size)?
+    }
     let wire=if e.codec==0 {move stored} else {
         let output: Vec<u8>=[]
         let options=std.compress.deflate.Options{max_out:e.raw_size,max_blocks:e.stored_size*8,size_hint:e.raw_size}
