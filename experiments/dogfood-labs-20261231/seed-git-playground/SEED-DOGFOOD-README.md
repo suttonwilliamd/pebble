@@ -20,3 +20,25 @@ On failure, the script retains only its newly created playground for inspection;
 After PASS, the Pebble repository lives at `~/pebble-playground/repo`. Use the bundle's existing smoke/demo commands to make edits and practice staging, committing, status, diff, and recovery there. Use new 0700 intent directories for each new ADD and COMMIT; retain prior directories for exact retry. The copied tree has one independent Pebble commit, not the original Git history. Do not use it as your only repository copy.
 
 The tests use an independent tiny disposable Git fixture with binary, Unicode, space-containing, hidden and executable files, dirty/untracked source files, path/collision refusal, and a pinned older ref. Native Windows/WSL execution remains untested; Python and Git must be available locally.
+
+## Less repetitive daily commands
+
+The optional `pebble-playground.py` convenience wrapper uses the same exact guarded CLI and your separate seeded playground. It creates and retains unique private native intent directories automatically, never stages unspecified work, and keeps existing ADD/COMMIT recovery semantics. It doesn't provide implicit restore, checkout, remotes, a Git migration or production support.
+
+Set shell variables to your own local paths and invoke the wrapper:
+
+```bash
+BUNDLE=~/pebble-guarded-linux-x86_64-7fc40d5
+PLAYGROUND=~/pebble-playground
+python3 pebble-playground.py --bundle "$BUNDLE" --playground "$PLAYGROUND" status
+python3 pebble-playground.py --bundle "$BUNDLE" --playground "$PLAYGROUND" diff
+python3 pebble-playground.py --bundle "$BUNDLE" --playground "$PLAYGROUND" add src/file.txt
+python3 pebble-playground.py --bundle "$BUNDLE" --playground "$PLAYGROUND" commit "My change" --author "Your Name" --email "your@example.invalid"
+python3 pebble-playground.py --bundle "$BUNDLE" --playground "$PLAYGROUND" fsck
+```
+
+Edit files inside the playground's `repo/` directory, not the original Git repo. Rename/move is not automatic: perform an explicit add and, if appropriate, an explicit `--delete old/path` after removing the old tracked file in the playground. `add` accepts multiple explicit paths and repeated `--delete`. Commit identity defaults to a disposable Dogfood identity if omitted. Use quotes around paths containing spaces. For option-like paths, use `--` before positional files. The wrapper supports `status`, `diff`, `log`, `fsck`, `show REVISION [PATH]`, `add FILE...`, `commit MESSAGE`, and `resume OPERATION_ID`.
+
+Each write reports its operation ID and retains a mode-0700 directory under the playground's `operations/`. If a write is interrupted and an intent was durably prepared, use the exact reported ID with `resume`; the underlying native CLI may refuse a stale or incomplete intent. Do not delete evidence or blindly retry a different selection. The wrapper never automatically retries or purges prior intent directories.
+
+Verification: a disposable local fixture passed explicit stage/add/delete/commit, both exact successful-intent reaffirmations, native injected interruption after pack publication followed by exact wrapper resume, invalid/duplicate selection refusals, and unrelated dirty-file preservation. A separate disposable copy of the same verified real 400-file Blood source playground passed a selected edit, new binary file, explicit deletion, retained unrelated dirty bytes, strict fsck, and byte/hash readback of every committed file; original seeded repository and its intent directories were unchanged. This is workflow convenience evidence, not a speed benchmark or proof for untested platforms.
