@@ -1,0 +1,53 @@
+Initialized empty fast Pebble repository in /tmp/pebble-dogfood-smoke.q6Agxl9L/repo
+OK incremental staged reaffirmed=false file_syncs=10 directory_syncs=6
+OK incremental staged reaffirmed=true file_syncs=9 directory_syncs=5
+OK incremental mode=new commit=pv2:commit:sha256:347d90ce82395e50fd93b5a9c3094a944182796f45cc36d9a21d1e4a41a043a6 file_syncs=18 directory_syncs=10
+OK incremental mode=already-complete commit=pv2:commit:sha256:347d90ce82395e50fd93b5a9c3094a944182796f45cc36d9a21d1e4a41a043a6 file_syncs=10 directory_syncs=4
+Verified 8 stored objects and all references
+On branch main
+?? .pebbleignore
+ M src/a.txt
+ M src/b.txt
+diff --pebble "src/a.txt"
+old mode regular
+new mode regular
+--- "a/src/a.txt"
++++ "b/src/a.txt"
+@@ -1,1 +1,1 @@
+-hello first revision
++hello second revision
+diff --pebble "src/b.txt"
+old mode regular
+new mode regular
+--- "a/src/b.txt"
++++ "b/src/b.txt"
+@@ -1,1 +1,1 @@
+-unrelated original
++unrelated local dirty
+OK incremental staged reaffirmed=false file_syncs=19 directory_syncs=6
+OK incremental mode=new commit=pv2:commit:sha256:94c9c3b0ce9f7e2ed03e87962b45d858104a15deeda1246de84c92e21eda23b3 file_syncs=27 directory_syncs=10
+commit pv2:commit:sha256:94c9c3b0ce9f7e2ed03e87962b45d858104a15deeda1246de84c92e21eda23b3
+Author: Dogfood <dogfood@example.invalid>
+Date:   Fri Jan 15 08:00:01 2027 +0000
+
+    second smoke
+
+Committer: Dogfood <dogfood@example.invalid>
+
+commit pv2:commit:sha256:347d90ce82395e50fd93b5a9c3094a944182796f45cc36d9a21d1e4a41a043a6
+Author: Dogfood <dogfood@example.invalid>
+Date:   Fri Jan 15 08:00:00 2027 +0000
+
+    initial smoke
+
+Committer: Dogfood <dogfood@example.invalid>
+
+hello second revision
+OK
+Verified 13 stored objects and all references
+OK branch created
+OK branch switched
+Verified 13 stored objects and all references
+On branch smoke
+?? .pebbleignore
+PASS disposable dogfood smoke: add, retry, commit, diff, show, preserve unrelated dirty content, restore, same-tree branch, fsck
