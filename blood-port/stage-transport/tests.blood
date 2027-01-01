@@ -22,7 +22,7 @@ test "batch duplicate or invalid envelope refused"{
     let a=obj(1,1,13)
     let duplicate:Vec<pebble.ingest.PlannedObject>=[a,a]
     let failed=false
-    let _=make_sink(duplicate) catch {pv2.CodecError{rule}=>{assert rule=="batch-address";failed=true;Sink{slots:Map.new<pv2.ID,Slot>(),written:Set.new<pv2.ID>(),total:0}}}
+    let _=make_sink(duplicate) catch {pv2.CodecError{rule}=>{assert rule=="batch-address";failed=true;Sink{slots:Map.new<pv2.ID,Slot>(),written:Set.new<pv2.ID>(),total:0,memory_mode:false,wires:Map.new<pv2.ID,std.bytes.Bytes>()}}}
     assert failed
     let short:Vec<pebble.ingest.PlannedObject>=[obj(1,1,12)]
     let _=make_sink(short) catch {pv2.CodecError{rule}=>{assert rule=="batch-envelope";return}}
@@ -32,7 +32,7 @@ test "batch aggregate and count bounds"{
     let large:Vec<pebble.ingest.PlannedObject>=[]
     for i in 0..9{large.push(obj(1,i.to_u8(),pv2.MAX_CHUNK+pv2.HEADER_SIZE))}
     let failed=false
-    let _=make_sink(large) catch {pv2.CodecError{rule}=>{assert rule=="batch-size";failed=true;Sink{slots:Map.new<pv2.ID,Slot>(),written:Set.new<pv2.ID>(),total:0}}}
+    let _=make_sink(large) catch {pv2.CodecError{rule}=>{assert rule=="batch-size";failed=true;Sink{slots:Map.new<pv2.ID,Slot>(),written:Set.new<pv2.ID>(),total:0,memory_mode:false,wires:Map.new<pv2.ID,std.bytes.Bytes>()}}}
     assert failed
     let too_many:Vec<pebble.ingest.PlannedObject>=[]
     for i in 0..8193{too_many.push(obj(1,1,13))}
@@ -52,4 +52,21 @@ test "arbitrary shuffled slot layouts remain sorted" (seed:u64,mut tape:std.Tape
         offset+=41+o.wire_bytes
     }
     assert sink.total==offset
+}
+
+test "memory transport emits exact sorted canonical slots"{
+    let a=pv2.empty_record(1);a.chunk.push_bytes("a")
+    let b=pv2.empty_record(1);b.chunk.push_bytes("bc")
+    let aw=pv2.encode(a)?;let bw=pv2.encode(b)?
+    let ai=pv2.object_id(aw.view_of())?;let bi=pv2.object_id(bw.view_of())?
+    let objects:Vec<pebble.ingest.PlannedObject>=[pebble.ingest.PlannedObject{id:bi,wire_bytes:bw.len()},pebble.ingest.PlannedObject{id:ai,wire_bytes:aw.len()}]
+    let sink=make_sink(objects)?
+    sink.memory_mode=true
+    sink.written.insert(ai);sink.written.insert(bi)
+    sink.wires.insert(ai,aw.clone());sink.wires.insert(bi,bw.clone())
+    let actual=assemble_memory(sink,objects)?
+    let sorted=objects.clone();sorted.sort_by{a,b=>std.bytes.cmp(a.id.digest,b.id.digest)}
+    let expected=std.bytes.Bytes.new();expected.push_str("PBBATCH");expected.push_byte(0);expected.push_u32_be(2)
+    for o in sorted{expected.push_byte(1);expected.push_bytes(o.id.digest);expected.push_u64_be(o.wire_bytes);if o.id==ai{expected.push_bytes(aw.view_of())}else{expected.push_bytes(bw.view_of())}}
+    assert std.bytes.cmp(actual.view_of(),expected.view_of())==.Equal
 }

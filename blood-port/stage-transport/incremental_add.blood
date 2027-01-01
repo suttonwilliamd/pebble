@@ -9,6 +9,7 @@ pub fn incremental_transport_at(root:std.os.DirFd,captures:Vec<str>,deletes:Vec<
     pv2.require(caps.staging&&!caps.filesystem&&!plan.requires_staging&&plan.state.next==pebble.staging.zero()&&(plan.state.base.kind==5||(plan.state.base==pebble.staging.zero()&&plan.state.head=="heads/main"))&&captures.len()+deletes.len()>0&&captures.len()+deletes.len()<=10000&&plan.objects.len()<=8192,"incremental-add-transport-admission")?
     for e in plan.entries{pv2.require(e.mode<2,"incremental-add-regular-only")?}
     let sink=make_sink(plan.objects)?
+    sink.memory_mode=sink.total<=MEMORY_BATCH_LIMIT
     let spool=std.os.open("/tmp",TMP_FLAGS,384) catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"anonymous-spool-unavailable"}}
     defer std.os.close_quiet(move spool)
     header(spool,sink)?
