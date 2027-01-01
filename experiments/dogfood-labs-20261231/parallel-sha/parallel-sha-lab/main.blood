@@ -1,0 +1,29 @@
+namespace pebble.parallel_sha_lab
+
+// Same order, same SHA256 inputs, no filesystem/FFI, no shared mutable state.
+priv fn sequential(items:Vec<std.bytes.Bytes>)->Vec<[u8;32]>{
+    let out:Vec<[u8;32]>=[];for v in items{out.push(std.crypto.sha256(v.view_of()))};out
+}
+priv fn parallel(items:Vec<std.bytes.Bytes>)->Vec<[u8;32]> needs {std.tasks.Tasks}{
+    std.tasks.par_map_dynamic(items,32,{v=>std.crypto.sha256(v.view_of())})
+}
+pub fn main()->u8 needs {std.sys.Env,std.sys.Stdio}{
+    let args=std.os.args()
+    if args.len()!=2{return 2}
+    let lane=args[0]
+    let count:u64=if args[1]=="small"{128}else if args[1]=="medium"{4096}else{16384}
+    let items:Vec<std.bytes.Bytes>=[]
+    for i in 0..count{
+        let n=4096+(i%31)
+        let b=std.bytes.Bytes.with_capacity(n)
+        for j in 0..n{b.push_byte(((j+i)%251).to_u8())}
+        items.push(move b)
+    }
+    let start=std.perf.now_ns()
+    let hashes=if lane=="pool"{provide {std.tasks.PoolTasks}{parallel(items)}}else{sequential(items)}
+    let elapsed=std.perf.now_ns()-start
+    let digest=std.crypto.Sha256.new()
+    for h in hashes{digest.update(h)}
+    std.sys.Stdio.write_out("$lane\t$count\t$elapsed\t${std.enc.hex_32(digest.finish())}\n") catch {std.sys.IoError{..}=>return 1}
+    0
+}
