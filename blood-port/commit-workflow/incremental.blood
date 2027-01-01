@@ -195,14 +195,14 @@ priv fn fast_pin(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.Dir
     fast_meta_pin(path,root,meta,objects,refs,wt,writer,p,uncertain)?
     incremental_intent_pin(intent_path,intent_dir,intent_old,bound,uncertain)?
 }
-priv fn fast_auth_pin(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,p:Proof,snapshot:pv2.IncrementalSnapshot,intent_path:str,intent_dir:std.os.DirFd,intent_old:Old,bound:Binding,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+priv fn fast_auth_pin(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,p:Proof,snapshot:pv2.IncrementalSnapshot,intent_path:str,intent_dir:std.os.DirFd,intent_old:Old,bound:Binding,uncertain:bool) needs {std.os.Libc,std.sys.Fs,std.tasks.Tasks} fails {PublishError}{
     fast_meta_pin(path,root,meta,objects,refs,wt,writer,p,uncertain)?
     incremental_intent_pin(intent_path,intent_dir,intent_old,bound,uncertain)?
-    pv2.incremental_repin_at(meta,objects,snapshot) catch {pv2.CodecError{rule}=>fail error("pins",rule,uncertain,0)}
+    pv2.incremental_repin_at_parallel(meta,objects,snapshot) catch {pv2.CodecError{rule}=>fail error("pins",rule,uncertain,0)}
     fast_meta_pin(path,root,meta,objects,refs,wt,writer,p,uncertain)?
     incremental_intent_pin(intent_path,intent_dir,intent_old,bound,uncertain)?
 }
-priv fn fast_publish_local(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,p:Proof,snapshot:pv2.IncrementalSnapshot,intent_path:str,intent_dir:std.os.DirFd,intent_old:Old,bound:Binding,dir:std.os.DirFd,leaf:str,old:Old,wire:[u8],label:str,fault:Fault,uncertain:bool)->Old needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+priv fn fast_publish_local(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,p:Proof,snapshot:pv2.IncrementalSnapshot,intent_path:str,intent_dir:std.os.DirFd,intent_old:Old,bound:Binding,dir:std.os.DirFd,leaf:str,old:Old,wire:[u8],label:str,fault:Fault,uncertain:bool)->Old needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,std.tasks.Tasks} fails {PublishError}{
     let staged=stage(dir,leaf,wire,label,fault) catch {PublishError{stage,reason,uncertain:inner,native_code}=>fail error(stage,reason,uncertain||inner,native_code)}
     let result=try{
         hook(fault,"$label-before",uncertain)?
@@ -250,7 +250,7 @@ priv fn fast_reader(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,p:P
     let state=pv2.incremental_read_commit_state_at(meta,objects,refs,p.marker.bytes.view_of(),p.head.bytes.view_of(),p.branch.bytes.view_of(),base,tree) catch {pv2.CodecError{rule}=>fail codec(rule)}
     move state.snapshot
 }
-priv fn fast_finish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,intent_path:str,intent_dir:std.os.DirFd,intent_old:Old,bound:Binding,b:FastBundle,mut p:Proof,plan:pebble.commitintent.CommitPlan,mut snapshot:pv2.IncrementalSnapshot,fault:Fault,append_files:u64,append_dirs:u64)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+priv fn fast_finish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,intent_path:str,intent_dir:std.os.DirFd,intent_old:Old,bound:Binding,b:FastBundle,mut p:Proof,plan:pebble.commitintent.CommitPlan,mut snapshot:pv2.IncrementalSnapshot,fault:Fault,append_files:u64,append_dirs:u64)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,std.tasks.Tasks} fails {PublishError}{
     let budget=pv2.MAX_GRAPH_READ
     let stored=pv2.incremental_load_at(meta,objects,mut snapshot,plan.id,mut budget) catch {pv2.CodecError{rule}=>fail error("intent",rule,true,0)}
     require(std.bytes.cmp(stored.wire.view_of(),b.commit.wire.view_of())==.Equal,"intent","incremental-commit-object-mismatch",true)?
@@ -285,7 +285,7 @@ priv fn fast_finish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.
     fast_auth_pin(path,root,meta,objects,refs,wt,writer,p,snapshot,intent_path,intent_dir,intent_old,bound,true)?
     Outcome{file_syncs:syncs,directory_syncs:dirs,mode:plan.mode.clone(),commit:plan.id}
 }
-priv fn fast_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,intent_path:str,identity:Option<pv2.Identity>,local:Fault,pack:Fault,writer_fault:Fault)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+priv fn fast_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,intent_path:str,identity:Option<pv2.Identity>,local:Fault,pack:Fault,writer_fault:Fault)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,std.tasks.Tasks} fails {PublishError}{
     let bound=bound_dirs(root,meta)?
     let intent_dir=external_intent_dir(intent_path,bound)?
     defer std.os.DirFd.close_quiet(move intent_dir)
@@ -393,7 +393,7 @@ priv fn fast_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.
     let extra=if identity is .Some(_){2u64}else{1u64}
     Outcome{commit:out.commit,mode:move out.mode,file_syncs:out.file_syncs+extra,directory_syncs:out.directory_syncs+extra}
 }
-priv fn fast_commit(path:str,intent_path:str,identity:Option<pv2.Identity>,local:Fault,pack:Fault,writer_fault:Fault)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+priv fn fast_commit(path:str,intent_path:str,identity:Option<pv2.Identity>,local:Fault,pack:Fault,writer_fault:Fault)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,std.tasks.Tasks} fails {PublishError}{
     let root=open_root(path)?
     defer std.os.DirFd.close_quiet(move root)
     let meta=open_child(root,".pebble")?
@@ -424,7 +424,7 @@ priv fn fast_commit(path:str,intent_path:str,identity:Option<pv2.Identity>,local
     hook(writer_fault,"release",true)?
     out
 }
-priv fn fast_run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+priv fn fast_run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native,std.tasks.Tasks} fails {PublishError}{
     let n=if args[0]=="fast-commit"{11u64}else{3u64}
     require(args.len()>=n,"args","incremental-commit-arguments",false)?
     let local=no_fault();let pack=no_fault();let writer=no_fault()

@@ -266,6 +266,48 @@ priv fn incremental_rehash_selected_runs(meta:std.os.DirFd,snapshot:IncrementalS
     let budget=MAX_GRAPH_READ
     let count:u64=0
     for p in snapshot.packs{
+        let selected=false
+        for e in p.entries{if snapshot.touched.contains(e.id){selected=true;break}}
+        if !selected{continue}
+        let fd=open_pack(meta,p.name)?
+        defer std.os.close_quiet(move fd)
+        require(regular_pack_stamp(fd)?==p.stamp,"incremental-pack-changed")?
+        let i:u64=0
+        while i<p.entries.len(){
+            let e=p.entries[i]
+            if !snapshot.touched.contains(e.id){i+=1;continue}
+            require(e.codec==0&&e.offset>=RECORD_HEADER&&e.raw_size<=budget,"incremental-record-bounds")?
+            let start=e.offset-RECORD_HEADER
+            let end=e.offset+e.stored_size
+            let j=i+1
+            while j<p.entries.len(){
+                let next=p.entries[j]
+                if !snapshot.touched.contains(next.id)||next.offset<RECORD_HEADER||next.offset-RECORD_HEADER!=end||next.offset+next.stored_size-start>1048576{break}
+                end=next.offset+next.stored_size
+                j+=1
+            }
+            let raw=pread_bytes(fd,start,end-start)?
+            for k in i..j{
+                let entry=p.entries[k]
+                require(entry.codec==0&&entry.raw_size==entry.stored_size&&entry.raw_size<=budget&&entry.offset>=RECORD_HEADER&&entry.offset-RECORD_HEADER>=start,"incremental-record-bounds")?
+                let h=entry.offset-RECORD_HEADER-start
+                let pos=entry.offset-start
+                require(pos<=raw.len()&&entry.stored_size<=raw.len()-pos&&h+RECORD_HEADER==pos,"incremental-record-bounds")?
+                let actual=parse_pack_header(raw.view_of()[h..pos],entry.offset)?
+                require(actual.id==entry.id&&actual.codec==entry.codec&&actual.raw_size==entry.raw_size&&actual.stored_size==entry.stored_size,"incremental-pack-changed")?
+                require(std.crypto.sha256(raw.view_of()[pos..pos+entry.stored_size])==entry.id.digest,"address")?
+                budget-=entry.raw_size;count+=1
+            }
+            i=j
+        }
+        require(regular_pack_stamp(fd)?==p.stamp,"incremental-pack-changed")?
+    }
+    require(count==snapshot.touched_order.len(),"incremental-touched-closure")?
+}
+priv fn incremental_rehash_selected_runs_parallel(meta:std.os.DirFd,snapshot:IncrementalSnapshot) needs {std.os.Libc,std.sys.Fs,std.tasks.Tasks} fails {CodecError}{
+    let budget=MAX_GRAPH_READ
+    let count:u64=0
+    for p in snapshot.packs{
         let selected_count:u64=0;let selected_bytes:u64=0
         for e in p.entries{if snapshot.touched.contains(e.id){selected_count+=1;selected_bytes+=e.stored_size+RECORD_HEADER}}
         if selected_count==0{continue}
@@ -310,7 +352,7 @@ priv fn incremental_rehash_selected_runs(meta:std.os.DirFd,snapshot:IncrementalS
         require(regular_pack_stamp(fd)?==p.stamp,"incremental-pack-changed")?
         if parallel{
             // Join all hash work before any proof can authorize publication.
-            let exact=provide {std.tasks.PoolTasks}{selected_hash_parallel(jobs)}
+            let exact=selected_hash_parallel(jobs)
             require(exact,"address")?
             require(regular_pack_stamp(fd)?==p.stamp,"incremental-pack-changed")?
         }
@@ -320,6 +362,13 @@ priv fn incremental_rehash_selected_runs(meta:std.os.DirFd,snapshot:IncrementalS
 pub fn incremental_repin_at(meta:std.os.DirFd,objects:std.os.DirFd,snapshot:IncrementalSnapshot) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
     incremental_repin_identity_at(meta,objects,snapshot)?
     incremental_rehash_selected_runs(meta,snapshot)?
+    incremental_repin_identity_at(meta,objects,snapshot)?
+}
+// Explicit capability path for the experimental native coordinator.
+// All other callers keep the original serial proof.
+pub fn incremental_repin_at_parallel(meta:std.os.DirFd,objects:std.os.DirFd,snapshot:IncrementalSnapshot) needs {std.os.Libc,std.sys.Fs,std.tasks.Tasks} fails {CodecError}{
+    incremental_repin_identity_at(meta,objects,snapshot)?
+    incremental_rehash_selected_runs_parallel(meta,snapshot)?
     incremental_repin_identity_at(meta,objects,snapshot)?
 }
 pub fn incremental_repin_pending_at(meta:std.os.DirFd,objects:std.os.DirFd,old:IncrementalSnapshot,known_name:str) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
