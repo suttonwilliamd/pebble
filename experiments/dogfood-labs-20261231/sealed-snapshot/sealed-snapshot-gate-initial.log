@@ -1,0 +1,11 @@
+{'case': 'after-bundle', 'mode': 'add', 'accepted_snapshot': False, 'captured_bytes_verified': False, 'worktree_preserved': True, 'refusal': 'ERROR uncertain=false stage=cas reason=working-selection-changed errno=0\n'}
+{'case': 'after-bundle', 'mode': 'fast-add-snapshot-lab', 'accepted_snapshot': False, 'captured_bytes_verified': False, 'worktree_preserved': True, 'refusal': 'ERROR uncertain=false stage=cas reason=working-selection-changed errno=0\n'}
+{'case': 'before-pack', 'mode': 'add', 'accepted_snapshot': False, 'captured_bytes_verified': False, 'worktree_preserved': True, 'refusal': 'ERROR uncertain=false stage=cas reason=working-selection-changed errno=0\n'}
+{'case': 'before-pack', 'mode': 'fast-add-snapshot-lab', 'accepted_snapshot': True, 'captured_bytes_verified': True, 'worktree_preserved': True, 'refusal': ''}
+Traceback (most recent call last):
+  File "/workspace/scratch/0287fd54cdb5/pebble-architecture-dec31/sealed_snapshot_gate.py", line 43, in <module>
+    run([cli,'fsck',repo],repo,env,True)
+  File "/workspace/scratch/0287fd54cdb5/pebble-architecture-dec31/sealed_snapshot_gate.py", line 9, in run
+    if ok is not None:assert (q.returncode==0)==ok,(argv[:5],q.returncode,q.stdout[-1000:],q.stderr[-1000:])
+                             ^^^^^^^^^^^^^^^^^^^^^
+AssertionError: ([PosixPath('/workspace/scratch/0287fd54cdb5/pebble-architecture-dec31/sealed-snapshot-bundle/pebble-blood'), 'fsck', PosixPath('/tmp/pebble-sealed-snapshot-gate-whrlqbam/before-publish-add/repo')], 1, b'', b'incremental-audit-unborn-neutral-pack\n')

@@ -284,7 +284,7 @@ priv fn fast_add_reaffirm(meta:std.os.DirFd,refs:std.os.DirFd,p:FastAddProof,sna
     dir_sync(refs,false)?;dir_sync(meta,false)?
     syncs
 }
-priv fn fast_add_publish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,mut p:FastAddProof,b:FastAddBundle,i:pebble.stagewriter.StageIntent,mut state:pv2.IncrementalAddState,plan:pebble.staging.StagePlan,intent_path:str,intent_dir:std.os.DirFd,intent_old:Old,fault:Fault,installed:bool,stamps:Vec<SelectionStamps>)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+priv fn fast_add_publish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,mut p:FastAddProof,b:FastAddBundle,i:pebble.stagewriter.StageIntent,mut state:pv2.IncrementalAddState,plan:pebble.staging.StagePlan,intent_path:str,intent_dir:std.os.DirFd,intent_old:Old,fault:Fault,installed:bool,stamps:Vec<SelectionStamps>,sealed_snapshot:bool)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
     let edges=fast_add_edges(i)
     pv2.incremental_verify_add_published_at(meta,objects,mut state.snapshot,i.state.tree,edges,i.deletes,b.bundle.batch.view_of()) catch {pv2.CodecError{rule}=>fail error("proof",rule,true,0)}
     fast_add_boundary(path,root,meta,objects,refs,wt,writer,p,state.snapshot,intent_path,intent_dir,intent_old,"",true)?
@@ -300,17 +300,15 @@ priv fn fast_add_publish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:st
     let result=try{
         hook(fault,"before-publish",true)?
         fast_add_boundary(path,root,meta,objects,refs,wt,writer,p,state.snapshot,intent_path,intent_dir,intent_old,"",true)?
-        fast_add_compare_capture(root,p,b,i,fast_add_paths(i),plan,stamps)?
+        if !sealed_snapshot{fast_add_compare_capture(root,p,b,i,fast_add_paths(i),plan,stamps)?}
         pv2.incremental_repin_at(meta,objects,state.snapshot) catch {pv2.CodecError{rule}=>fail error("proof",rule,true,0)}
         fast_add_boundary(path,root,meta,objects,refs,wt,writer,p,state.snapshot,intent_path,intent_dir,intent_old,"",true)?
         let candidate=old_value(meta,staged.temp,8192)?
         require(candidate.exists&&std.bytes.cmp(candidate.bytes.view_of(),i.index.view_of())==.Equal,"publish","staged-index-changed",true)?
-        require_fresh_stamps(root,fast_add_paths(i),stamps)?
-        fast_add_check_deletes(root,i.deletes)?
+        if !sealed_snapshot{require_fresh_stamps(root,fast_add_paths(i),stamps)?;fast_add_check_deletes(root,i.deletes)?}
         fast_add_meta_pin(path,root,meta,objects,refs,wt,writer,p,true)?
         fast_add_auth_intent_pin(intent_path,intent_dir,intent_old,p.bound,true)?
-        require_fresh_stamps(root,fast_add_paths(i),stamps)?
-        fast_add_check_deletes(root,i.deletes)?
+        if !sealed_snapshot{require_fresh_stamps(root,fast_add_paths(i),stamps)?;fast_add_check_deletes(root,i.deletes)?}
         fast_add_meta_pin(path,root,meta,objects,refs,wt,writer,p,true)?
         let stamp=write_metadata(meta,staged,p.index)?
         hook(fault,"visible",true)?
@@ -331,7 +329,7 @@ priv fn fast_add_publish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:st
     out
 }
 
-priv fn fast_add_replay(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,mut p:FastAddProof,b:FastAddBundle,intent_path:str,intent_dir:std.os.DirFd,intent_old:Old,fault:FastAddFault)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+priv fn fast_add_replay(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,mut p:FastAddProof,b:FastAddBundle,intent_path:str,intent_dir:std.os.DirFd,intent_old:Old,fault:FastAddFault,sealed_snapshot:bool)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
     let i=fast_add_parse(b,p)?
     let installed=std.bytes.cmp(p.index.bytes.view_of(),i.index.view_of())==.Equal
     require(installed||std.bytes.cmp(p.index.bytes.view_of(),b.prior.view_of())==.Equal,"cas","incremental-stale-index",false)?
@@ -348,7 +346,7 @@ priv fn fast_add_replay(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std
     let plan=pebble.staging.incremental_verify_intent_plan(before,fast_add_edges(i),i.deletes,b.bundle.batch.view_of(),i.index.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
     let files=fast_add_paths(i)
     let stamps:Vec<SelectionStamps>=[]
-    if !installed{
+    if !installed&&!sealed_snapshot{
         let .Some(now)=fresh_selection_stamps(root,files)? else{fail codec("working-selection-changed")}
         stamps=move now
         fast_add_compare_capture(root,p,b,i,files,plan,stamps)?
@@ -356,7 +354,7 @@ priv fn fast_add_replay(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std
     let pending_name=if pending{b.pack_name.clone()}else{""}
     hook(fault.local,"before-pack",false)?
     fast_add_boundary(path,root,meta,objects,refs,wt,writer,p,state.snapshot,intent_path,intent_dir,intent_old,pending_name,false)?
-    if !installed{require_fresh_stamps(root,files,stamps)?;fast_add_check_deletes(root,i.deletes)?}
+    if !installed&&!sealed_snapshot{require_fresh_stamps(root,files,stamps)?;fast_add_check_deletes(root,i.deletes)?}
     // The append helper validates exact selected objects, prior generation,
     // immutable candidate and known partial state. No nested guards.
     let append=fast_add_append_at(path,root,meta,objects,refs,wt,writer,p,prepared,fault.pack,intent_dir,intent_path,intent_old,p.bound)?
@@ -369,7 +367,7 @@ priv fn fast_add_replay(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std
         let before_after=fast_add_snapshot(after,p,b.prior.view_of())?
         let publish_plan=pebble.staging.incremental_verify_intent_plan(before_after,fast_add_edges(i),i.deletes,b.bundle.batch.view_of(),i.index.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
         hook(fault.local,"before-stage",true)?
-        let out=fast_add_publish(path,root,meta,objects,refs,wt,writer,mut p,b,i,mut after,publish_plan,intent_path,intent_dir,intent_old,fault.stage,installed,stamps)?
+        let out=fast_add_publish(path,root,meta,objects,refs,wt,writer,mut p,b,i,mut after,publish_plan,intent_path,intent_dir,intent_old,fault.stage,installed,stamps,sealed_snapshot)?
         hook(fault.local,"after-stage",true)?
         require_binding(path,p.bound)?
         fast_add_auth_intent_pin(intent_path,intent_dir,intent_old,p.bound,true)?
@@ -380,8 +378,9 @@ priv fn fast_add_replay(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std
     }
     after_result? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
 }
-priv fn fast_add_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,intent_path:str,files:Vec<str>,deletes:Vec<str>,resume:bool,fault:FastAddFault)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+priv fn fast_add_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,intent_path:str,files:Vec<str>,deletes:Vec<str>,resume:bool,fault:FastAddFault,sealed_snapshot:bool)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
     let p=fast_add_collect(root,meta,refs)?
+    if sealed_snapshot{require(!resume&&deletes.is_empty()&&pv2.incremental_multibranch_marker(p.marker.bytes.view_of()),"selection","sealed-snapshot-lab-fresh-files-only",false)?}
     fast_add_meta_pin(path,root,meta,objects,refs,wt,writer,p,false)?
     let dir=external_intent_dir(intent_path,p.bound)?
     defer std.os.DirFd.close_quiet(move dir)
@@ -429,9 +428,9 @@ priv fn fast_add_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std
     }else{fast_add_read(intent_path,dir,p.bound)?}
     let b=fast_add_decode(old.bytes.view_of())?
     require(b.bundle.binding==p.bound,"intent","wrong-repository",false)?
-    fast_add_replay(path,root,meta,objects,refs,wt,writer,mut p,b,intent_path,dir,old,fault)?
+    fast_add_replay(path,root,meta,objects,refs,wt,writer,mut p,b,intent_path,dir,old,fault,sealed_snapshot)?
 }
-priv fn fast_add_workflow(path:str,intent_path:str,files:Vec<str>,deletes:Vec<str>,resume:bool,fault:FastAddFault)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+priv fn fast_add_workflow(path:str,intent_path:str,files:Vec<str>,deletes:Vec<str>,resume:bool,fault:FastAddFault,sealed_snapshot:bool)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
     let root=open_root(path)?
     defer std.os.DirFd.close_quiet(move root)
     let meta=open_child(root,".pebble")?
@@ -449,7 +448,7 @@ priv fn fast_add_workflow(path:str,intent_path:str,files:Vec<str>,deletes:Vec<st
         let writer=acquire(meta,"write.guard")?
         let result=try{
             hook(fault.stage,"writer-locked",false)?
-            fast_add_locked(path,root,meta,objects,refs,worktree,writer,intent_path,files,deletes,resume,fault)?
+            fast_add_locked(path,root,meta,objects,refs,worktree,writer,intent_path,files,deletes,resume,fault,sealed_snapshot)?
         }
         let released=try release(move writer)
         let out=result?
@@ -465,6 +464,7 @@ priv fn fast_add_workflow(path:str,intent_path:str,files:Vec<str>,deletes:Vec<st
 priv fn fast_add_run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
     if args.len()<3{return usage()}
     let resume=args[0]=="fast-add-resume"
+    let sealed_snapshot=args[0]=="fast-add-snapshot-lab"
     let files:Vec<str>=[]
     let deletes:Vec<str>=[]
     let seen=Set.new<str>()
@@ -487,7 +487,8 @@ priv fn fast_add_run(args:Vec<str>)->u8 needs {std.os.Libc,std.sys.Fs,std.sys.Ra
     }
     require(resume||files.len()+deletes.len()>0&&files.len()+deletes.len()<=10000,"selection","incremental-selection-count",false)?
     require(valid_local(f.local.fail_at)&&valid_local(f.local.pause_at)&&valid_pack(f.pack.fail_at)&&valid_pack(f.pack.pause_at)&&valid_stage(f.stage.fail_at)&&valid_stage(f.stage.pause_at),"args","fault-stage",false)?
-    let staged=fast_add_workflow(args[1],args[2],files,deletes,resume,f)?
+    require(!sealed_snapshot||(!resume&&deletes.is_empty()),"selection","sealed-snapshot-lab-fresh-files-only",false)?
+    let staged=fast_add_workflow(args[1],args[2],files,deletes,resume,f,sealed_snapshot)?
     std.sys.Stdio.write_out("OK incremental staged reaffirmed=${staged.reaffirmed} file_syncs=${staged.file_syncs} directory_syncs=${staged.directory_syncs}\n") catch {std.sys.IoError{..}=>fail error("ack","stdout",true,0)}
     0
 }

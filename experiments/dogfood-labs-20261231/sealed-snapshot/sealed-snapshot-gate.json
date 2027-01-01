@@ -1,0 +1,65 @@
+{
+  "rows": [
+    {
+      "case": "after-bundle",
+      "mode": "add",
+      "accepted_snapshot": false,
+      "captured_bytes_verified": false,
+      "worktree_preserved": true,
+      "refusal": "ERROR uncertain=false stage=cas reason=working-selection-changed errno=0\n"
+    },
+    {
+      "case": "after-bundle",
+      "mode": "fast-add-snapshot-lab",
+      "accepted_snapshot": false,
+      "captured_bytes_verified": false,
+      "worktree_preserved": true,
+      "refusal": "ERROR uncertain=false stage=cas reason=working-selection-changed errno=0\n"
+    },
+    {
+      "case": "before-pack",
+      "mode": "add",
+      "accepted_snapshot": false,
+      "captured_bytes_verified": false,
+      "worktree_preserved": true,
+      "refusal": "ERROR uncertain=false stage=cas reason=working-selection-changed errno=0\n"
+    },
+    {
+      "case": "before-pack",
+      "mode": "fast-add-snapshot-lab",
+      "accepted_snapshot": true,
+      "captured_bytes_verified": true,
+      "worktree_preserved": true,
+      "refusal": ""
+    },
+    {
+      "case": "before-publish",
+      "mode": "add",
+      "accepted_snapshot": false,
+      "captured_bytes_verified": false,
+      "worktree_preserved": true,
+      "refusal": "ERROR uncertain=true stage=validate reason=selection-changed errno=0\n"
+    },
+    {
+      "case": "before-publish",
+      "mode": "fast-add-snapshot-lab",
+      "accepted_snapshot": true,
+      "captured_bytes_verified": true,
+      "worktree_preserved": true,
+      "refusal": ""
+    },
+    {
+      "case": "interrupted-lab-strict-resume",
+      "refused": true,
+      "index_unchanged": true,
+      "error": "ERROR uncertain=false stage=validate reason=selection-changed errno=0\n"
+    },
+    {
+      "case": "tampered-durable-intent",
+      "refused": true,
+      "index_unchanged": true,
+      "strict_recovery_verified": true,
+      "error": "ERROR uncertain=true stage=pins reason=physical-changed errno=0\n"
+    }
+  ]
+}
