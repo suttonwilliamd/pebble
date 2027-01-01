@@ -72,7 +72,7 @@ priv fn parse_pack_header(h: [u8], offset: u64) -> PackEntry fails {CodecError} 
     let raw_size = read_u64(mut r)?
     let stored_size = read_u64(mut r)?
     require(raw_size >= HEADER_SIZE,"pack-record-length")?
-    let _ = header(id.kind,raw_size-HEADER_SIZE)?
+    validate_header_fields(id.kind,raw_size-HEADER_SIZE)?
     require(stored_size > 0 && stored_size <= raw_size+65536 && codec<=1 && (codec!=0 || stored_size==raw_size),"pack-record-bounds")?
     PackEntry{id,codec,raw_size,stored_size,offset}
 }

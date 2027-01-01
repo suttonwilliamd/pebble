@@ -54,10 +54,14 @@ pub fn parse_id(text: str) -> ID fails { CodecError } {
     ID { kind, digest }
 }
 
-pub fn header(kind: u8, length: u64) -> std.bytes.Bytes fails { CodecError } {
+// Check the canonical envelope fields without constructing a discarded wire.
+priv fn validate_header_fields(kind: u8, length: u64) fails { CodecError } {
     require(native_kind(kind), "kind")?
     let limit = if kind == 1 { MAX_CHUNK } else { MAX_META }
     require(length <= limit, "limit")?
+}
+pub fn header(kind: u8, length: u64) -> std.bytes.Bytes fails { CodecError } {
+    validate_header_fields(kind,length)?
     let b = std.bytes.Bytes.with_capacity(HEADER_SIZE)
     b.push_byte(80)
     b.push_byte(66)

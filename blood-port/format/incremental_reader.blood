@@ -61,9 +61,14 @@ priv fn incremental_scan_pack(meta:std.os.DirFd,name:str)->PackInfo needs {std.o
     require(count>0&&count<=MAX_PACK_OBJECTS&&count<=(end-12)/(RECORD_HEADER+1),"pack-count")?
     let entries=Vec.with_capacity<PackEntry>(count)
     let off:u64=12
+    // Reuse one fixed header buffer. Read precisely the same physical bytes,
+    // with the same per-record length check and final stamp/footer.
+    let rh=std.bytes.Bytes.with_capacity(RECORD_HEADER)
     for i in 0..count{
         require(off<=end&&RECORD_HEADER<=end-off,"pack-truncated")?
-        let rh=pread_bytes(fd,off,RECORD_HEADER)?
+        rh.clear()
+        let got=std.sys.Fs.read_at(fd,off,RECORD_HEADER,mut rh) catch {std.sys.IoError{..}=>fail CodecError{rule:"io"}}
+        require(got==RECORD_HEADER&&rh.len()==RECORD_HEADER,"pack-truncated")?
         let e=parse_pack_header(rh.view_of(),off+RECORD_HEADER)?
         require(e.codec==0&&e.offset<=end&&e.stored_size<=end-e.offset,"incremental-raw-pack-only")?
         if i>0{require(id_less(entries[i-1].id,e.id),"pack-order")?}
