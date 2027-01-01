@@ -1,0 +1,3 @@
+# Scoped parent grouping: not adopted
+
+Nine-helper build, 8 actual hostile checks, 81 pinned (CPU2) exact matched workflows passed. Median combined ms bounded/candidate/Git: flat1000 145.484/137.038/50.492 (paired .9675, CPU .9683, 6/9 wins); nested512 114.417/104.385/30.565 (paired 1.0303, CPU1.0380, 3/9 wins); existing all 170.444/157.646/58.272 (paired1.0429, CPU1.0273, 4/9 wins). Candidate/Git paired2.8809/3.2562/2.8830. Nested regression mostly removed but no robust bulk gain, reject rather than promote. Qualified b27420b remains. All actual hostile and raw correctness preserved but not sufficient for adoption. Git remains faster.
