@@ -230,14 +230,26 @@ priv fn work_tracked_live_scoped(root:std.os.DirFd,path:str,mut cache:Map<str,Wo
     std.os.DirFd.close_quiet(move current)
     .None
 }
+// The original exact-name materialization reads names, not sibling modes.
+// If the bounded proof cache declines a directory, do not repeatedly perform
+// its more expensive full mode enumeration on every materialized leaf.
+// This is only a negative admission hint, never a cached positive witness.
+priv fn work_materialization_alias(dir:std.os.DirFd,key:str,leaf:str,mut cache:Map<str,WorkDirProof>,mut declined:Set<str>)->bool needs {std.os.Libc} fails {pv2.CodecError}{
+    if !cache.contains(key)&&(cache.len()>=64||declined.contains(key)||!work_ascii(leaf)){
+        work_exact_name(dir,leaf)?;return true
+    }
+    let exact=work_scoped_alias(dir,key,leaf,mut cache)?
+    if !cache.contains(key)&&declined.len()<128{declined.insert(key.clone())}
+    exact
+}
 // A distinct materialization epoch, independent of both hash passes. Each
 // worktree read still validates the exact nofollow leaf and its full bytes.
-priv fn work_leaf_parent_scoped(root:std.os.DirFd,path:str,mut cache:Map<str,WorkDirProof>)->std.os.DirFd from {} needs {std.os.Libc} fails {pv2.CodecError}{
+priv fn work_leaf_parent_scoped(root:std.os.DirFd,path:str,mut cache:Map<str,WorkDirProof>,mut declined:Set<str>)->std.os.DirFd from {} needs {std.os.Libc} fails {pv2.CodecError}{
     let current=root.open_dir_at_nofollow(".") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-worktree-path"}}
     let parts=path.split("/");let prefix=""
     for j in 0..parts.len(){
         let leaf=parts[j]
-        let exact=work_scoped_alias(current,prefix,leaf,mut cache) catch {pv2.CodecError{rule}=>{std.os.DirFd.close_quiet(move current);fail pv2.CodecError{rule:move rule}}}
+        let exact=work_materialization_alias(current,prefix,leaf,mut cache,mut declined) catch {pv2.CodecError{rule}=>{std.os.DirFd.close_quiet(move current);fail pv2.CodecError{rule:move rule}}}
         if !exact{std.os.DirFd.close_quiet(move current);fail pv2.CodecError{rule:"missing-or-unsafe-leaf"}}
         if j+1==parts.len(){return current}
         let next=current.open_dir_at_nofollow(leaf) catch {std.os.Errno{..}=>{std.os.DirFd.close_quiet(move current);fail pv2.CodecError{rule:"unsafe-worktree-path"}}}
@@ -250,9 +262,9 @@ priv fn work_leaf_parent_scoped(root:std.os.DirFd,path:str,mut cache:Map<str,Wor
 priv const WORK_MAX_SHOW:u64=67108864
 // A fresh read proves the previously scanned tracked leaf still owns these
 // bytes/stat. Never materialize a directory or follow a link target.
-priv fn work_read_live(root:std.os.DirFd,f:IncrementalWorkLive,scoped:bool,mut cache:Map<str,WorkDirProof>)->std.bytes.Bytes needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+priv fn work_read_live(root:std.os.DirFd,f:IncrementalWorkLive,scoped:bool,mut cache:Map<str,WorkDirProof>,mut declined:Set<str>)->std.bytes.Bytes needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
     pv2.require(f.size<=WORK_MAX_SHOW,"diff-file-limit")?
-    let dir=if scoped{work_leaf_parent_scoped(root,f.path,mut cache)?}else{work_leaf_parent(root,f.path)?}
+    let dir=if scoped{work_leaf_parent_scoped(root,f.path,mut cache,mut declined)?}else{work_leaf_parent(root,f.path)?}
     defer std.os.DirFd.close_quiet(move dir)
     let parts=f.path.split("/")
     let leaf=parts[parts.len()-1]
@@ -315,6 +327,7 @@ priv fn incremental_worktree_changes(root:std.os.DirFd,meta:std.os.DirFd,objects
     let summaries=if !requests.is_empty(){incremental_manifest_summaries(meta,objects,mut snapshot,requests,mut budget)?}else{Map.new<ID,IncrementalManifestSummary>()}
     let changes:Vec<IncrementalPatchEntry>=[];let used:u64=0
     let materialization_proofs=Map.new<str,WorkDirProof>()
+    let materialization_declined=Set.new<str>()
     let materialized:u64=0
     let scoped_materialization=ordered.len()>=128
     for path in ordered{
@@ -333,7 +346,7 @@ priv fn incremental_worktree_changes(root:std.os.DirFd,meta:std.os.DirFd,objects
             let ad=if a is .Some(e){let target=incremental_restore_materialize(meta,objects,mut snapshot,e,mut budget)?;move target.data}else{std.bytes.Bytes.new()}
             // Preserve the original path for sparse edits. Admit fresh scoped
             // proofs only after eight actual live materializations.
-            let bd=work_read_live(root,f,scoped_materialization&&materialized>=8,mut materialization_proofs)?
+            let bd=work_read_live(root,f,scoped_materialization&&materialized>=8,mut materialization_proofs,mut materialization_declined)?
             materialized+=1
             require(ad.len()<=134217728-used&&bd.len()<=134217728-used-ad.len(),"incremental-patch-bytes-limit")?
             used+=ad.len()+bd.len()
