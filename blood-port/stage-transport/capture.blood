@@ -12,9 +12,19 @@ priv fn flush_page(spool:std.os.Fd,mut sink:Sink,mut page:pv2.Record,mut manifes
     page=pv2.empty_record(2)
 }
 priv fn add_chunk(spool:std.os.Fd,mut sink:Sink,mut page:pv2.Record,mut manifest:pv2.Record,data:[u8]) needs {std.os.Libc} fails {pv2.CodecError} {
-    let chunk=pv2.empty_record(1)
-    chunk.chunk.push_bytes(data)
-    let id=emit(spool,mut sink,chunk)?
+    let id=pv2.chunk_address(data)?
+    let .Some(slot)=sink.slots.get_cloned(id) else{fail pv2.CodecError{rule:"selection-changed"}}
+    pv2.require(slot.size==pv2.HEADER_SIZE+data.len(),"selection-changed")?
+    if sink.written.insert(id){
+        // Canonical batch row and raw chunk wire are adjacent. Retain full
+        // short-write handling; a partial write is never accepted.
+        let row=std.bytes.Bytes.with_capacity(41+slot.size)
+        row.push_byte(id.kind);row.push_bytes(id.digest);row.push_u64_be(slot.size)
+        let h=pv2.header(1,data.len())?
+        row.push_bytes(h.view_of());row.push_bytes(data)
+        pv2.require(row.len()==41+slot.size,"selection-changed")?
+        pwrite_all(spool,row.view_of(),slot.start)?
+    }
     pv2.require(data.len()<=pv2.MAX_LENGTH-manifest.total,"length")?
     page.edges.push(pv2.Edge{id,length:data.len(),mode:0,path:""})
     page.total+=data.len()

@@ -390,6 +390,15 @@ pub fn encode(rec: Record) -> std.bytes.Bytes fails { CodecError } {
     b
 }
 
+// A chunk payload is arbitrary bytes: the generic decoder's only semantic
+// validation is the canonical kind/length envelope. Hash the exact same
+// 13-byte header then bytes without allocating intermediate Record copies.
+pub fn chunk_address(data:[u8])->ID fails {CodecError}{
+    let h=header(1,data.len())?
+    let digest=std.crypto.Sha256.new()
+    digest.update(h.view_of());digest.update(data)
+    ID{kind:1,digest:digest.finish()}
+}
 pub fn object_id(wire: [u8]) -> ID fails { CodecError } {
     let rec = decode(wire)?
     ID { kind:rec.kind,digest:std.crypto.sha256(wire) }

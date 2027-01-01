@@ -69,3 +69,17 @@ test "chunk roundtrip and typed address property" (seed: u64, mut tape: std.Tape
     assert object_id(wire.view_of())? == new_id(rec.kind,rec.chunk.view_of())?
     assert parse_id(id_text(object_id(wire.view_of())?)?)? == object_id(wire.view_of())?
 }
+
+test "specialized chunk address is identical to canonical generic envelope"{
+    let raw=std.bytes.Bytes.with_capacity(8193)
+    for i in 0..8193{raw.push_byte((i%251).to_u8())}
+    for n in [0u64,1,13,47,48,63,64,65,511,512,4095,4096,8191,8192,8193]{
+        let data=raw.view_of()[..n]
+        let rec=empty_record(1);rec.chunk.push_bytes(data)
+        let canonical=encode(rec)?
+        assert chunk_address(data)?==object_id(canonical.view_of())?
+        let h=header(1,n)?
+        assert std.bytes.cmp(canonical.view_of()[..HEADER_SIZE],h.view_of())==.Equal
+        assert std.bytes.cmp(canonical.view_of()[HEADER_SIZE..],data)==.Equal
+    }
+}

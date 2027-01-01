@@ -28,9 +28,11 @@ priv fn flush_page(mut objects:Vec<PlannedObject>,mut seen:Set<pv2.ID>,mut page:
     page=pv2.empty_record(2)
 }
 priv fn add_chunk(mut objects:Vec<PlannedObject>,mut seen:Set<pv2.ID>,mut page:pv2.Record,mut manifest:pv2.Record,data:[u8]) fails {pv2.CodecError} {
-    let chunk=pv2.empty_record(1)
-    chunk.chunk.push_bytes(data)
-    let id=emit(mut objects,mut seen,chunk)?
+    let id=pv2.chunk_address(data)?
+    if seen.insert(id){
+        pv2.require(objects.len()<MAX_OBJECTS,"plan-limit")?
+        objects.push(PlannedObject{id,wire_bytes:pv2.HEADER_SIZE+data.len()})
+    }
     pv2.require(data.len()<=pv2.MAX_LENGTH-manifest.total,"length")?
     page.edges.push(pv2.Edge{id,length:data.len(),mode:0,path:""})
     page.total+=data.len()

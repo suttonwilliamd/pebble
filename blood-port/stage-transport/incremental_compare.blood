@@ -44,9 +44,15 @@ priv fn compare_flush_page(batch:[u8],mut sink:CompareSink,mut page:pv2.Record,m
     page=pv2.empty_record(2)
 }
 priv fn compare_add_chunk(batch:[u8],mut sink:CompareSink,mut page:pv2.Record,mut manifest:pv2.Record,data:[u8]) needs {std.os.Libc} fails {pv2.CodecError} {
-    let chunk=pv2.empty_record(1)
-    chunk.chunk.push_bytes(data)
-    let id=compare_emit(batch,mut sink,chunk)?
+    let id=pv2.chunk_address(data)?
+    let .Some(slot)=sink.slots.get_cloned(id) else{fail pv2.CodecError{rule:"selection-changed"}}
+    pv2.require(slot.size==pv2.HEADER_SIZE+data.len()&&slot.start<=batch.len()&&slot.size<=batch.len()-slot.start,"selection-changed")?
+    let h=pv2.header(1,data.len())?
+    let wire=batch[slot.start..slot.start+slot.size]
+    // Compare actual canonical header and every payload byte independently;
+    // hash lookup alone is never a proof of equality.
+    pv2.require(std.bytes.cmp(wire[..pv2.HEADER_SIZE],h.view_of())==.Equal&&std.bytes.cmp(wire[pv2.HEADER_SIZE..],data)==.Equal,"selection-changed")?
+    sink.seen.insert(id)
     pv2.require(data.len()<=pv2.MAX_LENGTH-manifest.total,"length")?
     page.edges.push(pv2.Edge{id,length:data.len(),mode:0,path:""})
     page.total+=data.len()
