@@ -230,16 +230,33 @@ priv fn work_tracked_live_scoped(root:std.os.DirFd,path:str,mut cache:Map<str,Wo
     std.os.DirFd.close_quiet(move current)
     .None
 }
+// A distinct materialization epoch, independent of both hash passes. Each
+// worktree read still validates the exact nofollow leaf and its full bytes.
+priv fn work_leaf_parent_scoped(root:std.os.DirFd,path:str,mut cache:Map<str,WorkDirProof>)->std.os.DirFd from {} needs {std.os.Libc} fails {pv2.CodecError}{
+    let current=root.open_dir_at_nofollow(".") catch {std.os.Errno{..}=>fail pv2.CodecError{rule:"unsafe-worktree-path"}}
+    let parts=path.split("/");let prefix=""
+    for j in 0..parts.len(){
+        let leaf=parts[j]
+        let exact=work_scoped_alias(current,prefix,leaf,mut cache) catch {pv2.CodecError{rule}=>{std.os.DirFd.close_quiet(move current);fail pv2.CodecError{rule:move rule}}}
+        if !exact{std.os.DirFd.close_quiet(move current);fail pv2.CodecError{rule:"missing-or-unsafe-leaf"}}
+        if j+1==parts.len(){return current}
+        let next=current.open_dir_at_nofollow(leaf) catch {std.os.Errno{..}=>{std.os.DirFd.close_quiet(move current);fail pv2.CodecError{rule:"unsafe-worktree-path"}}}
+        std.os.DirFd.close_quiet(move current);current=move next
+        if !prefix.is_empty(){prefix.push("/")}
+        prefix.push(leaf)
+    }
+    std.os.DirFd.close_quiet(move current);fail pv2.CodecError{rule:"unsafe-worktree-path"}
+}
 priv const WORK_MAX_SHOW:u64=67108864
 // A fresh read proves the previously scanned tracked leaf still owns these
 // bytes/stat. Never materialize a directory or follow a link target.
-priv fn work_read_live(root:std.os.DirFd,f:IncrementalWorkLive)->std.bytes.Bytes needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
+priv fn work_read_live(root:std.os.DirFd,f:IncrementalWorkLive,scoped:bool,mut cache:Map<str,WorkDirProof>)->std.bytes.Bytes needs {std.os.Libc,std.sys.Fs} fails {pv2.CodecError}{
     pv2.require(f.size<=WORK_MAX_SHOW,"diff-file-limit")?
-    let dir=work_leaf_parent(root,f.path)?
+    let dir=if scoped{work_leaf_parent_scoped(root,f.path,mut cache)?}else{work_leaf_parent(root,f.path)?}
     defer std.os.DirFd.close_quiet(move dir)
     let parts=f.path.split("/")
     let leaf=parts[parts.len()-1]
-    work_exact_name(dir,leaf)?
+    if !scoped{work_exact_name(dir,leaf)?}
     let before=work_stat_leaf(dir,leaf)?
     pv2.require(work_unchanged(f.stamp,before),"worktree-changed")?
     let data=std.bytes.Bytes.new()
@@ -288,6 +305,8 @@ priv fn incremental_worktree_changes(root:std.os.DirFd,meta:std.os.DirFd,objects
     for name in names.items_view(){if incremental_patch_matches(name,paths){ordered.push(name.clone())}}
     ordered.sort()
     let changes:Vec<IncrementalPatchEntry>=[];let used:u64=0
+    let materialization_proofs=Map.new<str,WorkDirProof>()
+    let scoped_materialization=ordered.len()>=128
     for path in ordered{
         let a:Option<Edge>=if old.get_cloned(path) is .Some(i){.Some(before[i].clone())}else{.None}
         let am:Option<u8>=if a is .Some(e){.Some(e.mode)}else{.None}
@@ -298,7 +317,7 @@ priv fn incremental_worktree_changes(root:std.os.DirFd,meta:std.os.DirFd,objects
                 if record.total==f.size&&record.checksum==f.sum{continue}
             }
             let ad=if a is .Some(e){let target=incremental_restore_materialize(meta,objects,mut snapshot,e,mut budget)?;move target.data}else{std.bytes.Bytes.new()}
-            let bd=work_read_live(root,f)?
+            let bd=work_read_live(root,f,scoped_materialization,mut materialization_proofs)?
             require(ad.len()<=134217728-used&&bd.len()<=134217728-used-ad.len(),"incremental-patch-bytes-limit")?
             used+=ad.len()+bd.len()
             changes.push(IncrementalPatchEntry{path:path.clone(),old_mode:am,new_mode:.Some(f.mode),old_data:move ad,new_data:move bd})
@@ -310,6 +329,7 @@ priv fn incremental_worktree_changes(root:std.os.DirFd,meta:std.os.DirFd,objects
             changes.push(IncrementalPatchEntry{path:path.clone(),old_mode:am,new_mode:.None,old_data:move target.data,new_data:std.bytes.Bytes.new()})
         }
     }
+    work_finish_proofs(root,materialization_proofs)?
     // Rehash selected live paths, even unchanged ones. The same held root
     // and metadata inventory are pinned and touched stored bytes rechecked
     // again by the caller before delivering any patch bytes.
