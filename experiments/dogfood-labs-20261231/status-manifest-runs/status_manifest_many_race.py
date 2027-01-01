@@ -223,6 +223,10 @@ with tempfile.TemporaryDirectory(prefix='pebble-status-many-',dir=a.temp_root) a
             run([base,'fast-init-branches'],repo,env)
             run(add_cmd(base,repo,intent(d,'add'),paths),repo,env)
             run(commit_cmd(base,repo,intent(d,'commit'),0),repo,env);native_audit(repo,1);fsck(base,repo,env)
+        # Native init creates an untracked .pebbleignore. Match it in Git
+        # without staging it rather than silently suppressing its status row.
+        if lane=='git':
+            shutil.copy2(source['base','clean']/'.pebbleignore',repo/'.pebbleignore')
         source[lane,'clean']=repo;frozen[lane,'clean']=snapshot(repo)
         sp=d/'staged';shutil.copytree(repo,sp)
         (sp/selected).write_bytes(hist[1][selected])
@@ -234,7 +238,7 @@ with tempfile.TemporaryDirectory(prefix='pebble-status-many-',dir=a.temp_root) a
         source[lane,'mixed']=sp;frozen[lane,'mixed']=snapshot(sp)
     result['git_version']=run([git,'--version'],w,env).decode().strip()
     lanes=('base','candidate','git')
-    expected={'clean':[],'mixed':sorted(['MM '+selected,' M '+dirty,' D '+paths[2],'?? local-new.txt'])}
+    expected={'clean':['?? .pebbleignore'],'mixed':sorted(['MM '+selected,' M '+dirty,' D '+paths[2],'?? local-new.txt','?? .pebbleignore'])}
     for kind in ('clean','mixed'):
         for pair in range(a.pairs):
             native=None
