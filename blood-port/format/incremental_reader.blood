@@ -211,7 +211,13 @@ priv fn incremental_manifest_summaries(meta:std.os.DirFd,objects:std.os.DirFd,mu
             // Original per-object loose-copy checks before and after grouped
             // read. No payload for unrequested IDs. A final independent exact
             // rehash and snapshot identity repin remain caller-owned.
-            for k in i..j{require(fsck_stat_at(objects,object_filename(p.entries[k].id)?)?.is_none(),"incremental-loose-copy")?}
+            let logical:u64=0
+            for k in i..j{
+                let entry=p.entries[k];let .Some(n)=requests.get_cloned(entry.id) else{fail CodecError{rule:"incremental-manifest-batch-id"}}
+                require(entry.id.kind==3&&entry.offset>=RECORD_HEADER&&entry.raw_size>0&&entry.raw_size==entry.stored_size&&n>0&&n<=(budget-logical)/entry.raw_size,"graph-limit")?
+                logical+=entry.raw_size*n
+                require(fsck_stat_at(objects,object_filename(entry.id)?)?.is_none(),"incremental-loose-copy")?
+            }
             require(regular_pack_stamp(fd)?==p.stamp,"pack-changed")?
             let raw=pread_bytes(fd,start,end-start)?
             require(regular_pack_stamp(fd)?==p.stamp,"pack-changed")?
