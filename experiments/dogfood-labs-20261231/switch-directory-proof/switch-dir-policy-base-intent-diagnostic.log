@@ -1,0 +1,13 @@
+{'case': 'bundle-before-publish', 'actual_kill': True, 'head_only': True, 'exact_retry': True}
+{'case': 'bundle-visible', 'actual_kill': True, 'head_only': True, 'exact_retry': True}
+{'case': 'bundle-durable', 'actual_kill': True, 'head_only': True, 'exact_retry': True}
+{'case': 'after-bundle', 'actual_kill': True, 'head_only': True, 'exact_retry': True}
+{'case': 'switch-before', 'actual_kill': True, 'head_only': True, 'exact_retry': True}
+{'case': 'switch-visible', 'actual_kill': True, 'head_only': True, 'exact_retry': True}
+{'case': 'switch-durable', 'actual_kill': True, 'head_only': True, 'exact_retry': True}
+{'actual_alias': True, 'returncode': 1, 'stdout': '', 'stderr': 'ERROR uncertain=false stage=worktree reason=path-alias errno=0\n', 'changed_metadata': [], 'intent': ['incremental-switch-intent.bin']}
+Traceback (most recent call last):
+  File "/workspace/scratch/0287fd54cdb5/pebble-recovery-jan1/switch_dir_large_policy.py", line 67, in <module>
+    assert q.returncode!=0 and not q.stdout and (repo/'src/F0000.PY').is_file() and after==before and not snap(ip)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError
