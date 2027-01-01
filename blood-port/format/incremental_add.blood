@@ -34,11 +34,14 @@ priv fn incremental_add_prove_paths(snapshot:IncrementalSnapshot,entries:Vec<Edg
     for e in entries{require(e.mode<2&&e.id.kind==3&&incremental_has(snapshot,e.id),"incremental-add-regular-existing-manifest")?}
 }
 pub fn incremental_read_add_state_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head:[u8],index:[u8],branch_wire:[u8])->IncrementalAddState needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
-    incremental_read_add_mode(meta,objects,refs,marker,head,index,index,branch_wire,"","",false,"")?
+    incremental_read_add_mode(meta,objects,refs,marker,head,index,index,branch_wire,"","",false,"",false)?
+}
+pub fn incremental_read_add_bulk_state_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head:[u8],index:[u8],branch_wire:[u8])->IncrementalAddState needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    incremental_read_add_mode(meta,objects,refs,marker,head,index,index,branch_wire,"","",false,"",true)?
 }
 pub fn incremental_read_add_state_pending_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head:[u8],index:[u8],branch_wire:[u8],known_name:str,base_catalog:[u8])->IncrementalAddState needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
     require(valid_pack_name(known_name),"incremental-pending-name")?
-    incremental_read_add_mode(meta,objects,refs,marker,head,index,index,branch_wire,known_name,base_catalog,false,"")?
+    incremental_read_add_mode(meta,objects,refs,marker,head,index,index,branch_wire,known_name,base_catalog,false,"",false)?
 }
 // Installed retry only. Caller independently requires the live index to be
 // exactly the saved intent's prospective index and the prior index to be the
@@ -46,7 +49,7 @@ pub fn incremental_read_add_state_pending_at(meta:std.os.DirFd,objects:std.os.Di
 // from the authenticated prior tree + immutable batch without rereading later
 // worktree changes. This helper does NOT authorize an arbitrary index rewind.
 pub fn incremental_read_add_installed_prior_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head:[u8],live_index:[u8],prior_index:[u8],branch_wire:[u8])->IncrementalAddState needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
-    incremental_read_add_mode(meta,objects,refs,marker,head,live_index,prior_index,branch_wire,"","",true,"")?
+    incremental_read_add_mode(meta,objects,refs,marker,head,live_index,prior_index,branch_wire,"","",true,"",false)?
 }
 // First ADD recovery only: the known deterministic new pack+index+catalog
 // became visible while the live index remained exact neutral. The caller
@@ -54,9 +57,9 @@ pub fn incremental_read_add_installed_prior_at(meta:std.os.DirFd,objects:std.os.
 // catalogue, exact expected final catalogue and publication phase.
 pub fn incremental_read_add_completed_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head:[u8],index:[u8],branch_wire:[u8],known_name:str,base_catalog:[u8])->IncrementalAddState needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
     require(valid_pack_name(known_name)&&incremental_empty_catalog(base_catalog)&&branch_wire.is_empty()&&std.bytes.cmp(index,"pebble-index 1\nempty\n")==.Equal,"incremental-first-completed")?
-    incremental_read_add_mode(meta,objects,refs,marker,head,index,index,branch_wire,"",base_catalog,false,known_name)?
+    incremental_read_add_mode(meta,objects,refs,marker,head,index,index,branch_wire,"",base_catalog,false,known_name,false)?
 }
-priv fn incremental_read_add_mode(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head:[u8],live_index:[u8],prior_index:[u8],branch_wire:[u8],pending:str,base_catalog:[u8],installed:bool,completed:str)->IncrementalAddState needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+priv fn incremental_read_add_mode(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,marker:[u8],head:[u8],live_index:[u8],prior_index:[u8],branch_wire:[u8],pending:str,base_catalog:[u8],installed:bool,completed:str,bulk:bool)->IncrementalAddState needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
     let _=marker_caps_incremental(marker)?
     let initial=fsck_metadata(meta)?
     let .Some(ix)=initial.index else{fail CodecError{rule:"missing-index"}}
@@ -70,7 +73,7 @@ priv fn incremental_read_add_mode(meta:std.os.DirFd,objects:std.os.DirFd,refs:st
     if prior is .Some(s){require(s.head==name&&s.base==current,"incremental-add-stale-prior")?}
     require(installed||std.bytes.cmp(live_index,prior_index)==.Equal,"incremental-add-prior-mismatch")?
     if installed{require(live.is_some()&&pending.is_empty()&&completed.is_empty(),"incremental-add-installed-index")?}
-    let snapshot=if pending.is_empty(){incremental_open_at(meta,objects)?}else{incremental_open_pending_at(meta,objects,pending,base_catalog)?}
+    let snapshot=if pending.is_empty(){if bulk{incremental_open_bulk_at(meta,objects)?}else{incremental_open_at(meta,objects)?}}else{incremental_open_pending_at(meta,objects,pending,base_catalog)?}
     if incremental_multibranch_marker(marker){for e in refs_start{require(incremental_has(snapshot,e.id),"incremental-ref-target-missing")?}}
     if current==fsck_zero()&&prior.is_none(){
         // With no committed or staged roots, ordinary fresh ADD and pending
@@ -197,11 +200,11 @@ pub fn incremental_verify_add_published_at(meta:std.os.DirFd,objects:std.os.DirF
 // headers and derived bytes unchanged. Carry old touched proof forward and
 // authenticate all new actual object envelopes. Caller proves deterministic
 // planned frame and worktree/stage intent binding separately.
-pub fn incremental_repin_after_add_append_at(meta:std.os.DirFd,objects:std.os.DirFd,old:IncrementalSnapshot,new_pack_name:str,new_ids:Vec<ID>)->IncrementalSnapshot needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+pub fn incremental_repin_after_add_append_at(meta:std.os.DirFd,objects:std.os.DirFd,old:IncrementalSnapshot,new_pack_name:str,new_ids:Vec<ID>,bulk:bool)->IncrementalSnapshot needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
     require(valid_pack_name(new_pack_name)&&new_ids.len()>0&&new_ids.len()<=8192,"incremental-add-new-pack")?
     let wanted=Set.new<ID>()
     for id in new_ids{require(id.kind>=1&&id.kind<=4&&!incremental_has(old,id)&&wanted.insert(id),"incremental-add-new-id")?}
-    let current=incremental_open_at(meta,objects)?
+    let current=if bulk{incremental_open_bulk_at(meta,objects)?}else{incremental_open_at(meta,objects)?}
     require(current.packs.len()==old.packs.len()+1&&current.names.len()==old.names.len()+2,"incremental-append-membership")?
     let pos:u64=0;let found=false
     for i in 0..current.packs.len(){

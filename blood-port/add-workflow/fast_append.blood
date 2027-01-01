@@ -254,7 +254,7 @@ priv struct FastAddAppendResult {
     file_syncs:u64,
     directory_syncs:u64,
 }
-priv fn fast_add_append_at(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,p:FastAddProof,prepared:FastAddPreparedImage,fault:Fault,intent_dir:std.os.DirFd,intent_path:str,intent_old:Old,bound:Binding)->FastAddAppendResult needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+priv fn fast_add_append_at(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,p:FastAddProof,prepared:FastAddPreparedImage,fault:Fault,intent_dir:std.os.DirFd,intent_path:str,intent_old:Old,bound:Binding,bulk:bool)->FastAddAppendResult needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
     let image=prepared.image
     let base_catalog=prepared.base_catalog.view_of()
     let current=fast_add_append_observed(meta,image,base_catalog)?
@@ -267,7 +267,7 @@ priv fn fast_add_append_at(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:
         let snapshot=if current.pack.exists&&!current.final_catalog{
             pv2.incremental_open_pending_at(meta,objects,image.name,base_catalog) catch {pv2.CodecError{rule}=>fail codec(rule)}
         }else{
-            pv2.incremental_open_at(meta,objects) catch {pv2.CodecError{rule}=>fail codec(rule)}
+            if bulk&&!current.pack.exists{pv2.incremental_open_bulk_at(meta,objects) catch {pv2.CodecError{rule}=>fail codec(rule)}}else{pv2.incremental_open_at(meta,objects) catch {pv2.CodecError{rule}=>fail codec(rule)}}
         }
         let expected_catalog=if was_final{image.catalog.view_of()}else{base_catalog}
         require(std.bytes.cmp(pv2.incremental_catalog(snapshot).view_of(),expected_catalog)==.Equal,"fast-add-pack","locator-catalog-conflict",uncertain)?
@@ -330,7 +330,7 @@ priv fn fast_add_append_at(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:
             pv2.incremental_repin_at(meta,objects,snapshot) catch {pv2.CodecError{rule}=>fail codec(rule)}
             move snapshot
         }else{
-            pv2.incremental_repin_after_add_append_at(meta,objects,snapshot,image.name,image.new_ids) catch {pv2.CodecError{rule}=>fail codec(rule)}
+            pv2.incremental_repin_after_add_append_at(meta,objects,snapshot,image.name,image.new_ids,bulk) catch {pv2.CodecError{rule}=>fail codec(rule)}
         }
         fast_add_append_pins(path,root,meta,objects,refs,wt,writer,p,image,base_catalog,pins,current,intent_dir,intent_path,intent_old,bound,uncertain)?
         FastAddAppendResult{catalog:image.catalog.clone(),pack_name:image.name.clone(),new_ids:image.new_ids.clone(),snapshot:move complete,file_syncs,directory_syncs:2}

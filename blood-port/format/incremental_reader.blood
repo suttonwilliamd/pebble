@@ -75,6 +75,55 @@ priv fn incremental_scan_pack(meta:std.os.DirFd,name:str)->PackInfo needs {std.o
     require(std.enc.hex_str(footer.view_of())==name&&regular_pack_stamp(fd)?==stamp,"pack-changed")?
     PackInfo{name:name.clone(),entries:move entries,stamp}
 }
+priv fn incremental_scan_pack_window(meta:std.os.DirFd,name:str)->PackInfo needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    let fd=open_pack(meta,name)?
+    defer std.os.close_quiet(move fd)
+    let stamp=regular_pack_stamp(fd)?
+    require(stamp.len>=44&&stamp.len<=MAX_PACK_BYTES,"pack-size")?
+    let end=stamp.len-32
+    let h=pread_bytes(fd,0,12)?
+    require(pack_magic(h.view_of(),"PBPACK"),"pack-version")?
+    let r=std.bytes.Reader.new(h.view_of()[8..])
+    let count=read_u32(mut r)?.to_u64()
+    require(count>0&&count<=MAX_PACK_OBJECTS&&count<=(end-12)/(RECORD_HEADER+1),"pack-count")?
+    let entries=Vec.with_capacity<PackEntry>(count)
+    let off:u64=12
+    // Experimental bounded read-ahead only after two small physical records.
+    // Every header is still parsed at its exact physical offset. Incidental
+    // intervening payload bytes in the window are neither interpreted nor
+    // authenticated; the touched-payload policy and final pack pin are unchanged.
+    // Small packs use the original exact read path.
+    let window=std.bytes.Bytes.with_capacity(4096)
+    let window_start:u64=0
+    let window_end:u64=0
+    let short_run:u64=0
+    for i in 0..count{
+        require(off<=end&&RECORD_HEADER<=end-off,"pack-truncated")?
+        let e=if count<128{
+            let rh=pread_bytes(fd,off,RECORD_HEADER)?
+            parse_pack_header(rh.view_of(),off+RECORD_HEADER)?
+        }else{
+            if off<window_start||off>window_end||RECORD_HEADER>window_end-off{
+                let n=if short_run>=2{std.num.min(4096u64,end-off)}else{RECORD_HEADER}
+                window.clear()
+                let got=std.sys.Fs.read_at(fd,off,n,mut window) catch {std.sys.IoError{..}=>fail CodecError{rule:"io"}}
+                require(got==n&&window.len()==n,"pack-truncated")?
+                window_start=off;window_end=off+n
+            }
+            let pos=off-window_start
+            parse_pack_header(window.view_of()[pos..pos+RECORD_HEADER],off+RECORD_HEADER)?
+        }
+        require(e.codec==0&&e.offset<=end&&e.stored_size<=end-e.offset,"incremental-raw-pack-only")?
+        if i>0{require(id_less(entries[i-1].id,e.id),"pack-order")?}
+        if e.stored_size<=512{if short_run<2{short_run+=1}}else{short_run=0}
+        off=e.offset+e.stored_size
+        entries.push(e)
+    }
+    require(off==end,"pack-trailing")?
+    let footer=pread_bytes(fd,end,32)?
+    require(std.enc.hex_str(footer.view_of())==name&&regular_pack_stamp(fd)?==stamp,"pack-changed")?
+    PackInfo{name:name.clone(),entries:move entries,stamp}
+}
 priv fn incremental_pack_equal(a:PackInfo,b:PackInfo)->bool{
     if a.name!=b.name||a.stamp!=b.stamp||a.entries.len()!=b.entries.len(){return false}
     for j in 0..a.entries.len(){
@@ -99,7 +148,7 @@ priv fn incremental_filter_pending(all:Vec<FsckFile>,pending:str)->Vec<FsckFile>
 // index, but only when the still-visible catalog equals exact old bytes.
 // Caller must independently authenticate the entire deterministic pending
 // pack and index and enforce the intended publication/recovery phase.
-priv fn incremental_open_mode_allow_restore(meta:std.os.DirFd,objects:std.os.DirFd,pending:str,expected_catalog:[u8],journal:Option<std.sys.CStat>)->IncrementalSnapshot needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+priv fn incremental_open_mode_allow_restore_window(meta:std.os.DirFd,objects:std.os.DirFd,pending:str,expected_catalog:[u8],journal:Option<std.sys.CStat>,bulk:bool)->IncrementalSnapshot needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
     incremental_restore_journal_guard(meta,journal)?
     require(stage_empty_loose(objects)?,"incremental-pack-only")?
     let marker=incremental_read_marker_at(meta)?
@@ -116,7 +165,7 @@ priv fn incremental_open_mode_allow_restore(meta:std.os.DirFd,objects:std.os.Dir
         require(valid_pack_name(name),"pack-filename")?
         if f.name[69..]==".idx"{continue}
         require(f.name[69..]==".pack","pack-filename")?
-        let p=incremental_scan_pack(meta,name)?
+        let p=if bulk{incremental_scan_pack_window(meta,name)?}else{incremental_scan_pack(meta,name)?}
         require(p.stamp==f.stamp&&p.stamp.len<=INCREMENTAL_MAX_BYTES-bytes&&p.entries.len()<=MAX_PACK_OBJECTS-count,"incremental-limit-or-changed")?
         for e in p.entries{
             require(!locator.contains(e.id),"incremental-duplicate-id")?
@@ -144,6 +193,14 @@ priv fn incremental_open_mode_allow_restore(meta:std.os.DirFd,objects:std.os.Dir
     }
     require(fsck_stat_at(meta,"pack-catalog")?==.Some(catalog.stamp),"incremental-catalog-changed")?
     IncrementalSnapshot{packs:move packs,names:move names,indexes:move indexes,catalog:move catalog,locator:move locator,touched:Set.new<ID>(),touched_order:[]}
+}
+priv fn incremental_open_mode_allow_restore(meta:std.os.DirFd,objects:std.os.DirFd,pending:str,expected_catalog:[u8],journal:Option<std.sys.CStat>)->IncrementalSnapshot needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    incremental_open_mode_allow_restore_window(meta,objects,pending,expected_catalog,journal,false)?
+}
+// Fresh explicitly bulk ADD only; all normal/sparse/recovery callers stay on
+// the original exact scan. No flag survives the transaction invocation.
+pub fn incremental_open_bulk_at(meta:std.os.DirFd,objects:std.os.DirFd)->IncrementalSnapshot needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    incremental_open_mode_allow_restore_window(meta,objects,"","",.None,true)?
 }
 priv fn incremental_open_mode(meta:std.os.DirFd,objects:std.os.DirFd,pending:str,expected_catalog:[u8])->IncrementalSnapshot needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
     incremental_open_mode_allow_restore(meta,objects,pending,expected_catalog,.None)?

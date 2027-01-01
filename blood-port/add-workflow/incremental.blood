@@ -202,7 +202,7 @@ priv fn fast_add_edges(i:pebble.stagewriter.StageIntent)->Vec<pv2.Edge>{
     for c in i.captures{out.push(pv2.Edge{id:c.id,length:0,mode:c.mode,path:c.path.clone()})}
     out
 }
-priv fn fast_add_prior(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,p:FastAddProof,b:FastAddBundle,pending:bool,installed:bool)->pv2.IncrementalAddState needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+priv fn fast_add_prior(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,p:FastAddProof,b:FastAddBundle,pending:bool,installed:bool,bulk:bool)->pv2.IncrementalAddState needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
     let marker=p.marker.bytes.view_of();let head=p.head.bytes.view_of();let branch=p.branch.bytes.view_of()
     if installed{
         require(!pending,"intent","installed-index-with-pending-pack",true)?
@@ -223,7 +223,7 @@ priv fn fast_add_prior(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,
             return pv2.incremental_read_add_completed_at(meta,objects,refs,marker,head,p.index.bytes.view_of(),branch,b.pack_name,b.catalog.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
         }
     }
-    pv2.incremental_read_add_state_at(meta,objects,refs,marker,head,p.index.bytes.view_of(),branch) catch {pv2.CodecError{rule}=>fail codec(rule)}
+    if bulk{pv2.incremental_read_add_bulk_state_at(meta,objects,refs,marker,head,p.index.bytes.view_of(),branch) catch {pv2.CodecError{rule}=>fail codec(rule)}}else{pv2.incremental_read_add_state_at(meta,objects,refs,marker,head,p.index.bytes.view_of(),branch) catch {pv2.CodecError{rule}=>fail codec(rule)}}
 }
 priv fn fast_add_check_deletes(root:std.os.DirFd,deletes:Vec<str>) needs {std.os.Libc} fails {PublishError}{
     pebble.staging.incremental_check_deleted_at(root,deletes) catch {pv2.CodecError{rule}=>fail codec(rule)}
@@ -331,7 +331,7 @@ priv fn fast_add_publish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:st
     out
 }
 
-priv fn fast_add_replay(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,mut p:FastAddProof,b:FastAddBundle,intent_path:str,intent_dir:std.os.DirFd,intent_old:Old,fault:FastAddFault)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+priv fn fast_add_replay(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,mut p:FastAddProof,b:FastAddBundle,intent_path:str,intent_dir:std.os.DirFd,intent_old:Old,fault:FastAddFault,bulk:bool)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
     let i=fast_add_parse(b,p)?
     let installed=std.bytes.cmp(p.index.bytes.view_of(),i.index.view_of())==.Equal
     require(installed||std.bytes.cmp(p.index.bytes.view_of(),b.prior.view_of())==.Equal,"cas","incremental-stale-index",false)?
@@ -340,7 +340,7 @@ priv fn fast_add_replay(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std
     let prepared=fast_add_prepare_replay(b)?
     let expected=prepared.image.catalog.clone()
     let pending=fast_add_append_partial_at(meta,prepared)?
-    let state=fast_add_prior(meta,objects,refs,p,b,pending,installed)?
+    let state=fast_add_prior(meta,objects,refs,p,b,pending,installed,bulk&&!pending&&!installed)?
     let current_cat=pv2.incremental_catalog(state.snapshot)
     require(std.bytes.cmp(current_cat.view_of(),b.catalog.view_of())==.Equal||(!pending&&std.bytes.cmp(current_cat.view_of(),expected.view_of())==.Equal),"cas","incremental-foreign-catalog",false)?
     if installed{require(std.bytes.cmp(current_cat.view_of(),expected.view_of())==.Equal,"cas","installed-index-without-exact-pack",true)?}
@@ -359,12 +359,12 @@ priv fn fast_add_replay(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std
     if !installed{require_fresh_stamps(root,files,stamps)?;fast_add_check_deletes(root,i.deletes)?}
     // The append helper validates exact selected objects, prior generation,
     // immutable candidate and known partial state. No nested guards.
-    let append=fast_add_append_at(path,root,meta,objects,refs,wt,writer,p,prepared,fault.pack,intent_dir,intent_path,intent_old,p.bound)?
+    let append=fast_add_append_at(path,root,meta,objects,refs,wt,writer,p,prepared,fault.pack,intent_dir,intent_path,intent_old,p.bound,bulk&&!pending&&!installed)?
     let after_result=try{
         require(append.pack_name==b.pack_name&&std.bytes.cmp(append.catalog.view_of(),expected.view_of())==.Equal,"append","incremental-catalog-receipt",true)?
         hook(fault.local,"after-pack",true)?
         fast_add_boundary(path,root,meta,objects,refs,wt,writer,p,append.snapshot,intent_path,intent_dir,intent_old,"",true)?
-        let after=fast_add_prior(meta,objects,refs,p,b,false,installed)?
+        let after=fast_add_prior(meta,objects,refs,p,b,false,installed,bulk&&!installed)?
         require(std.bytes.cmp(pv2.incremental_catalog(after.snapshot).view_of(),expected.view_of())==.Equal,"append","incremental-catalog-after",true)?
         let before_after=fast_add_snapshot(after,p,b.prior.view_of())?
         let publish_plan=pebble.staging.incremental_verify_intent_plan(before_after,fast_add_edges(i),i.deletes,b.bundle.batch.view_of(),i.index.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
@@ -388,7 +388,7 @@ priv fn fast_add_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std
     let retained:Option<Old>=.None
     if !resume{
         fast_add_absent(dir)?
-        let state=pv2.incremental_read_add_state_at(meta,objects,refs,p.marker.bytes.view_of(),p.head.bytes.view_of(),p.index.bytes.view_of(),p.branch.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        let state=if files.len()>=128{pv2.incremental_read_add_bulk_state_at(meta,objects,refs,p.marker.bytes.view_of(),p.head.bytes.view_of(),p.index.bytes.view_of(),p.branch.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}}else{pv2.incremental_read_add_state_at(meta,objects,refs,p.marker.bytes.view_of(),p.head.bytes.view_of(),p.index.bytes.view_of(),p.branch.bytes.view_of()) catch {pv2.CodecError{rule}=>fail codec(rule)}}
         let before=fast_add_snapshot(state,p,p.index.bytes.view_of())?
         let .Some(stamps)=fresh_selection_stamps(root,files)? else{fail codec("working-selection-changed")}
         let captured=fast_add_capture(root,p,files,deletes,before)?
@@ -429,7 +429,7 @@ priv fn fast_add_locked(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std
     }else{fast_add_read(intent_path,dir,p.bound)?}
     let b=fast_add_decode(old.bytes.view_of())?
     require(b.bundle.binding==p.bound,"intent","wrong-repository",false)?
-    fast_add_replay(path,root,meta,objects,refs,wt,writer,mut p,b,intent_path,dir,old,fault)?
+    fast_add_replay(path,root,meta,objects,refs,wt,writer,mut p,b,intent_path,dir,old,fault,!resume&&files.len()>=128)?
 }
 priv fn fast_add_workflow(path:str,intent_path:str,files:Vec<str>,deletes:Vec<str>,resume:bool,fault:FastAddFault)->Outcome needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
     let root=open_root(path)?
