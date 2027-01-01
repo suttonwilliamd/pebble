@@ -30,13 +30,10 @@ priv fn incremental_status_mode(root:str,dir:std.os.DirFd,meta:std.os.DirFd,filt
     // sufficient for live-size/checksum comparison; chunk payloads of a
     // neutral status are not used. Full fsck still reads every record.
     let info=Map.new<pv2.ID,FileInfo>()
-    let budget=pv2.MAX_GRAPH_READ
-    for e in state.entries{
-        if !info.contains(e.id){
-            let rec=pv2.incremental_load_at(meta,objects,mut state.snapshot,e.id,mut budget)?.record
-            pv2.require(rec.kind==3,"manifest-type")?
-            info.insert(e.id,FileInfo{size:rec.total,sum:rec.checksum})
-        }
+    let rows=pv2.incremental_status_manifest_rows(meta,objects,mut state.snapshot,state.entries)?
+    for id in rows.keys_view(){
+        let .Some(row)=rows.get_view(id) else{fail pv2.CodecError{rule:"manifest-type"}}
+        info.insert(id,FileInfo{size:row.size,sum:row.sum})
     }
     let staged=entry_map(state.entries)
     let old=entry_map(state.base_entries)
