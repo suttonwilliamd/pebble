@@ -1,0 +1,40 @@
+# Pebble dogfood handoff — January 1, 2027 (interim)
+
+## Starting point
+The recommended **opt-in Linux experimental** branch remains `blood-fast-dogfood-multibranch` at exact commit `7fc40d53f288230540bdff3f26d150d796c5bf3f`. Keep real repositories and Git defaults unchanged. This is not a claim of universal Git parity. Newer lab branches are useful for continued development, but are not all promotion-ready. Native Windows and WSL performance not qualified.
+
+- [Dogfood build and use](https://github.com/suttonwilliamd/pebble/blob/7fc40d53f288230540bdff3f26d150d796c5bf3f/experiments/dogfood-labs-20261231/diff-directory-proof/full-confirm/DIFF-DOGFOOD-20270101.md)
+- [Pinned Linux Blood v0.0.26 + Clang19 and recovery](https://github.com/suttonwilliamd/pebble/blob/f3b95897ad62b4c117e466eadb479c61700cae2f/experiments/dogfood-labs-20261231/recovery/RECOVER-FROM-GITHUB.md)
+- [Disposable commands & smoke](https://github.com/suttonwilliamd/pebble/blob/77068da349306d72fe6d4d7f5c76f50e782b5dec/experiments/dogfood-labs-20261231/DOGFOOD-START-20270101.md)
+- [Unlisted visual benchmark archive](https://william64.com/lab/pebble-7fd6c2a91b4e.html) (only the benchmark preview; raw immutable evidence is on GitHub).
+
+## Recent exact source/evidence refs
+
+| Ref | Result and status |
+|---|---|
+| `7fc40d53f288230540bdff3f26d150d796c5bf3f` | Qualified ordinary selected directory-proof DIFF, recommended guarded baseline. |
+| `e5b464f988289343a2b64ea4848339217c3d658c` | Same-tree switch full build: 3.62s→94ms (Git12ms); write controls lean slower; held separate. |
+| `278c2836e98ef181640400295384843b92585fb1` | Isolated full dirty read directory proof, flat 277→97ms, Git82ms, 24 large hostile cases. |
+| `d92215e2bb5992dabe2d77d2e8c2c53a4b8df0c6` | Reuse freshly verified manifest; fewer observed libc calls, mixed speed; not adopted. |
+| `9ac77c96f26560c2619e3fe48b2595643ed7b0e4` | Full dirty read (without switch): 340→96ms flat all-dirty, Git79ms, but single dirty regressed 55.7% paired. Held. |
+| `1869b20ec3153645800cf120fc2134d48f2d28ff` | Lazy proof after eight actual materializations. 324 direct sparse confirmations; flat single 20/27 Git wins, nested native +10%. |
+| `d26fe9c478a4b5ea7dd4645bd3902331fead35b2` | Batch selected verified manifests. Isolated flat all-dirty 80ms vs Git87ms (5/9 wins), single edits 7/9 each layout. Actual pack mutation refusal tests pass. |
+| `a75f9491d7ca5b38b077f446da2ff9f8f95489fc` | Full candidate source (budget guard before grouped allocation), exact nine-helper SHA, 32 integrated regression groups pass. |
+| `b00a83feee72dab040e4a7a1035d542443fd24bc` | Full candidate performance interim: 324 direct DIFF, 180 selected-read, 36 small-write workflows. See below. |
+
+The above refs are immutable commits, not moving branch names. `blood-fast-dogfood-diff-manifest-full` is the newest full experimental candidate, not the recommended guarded baseline. The source in a75f949 and b00a83f is identical. Check the branch's current head for later evidence. Full candidate excludes unadopted same-tree switch optimization and simple manifest reuse variant.
+
+## Full candidate actual benchmark key numbers
+Same cloud Linux host, pinned CPU2, Blood v0.0.26 and Git 2.56.1, exact native output and independent raw/native/Go audit, equivalent Git staged/history bytes but different diff display. No cross-host comparison.
+
+- Flat single dirty: 37.08→30.22ms, Git47.93; 16/18 paired Git wins, paired candidate/base .782. Nested single dirty: 40.73→40.84ms, Git50.28, 11/18 wins. Flat all dirty:250.39→106.18ms, Git81.18, 0/9 Git wins. Nested all dirty:107.50→78.32ms, Git79.80, 4/9 wins. Mixed clean controls generally improve.
+- Add+commit small single paired 1.011 wall, all1.050. Selected 16MiB staged diff 8.76→10.46ms and 0/6 wins, paired 1.122 wall/CPU 1.123; no broad performance assertion. First16 full add+commit paired1.002 (6 triples), Git still substantially faster. Further large writes and real corpus underway; do not infer them from earlier tests.
+- Exact real source fixture uses committed `77068da349306d72fe6d4d7f5c76f50e782b5dec`, actual text source files across blood-port/internal/cmd/docs; per-file Git blob and SHA manifest; no fake source. Results pending, not a passing test claim.
+
+## Next experiments
+1. Finish large write controls and source corpus comparisons; archive raw evidence and build/ref hashes. Only consider guarded promotion with the exact full path tested and explicit tradeoffs; do not change repository default format.
+2. If a real-source all-dirty gap remains, profile materialization and output generation. Native DIFF's full old/new text differs from Git's compact context, so don't claim equivalent byte output. Preserve correctness/safety and state output-volume differences.
+3. Profile real ordinary ADD/COMMIT and switch; Git remains faster there. Optimize measured hot paths and maintain durable write/recovery and pack proof semantics, not a benchmark-only shortcut.
+4. Continue with independent repeated paired tests, not one-off timings, preserve all losses and exact refs. No need to rerun byte-identical helpers without a reason. Never modify actual repositories to benchmark.
+
+Source and raw evidence for each lab live under `experiments/dogfood-labs-20261231/` at those exact refs. For latest full branch use `diff-manifest-batch/full-confirm/`. The previous site benchmark cards are an archive, not a release status tracker.
