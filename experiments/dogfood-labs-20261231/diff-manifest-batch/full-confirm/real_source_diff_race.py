@@ -263,8 +263,8 @@ with tempfile.TemporaryDirectory(prefix='pebble-many-diff-',dir=a.temp_root) as 
                     exact[kind]=digest
                     assert snapshots(repo)==before;assert verify_native(repo,env)==ids
                 else:
-                    after=snapshots(repo);changed=[k for k in set(before)|set(after) if before.get(k)!=after.get(k)]
-                    assert set(changed)<={'.git/index'} and run([git,'ls-files','--stage','-z'],repo,env)==git_index
+                    after=snapshots(repo);metadata_changed=[k for k in set(before)|set(after) if before.get(k)!=after.get(k)]
+                    assert set(metadata_changed)<={'.git/index'} and run([git,'ls-files','--stage','-z'],repo,env)==git_index
                     git_history(repo,env,1);git_stage(repo,env,initial)
                 check_worktree(repo,kind);assert all(snapshots(sources[k])==v for k,v in frozen.items())
                 row={'kind':kind,'pair':pair,'lane':lane,**timing,'output_sha256':digest,'output_bytes':len(o)};rows.append(row);report.write_text(json.dumps(result,indent=2)+'\n');print(row,flush=True);shutil.rmtree(d)
