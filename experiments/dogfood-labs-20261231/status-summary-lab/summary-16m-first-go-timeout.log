@@ -1,0 +1,20 @@
+Traceback (most recent call last):
+  File "/workspace/scratch/0287fd54cdb5/pebble-recovery-jan1/status_summary_large_race.py", line 43, in <module>
+    else:run([base,'fast-init-branches'],repo,env);add(repo,d,0,files,env);commit(repo,d,0,env);actual_audit(repo,seed,False,env)
+                                                                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scratch/0287fd54cdb5/pebble-recovery-jan1/status_summary_large_race.py", line 35, in actual_audit
+    run([go,'fsck'],cp,env)
+  File "/workspace/scratch/0287fd54cdb5/pebble-recovery-jan1/status_summary_large_race.py", line 9, in run
+    q=subprocess.run(list(map(str,argv)),cwd=repo,env=env,capture_output=True,timeout=180);assert (q.returncode==0)==ok,(argv,q.returncode,q.stderr[-500:]);return q
+      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/subprocess.py", line 550, in run
+    stdout, stderr = process.communicate(input, timeout=timeout)
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/subprocess.py", line 1209, in communicate
+    stdout, stderr = self._communicate(input, endtime, timeout)
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/subprocess.py", line 2116, in _communicate
+    self._check_timeout(endtime, orig_timeout, stdout, stderr)
+  File "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/subprocess.py", line 1253, in _check_timeout
+    raise TimeoutExpired(
+subprocess.TimeoutExpired: Command '['/workspace/scratch/0287fd54cdb5/pebble-recovery-jan1/go-audit', 'fsck']' timed out after 180 seconds
