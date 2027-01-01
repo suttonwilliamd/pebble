@@ -349,7 +349,7 @@ priv fn write_file(dir:std.os.DirFd,name:str,data:[u8],mode:u32,symlink:bool)->F
     require(stable(stamp,live.stat)&&std.bytes.cmp(live.data.view_of(),data)==.Equal&&live.info.symlink==symlink,"stage","slot-content-or-identity",false)?
     live.info.clone()
 }
-priv fn verify_journal(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,s:Snapshot,j:Journal) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+priv fn verify_journal(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,s:Snapshot,j:Journal)->Option<pv2.IncrementalSnapshot> needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
     require(j.recovery.starts_with("worktree-stage-")&&!j.recovery.contains("/")&&!j.recovery.contains("\\")&&j.root_id==identity(stat_dir(root)?),"journal","root-or-path",true)?
     require((s.head==j.before_head||s.head==j.after_head)&&find(s.refs,j.before_head)==.Some(j.before)&&find(s.refs,j.after_head)==.Some(j.after),"journal","history-changed",true)?
     require(std.bytes.cmp(s.index_raw.bytes.view_of(),pebble.staging.NEUTRAL)==.Equal,"journal","nonneutral-index",true)?
@@ -371,7 +371,7 @@ priv fn verify_journal(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.
             if f.keep{require(equal(old,target)&&f.backup is .None,"journal","keep-inconsistent",true)?}
             else{let .Some(backup)=f.backup else{fail error("journal","backup-required",true,0)};require(content(old,backup),"journal","backup-content",true)?}
         }
-        return
+        return .Some(move checked.snapshot)
     }
     let diff=changed(path,j.before,j.after) catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,true,native_code)}
     require(j.files.len()==diff.len(),"journal","path-set-mismatch",true)?
@@ -392,6 +392,28 @@ priv fn verify_journal(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.
             require(content(old,backup),"journal","backup-content",true)?
         }
     }
+    .None
+}
+
+// Same-process, exact selected-wire reauthentication. The actual selected
+// records and both commits/trees were proved at journal admission. Recovery
+// reconstructs that proof independently; no saved cache is trusted.
+priv fn checkout_proof_pin(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,s:Snapshot,stage:std.os.DirFd,j:Journal,proof:Option<pv2.IncrementalSnapshot>,uncertain:bool) needs {std.os.Libc,std.sys.Fs} fails {PublishError}{
+    if !pv2.incremental_multibranch_marker(s.marker.bytes.view_of()){return}
+    let result=try{
+        let .Some(p)=proof else{fail error("journal","missing-checkout-proof",false,0)}
+        let digest=pv2.incremental_branch_catalog_digest(s.refs) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        require(j.ref_digest==.Some(digest),"journal","checkout-ref-catalog-changed",false)?
+        journal_pin(meta,stage)?
+        require(same_old(s.marker,old_value(meta,"format",128)?)&&same_old(s.head_raw,old_value(meta,"HEAD",4102)?)&&same_old(s.index_raw,old_value(meta,"index",8192)?),"checkout","metadata-changed",false)?
+        pv2.require_ref_catalog_at(refs,s.refs) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        let stamp=stat_dir(stage)?
+        pv2.incremental_restore_repin_at(meta,objects,p,.Some(stamp)) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        journal_pin(meta,stage)?
+        pv2.require_ref_catalog_at(refs,s.refs) catch {pv2.CodecError{rule}=>fail codec(rule)}
+        require(same_old(s.marker,old_value(meta,"format",128)?)&&same_old(s.head_raw,old_value(meta,"HEAD",4102)?)&&same_old(s.index_raw,old_value(meta,"index",8192)?),"checkout","metadata-changed",false)?
+    }
+    result? catch {PublishError{stage,reason,native_code,..}=>fail error(stage,reason,uncertain,native_code)}
 }
 
 priv fn move_noreplace(from:std.os.DirFd,leaf:str,to:std.os.DirFd,dest:str,uncertain:bool) needs {std.os.Libc,Native} fails {PublishError}{
@@ -551,7 +573,7 @@ priv fn pin_intent(stage_dir:std.os.DirFd,old:Old) needs {std.os.Libc,std.sys.Fs
     require(same_old(old,old_value(stage_dir,"intent.json",LIMIT)?),"journal","intent-changed",true)?
 }
 priv fn finish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,s:Snapshot,stage:std.os.DirFd,j:Journal,fault:Fault) needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
-    verify_journal(path,root,meta,objects,refs,s,j)?
+    let proof=verify_journal(path,root,meta,objects,refs,s,j)?
     let intent=old_value(stage,"intent.json",LIMIT)?
     require(intent.exists&&std.bytes.cmp(intent.bytes.view_of(),checkout_envelope(j))==.Equal,"journal","intent-changed",true)?
     let _=inspect_slots(root,stage,j)?
@@ -565,7 +587,7 @@ priv fn finish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd
         pins(path,root,meta,objects,refs,wt,writer,s,true)?
         journal_pin(meta,stage)?
         pin_intent(stage,intent)?
-        if pv2.incremental_multibranch_marker(s.marker.bytes.view_of()){verify_journal(path,root,meta,objects,refs,s,j)?}
+        checkout_proof_pin(meta,objects,refs,s,stage,j,proof,true)?
         require(inspect_slots(root,stage,j)?[i]==0,"journal","retain-state-changed",true)?
         move_noreplace(root,j.files[i].path,stage,slot("old",i),true)?
         file_hook(fault,"retain-renamed",i,true)?
@@ -581,7 +603,7 @@ priv fn finish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd
         pins(path,root,meta,objects,refs,wt,writer,s,true)?
         journal_pin(meta,stage)?
         pin_intent(stage,intent)?
-        if pv2.incremental_multibranch_marker(s.marker.bytes.view_of()){verify_journal(path,root,meta,objects,refs,s,j)?}
+        checkout_proof_pin(meta,objects,refs,s,stage,j,proof,true)?
         require(inspect_slots(root,stage,j)?[i]==1,"journal","install-state-changed",true)?
         ticket(stage,j,i,fault)?
         file_hook(fault,"install-ticket",i,true)?
@@ -589,7 +611,7 @@ priv fn finish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd
         pins(path,root,meta,objects,refs,wt,writer,s,true)?
         journal_pin(meta,stage)?
         pin_intent(stage,intent)?
-        if pv2.incremental_multibranch_marker(s.marker.bytes.view_of()){verify_journal(path,root,meta,objects,refs,s,j)?}
+        checkout_proof_pin(meta,objects,refs,s,stage,j,proof,true)?
         require(inspect_slots(root,stage,j)?[i]==1,"journal","install-state-changed",true)?
         move_noreplace(stage,slot("new",i),root,j.files[i].path,true)?
         file_hook(fault,"install-renamed",i,true)?
@@ -603,14 +625,14 @@ priv fn finish(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd
     pins(path,root,meta,objects,refs,wt,writer,s,true)?
     journal_pin(meta,stage)?
     pin_intent(stage,intent)?
-    let after=publish_head(path,root,meta,objects,refs,wt,writer,s,stage,j,fault)?
+    let after=publish_head(path,root,meta,objects,refs,wt,writer,s,stage,j,proof,fault)?
     hook(fault,"head-published",true)?
     require(same_old(intent,old_value(stage,"intent.json",LIMIT)?),"journal","intent-changed",true)?
     require(complete_slots(inspect_slots(root,stage,j)?),"journal","incomplete-move",true)?
     journal_pin(meta,stage)?
     hook(fault,"complete",true)?
     pins(path,root,meta,objects,refs,wt,writer,after,true)?
-    if pv2.incremental_multibranch_marker(after.marker.bytes.view_of()){verify_journal(path,root,meta,objects,refs,after,j)?}
+    checkout_proof_pin(meta,objects,refs,after,stage,j,proof,true)?
     journal_pin(meta,stage)?
     pin_intent(stage,intent)?
     require(complete_slots(inspect_slots(root,stage,j)?),"journal","completion-state-changed",true)?
@@ -663,8 +685,8 @@ priv fn clean_index(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.
     require(same_old(fresh.head_raw,s.head_raw)&&same_old(fresh.marker,s.marker)&&equal_catalog(fresh.refs,s.refs)&&std.bytes.cmp(fresh.index_raw.bytes.view_of(),pebble.staging.NEUTRAL)==.Equal,"index","cleanup-state-changed",true)?
     fresh
 }
-priv fn publish_head(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,s:Snapshot,journal:std.os.DirFd,j:Journal,fault:Fault)->Snapshot needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
-    verify_journal(path,root,meta,objects,refs,s,j)?
+priv fn publish_head(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,wt:std.os.Fd,writer:std.os.Fd,s:Snapshot,journal:std.os.DirFd,j:Journal,proof:Option<pv2.IncrementalSnapshot>,fault:Fault)->Snapshot needs {std.os.Libc,std.sys.Fs,std.sys.Random,std.sys.Stdio,Native} fails {PublishError}{
+    if pv2.incremental_multibranch_marker(s.marker.bytes.view_of()){checkout_proof_pin(meta,objects,refs,s,journal,j,proof,true)?}else{let _=verify_journal(path,root,meta,objects,refs,s,j)?}
     require(complete_slots(inspect_slots(root,journal,j)?),"head","incomplete-moves",true)?
     let intent=old_value(journal,"intent.json",LIMIT)?
     require(intent.exists&&std.bytes.cmp(intent.bytes.view_of(),checkout_envelope(j))==.Equal,"journal","intent-changed",true)?
@@ -677,7 +699,7 @@ priv fn publish_head(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os
         let result=try{
             hook(fault,"head-before",true)?
             pins(path,root,meta,objects,refs,wt,writer,s,true)?
-            if pv2.incremental_multibranch_marker(s.marker.bytes.view_of()){verify_journal(path,root,meta,objects,refs,s,j)?}
+            checkout_proof_pin(meta,objects,refs,s,journal,j,proof,true)?
             journal_pin(meta,journal)?
             pin_intent(journal,intent)?
             require(complete_slots(inspect_slots(root,journal,j)?),"head","working-state-changed",true)?
@@ -780,7 +802,7 @@ priv fn start(path:str,root:std.os.DirFd,meta:std.os.DirFd,objects:std.os.DirFd,
     dir_sync(dir,false)?
     hook(fault,"journal-publish",false)?
     pins(path,root,meta,objects,refs,wt,writer,clean,false)?
-    if multi{verify_journal(path,root,meta,objects,refs,clean,j)?}
+    if multi{let _=verify_journal(path,root,meta,objects,refs,clean,j)?}
     for f in j.files{require(live_is(read_live(root,f.path)?,f.original),"source","changed-before-journal",false)?}
     let _=inspect_slots(root,dir,j)?
     let named=meta.fstatat_bytes(id,NOFOLLOW) catch {std.os.Errno{code}=>fail error("journal","stage-stat",false,code)}

@@ -160,7 +160,7 @@ pub fn incremental_restore_select_at(meta:std.os.DirFd,objects:std.os.DirFd,refs
 // Unlike the legacy loose graph path, authenticate actual selected manifests
 // and data and all bound ref identities, without auditing unrelated payloads.
 pub struct IncrementalCheckoutPair{pub path:str,pub old:RestoreTarget,pub target:RestoreTarget}
-pub struct IncrementalCheckoutSelection{pub prior:Vec<Edge>,pub next:Vec<Edge>,pub pairs:Vec<IncrementalCheckoutPair>}
+pub struct IncrementalCheckoutSelection{pub prior:Vec<Edge>,pub next:Vec<Edge>,pub pairs:Vec<IncrementalCheckoutPair>,pub snapshot:IncrementalSnapshot}
 pub fn incremental_checkout_validate_at(meta:std.os.DirFd,objects:std.os.DirFd,refs:std.os.DirFd,expected:Vec<RefEntry>,name:str,current:ID,journal:Option<std.sys.CStat>) needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
     require(incremental_branch_selected(expected,name)?==current&&current.kind==5,"incremental-checkout-current")?
     require_ref_catalog_at(refs,expected)?
@@ -208,5 +208,5 @@ pub fn incremental_checkout_select_at(meta:std.os.DirFd,objects:std.os.DirFd,ref
     incremental_restore_repin_at(meta,objects,snapshot,journal)?
     require_ref_catalog_at(refs,expected)?
     require(fsck_metadata_equal(initial,fsck_metadata(meta)?),"incremental-checkout-metadata-changed")?
-    IncrementalCheckoutSelection{prior:move prior,next:move next,pairs:move pairs}
+    IncrementalCheckoutSelection{prior:move prior,next:move next,pairs:move pairs,snapshot:move snapshot}
 }
