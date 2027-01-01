@@ -1,0 +1,80 @@
+namespace pv2
+
+// Exact ASCII-only fast decision for the portable worktree path policy.
+// Unicode uses the original complete policy, never this ASCII path.
+priv fn ascii_portable_component(path:str,start:u64,end:u64,dot:u64)->bool{
+    if end==start{return false}
+    let last=path.byte(end-1)
+    if last==46||last==32{return false}
+    let part=path[start..end]
+    if part.len()==4&&std.text.eq_ignore_ascii_case(part,".git"){return false}
+    if part.len()==7&&std.text.eq_ignore_ascii_case(part,".pebble"){return false}
+    let base_end=if dot<end{dot}else{end}
+    while base_end>start&&path.byte(base_end-1)==32{base_end-=1}
+    let n=base_end-start
+    // All ASCII whitespace except ordinary space was already refused.
+    if n==3{
+        let base=path[start..base_end]
+        if std.text.eq_ignore_ascii_case(base,"CON")||std.text.eq_ignore_ascii_case(base,"PRN")||std.text.eq_ignore_ascii_case(base,"AUX")||std.text.eq_ignore_ascii_case(base,"NUL"){return false}
+    }else if n==4{
+        let d=path.byte(base_end-1)
+        if d>=49&&d<=57{
+            let prefix=path[start..start+3]
+            if std.text.eq_ignore_ascii_case(prefix,"COM")||std.text.eq_ignore_ascii_case(prefix,"LPT"){return false}
+        }
+    }else if n==6{
+        let base=path[start..base_end]
+        if std.text.eq_ignore_ascii_case(base,"CLOCK$")||std.text.eq_ignore_ascii_case(base,"CONIN$"){return false}
+    }else if n==7{
+        if std.text.eq_ignore_ascii_case(path[start..base_end],"CONOUT$"){return false}
+    }
+    true
+}
+pub fn portable_path_ascii(path:str)->Option<bool>{
+    if path.is_empty()||path.len()>4096{return .Some(false)}
+    let start:u64=0
+    let dot=path.len()
+    for i in 0..path.len(){
+        let b=path.byte(i)
+        if b>=128{return .None}
+        if b<32||b==127||b==92||b==58||b==60||b==62||b==34||b==124||b==63||b==42{return .Some(false)}
+        if b==47{
+            if !ascii_portable_component(path,start,i,dot){return .Some(false)}
+            start=i+1;dot=path.len()
+        }else if b==46&&dot==path.len(){dot=i}
+    }
+    .Some(ascii_portable_component(path,start,path.len(),dot))
+}
+
+priv fn portable_ascii_reference(path:str)->bool{
+    if !valid_path(path){return false}
+    for part in path.split("/"){
+        if part.ends_with(".")||part.ends_with(" ")||part.contains("<")||part.contains(">")||part.contains("\"")||part.contains("|")||part.contains("?")||part.contains("*"){return false}
+        let base=std.text.upper(part.split(".")[0]).trim_end()
+        for reserved in ["CON","PRN","AUX","NUL","CLOCK$","CONIN$","CONOUT$"]{if base==reserved{return false}}
+        for prefix in ["COM","LPT"]{if base.starts_with(prefix){for d in ["1","2","3","4","5","6","7","8","9","¹","²","³"]{if base[3..]==d{return false}}}}
+    }
+    true
+}
+test "ASCII portable path exact reference differential" {
+    for b in 0..128{
+        let ch=std.text.from_scalar(b.to_u32())
+        for prefix in ["","src/","a","a/","CON","coM","CON " ]{
+            for suffix in ["","a",".txt","/a","/"," .txt"]{
+                let path="$prefix$ch$suffix"
+                let .Some(fast)=portable_path_ascii(path) else{assert false;return}
+                assert fast==portable_ascii_reference(path)
+            }
+        }
+    }
+    for name in ["CON","con.txt","cOn .txt","LPT1","com9.txt","LPT0","COM10","clock$","conin$","ConOut$","CONOUT$ .ext","foo.bar","src/.git","src/.pebble","src/.GiT","src/.PeBbLe","src/.gitignore","src/..","src/.","src//file","src/file ","src/ foo.txt","/abc","abc/","a. ","a/b","a/b.c"]{
+        let .Some(fast)=portable_path_ascii(name) else{assert false;return}
+        assert fast==portable_ascii_reference(name)
+    }
+    for name in ["src/é.txt","COM¹.txt","LPT²","Σ/K","Ångström"]{assert portable_path_ascii(name).is_none()}
+    // UTF-8 fallback never guesses a non-ASCII spelling.
+    assert portable_path_ascii("a:é")==.Some(false)
+    let long=""
+    for i in 0..4097{long.push("a")}
+    assert portable_path_ascii(long)==.Some(false)
+}

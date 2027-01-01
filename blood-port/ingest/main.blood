@@ -65,6 +65,7 @@ priv fn unchanged(a:std.sys.Stat,b:std.sys.Stat)->bool {
 // Same portable filename restrictions as the Go worktree layer, beyond the
 // logical codec's broader archival path grammar.
 priv fn portable_path(path:str)->bool {
+    if pv2.portable_path_ascii(path) is .Some(v){return v}
     if !pv2.valid_path(path) {return false}
     for part in path.split("/") {
         if part.ends_with(".") || part.ends_with(" ") || part.contains("<") || part.contains(">") || part.contains("\"") || part.contains("|") || part.contains("?") || part.contains("*") {return false}

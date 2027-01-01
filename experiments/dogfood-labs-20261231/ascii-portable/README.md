@@ -1,0 +1,3 @@
+# Exact ASCII portable path validation (lab only)
+
+Staging, ingest and transport repeatedly split and uppercase path components and check reserved spellings. For ASCII only, one byte scan rejects original length/control/illegal/trailing/metadata components and original case-insensitive reserved basenames; no Unicode normalization assumptions, non-ASCII returns to exact original full policy. Native differential enumerates all ASCII bytes with prefix/suffix combinations, reserved spellings, Unicode fallbacks and length. Workspace check pass, exact native build/differential and 72 paired actual workflows pending. No authority or format/default change.
