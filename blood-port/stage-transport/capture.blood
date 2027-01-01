@@ -187,6 +187,7 @@ priv fn recapture_at(root:std.os.DirFd,captures:Vec<str>,plan:pebble.staging.Sta
     for e in plan.entries {expected.insert(e.path.clone(),ExpectedLeaf{id:e.id,mode:e.mode})}
     let sorted=captures.clone()
     sorted.sort()
+    let name_cache=Map.new<str,pv2.AsciiDirectoryProof>()
     for path in sorted {
         pv2.require(portable_path(path),"path")?
         let .Some(want)=expected.get_cloned(path) else {fail pv2.CodecError{rule:"selection-changed"}}
@@ -194,7 +195,7 @@ priv fn recapture_at(root:std.os.DirFd,captures:Vec<str>,plan:pebble.staging.Sta
         defer std.os.DirFd.close_quiet(move dir)
         let parts=path.split("/")
         let leaf=parts[parts.len()-1]
-        exact_name(dir,leaf)?
+        if captures.len()<128||!pv2.ascii_directory_cached_exact(dir,path,leaf,mut name_cache)?{exact_name(dir,leaf)?}
         let before=stat_leaf(dir,leaf)?
         let mode:u8=0
         let id=if (before.mode&61440)==40960 {
@@ -206,6 +207,12 @@ priv fn recapture_at(root:std.os.DirFd,captures:Vec<str>,plan:pebble.staging.Sta
             regular_manifest(dir,leaf,before,spool,mut sink)?
         }
         pv2.require(id==want.id && mode==want.mode,"selection-changed")?
+    }
+    for key in name_cache.keys_view(){
+        let .Some(proof)=name_cache.get_view(key) else{fail pv2.CodecError{rule:"changed-file"}}
+        let dir=leaf_parent(root,if key.is_empty(){"placeholder"}else{"$key/placeholder"})?
+        defer std.os.DirFd.close_quiet(move dir)
+        pv2.ascii_directory_verify(dir,proof)?
     }
     let tree=pv2.empty_record(4)
     for e in plan.entries{tree.edges.push(pv2.Edge{id:e.id,length:e.length,mode:e.mode,path:e.path.clone()})}

@@ -1,0 +1,76 @@
+namespace pv2
+
+// Operation-local namespace proof only, never a cached content/hash proof.
+// ASCII-only admission preserves the exact eq_fold rule. Non-ASCII / invalid
+// filename directories use the existing per-leaf scan. Selected leaf bytes,
+// inode/mode and actual data are still read and independently authenticated.
+pub struct AsciiDirectoryProof{
+    stamp:std.sys.Stat,
+    names:Vec<str>,
+    exact:Set<str>,
+    folded:Map<str,u64>
+}
+priv fn directory_stamp(dir:std.os.DirFd)->std.sys.Stat needs {std.os.Libc} fails {CodecError}{
+    let st=dir.borrow().fstat() catch {std.os.Errno{..}=>fail CodecError{rule:"io"}}
+    require((std.sys.stat_mode(st)&61440)==16384,"unsafe-worktree-path")?
+    std.sys.stat_meta(st)
+}
+priv fn ascii_name(raw:[u8])->bool{
+    for b in raw{if b>=128{return false}}
+    true
+}
+pub fn ascii_directory_proof(parent:std.os.DirFd)->Option<AsciiDirectoryProof> needs {std.os.Libc} fails {CodecError}{
+    let stamp=directory_stamp(parent)?
+    let scan=parent.open_dir_at_nofollow(".") catch {std.os.Errno{..}=>fail CodecError{rule:"unsafe-worktree-path"}}
+    defer std.os.DirFd.close_quiet(move scan)
+    require(directory_stamp(scan)?==stamp,"changed-file")?
+    let cursor=std.os.DirCursor.new()
+    let buffer=std.bytes.Bytes.new()
+    let names:Vec<str>=[];let exact=Set.new<str>();let folded=Map.new<str,u64>()
+    loop{
+        let next=cursor.next(scan,mut buffer,32768) catch {std.os.Errno{..}=>fail CodecError{rule:"io"}}
+        let .Some(entry)=next else{break}
+        require(names.len()<100000&&entry.name_off<=buffer.len()&&entry.name_len<=buffer.len()-entry.name_off,"directory-limit")?
+        let raw=buffer.view_of()[entry.name_off..entry.name_off+entry.name_len]
+        if !ascii_name(raw){return .None}
+        let name=std.text.from_utf8_slice(raw) catch {std.Malformed{..}=>fail CodecError{rule:"unsafe-worktree-path"}}
+        require(exact.insert(name.clone()),"path-alias")?
+        let key=std.text.lower(name)
+        let count=if folded.get_cloned(key) is .Some(v){v}else{0u64}
+        folded.insert(key,count+1)
+        names.push(move name)
+    }
+    require(directory_stamp(scan)?==stamp&&directory_stamp(parent)?==stamp,"changed-file")?
+    names.sort()
+    .Some(AsciiDirectoryProof{stamp,names:move names,exact:move exact,folded:move folded})
+}
+priv fn directory_parent_key(path:str,leaf:str)->str{
+    if path.len()==leaf.len(){return ""}
+    path[..path.len()-leaf.len()-1].clone()
+}
+// Returns false only for non-admitted spelling/directory; caller must do
+// original exact-name scan. A changed generation fails closed, not a hit.
+pub fn ascii_directory_cached_exact(parent:std.os.DirFd,path:str,leaf:str,mut cache:Map<str,AsciiDirectoryProof>)->bool needs {std.os.Libc} fails {CodecError}{
+    if !ascii_name(leaf){return false}
+    let key=directory_parent_key(path,leaf)
+    if !cache.contains(key){
+        // Bounded number of simultaneously retained directory snapshots.
+        if cache.len()>=128{return false}
+        let p=ascii_directory_proof(parent)?
+        let .Some(proof)=p else{return false}
+        cache.insert(key.clone(),move proof)
+    }
+    let .Some(proof)=cache.get_view(key) else{fail CodecError{rule:"changed-file"}}
+    require(directory_stamp(parent)?==proof.stamp,"changed-file")?
+    require(proof.exact.contains(leaf),"missing-or-unsafe-leaf")?
+    let folded=std.text.lower(leaf)
+    require(proof.folded.get_cloned(folded)==.Some(1u64),"path-alias")?
+    true
+}
+// Reopen each named directory and independently enumerate all actual names
+// again at the end of each capture; no persisted trust or cross-epoch reuse.
+pub fn ascii_directory_verify(parent:std.os.DirFd,old:AsciiDirectoryProof) needs {std.os.Libc} fails {CodecError}{
+    let .Some(now)=ascii_directory_proof(parent)? else{fail CodecError{rule:"changed-file"}}
+    require(now.stamp==old.stamp&&now.names.len()==old.names.len(),"changed-file")?
+    for i in 0..old.names.len(){require(now.names[i]==old.names[i],"changed-file")?}
+}

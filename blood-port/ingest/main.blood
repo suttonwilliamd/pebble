@@ -190,12 +190,13 @@ priv fn plan_sorted_at(root:std.os.DirFd,sorted:Vec<str>)->Plan needs {std.os.Li
     let tree=pv2.empty_record(4)
     let objects:Vec<PlannedObject>=[]
     let seen=Set.new<pv2.ID>()
+    let name_cache=Map.new<str,pv2.AsciiDirectoryProof>()
     for path in sorted {
         let dir=leaf_parent(root,path)?
         defer std.os.DirFd.close_quiet(move dir)
         let parts=path.split("/")
         let leaf=parts[parts.len()-1]
-        exact_name(dir,leaf)?
+        if sorted.len()<128||!pv2.ascii_directory_cached_exact(dir,path,leaf,mut name_cache)?{exact_name(dir,leaf)?}
         let before=stat_leaf(dir,leaf)?
         let mode:u8=0
         let id=if (before.mode&61440)==40960 {
@@ -207,6 +208,12 @@ priv fn plan_sorted_at(root:std.os.DirFd,sorted:Vec<str>)->Plan needs {std.os.Li
             regular_manifest(dir,leaf,before,mut objects,mut seen)?
         }
         tree.edges.push(pv2.Edge{id,length:0,mode,path:path.clone()})
+    }
+    for key in name_cache.keys_view(){
+        let .Some(proof)=name_cache.get_view(key) else{fail pv2.CodecError{rule:"changed-file"}}
+        let dir=leaf_parent(root,if key.is_empty(){"placeholder"}else{"$key/placeholder"})?
+        defer std.os.DirFd.close_quiet(move dir)
+        pv2.ascii_directory_verify(dir,proof)?
     }
     let id=emit(mut objects,mut seen,tree)?
     Plan{tree:id,entries:move tree.edges,objects:move objects}
