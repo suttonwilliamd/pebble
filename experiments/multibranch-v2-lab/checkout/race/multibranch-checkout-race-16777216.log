@@ -1,0 +1,7 @@
+Traceback (most recent call last):
+  File "/workspace/scratch/0287fd54cdb5/pebble-architecture-dec31/multibranch_checkout_race.py", line 43, in <module>
+    run([cli,'add',repo,ad,*[x for k in sel for x in ('--file',k)]],repo,env)
+  File "/workspace/scratch/0287fd54cdb5/pebble-architecture-dec31/multibranch_checkout_race.py", line 12, in run
+    q=subprocess.run(list(map(str,cmd)),cwd=repo,env=env,capture_output=True,timeout=300);assert q.returncode==0,(cmd,q.returncode,q.stdout[-500:],q.stderr[-500:]);return q
+                                                                                                 ^^^^^^^^^^^^^^^
+AssertionError: ([PosixPath('/workspace/scratch/0287fd54cdb5/pebble-architecture-dec31/multibranch-checked-integrated-bundle/pebble-blood'), 'add', PosixPath('/tmp/pb-checkout-race-fka80dc7/pebble/repo'), PosixPath('/tmp/pb-checkout-race-fka80dc7/pebble/a0'), '--file', 'a.bin', '--file', 'b.bin', '--file', 'c.bin', '--file', 'peer.txt'], 1, b'', b'ERROR uncertain=false stage=validate reason=incremental-add-transport-admission errno=0\n')
