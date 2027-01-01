@@ -1,0 +1,3 @@
+# Bounded lowercase path index experiment (unqualified)
+
+Expansion baseline fd646dcaee7535c09c970dbef080d491787f0edd: actual 1000 prior files plus 1000 new, native ADD 472 ms vs Git 78 ms. Existing fresh ADD scans each prior lowercased path per new file, repeated during independent proof. One operation-local bounded sorted lowercase names and exact set; same original lowercase conversion and exact/slash ancestor/descendant relationship. Admission only >=32 selected and >=128 prior; cap 16384 prior paths and 4 MiB raw names, otherwise original scan. Independent final canonical tree checks unchanged. Differential test and actual conflict/prefix fixtures included. Source pending exact compile and matched benchmarking. No adoption or format change.

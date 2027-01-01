@@ -81,20 +81,61 @@ priv fn incremental_validate_deletes(before:Snapshot,files:Vec<str>,deletes:Vec<
     }
     move removed
 }
+// Operation-local index of EXACTLY the same lowercase spelling used by
+// the original new-path replacement test. Bounded memory; fallback to the
+// original scan on oversized input. No stored or cross-proof trust.
+priv struct LowerPathIndex{names:Vec<str>,exact:Set<str>}
+priv fn lower_path_index(entries:Vec<pv2.Edge>)->Option<LowerPathIndex>{
+    if entries.len()>16384{return .None}
+    let names:Vec<str>=[];let exact=Set.new<str>();let total:u64=0
+    for e in entries{
+        let n=std.text.lower(e.path)
+        if n.len()>4194304-total{return .None}
+        total+=n.len()
+        exact.insert(n.clone())
+        names.push(move n)
+    }
+    names.sort()
+    .Some(LowerPathIndex{names:move names,exact:move exact})
+}
+priv fn lower_path_conflicts(index:LowerPathIndex,lower:str)->bool{
+    if index.exact.contains(lower){return true}
+    // Every slash boundary is a possible existing leaf ancestor.
+    for j in 0..lower.len(){
+        if lower.byte(j)==47&&index.exact.contains(lower[..j]){return true}
+    }
+    // Every existing descendant is lexically in the lower/ prefix interval.
+    let prefix="$lower/"
+    let lo:u64=0;let hi=index.names.len()
+    while lo<hi{
+        let mid=lo+(hi-lo)/2
+        if std.bytes.cmp(index.names[mid],prefix)==.Less{lo=mid+1}else{hi=mid}
+    }
+    lo<index.names.len()&&index.names[lo].starts_with(prefix)
+}
 priv fn incremental_validate_selection(before:Snapshot,files:Vec<str>,deletes:Vec<str>)->u64 fails {pv2.CodecError}{
     pv2.require(files.len()+deletes.len()>0&&files.len()+deletes.len()<=10000,"incremental-add-selection-limit")?
     let seen=Set.new<str>()
     let added:u64=0
+    let built=false;let index:Option<LowerPathIndex>=.None
     for path in files{
         pv2.require(portable_path(path)&&seen.insert(path.clone()),"incremental-add-selection")?
         if incremental_find_tracked(before.entries,path) is .Some(pos){
             pv2.require(before.entries[pos].mode<2,"incremental-add-selection-kind")?
         }else{
             let lower=std.text.lower(path)
-            let prefix="${lower}/"
-            for e in before.entries{
-                let old=std.text.lower(e.path)
-                pv2.require(old!=lower&&!old.starts_with(prefix)&&!lower.starts_with("${old}/"),"incremental-add-path-replacement")?
+            if !built{
+                built=true
+                if files.len()>=32&&before.entries.len()>=128{index=lower_path_index(before.entries)}
+            }
+            if index is .Some(lookup){
+                pv2.require(!lower_path_conflicts(lookup,lower),"incremental-add-path-replacement")?
+            }else{
+                let prefix="${lower}/"
+                for e in before.entries{
+                    let old=std.text.lower(e.path)
+                    pv2.require(old!=lower&&!old.starts_with(prefix)&&!lower.starts_with("${old}/"),"incremental-add-path-replacement")?
+                }
             }
             added+=1
         }

@@ -47,3 +47,25 @@ test "stage snapshot entry proof compares each field and order" {
     b[1].path="c"
     assert !same_stage_entries(a,b)
 }
+
+test "bounded lowercase index exact original replacement relation" {
+    let entries:Vec<pv2.Edge>=[]
+    let id=pv2.ID{kind:3,digest:[0;32]}
+    for name in ["a","aa","abc/x","a-b","z/leaf","CaseDir/Leaf","Σ/é","Ångström","x/0","x/00","p/q/r","K/v"]{
+        entries.push(pv2.Edge{id,path:name.clone(),mode:0,length:0})
+    }
+    for i in 0..1024{entries.push(pv2.Edge{id,path:"src/f$i",mode:0,length:0})}
+    let .Some(index)=lower_path_index(entries) else{assert false;return}
+    let queries:Vec<str>=["A","a/x","ab","abc","abc/x/child","abcd","A-B","aa/x","Z","z/LEAF","casEDIR/leaf","casedir","caseDir/leaf2","Σ","σ/é","ångström","ångström/z","K/v","k/v/child","x","x/0","x/000","p","p/q","p/q/r","p/q/r/t","p/qrs","zzz"]
+    for i in 0..2048{queries.push("src/f$i");queries.push("src/f$i/child");queries.push("src/new$i")}
+    for path in queries{
+        let lower=std.text.lower(path)
+        let prefix="$lower/"
+        let ref=false
+        for e in entries{
+            let old=std.text.lower(e.path)
+            if old==lower||old.starts_with(prefix)||lower.starts_with("$old/"){ref=true;break}
+        }
+        assert lower_path_conflicts(index,lower)==ref
+    }
+}
