@@ -1,0 +1,1 @@
+Exact full workspace check and nine native helpers built, five stage-transport native tests passed. Actual 54 matched real workflows against interleaved baseline and Git now running. Native ADD SHA256 de58dd8b7ff6ddc981fb49ff45fd25938cca66e0601396bbf65795445ff91353. No adoption, no speed claim yet.
