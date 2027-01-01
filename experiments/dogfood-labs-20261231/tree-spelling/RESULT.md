@@ -1,0 +1,3 @@
+# Single-map tree-spelling proof: not promoted
+
+Exact nine-helper build, compiled native differential (>1000 path pair/error order cases, Unicode and 1000-file tree), and 72 pinned actual ordinary/first workflows passed. Combined medians bounded/candidate/Git: existing single50.123/54.210/21.785ms (paired1.0591, CPU1.0597, 1/6 wins); existing all223.772/197.564/66.964 (paired .9251 CPU.9458, 4/6 wins); flat1000 first174.461/153.340/48.694 (paired .9419 CPU.9438, 5/6 wins); nested512 first116.886/117.078/31.910 (paired .9873 CPU.9867, 3/6 wins). No robust broad gain, single-file regression remains. Reject rather than promote. Qualified bounded b27420b unchanged. Git remains faster.
