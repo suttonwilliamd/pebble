@@ -1,0 +1,11 @@
+[check] rejected convention_mismatch: `pv2.incremental_materialize_loaded_manifest` takes argument 5 by `view`, but this argument is `move`; the callee only reads it: drop `move`/`mut` (pv2.incremental_restore_materialize) at format/incremental_restore.blood:97:82 (expr 29)
+  --> format/incremental_restore.blood:97:82
+   |
+97 |     incremental_materialize_loaded_manifest(meta,objects,mut snapshot,entry,move m,mut budget)?
+  hint: drop `mut`/`move` at the call site — read borrows are the default convention
+[check] rejected convention_mismatch: `pv2.incremental_materialize_loaded_manifest` takes argument 5 by `view`, but this argument is `move`; the callee only reads it: drop `move`/`mut` (pv2.incremental_worktree_changes) at format/incremental_worktree.blood:323:105 (expr 278)
+   --> format/incremental_worktree.blood:323:105
+    |
+323 |                     let target=incremental_materialize_loaded_manifest(meta,objects,mut snapshot,e,move manifest,mut budget)?
+  hint: drop `mut`/`move` at the call site — read borrows are the default convention
+error: 2 definition(s) refused

@@ -311,12 +311,19 @@ priv fn incremental_worktree_changes(root:std.os.DirFd,meta:std.os.DirFd,objects
         let a:Option<Edge>=if old.get_cloned(path) is .Some(i){.Some(before[i].clone())}else{.None}
         let am:Option<u8>=if a is .Some(e){.Some(e.mode)}else{.None}
         if live.get_view(path) is .Some(f){
-            if a is .Some(e)&&e.mode==f.mode{
-                let record=incremental_load_at(meta,objects,mut snapshot,e.id,mut budget)?.record
-                require(record.kind==3,"manifest-type")?
-                if record.total==f.size&&record.checksum==f.sum{continue}
-            }
-            let ad=if a is .Some(e){let target=incremental_restore_materialize(meta,objects,mut snapshot,e,mut budget)?;move target.data}else{std.bytes.Bytes.new()}
+            let ad=if a is .Some(e){
+                if e.mode==f.mode{
+                    let manifest=incremental_load_at(meta,objects,mut snapshot,e.id,mut budget)?
+                    require(manifest.record.kind==3,"manifest-type")?
+                    if manifest.record.total==f.size&&manifest.record.checksum==f.sum{continue}
+                    // Preserve original logical budget even though this exact
+                    // authenticated manifest need not be reopened in this query.
+                    require(manifest.wire.len()<=budget,"graph-limit")?
+                    budget-=manifest.wire.len()
+                    let target=incremental_materialize_loaded_manifest(meta,objects,mut snapshot,e,manifest,mut budget)?
+                    move target.data
+                }else{let target=incremental_restore_materialize(meta,objects,mut snapshot,e,mut budget)?;move target.data}
+            }else{std.bytes.Bytes.new()}
             let bd=work_read_live(root,f,scoped_materialization,mut materialization_proofs)?
             require(ad.len()<=134217728-used&&bd.len()<=134217728-used-ad.len(),"incremental-patch-bytes-limit")?
             used+=ad.len()+bd.len()

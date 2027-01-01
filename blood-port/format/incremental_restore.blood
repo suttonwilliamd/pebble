@@ -94,6 +94,13 @@ priv fn incremental_restore_entry(entries:Vec<Edge>,path:str)->Edge fails {Codec
 priv fn incremental_restore_materialize(meta:std.os.DirFd,objects:std.os.DirFd,mut snapshot:IncrementalSnapshot,entry:Edge,mut budget:u64)->RestoreTarget needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
     require(entry.id.kind==3&&entry.mode<2,"incremental-restore-regular-target")?
     let m=incremental_load_at(meta,objects,mut snapshot,entry.id,mut budget)?
+    incremental_materialize_loaded_manifest(meta,objects,mut snapshot,entry,m,mut budget)?
+}
+// The only callers supply a freshly returned, SHA-authenticated load for this
+// exact entry, in the current query. Page/chunk reads and final independent
+// touched-record authentication are unchanged.
+priv fn incremental_materialize_loaded_manifest(meta:std.os.DirFd,objects:std.os.DirFd,mut snapshot:IncrementalSnapshot,entry:Edge,m:LooseObject,mut budget:u64)->RestoreTarget needs {std.os.Libc,std.sys.Fs} fails {CodecError}{
+    require(entry.id.kind==3&&entry.mode<2,"incremental-restore-regular-target")?
     require(m.record.kind==3&&m.record.total<=67108864,"manifest-limit")?
     let b=std.bytes.Bytes.with_capacity(m.record.total)
     for i in 0..m.record.edges.len(){
