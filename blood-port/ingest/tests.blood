@@ -65,3 +65,43 @@ test "optimized ROCK boundary matches literal policy" (seed:u64,mut tape:std.Tap
     }
     assert start==n
 }
+
+// Explicit edge cases plus larger random slices with zeros, no zeros and
+// dense zero runs; validate all three implementations independently.
+test "skip-to-min and predicted zero lookahead exact on full-size buffers" (seed:u64,mut tape:std.Tape){
+    let policy=defaults()
+    let power=prime_power(policy.window)
+    let n=tape.pick(policy.max_size+2)
+    let flavor=tape.pick(5)
+    let bytes=std.bytes.Bytes.with_capacity(n)
+    for i in 0..n{
+        let b=tape.pick(256).to_u8()
+        bytes.push_byte(if flavor==0{0}else if flavor==1{if b==0{1}else{b}}else if flavor==2{if i%127<103{0}else{b}}else{b})
+    }
+    let x=bytes.view_of()
+    assert boundary(x,policy,power)==boundary_reference(x,policy,power)
+    assert boundary_prior(x,policy,power)==boundary_reference(x,policy,power)
+    let start:u64=0
+    while start<n{
+        let z=std.num.min(n,start+policy.max_size+1)
+        let a=boundary(x[start..z],policy,power)
+        assert a==boundary_reference(x[start..z],policy,power)
+        assert a>0
+        start+=a
+    }
+    assert start==n
+}
+test "zero lookahead exact at every boundary against literal reference"{
+    let p=Policy{min_size:512,max_size:8192,window:48}
+    let power=prime_power(p.window)
+    let n=p.max_size+1
+    let b=std.bytes.Bytes.with_capacity(n)
+    for i in 0..n{b.push_byte(1)}
+    for i in [511u64,512,513,4351,4352,4353,4414,4415,4416,8190,8191,8192]{
+        b.set(i,0)
+        assert boundary(b.view_of(),p,power)==boundary_reference(b.view_of(),p,power)
+        b.set(i,1)
+    }
+    // Arbitrary externally supplied powers retain the prior semantics.
+    assert boundary(b.view_of(),p,power^1)==boundary_prior(b.view_of(),p,power^1)
+}

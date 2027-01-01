@@ -68,7 +68,7 @@ priv fn boundary_reference(data: [u8], p: Policy, power: u32) -> u64 {
     limit
 }
 
-pub fn boundary(data: [u8], p: Policy, power: u32) -> u64 {
+priv fn boundary_prior(data: [u8], p: Policy, power: u32) -> u64 {
     if data.len() <= p.window { return data.len() }
     let h = compute_hash(data[..p.window])
     let avg = p.min_size + (p.max_size - p.min_size) / 2
@@ -95,3 +95,47 @@ pub fn boundary(data: [u8], p: Policy, power: u32) -> u64 {
     limit
 }
 
+
+
+// Same polynomial and canonical policy. No cut can occur before min_size,
+// so directly compute its ending window instead of rolling through discarded
+// positions. The first zero/nonzero lookahead can be predicted by the
+// earliest zero-run end, while still checking the rolling hash FIRST at
+// every eligible index. This skips only redundant checks, never input bytes
+// in the independently authenticated file manifest.
+pub fn boundary(data:[u8],p:Policy,power:u32)->u64{
+    if !valid(p)||power!=prime_power(p.window){return boundary_prior(data,p,power)}
+    if data.len()<=p.window{return data.len()}
+    let limit=std.num.min(data.len(),p.max_size)
+    if limit<=p.min_size{return limit}
+    let avg=p.min_size+(p.max_size-p.min_size)/2
+    let i=p.min_size
+    let h=compute_hash(data[i+1-p.window..i+1])
+    // Up to the average, only the rolling hash can cut.
+    while i<limit&&i<avg{
+        if (h&MASK)==TARGET{return i}
+        i+=1
+        if i<limit{h=update_hash(h,data[i],data[i-p.window],power)}
+    }
+    if i==limit{return limit}
+    // Identify the earliest qualifying j. The literal rule checks lookahead
+    // j-i<64, and allows j+1 to be the extra byte beyond max_size.
+    let zero=limit
+    let scan=i
+    while scan<limit{
+        let j=std.bytes.find_byte(data,scan,limit,0)
+        if j>=limit{break}
+        if j+1<data.len()&&data[j+1]!=0{zero=j;break}
+        scan=j+1
+    }
+    let trigger=if zero==limit{limit}else{
+        std.num.max(i,if zero>=63{zero-63}else{0})
+    }
+    while i<limit{
+        if (h&MASK)==TARGET{return i}
+        if i==trigger{return zero+1}
+        i+=1
+        if i<limit{h=update_hash(h,data[i],data[i-p.window],power)}
+    }
+    limit
+}
